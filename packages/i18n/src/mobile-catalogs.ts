@@ -13,6 +13,7 @@ import { nlMobile } from "./messages/nl/mobile";
 import { plMobile } from "./messages/pl/mobile";
 import { ptMobile } from "./messages/pt/mobile";
 import { ruMobile } from "./messages/ru/mobile";
+import { thMobile } from "./messages/th/mobile";
 import { trMobile } from "./messages/tr/mobile";
 import { zhMobile } from "./messages/zh/mobile";
 
@@ -30,14 +31,11 @@ const catalogs = {
   pl: plMobile,
   pt: ptMobile,
   ru: ruMobile,
+  th: thMobile,
   tr: trMobile,
   zh: zhMobile,
 } as const;
 
-/**
- * The mobile catalog of `locale`. The main process reads this module. Metro reads
- * `mobile-catalogs.native.ts`, which loads a language only when the app first shows it.
- */
 export function mobileCatalog(locale: TranslatedLocale): PartialTranslation<AppMobileMessages> {
   return catalogs[locale];
 }

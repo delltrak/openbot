@@ -11,7 +11,6 @@ function requestUrl(input: unknown): string {
   return "";
 }
 
-/** `expo/fetch` with a support log line for each request. Import it instead of `expo/fetch`. A cloud host is refused before the request. */
 export const fetch: typeof loggedFetch = (input, init) => {
   if (isOpenBotCloudUrl(requestUrl(input))) {
     return Promise.reject(new TypeError("OpenBot does not contact this host."));

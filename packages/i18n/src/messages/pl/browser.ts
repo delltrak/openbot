@@ -40,6 +40,7 @@ export const messages = {
   "browser.tab.closeUnnamed": "Zamknij kartę przeglądarki",
   "browser.newTab": "Nowa karta przeglądarki",
   "browser.backToChat": "Wróć do czatu",
+  "browser.fullView.open": "Otwórz w pełnym widoku",
   "browser.goBack": "Wstecz",
   "browser.goForward": "Dalej",
   "browser.reload": "Odśwież stronę",
@@ -60,6 +61,8 @@ export const messages = {
   "browser.pip.close": "Zamknij okno przeglądarki",
   "browser.pip.reattachFailed": "Nie udało się przypiąć przeglądarki z powrotem.",
   "browser.pip.closeFailed": "Nie udało się zamknąć okna przeglądarki.",
+  "browser.window.open": "Otwórz przeglądarkę w nowym oknie",
+  "browser.window.openFailed": "Nie udało się otworzyć okna przeglądarki.",
   "browser.popupBlocked.title": "Zablokowano wyskakujące okno",
   "browser.popupBlocked.dismiss": "Zamknij komunikat o wyskakującym oknie",
   "browser.liveView.label": "Podgląd na żywo strony na serwerze",
@@ -70,6 +73,10 @@ export const messages = {
   "browser.liveView.copyTooLarge": "Zaznaczenie jest za długie do skopiowania. Zaznacz mniej tekstu.",
   "browser.liveView.copyFailed": "Nie udało się skopiować tekstu. Kliknij stronę i spróbuj ponownie.",
   "browser.liveView.pageCopied": "Strona skopiowała tekst. Wybierz Kopiuj, aby umieścić go w schowku.",
+  "browser.liveView.dialog.site": "{site} informuje",
+  "browser.liveView.dialog.page": "Ta strona informuje",
+  "browser.liveView.dialog.waiting": "Strona czeka na Twoją odpowiedź.",
+  "browser.liveView.dialog.ok": "OK",
   "browser.previews.label": "Podglądy przeglądarki",
   "browser.previews.resize": "Zmień rozmiar prawego panelu",
   "browser.previews.empty": "Brak kart przeglądarki",
@@ -94,8 +101,9 @@ export const messages = {
   "browser.secret.submitting": "Wysyłanie…",
   "browser.secret.takeOver": "Przejmij",
   "browser.secret.failed": "Nie udało się wykonać żądania. Sprawdź połączenie i spróbuj ponownie.",
+  "browser.secret.ended": "To żądanie logowania zostało zakończone. Poproś agenta o ponowną próbę.",
   "browser.secret.vaultSkip.agentScript":
-    "OpenBot nie użył Twoich zapisanych danych logowania, ponieważ agent uruchomił skrypt na tej stronie. Aby ich użyć, poproś agenta o ponowne załadowanie strony i ponowną próbę.",
+    "OpenBot nie użył Twoich zapisanych danych logowania, ponieważ agent uruchomił skrypt w tej witrynie. Aby ich użyć, zamknij inne karty tej witryny, a potem poproś agenta o ponowne załadowanie strony i ponowną próbę.",
   "browser.secret.vaultSkip.fieldKind":
     "OpenBot nie użył Twoich zapisanych danych logowania, ponieważ agent wybrał niewłaściwe pole na stronie.",
   "browser.secret.vaultSkip.loginChoice":
@@ -171,7 +179,7 @@ export const messages = {
   "browser.signIn.description":
     "Niektóre witryny odrzucają logowanie z serwera. Zaloguj się na tym komputerze, a OpenBot wyśle logowanie do {site} na {server}. Wszyscy agenci i członkowie na {server} mogą go potem używać w przeglądarce.",
   "browser.signIn.windowOpen":
-    "Zaloguj się w oknie, które się otworzyło. OpenBot wyśle logowanie, gdy będzie gotowe. Jeśli okno pozostanie otwarte, wybierz Gotowe.",
+    "Zaloguj się w oknie, które się otworzyło, i wykonaj wszystkie kroki, na przykład kod weryfikacyjny. Potem wybierz Gotowe.",
   "browser.signIn.windowClosed":
     "Okno logowania jest zamknięte. Wybierz Gotowe, aby wysłać logowanie, albo otwórz okno ponownie.",
   "browser.signIn.reopen": "Otwórz okno logowania",
@@ -179,8 +187,13 @@ export const messages = {
   "browser.signIn.sent": "Zalogowano do {site} na {server}",
   "browser.signIn.notFound":
     "OpenBot nie znalazł logowania do {site}. Zaloguj się w oknie, a następnie wybierz Gotowe.",
-  "browser.signIn.stillSignedOut": "{server} nadal pokazuje stronę logowania do {site}. Dokończ logowanie w oknie.",
   "browser.signIn.failed": "OpenBot nie mógł wysłać logowania.",
+  "browser.httpSignIn.title": "Zaloguj się do {site}",
+  "browser.httpSignIn.description": "Ta strona prosi o własną nazwę użytkownika i hasło.",
+  "browser.httpSignIn.refused": "Strona nie przyjęła tej nazwy użytkownika lub tego hasła.",
+  "browser.httpSignIn.username": "Nazwa użytkownika",
+  "browser.httpSignIn.password": "Hasło",
+  "browser.httpSignIn.submit": "Zaloguj się",
   "browser.profiles.title": "Profile przeglądarki",
   "browser.profiles.subtitle":
     "Każdy profil przechowuje na komputerze, na którym działa OpenBot, własne logowania, pliki cookie i dane witryn.",
@@ -267,4 +280,11 @@ export const messages = {
   },
   "browser.proxies.changeTitle": "Zmienić serwer proxy profilu {name}?",
   "browser.proxies.change": "Zmień serwer proxy",
+  "browser.location.title": "{site} chce znać Twoją lokalizację",
+  "browser.location.description": "Zezwalaj tylko zaufanym witrynom.",
+  "browser.location.block": "Blokuj",
+  "browser.location.allow": "Zezwól",
+  "browser.location.allowAlways": "Zawsze zezwalaj",
+  "browser.location.unavailable": "Nie można pobrać lokalizacji tego urządzenia.",
+  "browser.location.answerFailed": "Nie można odpowiedzieć na prośbę o lokalizację.",
 } as const satisfies PartialTranslation<typeof source>;

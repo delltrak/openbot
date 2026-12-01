@@ -55,7 +55,7 @@
   }
 
   /* Let a fast load finish before the logo comes into view. */
-  .app-loading:not([data-immediate]) .app-loading-stage {
+  .app-loading:not([data-immediate], [data-scene="quiet"]) .app-loading-stage {
     animation: app-loading-enter var(--openbot-duration-overlay) var(--openbot-ease-out) 250ms both;
   }
 
@@ -63,7 +63,7 @@
     animation-play-state: paused;
   }
 
-  .app-loading-indicator {
+  .app-loading:not([data-scene="quiet"]) .app-loading-indicator {
     animation: app-loading-pulse 1.4s var(--openbot-ease-in-out) infinite alternate;
   }
 

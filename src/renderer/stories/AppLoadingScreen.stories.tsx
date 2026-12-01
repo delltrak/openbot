@@ -39,6 +39,16 @@ export const Loading: Story = {
   render: () => <AppLoadingScreen />,
 };
 
+export const QuietLoading: Story = {
+  render: () => <AppLoadingScreen scene="quiet" title="Loading OpenBot" />,
+};
+
+export const QuietStartingServer: Story = {
+  render: () => (
+    <ServerConnectionNotice name="My server" phase="waking" initial loadingScene="quiet" onRetry={() => {}} />
+  ),
+};
+
 /** The history of an agent loads: the lilac plush watches its balls. */
 export const HistoryLoading: Story = {
   render: () => <ConversationLoadNotice name="Research agent" loading error={null} onRetry={() => {}} />,

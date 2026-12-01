@@ -25,17 +25,14 @@ import {
 import { isBoolean, isNumber, isOneOf, isString } from "@openbot/contracts/runtime-values";
 import { normalizeEmailAddress } from "@openbot/contracts/validation";
 import { configureDesktopReports, configureErrorReports } from "./error-reports";
-import { MARKETPLACE_PLUGINS } from "./features/settings/marketplace-plugin-catalog";
+import { marketplacePlugins } from "./features/settings/marketplace-plugin-source";
 
 const MAX_PENDING_EVENTS = 100;
 const CURATED_LISTING_PATTERN = /^openbot-curated-(?:skill|agent)-([a-z0-9][a-z0-9-]{0,63})$/u;
-const PLUGIN_SLUGS = new Set(MARKETPLACE_PLUGINS.map((plugin) => plugin.slug));
 
 type ServerKind = "local" | "remote" | "unknown";
 type AnalyticsResult = "succeeded" | "failed";
-/** For a step that the user can stop before it ends. */
 type AnalyticsOutcome = AnalyticsResult | "cancelled";
-/** Where the words are heard: a model on this computer, or a cloud model. */
 type TranscriptionKind = "local" | "cloud" | "server";
 
 interface AgentAnalyticsProperties {
@@ -44,6 +41,9 @@ interface AgentAnalyticsProperties {
   reasoning_effort: AgentReasoningEffort;
   server_kind: ServerKind;
 }
+
+const CREDITS_CARD_ACTIONS = ["buy", "enable", "continue", "skip", "mute", "unmute", "allow", "set_default"] as const;
+type CreditsCardAnalyticsAction = (typeof CREDITS_CARD_ACTIONS)[number];
 
 const WORKFLOW_ACTIONS = [
   "create",
@@ -105,6 +105,15 @@ interface DesktopAnalyticsEvents {
     result: AnalyticsResult;
     failure_code?: string;
   };
+  credits_card_action: {
+    card: "hold" | "approval";
+    action: CreditsCardAnalyticsAction;
+    server_kind: "local" | "remote" | "unknown";
+    media_kind?: "image" | "video";
+    still_short?: boolean;
+    result: AnalyticsResult;
+    failure_code?: string;
+  };
   routine_action: {
     action: "create" | "update" | "delete" | "test";
     trigger_type: string;
@@ -114,7 +123,6 @@ interface DesktopAnalyticsEvents {
   };
   workflow_action: {
     action: WorkflowAnalyticsAction;
-    /** Only on `run_step`: the kind of the node that runs alone. */
     node_kind?: WorkflowNodeKind;
     duration_ms: number;
     result: AnalyticsResult;
@@ -174,7 +182,6 @@ interface DesktopAnalyticsEvents {
     action: "view" | "install" | "update" | "uninstall" | "publish" | "enable" | "disable";
     result: AnalyticsResult;
     failure_code?: string;
-    /** A listing id or plugin slug. Only OpenBot's own curated listings and plugins are sent. */
     listing_slug?: string;
   };
   memory_action: {
@@ -211,10 +218,8 @@ interface DesktopAnalyticsEvents {
     action: "start" | "end" | "interrupt" | "mute" | "unmute";
     server_kind: ServerKind;
     result: AnalyticsResult;
-    /** For `interrupt`: the Stop button, or the user's voice over the agent. */
     trigger?: "button" | "voice";
     transcription?: TranscriptionKind;
-    /** For `start`: until the first listen, with the speech model download. For `end`: the whole conversation. */
     duration_ms?: number;
     turn_count?: number;
     failure_code?: string;
@@ -224,7 +229,6 @@ interface DesktopAnalyticsEvents {
     transcription: TranscriptionKind;
     result: AnalyticsResult;
     audio_duration_seconds: number;
-    /** The time to transcribe the turn. */
     duration_ms?: number;
     recording_kept?: boolean;
     failure_code?: string;
@@ -232,7 +236,6 @@ interface DesktopAnalyticsEvents {
   speech_reply: {
     trigger: "voice_conversation" | "progress_update" | "dictation" | "read_aloud";
     result: AnalyticsResult;
-    /** False when the user or a new turn stopped the reading. */
     completed?: boolean;
     first_audio_ms?: number;
     audio_duration_seconds?: number;
@@ -328,7 +331,16 @@ interface DesktopAnalyticsEvents {
     failure_code?: string;
   };
   computer_use_action: { action: "permission_opened"; permission: "screen-recording" | "accessibility" };
-  help_link_opened: { destination: "discord" | "feedback" | "report-problem" | "guides" | "changelog" };
+  help_link_opened: {
+    destination:
+      | "discord"
+      | "feedback"
+      | "report-problem"
+      | "guides"
+      | "changelog"
+      | "credits-explainer"
+      | "credit-prices";
+  };
   channel_action: {
     action: "created" | "archived" | "member_added";
     result: AnalyticsResult;
@@ -340,12 +352,11 @@ interface DesktopAnalyticsEvents {
     failure_code?: string;
   };
   usage_viewed: { scope: "agent" | "server"; range?: "7d" | "30d" | "90d" | "1y"; filtered?: boolean };
-  /** Sent once, before tracking stops. A user who turns analytics on again sends nothing for it. */
   analytics_preference_changed: { enabled: false };
 }
 
-type OnboardingStep = "choose" | "plan" | "computer" | "language";
-type OnboardingPath = "free" | "plan";
+type OnboardingStep = "existing" | "choose" | "plan" | "computer" | "language";
+type OnboardingPath = "free" | "plan" | "existing";
 type AttachmentKind = "image" | "document" | "spreadsheet" | "zip" | "other";
 const ATTACHMENT_KINDS: readonly AttachmentKind[] = ["image", "document", "spreadsheet", "zip", "other"];
 
@@ -389,6 +400,7 @@ const EVENT_PROPERTY_ALLOWLIST = {
   ],
   agent_input_action: ["kind", "decision", "result", "failure_code"],
   queue_action: ["action", "result", "failure_code"],
+  credits_card_action: ["card", "action", "server_kind", "media_kind", "still_short", "result", "failure_code"],
   routine_action: ["action", "trigger_type", "duration_ms", "result", "failure_code"],
   workflow_action: ["action", "node_kind", "duration_ms", "result", "failure_code"],
   team_action: ["action", "result", "server_kind", "role", "email_bound", "entry_point", "failure_code"],
@@ -448,7 +460,6 @@ type SanitizedAnalyticsProperties = Partial<Record<AnalyticsPropertyName, Analyt
 type PendingEvent = {
   name: AnalyticsEventName;
   properties: SanitizedAnalyticsProperties;
-  /** The account ID, or null for an event that goes with the install ID. */
   profileId: string | null;
   timestamp: string;
 };
@@ -540,6 +551,11 @@ const SAFE_FAILURE_CODES = new Set([
   "checksum_failed",
   "version_mismatch",
   "cpu_unsupported",
+  "large_memory_pages",
+  "ipv6_missing",
+  "windows_blocked",
+  "runtime_install_failed",
+  "runtime_setup_failed",
   "cli_update_failed",
   "cli_activate_failed",
   "cli_select_failed",
@@ -552,6 +568,7 @@ const EVENT_ACTIONS: Partial<Record<AnalyticsEventName, readonly string[]>> = {
   agent_action: ["create", "update", "delete", "duplicate", "branch"],
   agent_input_action: ["prompt", "approval"],
   queue_action: ["cancel", "steer", "send_now", "edit", "reorder", "interrupt"],
+  credits_card_action: CREDITS_CARD_ACTIONS,
   routine_action: ["create", "update", "delete", "test"],
   workflow_action: WORKFLOW_ACTIONS,
   team_action: [
@@ -630,7 +647,6 @@ const EVENT_ACTIONS: Partial<Record<AnalyticsEventName, readonly string[]>> = {
   server_transfer_action: ["export", "import", "copy"],
 };
 
-/** Enum values that differ by event. A key that is not here uses PROPERTY_ENUMS. */
 const EVENT_ENUMS: Partial<Record<AnalyticsEventName, Readonly<Record<string, readonly string[]>>>> = {
   account_sign_in_started: { result: ["code_sent", "company_sign_in", "failed"] },
   agent_input_action: { kind: ["prompt", "approval"] },
@@ -647,6 +663,7 @@ const EVENT_ENUMS: Partial<Record<AnalyticsEventName, Readonly<Record<string, re
   agent_template_action: { entry_point: ["deep_link", "in_app"] },
   usage_viewed: { scope: ["agent", "server"] },
   workflow_action: { node_kind: WORKFLOW_NODE_KINDS },
+  credits_card_action: { card: ["hold", "approval"], media_kind: ["image", "video"] },
 };
 
 const PROPERTY_ENUMS: Readonly<Record<string, readonly string[]>> = {
@@ -665,12 +682,12 @@ const PROPERTY_ENUMS: Readonly<Record<string, readonly string[]>> = {
   currency: BILLING_CURRENCIES,
   direction: ["up", "down"],
   outcome: ["completed", "cancelled"],
-  step: ["choose", "plan", "computer", "language"],
-  path: ["free", "plan"],
+  step: ["existing", "choose", "plan", "computer", "language"],
+  path: ["free", "plan", "existing"],
   connector: ["slack", "discord", "telegram", "whatsapp", "github", "onepassword", "bitwarden", "protonpass"],
   permission: ["screen-recording", "accessibility"],
   method: ["browser", "code", "api_key"],
-  destination: ["discord", "feedback", "report-problem", "guides", "changelog"],
+  destination: ["discord", "feedback", "report-problem", "guides", "changelog", "credits-explainer", "credit-prices"],
   range: ["7d", "30d", "90d", "1y"],
   from_provider: AGENT_PROVIDERS,
   to_provider: AGENT_PROVIDERS,
@@ -721,7 +738,6 @@ function sanitizeDesktopAnalyticsEvent(
   properties: DesktopAnalyticsEvents[AnalyticsEventName],
 ): SanitizedAnalyticsProperties {
   const allowed = EVENT_PROPERTY_ALLOWLIST[name];
-  // A custom agent's model id starts with the id the user gave it, so only the kind is sent.
   const customAgent = "provider" in properties && properties.provider === "acp";
   const customTarget = "to_provider" in properties && properties.to_provider === "acp";
   return Object.fromEntries(
@@ -736,16 +752,10 @@ function sanitizeDesktopAnalyticsEvent(
   );
 }
 
-/**
- * An OpenCode custom provider puts the id the user gave it before the model, so that model is sent as
- * "custom". The main process uses the same rule.
- */
 function reportedModel(value: string): string {
-  // Hermes names a model of the user's own endpoint `custom:<endpoint name>:<model>`.
   if (value.startsWith("custom:")) return "custom";
   const separator = value.indexOf("/");
   if (separator < 0) return value;
-  // A key-only provider never puts its own id before a model id, so that prefix comes from OpenCode.
   const prefix = value.slice(0, separator);
   return isOneOf(AGENT_PROVIDERS, prefix) && !isKeyOnlyProvider(prefix) ? value : "custom";
 }
@@ -792,6 +802,7 @@ function sanitizeDesktopProperty(
       "completed",
       "skipped",
       "filtered",
+      "still_short",
     ].includes(key)
   ) {
     return isBoolean(value) ? value : undefined;
@@ -799,9 +810,8 @@ function sanitizeDesktopProperty(
   return safeEnum(value, EVENT_ENUMS[name]?.[key] ?? PROPERTY_ENUMS[key]);
 }
 
-/** The slug of a curated skill, agent or plugin. A community listing's id or slug is the author's. */
 function listingSlug(value: string): string | undefined {
-  if (PLUGIN_SLUGS.has(value)) return value;
+  if (marketplacePlugins().some((plugin) => plugin.slug === value)) return value;
   return CURATED_LISTING_PATTERN.exec(value)?.[1];
 }
 
@@ -818,7 +828,7 @@ function safeNumber(value: unknown, minimum: number, maximum: number): number | 
 }
 
 class DesktopAnalytics {
-  #disabled = false;
+  #disabled = true;
   /** The user shares analytics with their account. Events are not sent. */
   #trackingEnabled = true;
   #identity: AnalyticsIdentity | null = null;
@@ -834,9 +844,6 @@ class DesktopAnalytics {
     return false;
   }
 
-  /**
-   * Keeps the web preference and drops queued events. The web client does not send product analytics.
-   */
   configureWeb(options: { version: string; user: AnalyticsIdentity | null; enabled: boolean }): boolean {
     this.setTrackingEnabled(options.enabled);
     this.setUser(options.user);

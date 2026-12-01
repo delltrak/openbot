@@ -1,11 +1,13 @@
 import { AppLogo } from "@openbot/brand";
+import { Show } from "solid-js";
 import { useText } from "../../text";
 
-export function AppLoadingMark() {
+export function AppLoadingMark(props: { title?: string | undefined }) {
   return (
     <div class="app-loading-stage" aria-hidden="true">
       <AppLogo variant="production" class="app-loading-logo" />
       <span class="app-loading-indicator" />
+      <Show when={props.title}>{(title) => <p class="app-loading-status">{title()}</p>}</Show>
     </div>
   );
 }

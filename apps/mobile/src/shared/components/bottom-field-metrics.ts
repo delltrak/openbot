@@ -6,11 +6,6 @@ import { useFontScale } from "@/shared/lib/font-scale";
 import { useMotionPreference } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 
-/**
- * The size and place of a search field at the bottom of a screen. On a wide window the field shows
- * beside a chat, so it takes the composer's height and bottom gap: two fields of different
- * sizes side by side look wrong. A narrow window keeps the large field of the phone.
- */
 export function useBottomFieldMetrics(): { height: number; bottomGap: number } {
   const besideComposer = useSplitLayout() !== null;
   const compactComposer = useMotionPreference("composerResize");

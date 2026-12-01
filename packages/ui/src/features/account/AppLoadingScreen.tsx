@@ -1,12 +1,16 @@
 import type { AppTextKey } from "@openbot/i18n";
 import { createEffect, createSignal, For, onCleanup, onSettled } from "solid-js";
+import { documentStillFaces } from "../../document-rendering";
 import { PlushLoader } from "../../plush-loader";
 import { useText } from "../../text";
+import { prefersReducedMotion } from "../../utils";
 import { AppLoadingMark } from "./AppLoadingShell";
 
 const STATUS_INTERVAL_MS = 2400;
 const EXIT_LIMIT_MS = 500;
 const EXIT_ANIMATION = "app-loading-exit";
+const ENTER_ANIMATION = "app-loading-enter";
+const MIN_SHOWN_MS = 1500;
 const THINKING_SIZE = 132;
 
 const STATUS_LINES = [
@@ -23,11 +27,12 @@ export interface AppLoadingScreenProps {
   onExited?: (() => void) | undefined;
   /** Mount the underlying views as the overlay begins to fade. */
   onMountViews?: (() => void) | undefined;
-  scene?: "thinking";
+  scene?: "pile" | "thinking" | "quiet";
   /** Accessible description of what is loading. */
   label?: string;
-  /** Fixed status for the thinking scene. */
+  /** Fixed status for the thinking or quiet scene. */
   title?: string;
+  exit?: "playToEnd" | "holdThenFade" | "fade" | undefined;
   /** Skip the entrance delay when taking over from another loading screen. */
   immediate?: boolean;
 }
@@ -38,9 +43,11 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
   const [exiting, setExiting] = createSignal(false);
   let statusTimer: ReturnType<typeof setInterval> | undefined;
   let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let root: HTMLElement | undefined;
   let exited = false;
   let viewsMounted = false;
+  let shownAt = 0;
 
   function mountViews(): void {
     if (viewsMounted) return;
@@ -56,13 +63,25 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
     props.onExited?.();
   }
 
+  function beginFade(): void {
+    setExiting(true);
+    exitTimer = setTimeout(finishExit, EXIT_LIMIT_MS);
+  }
+
   createEffect(
     () => props.ready,
     (ready) => {
-      if (!ready) return;
+      if (!ready || holdTimer !== undefined || exitTimer !== undefined || exited) return;
       clearInterval(statusTimer);
-      setExiting(true);
-      exitTimer ??= setTimeout(finishExit, EXIT_LIMIT_MS);
+      const hold =
+        props.exit === "holdThenFade" && props.scene !== "quiet" && !prefersReducedMotion() && !documentStillFaces();
+      const remaining = hold && shownAt > 0 ? MIN_SHOWN_MS - (performance.now() - shownAt) : 0;
+      if (remaining > 0) {
+        mountViews();
+        holdTimer = setTimeout(beginFade, remaining);
+      } else {
+        beginFade();
+      }
     },
   );
 
@@ -74,6 +93,7 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
   });
 
   onSettled(() => {
+    shownAt = performance.now();
     if (!props.ready && props.scene === "thinking" && !props.title) {
       statusTimer = setInterval(() => setStatusIndex((index) => (index + 1) % STATUS_LINES.length), STATUS_INTERVAL_MS);
     }
@@ -82,9 +102,11 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
     exited = true;
     clearInterval(statusTimer);
     clearTimeout(exitTimer);
+    clearTimeout(holdTimer);
   });
 
   function handleAnimationStart(event: AnimationEvent): void {
+    if (event.animationName === ENTER_ANIMATION) shownAt = performance.now();
     if (event.animationName === EXIT_ANIMATION && event.target === event.currentTarget) mountViews();
   }
 
@@ -107,7 +129,7 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
       onAnimationStart={handleAnimationStart}
       onAnimationEnd={handleAnimationEnd}
     >
-      <span class="sr-only">{props.label ?? t("webClient.loading")}</span>
+      <span class="sr-only">{props.label ?? props.title ?? t("webClient.loading")}</span>
       {props.scene === "thinking" ? (
         <div class="app-loading-stage">
           <PlushLoader layout="stack" size={THINKING_SIZE} />
@@ -120,7 +142,7 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
           </p>
         </div>
       ) : (
-        <AppLoadingMark />
+        <AppLoadingMark title={props.scene === "quiet" ? props.title : undefined} />
       )}
     </main>
   );

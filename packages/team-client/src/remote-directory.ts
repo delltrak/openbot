@@ -1,3 +1,4 @@
+import { type CustomServerPlan, optionalCustomServerPayment } from "@openbot/contracts/custom-server-plans";
 import { type HostKeyHandover, optionalHostKeyHandovers } from "@openbot/contracts/host-key-handover";
 import {
   createInviteUrl,
@@ -11,7 +12,20 @@ import {
 } from "@openbot/contracts/invite-links";
 import { isOpenBotCloudUrl } from "@openbot/contracts/local-network";
 import type { MobileConnectHostBinding } from "@openbot/contracts/mobile-connect";
-import { decodeRemoteSession, decodeRemoteSessionTicket } from "@openbot/contracts/remote-control-plane";
+import {
+  type AcceptedOwnerTransfer,
+  decodeAcceptedOwnerTransfer,
+  decodeIncomingOwnerTransfers,
+  decodeListedOwnerTransfers,
+  decodeOwnerTransfer,
+  decodePendingOwnerTransfer,
+  type OwnerTransfer,
+} from "@openbot/contracts/owner-transfer";
+import {
+  decodeRemoteSession,
+  decodeRemoteSessionTicket,
+  type RemoteSessionTicket,
+} from "@openbot/contracts/remote-control-plane";
 import { isBoolean, isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
 import {
   optionalServerAppearanceField,
@@ -20,6 +34,8 @@ import {
 import { sourceText } from "@openbot/i18n/source";
 import { referenceFrom, safeReference } from "@openbot/user-errors/reference";
 import { Deferred, Effect, Schema, Semaphore } from "effect";
+import { accountAccessTokens } from "./account-access-token";
+import { accountBookmarkHeaders, rememberAccountBookmark } from "./account-bookmark";
 import { runTeamEffect } from "./effect-boundary";
 import {
   followHostKeyHandovers,
@@ -28,34 +44,25 @@ import {
   remoteHostFingerprint,
 } from "./host-key-handover";
 import type { TeamClientFetch } from "./index";
+import { ListedOwnerTransfers } from "./listed-owner-transfers";
 
 export interface RemoteTeamHost {
   hostId: string;
   name: string;
   logoKey: string | null;
-  /**
-   * The shape and colour that the server shows with no logo; null for the automatic look. An older
-   * account server sends none, and a bad value is dropped.
-   */
   appearance?: ServerAppearance | null;
   devicePublicKey: string;
   membershipId: string;
   role: "owner" | "admin" | "member";
-  /** The active members that the host's plan allows. An account server from before plans sends none. */
   memberLimit?: number;
-  /**
-   * A hosted server with a plan: its owner and its admins can restart it. An older account server sends none.
-   */
+  licenseRaisesMemberLimit?: boolean;
   hosted?: boolean;
-  /** False for a hosted server that the account service cannot restart. Absent for each other server. */
+  hidden?: true;
   restartAvailable?: boolean;
-  /** The storage in GB that the plan of a hosted server gives. An older account server sends none. */
   storageGb?: number;
-  /**
-   * When the host last changed its key, from a handover that both keys signed. Absent when the host
-   * kept its first key or the account service sends no handovers.
-   */
   keyChangedAt?: number;
+  paymentRequired?: true;
+  customPlan?: CustomServerPlan;
 }
 
 export interface RemoteTeamMember {
@@ -65,7 +72,6 @@ export interface RemoteTeamMember {
   role: "owner" | "admin" | "member";
   status: "active" | "revoked";
   avatarUrl?: string | null;
-  /** Epoch milliseconds. */
   createdAt?: number;
 }
 
@@ -94,7 +100,6 @@ export interface RemoteInvitePreview {
   emailBound: boolean;
   permanent: boolean;
   devicePublicKey: string | null;
-  /** The host's signed key handovers. An account service from before handovers sends none. */
   keyHandovers: HostKeyHandover[];
 }
 
@@ -103,11 +108,6 @@ export interface RemoteHostKeyStore {
   set(hostId: string, publicKey: string): Promise<void>;
 }
 
-/**
- * A refusal from the account service. `code` is the service's error code, such as `invite_not_found`,
- * or null when the service sent none. `reference` is the code a user can copy: the service's own
- * reference when it sent one, otherwise `http/<status>[/<code>]`.
- */
 export class RemoteDirectoryError extends Schema.TaggedError<RemoteDirectoryError>()("RemoteDirectoryError", {
   status: Schema.Number,
   message: Schema.String,
@@ -127,7 +127,6 @@ function directoryFailure(message: string, reference: string | null = null): Rem
   return new RemoteDirectoryOperationError({ message, reference });
 }
 
-/** The account service codes that have their own sentence. Any other code keeps the service's text. */
 const DIRECTORY_ERROR_TEXT = new Map<string, string>([
   ["invite_already_used", sourceText("error.remote.inviteAlreadyUsed")],
   ["invite_not_found", sourceText("error.remote.inviteNotFound")],
@@ -153,6 +152,8 @@ function directoryDecode<A>(decode: () => A): Effect.Effect<A, RemoteDirectoryOp
   });
 }
 
+export type LiveSessionTicket = (sessionId: string, clientPublicKey: string) => Promise<RemoteSessionTicket | null>;
+
 export class RemoteTeamDirectoryClient {
   readonly #apiUrl: string;
   readonly #authentication: { kind: "bearer"; token: string } | { kind: "browser" };
@@ -161,7 +162,9 @@ export class RemoteTeamDirectoryClient {
   readonly #pairedHost: MobileConnectHostBinding | undefined;
   readonly #inviteLinks: InviteLinkOptions;
   readonly #verifyHostKeySignature: HostKeySignatureCheck;
+  readonly #liveTicket: LiveSessionTicket | undefined;
   readonly #pinLock = Semaphore.makeUnsafe(1);
+  readonly #listedTransfers = new ListedOwnerTransfers();
 
   constructor(
     input: {
@@ -169,10 +172,9 @@ export class RemoteTeamDirectoryClient {
       fetch: TeamClientFetch;
       hostKeys?: RemoteHostKeyStore;
       pairedHost?: MobileConnectHostBinding;
-      /** A development client passes `allowLocalDevelopmentApiUrl` to use a local account service. */
       inviteLinks?: InviteLinkOptions;
-      /** Checks the signatures of a host key handover, usually `verifyEd25519Base64Url`. */
       verifyHostKeySignature: HostKeySignatureCheck;
+      liveTicket?: LiveSessionTicket;
     } & ({ token: string; authentication?: never } | { token?: never; authentication: { kind: "browser" } }),
   ) {
     this.#apiUrl = input.apiUrl;
@@ -181,8 +183,7 @@ export class RemoteTeamDirectoryClient {
     this.#fetch = input.fetch;
     this.#pairedHost = input.pairedHost;
     this.#verifyHostKeySignature = input.verifyHostKeySignature;
-    // A self-hosted account service accepts invitations that name it. `previewInvite` still refuses
-    // an invitation for any other service.
+    this.#liveTicket = input.liveTicket;
     this.#inviteLinks = { selfHostedApiOrigin: selfHostedApiOrigin(input.apiUrl), ...input.inviteLinks };
     const keys = new Map<string, string>();
     this.#hostKeys = input.hostKeys ?? {
@@ -198,6 +199,7 @@ export class RemoteTeamDirectoryClient {
       const value = yield* this.#request("/v2/remote/hosts/");
       if (!isDynamicRecord(value) || !Array.isArray(value.hosts))
         return yield* directoryFailure("The server list is invalid.");
+      this.#listedTransfers.record(decodeListedOwnerTransfers(value));
       const handoversByHost = new Map<string, HostKeyHandover[]>();
       const hosts = yield* Effect.all(
         value.hosts.map((candidate) =>
@@ -205,6 +207,7 @@ export class RemoteTeamDirectoryClient {
             if (!isDynamicRecord(candidate) || !isString(candidate.devicePublicKey) || !candidate.devicePublicKey)
               return [];
             const memberLimit = candidate.memberLimit;
+            const licenseRaisesMemberLimit = candidate.licenseRaisesMemberLimit;
             const hosted = candidate.hosted;
             const restartAvailable = candidate.restartAvailable;
             const storageGb = candidate.storageGb;
@@ -241,12 +244,13 @@ export class RemoteTeamDirectoryClient {
                 membershipId: candidate.membershipId,
                 role: candidate.role,
                 ...(memberLimit === undefined ? {} : { memberLimit }),
-                // A bad value drops only the flag, so the server stays in the list.
+                ...(isBoolean(licenseRaisesMemberLimit) ? { licenseRaisesMemberLimit } : {}),
                 ...(isBoolean(hosted) ? { hosted } : {}),
+                ...(candidate.hidden === true ? { hidden: true as const } : {}),
                 ...(isBoolean(restartAvailable) ? { restartAvailable } : {}),
-                // A bad value drops only the storage, as for the flag.
                 ...(isNumber(storageGb) && Number.isSafeInteger(storageGb) && storageGb >= 1 ? { storageGb } : {}),
                 ...(keyChangedAt === null ? {} : { keyChangedAt }),
+                ...optionalCustomServerPayment(candidate),
               },
             ];
           }),
@@ -306,7 +310,6 @@ export class RemoteTeamDirectoryClient {
     > {
       if (input.permanent && input.email)
         return yield* directoryFailure(sourceText("error.remote.permanentInviteNoEmail"));
-      // Validate the URL before creating an invitation.
       const payload = {
         apiUrl: yield* directoryDecode(() => this.#inviteApiUrl()),
         serverId: host.hostId,
@@ -314,7 +317,6 @@ export class RemoteTeamDirectoryClient {
         token: "x".repeat(32),
       };
       yield* directoryDecode(() => createInviteUrl(payload, this.#inviteLinks));
-      // The account service cannot email links for a self-hosted service.
       if (input.email && selfHostedApiOrigin(payload.apiUrl))
         return yield* directoryFailure(sourceText("error.remote.selfHostedInviteNoEmail"));
       const value = yield* this.#request(`/v2/remote/hosts/${encodeURIComponent(host.hostId)}/invites`, {
@@ -387,15 +389,72 @@ export class RemoteTeamDirectoryClient {
           method: "DELETE",
         },
       );
-      // Keep the identity pin: leaving a team must not silently trust a substituted key on rejoin.
     });
   }
 
-  /**
-   * Removes a host that this account owns from the account service, for all of its members. The host
-   * can be offline. A refused retry for a host that the list no longer has is a removal that already
-   * happened, as when the first answer was lost.
-   */
+  pendingOwnerTransfer(hostId: string): Effect.Effect<OwnerTransfer | null, DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<OwnerTransfer | null, DirectoryFailure> {
+      const value = yield* this.#request(`/v2/remote/hosts/${encodeURIComponent(hostId)}/owner-transfer`);
+      return yield* directoryDecode(() => decodePendingOwnerTransfer(value));
+    });
+  }
+
+  startOwnerTransfer(hostId: string, email: string): Effect.Effect<OwnerTransfer, DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<OwnerTransfer, DirectoryFailure> {
+      const value = yield* this.#request(`/v2/remote/hosts/${encodeURIComponent(hostId)}/owner-transfer`, {
+        method: "POST",
+        body: { email },
+      });
+      return yield* directoryDecode(() => decodeOwnerTransfer(value));
+    });
+  }
+
+  cancelOwnerTransfer(hostId: string): Effect.Effect<void, DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<void, DirectoryFailure> {
+      yield* this.#request(`/v2/remote/hosts/${encodeURIComponent(hostId)}/owner-transfer`, { method: "DELETE" });
+    });
+  }
+
+  incomingOwnerTransfers(): Effect.Effect<OwnerTransfer[], DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<OwnerTransfer[], DirectoryFailure> {
+      if (!this.#listedTransfers.hostsListed()) return [];
+      const listed = this.#listedTransfers.live();
+      if (listed) return listed;
+      const value = yield* this.#request("/v2/remote/owner-transfers/");
+      return yield* directoryDecode(() => decodeIncomingOwnerTransfers(value));
+    });
+  }
+
+  listedOwnerTransfersKey(): string | null {
+    return this.#listedTransfers.key();
+  }
+
+  acceptOwnerTransfer(transferId: string): Effect.Effect<AcceptedOwnerTransfer, DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<AcceptedOwnerTransfer, DirectoryFailure> {
+      const value = yield* this.#request(`/v2/remote/owner-transfers/${encodeURIComponent(transferId)}/accept`, {
+        method: "POST",
+      });
+      this.#listedTransfers.settle(transferId);
+      return yield* directoryDecode(() => decodeAcceptedOwnerTransfer(value));
+    });
+  }
+
+  declineOwnerTransfer(transferId: string): Effect.Effect<void, DirectoryFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<void, DirectoryFailure> {
+      yield* this.#request(`/v2/remote/owner-transfers/${encodeURIComponent(transferId)}/decline`, {
+        method: "POST",
+      });
+      this.#listedTransfers.settle(transferId);
+    });
+  }
+
+  setHostHidden(hostId: string, hidden: boolean): Effect.Effect<void, DirectoryFailure> {
+    return this.#request(`/v2/remote/hosts/${encodeURIComponent(hostId)}/hidden`, {
+      method: "PUT",
+      body: { hidden },
+    }).pipe(Effect.asVoid);
+  }
+
   removeOwnedHost(hostId: string): Effect.Effect<void, DirectoryFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<void, DirectoryFailure> {
       yield* this.#request(`/v2/remote/hosts/${encodeURIComponent(hostId)}/`, { method: "DELETE" }).pipe(
@@ -440,10 +499,6 @@ export class RemoteTeamDirectoryClient {
     });
   }
 
-  /**
-   * The logical session of this account session on a host. The account service gives the active one
-   * again while it has not ended, so a client can ask before it has the key for the ticket.
-   */
   startSession(hostId: string): Effect.Effect<string, DirectoryFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<string, DirectoryFailure> {
       const value = yield* this.#request("/v2/remote/sessions/", { method: "POST", body: { hostId } });
@@ -451,11 +506,6 @@ export class RemoteTeamDirectoryClient {
     });
   }
 
-  /**
-   * The account service an invitation names. The public website serves the same Worker as
-   * `api.openbot.run`, but an invitation must name `api.openbot.run`: the desktop and mobile apps
-   * accept only that address.
-   */
   #inviteApiUrl(): string {
     const url = new URL(this.#apiUrl);
     return this.#authentication.kind === "browser" && url.origin === OPENBOT_INVITE_ORIGIN
@@ -474,7 +524,6 @@ export class RemoteTeamDirectoryClient {
       const invite = yield* directoryDecode(() => parseInviteUrl(inviteUrl, this.#inviteLinks));
       const inviteOrigin = new URL(invite.apiUrl).origin;
       const origin = new URL(this.#apiUrl).origin;
-      // These production origins serve the same account Worker. Requests still use this client's origin.
       const publicWebsiteInvite =
         this.#authentication.kind === "browser" &&
         origin === "https://openbot.run" &&
@@ -488,8 +537,6 @@ export class RemoteTeamDirectoryClient {
         authenticated: false,
       });
       const preview = yield* directoryDecode(() => decodeInvitePreview(value, invite.serverId));
-      // An invitation names the key that the host had when it made the invitation. A handover chain
-      // from that key keeps the invitation valid after the host rotates its key.
       if (
         !preview.devicePublicKey ||
         (remoteHostFingerprint(preview.devicePublicKey) !== invite.fingerprint &&
@@ -512,7 +559,6 @@ export class RemoteTeamDirectoryClient {
       const invite = yield* directoryDecode(() => parseInviteUrl(inviteUrl, this.#inviteLinks));
       const preview = yield* this.previewInvite(inviteUrl);
       if (!preview.devicePublicKey) return yield* directoryFailure(sourceText("error.remote.inviteHostKeyMissing"));
-      // Save the pin before consuming the one-use token, including across app restarts.
       yield* this.#trustedHostKey(invite.serverId, preview.devicePublicKey, preview.keyHandovers);
       yield* this.#pinHostKey(invite.serverId, preview.devicePublicKey);
       const accepted = yield* this.#request("/v2/remote/invites/accept", {
@@ -538,12 +584,6 @@ export class RemoteTeamDirectoryClient {
     });
   }
 
-  /**
-   * The key to use for a listed host. A pinned key is replaced only when a signed handover chain leads
-   * from it to the advertised key. Otherwise the pinned key stays, so only the connection to that host
-   * fails, not the whole list, as on desktop. A host with no pin is pinned to the key seen first, so a
-   * later key change also needs a handover.
-   */
   #trustedHostKey(
     hostId: string,
     advertisedPublicKey: string,
@@ -586,11 +626,15 @@ export class RemoteTeamDirectoryClient {
 
   #ticket(sessionId: string, clientPublicKey: string): Effect.Effect<RemoteTeamBootstrap, DirectoryFailure> {
     return Effect.gen({ self: this }, function* () {
-      const value = yield* this.#request(`/v2/remote/sessions/${encodeURIComponent(sessionId)}/ticket`, {
-        method: "POST",
-        body: { clientPublicKey },
-      });
-      const ticket = yield* directoryDecode(() => decodeRemoteSessionTicket(value));
+      const liveTicket = this.#liveTicket;
+      let ticket = liveTicket ? yield* Effect.promise(() => liveTicket(sessionId, clientPublicKey)) : null;
+      if (!ticket) {
+        const value = yield* this.#request(`/v2/remote/sessions/${encodeURIComponent(sessionId)}/ticket`, {
+          method: "POST",
+          body: { clientPublicKey },
+        });
+        ticket = yield* directoryDecode(() => decodeRemoteSessionTicket(value));
+      }
       if (isOpenBotCloudUrl(ticket.signalUrl)) {
         return yield* directoryFailure(
           sourceText("error.remote.hostOffline"),
@@ -616,33 +660,49 @@ export class RemoteTeamDirectoryClient {
       }),
       ({ controller }) =>
         Effect.gen({ self: this }, function* () {
-          const browser = this.#authentication.kind === "browser";
-          const response = yield* Effect.tryPromise({
-            try: () =>
-              this.#fetch(new URL(browser ? `/api/browser${path}` : path, this.#apiUrl), {
-                ...(browser ? { credentials: "same-origin" as const } : {}),
-                method: options.method ?? "GET",
-                headers: {
-                  ...(this.#authentication.kind === "bearer" && options.authenticated !== false
-                    ? { Authorization: `Bearer ${this.#authentication.token}` }
+          const authentication = this.#authentication;
+          const browser = authentication.kind === "browser";
+          const url = new URL(browser ? `/api/browser${path}` : path, this.#apiUrl);
+          const method = options.method ?? "GET";
+          const send = (bearer: string | null) =>
+            Effect.tryPromise({
+              try: () =>
+                this.#fetch(url, {
+                  ...(browser ? { credentials: "same-origin" as const } : {}),
+                  method,
+                  headers: {
+                    ...accountBookmarkHeaders(url),
+                    ...(bearer === null ? {} : { Authorization: `Bearer ${bearer}` }),
+                    ...(browser
+                      ? { "X-OpenBot-Browser": "1", "Content-Type": "application/json" }
+                      : options.body
+                        ? { "Content-Type": "application/json" }
+                        : {}),
+                  },
+                  ...(options.body || (browser && options.method === "POST")
+                    ? { body: JSON.stringify(options.body ?? {}) }
                     : {}),
-                  ...(browser
-                    ? { "X-OpenBot-Browser": "1", "Content-Type": "application/json" }
-                    : options.body
-                      ? { "Content-Type": "application/json" }
-                      : {}),
-                },
-                ...(options.body || (browser && options.method === "POST")
-                  ? { body: JSON.stringify(options.body ?? {}) }
-                  : {}),
-                signal: controller.signal,
-              }),
-            // The request timer aborts the request, so an aborted signal is a timeout, not a lost network.
-            catch: () =>
-              controller.signal.aborted
-                ? directoryFailure(sourceText("error.remote.directoryTimeout"), "timeout/directory")
-                : directoryFailure(sourceText("error.remote.directoryUnreachable"), "network/directory"),
-          });
+                  signal: controller.signal,
+                }),
+              catch: () =>
+                controller.signal.aborted
+                  ? directoryFailure(sourceText("error.remote.directoryTimeout"), "timeout/directory")
+                  : directoryFailure(sourceText("error.remote.directoryUnreachable"), "network/directory"),
+            });
+          const response =
+            authentication.kind === "bearer" && options.authenticated !== false
+              ? yield* accountAccessTokens.send(
+                  {
+                    apiUrl: this.#apiUrl,
+                    sessionToken: authentication.token,
+                    path,
+                    method,
+                    fetch: (input, init) => this.#fetch(input, init),
+                  },
+                  send,
+                )
+              : yield* send(null);
+          rememberAccountBookmark(url, response);
           const value = yield* directoryIO(() => response.json()).pipe(Effect.catch(() => Effect.succeed(null)));
           if (!response.ok) return yield* directoryError(response.status, value);
           return value;
@@ -680,11 +740,6 @@ function decodeInvitePreview(value: unknown, expectedHostId: string): RemoteInvi
   };
 }
 
-/**
- * The refusal in an account service error body: `{ error: "text" }`, or
- * `{ error: { code, message, reference? } }`. A code or reference that is not a fixed identifier is
- * left out. A server from before references sends none.
- */
 function directoryError(status: number, value: unknown): RemoteDirectoryError {
   const body = isDynamicRecord(value) ? value.error : undefined;
   if (isString(body)) return new RemoteDirectoryError(status, body);
@@ -745,7 +800,6 @@ function decodeInvite(value: unknown): RemoteTeamInvite {
 
 export const REMOTE_ACCOUNT_CHECK_INTERVAL_MS = 15 * 60_000;
 
-/** The caller starts this watcher in the foreground and stops it on background entry. */
 export function watchRemoteDirectory<E>(refresh: () => Effect.Effect<void, E>): () => void {
   const timer = setInterval(
     () => void runTeamEffect(refresh()).catch(() => undefined),
@@ -754,7 +808,6 @@ export function watchRemoteDirectory<E>(refresh: () => Effect.Effect<void, E>): 
   return () => clearInterval(timer);
 }
 
-/** Refresh on demand or foreground entry; coalesce requests and rate-limit automatic retries. */
 export function createRemoteDirectoryRefresh<E, R>(load: () => Effect.Effect<void, E, R>, now = Date.now) {
   let pending: Deferred.Deferred<void, E> | null = null;
   let lastAttempt = Number.NEGATIVE_INFINITY;

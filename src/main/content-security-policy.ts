@@ -107,8 +107,6 @@ export function buildContentSecurityPolicy(
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: openbot-attachment: openbot-remote-attachment: openbot-avatar: openbot-remote-avatar: openbot-server-logo: openbot-remote-server-logo: https:${developmentImageSources}`,
     "font-src 'self' data:",
-    // The lightbox plays a recording from the attachment scheme, and the preview panel plays one
-    // from an object URL of the bytes that the main process sent. Neither matches `default-src`.
     "media-src 'self' blob: openbot-attachment: openbot-remote-attachment:",
     `connect-src ${connect.join(" ")}`,
     "object-src 'none'",

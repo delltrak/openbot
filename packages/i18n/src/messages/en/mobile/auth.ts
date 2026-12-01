@@ -30,7 +30,9 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.signIn.helpTitle": "Where is the QR code?",
   "mobile.auth.signIn.helpStep1": "1. Open OpenBot on your computer.",
   "mobile.auth.signIn.helpStep2": "2. Go to Settings → Mobile Connect.",
-  "mobile.auth.signIn.helpStep3": "3. Choose Generate QR code, then scan it here.",
+  "mobile.auth.signIn.helpStep3": "3. Choose Add phone → Yes, sign in, then scan the code here.",
+  "mobile.auth.signIn.helpEmail":
+    "If you use OpenBot in a browser or on a server, tap Continue with email. Use the email of your OpenBot account.",
   "mobile.auth.signIn.emailButton": "Continue with email",
   "mobile.auth.done.title": "Connected",
   "mobile.auth.done.body": "You are signed in.",
@@ -38,6 +40,7 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.email.description": "Enter your email address. We will send you a one-time code.",
   "mobile.auth.email.label": "Email",
   "mobile.auth.email.placeholder": "you@example.com",
+  "mobile.auth.email.inviteCode": "Invite link or code (optional)",
   "mobile.auth.email.send": "Send code",
   "mobile.auth.email.sending": "Sending code…",
   "mobile.auth.email.tryAgainIn": "Try again in {time}",
@@ -60,6 +63,7 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.email.companyWaiting": "Waiting for your company sign-in…",
   "mobile.auth.email.developmentCode": "Development code: {code}",
   "mobile.auth.email.error.invalidEmail": "Enter a valid email address.",
+  "mobile.auth.email.error.inviteCode": "Enter an invite link or an 8-character invite code.",
   "mobile.auth.email.error.wait": "Wait before you request another code.",
   "mobile.auth.email.error.deliveryUnconfirmed":
     "OpenBot could not confirm that the code was sent. Check delivery before you send another code.",

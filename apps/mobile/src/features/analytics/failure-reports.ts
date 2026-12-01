@@ -3,7 +3,6 @@ import { errorReference } from "@openbot/user-errors";
 import { Alert, type AlertButton } from "react-native";
 import { currentText } from "@/shared/lib/text";
 
-/** Keep notification reporting disabled in the local build. */
 export function reportMobileNotification(
   _error: unknown,
   _operation: FailureProperties["operation"],

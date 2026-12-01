@@ -1,7 +1,3 @@
-// The files of the OpenBot Telegram bot, over HTTPS to Signal: Signal holds the bot token, so it
-// fetches a file from Telegram, and posts a document to Telegram, for a token it signed. Nothing here
-// logs a token or a file.
-
 import { open, readFile, rm } from "node:fs/promises";
 import { isOpenBotCloudUrl } from "@openbot/contracts/local-network";
 import { isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
@@ -33,7 +29,6 @@ export function signalHttpOrigin(signalUrl: string): string {
   return url.origin;
 }
 
-/** Writes the file of a `getFile` token to `destination`, and removes it again when the download fails. */
 export const downloadTelegramFile = Effect.fnUntraced(function* (
   origin: string,
   fileToken: string,
@@ -74,7 +69,6 @@ export const downloadTelegramFile = Effect.fnUntraced(function* (
   );
 });
 
-/** Posts the bytes of one file for a `sendDocument` token, and returns the message ID. */
 export const uploadTelegramFile = Effect.fnUntraced(function* (origin: string, uploadToken: string, path: string) {
   if (isOpenBotCloudUrl(origin)) return yield* failure(503, "file_unavailable");
   const bytes = yield* filesIo(() => readFile(path));

@@ -10,30 +10,40 @@ import {
 import { pluginSlugFromWebAppSearch, WEB_APP_PLUGIN_PARAM } from "@openbot/contracts/plugin-links";
 import { isBoolean, isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { formatLocale, resolveLocale } from "@openbot/i18n";
+import { accountBookmarkHeaders, rememberAccountBookmark } from "@openbot/team-client/account-bookmark";
 import { markRemoteSync } from "@openbot/team-client/sync-profile";
 import { classifyFailure } from "@openbot/telemetry";
 import { NotificationObserver, Toaster, toast } from "@openbot/ui";
 import { AppLoadingScreen } from "@openbot/ui/features/account/AppLoadingScreen";
 import { currentText } from "@openbot/ui/text";
 import { Dynamic } from "@solidjs/web";
-import { createEffect, createSignal, createStore, onSettled, Show } from "solid-js";
+import { createEffect, createSignal, createStore, flush, onSettled, Show } from "solid-js";
 import type { DesktopAnalyticsProperties } from "../../analytics";
 import { configureWebReports, reportNotification } from "../../error-reports";
 import { StaticI18nProvider } from "../../i18n-context";
+import { startupLoadingScene } from "../../startup-animation-preference";
+import { clearStoredQueueEdit, clearStoredThreadQueueEdit } from "../conversation/composer-draft";
+import { clearStoredComposerDrafts } from "../conversation/composer-draft-storage";
+import { clearStorageUsageCache } from "../files/storage-usage";
 import { deleteRemoteWorkspaceFrames } from "../servers/remote-workspace-frame";
 import { WindowBackdropBubbles } from "../window/backdrop-bubbles";
 import { keepCachedWorkflows } from "../workflows/workflow-cache";
 import { pageUsesOpenBotCloud, requestTargetsOpenBotCloud } from "./cloud-page";
+import { WebExtensionConnect } from "./WebExtensionConnect";
+import { phoneAppScreenWanted, WebPhoneAppScreen } from "./WebPhoneAppScreen";
+import { WebSlowLoadNotice } from "./WebSlowLoadNotice";
 import type { WebWorkspace } from "./WebWorkspace";
+import { startWebAccountLive } from "./web-account-live";
 import { deleteSavedAgentPictures } from "./web-agent-pictures";
 import { createWebAppearancePreference } from "./web-appearance-preference";
 import { takeWebAppStart, WEB_APP_BILLING_PARAM, type WebAppStart } from "./web-billing";
 import { syncWebChatBackground } from "./web-chat-background";
 import type { WebRuntimeFactory } from "./web-client-context";
+import { extensionReturnUrl, forgetExtensionConnect, takeExtensionConnect } from "./web-extension-connect";
+import { deleteCachedWebHosts } from "./web-host-cache";
 import { takeHostingReturn } from "./web-hosted-servers";
 import { createWebLanguagePreference } from "./web-language-preference";
 
-// The site loads this before it mounts `WebApp` (`apps/auth-api/src/routes/app.lazy.tsx`).
 export { loadSavedLanguage } from "./web-language-preference";
 
 /**
@@ -41,6 +51,22 @@ export { loadSavedLanguage } from "./web-language-preference";
  * A failed import is tried again on the next check.
  */
 let workspaceImport: Promise<typeof WebWorkspace> | null = null;
+function accountRequestUrl(input: RequestInfo | URL): URL {
+  return new URL(input instanceof Request ? input.url : input, window.location.origin);
+}
+
+function withAccountBookmark(
+  input: RequestInfo | URL,
+  url: URL,
+  init: RequestInit | undefined,
+): RequestInit | undefined {
+  const bookmark = Object.entries(accountBookmarkHeaders(url));
+  if (input instanceof Request || bookmark.length === 0) return init;
+  const headers = new Headers(init?.headers);
+  for (const [name, value] of bookmark) headers.set(name, value);
+  return { ...init, headers };
+}
+
 function loadWorkspace(): Promise<typeof WebWorkspace> {
   if (!workspaceImport) {
     workspaceImport = import("./WebWorkspace").then((module) => module.WebWorkspace);
@@ -59,10 +85,6 @@ const LOCAL_WEB_ACCOUNT: CentralAuthUser = {
   avatarUrl: null,
 };
 
-/**
- * The shared agent a `/app?agent=<id>` link names. The query is removed after it is read, so a reload
- * does not open the preview again.
- */
 function takeAgentTemplateLink(): string | null {
   const url = new URL(window.location.href);
   if (!url.searchParams.has(WEB_APP_AGENT_TEMPLATE_PARAM)) return null;
@@ -72,11 +94,6 @@ function takeAgentTemplateLink(): string | null {
   return id;
 }
 
-/**
- * The invitation a `/app?api=…&server=…&fingerprint=…&invite=…` link names, as the `/join` page
- * passes it on. The fields are removed after they are read, so the secret does not stay in the
- * address bar or the history, and a reload does not open the dialog again.
- */
 function takeInviteLink(): string | null {
   const url = new URL(window.location.href);
   if (!WEB_APP_INVITE_FIELDS.some((field) => url.searchParams.has(field))) return null;
@@ -86,7 +103,6 @@ function takeInviteLink(): string | null {
   return inviteUrl;
 }
 
-/** The plugin listing a `/app?plugin=<slug>` link names. The query is removed after it is read. */
 function takePluginLink(): string | null {
   const url = new URL(window.location.href);
   if (!url.searchParams.has(WEB_APP_PLUGIN_PARAM)) return null;
@@ -96,10 +112,6 @@ function takePluginLink(): string | null {
   return slug;
 }
 
-/**
- * The agent or skill a `/app?marketplaceAgent=<id>` or `/app?marketplaceSkill=<slug>` link names.
- * The query is removed after it is read.
- */
 function takeMarketplaceLink(): MarketplaceListingLink | null {
   const url = new URL(window.location.href);
   const params = [WEB_APP_MARKETPLACE_AGENT_PARAM, WEB_APP_MARKETPLACE_SKILL_PARAM];
@@ -112,11 +124,6 @@ function takeMarketplaceLink(): MarketplaceListingLink | null {
 
 type BillingReturn = DesktopAnalyticsProperties<"billing_return_viewed">;
 
-/**
- * A return from Stripe to Billing: `/app?billing=portal` from the Customer Portal, or
- * `/app?billing=license` from license Checkout, with `&cancelled=1` when the user went back. The
- * query is removed after it is read.
- */
 function takeBillingReturn(): BillingReturn | null {
   const url = new URL(window.location.href);
   const kind = url.searchParams.get(WEB_APP_BILLING_PARAM);
@@ -127,7 +134,6 @@ function takeBillingReturn(): BillingReturn | null {
   return kind === "license" || kind === "portal" ? { outcome, kind } : { outcome };
 }
 
-/** What a `/app?start=<server|license>` link from the pricing page opens. The query is removed after it is read. */
 function takeStartLink(): WebAppStart | null {
   const url = new URL(window.location.href);
   const start = takeWebAppStart(url);
@@ -135,7 +141,6 @@ function takeStartLink(): WebAppStart | null {
   return start;
 }
 
-/** The browser client. Its chat bubbles take the colors of the backdrop page that shows. */
 export function WebApp(props: { createRuntime?: WebRuntimeFactory } = {}) {
   return (
     <WindowBackdropBubbles>
@@ -145,7 +150,6 @@ export function WebApp(props: { createRuntime?: WebRuntimeFactory } = {}) {
 }
 
 function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
-  // This component renders the text provider, so it reads the text of the last provider that rendered.
   const text = currentText();
   const [state, setState] = createStore<{
     account: CentralAuthUser | null;
@@ -159,7 +163,6 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
     ({ account, loaded }) => {
       if (!loaded) return;
       configureWebReports(account);
-      // Analytics is optional. A failed import changes nothing in the app.
       import("./web-analytics")
         .then((module) => {
           module.configureWebAnalytics(account);
@@ -175,43 +178,53 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   const [pluginSlug, setPluginSlug] = createSignal(takePluginLink());
   const [marketplaceListing, setMarketplaceListing] = createSignal(takeMarketplaceLink());
   const [startLink, setStartLink] = createSignal(takeStartLink());
+  const extensionConnect = takeExtensionConnect();
+  createEffect(
+    () => state.loaded && (!state.account || state.account.id === LOCAL_WEB_ACCOUNT.id),
+    (signedOut) => {
+      if (!signedOut || !extensionConnect?.silent) return;
+      forgetExtensionConnect();
+      window.location.assign(extensionReturnUrl(extensionConnect, { error: "login_required" }));
+    },
+  );
   const initialBillingReturn = takeBillingReturn();
   const initialHostingReturn = takeHostingReturn();
   const [billingReturn, setBillingReturn] = createSignal(initialBillingReturn !== null);
   const [hostingReturn, setHostingReturn] = createSignal(initialHostingReturn);
-  /** Sent once, when analytics has the account. */
   let billingReturnEvent: BillingReturn | null =
     initialBillingReturn ??
     (initialHostingReturn ? { outcome: initialHostingReturn.paid ? "completed" : "cancelled", kind: "plan" } : null);
   const [workspace, setWorkspace] = createSignal<typeof WebWorkspace>();
-  /** Sets the account when the workspace code is ready to show it. */
   async function showAccount(account: CentralAuthUser) {
     const view = await loadWorkspace();
     setWorkspace(() => view);
     return account;
   }
-  // The loading screen stays over the app until its exit ends.
   const [loadingShown, setLoadingShown] = createSignal(true);
   let channel: BroadcastChannel | null = null;
   let disposed = false;
   let sessionGeneration = 0;
-  /**
-   * The cookie's account session has ended. The server ended its remote sessions in the same write
-   * (`endAccountSession`), so the closing workspace does not end them again.
-   */
   let sessionEnded = false;
   function clearSession(ended = true) {
     sessionEnded = ended;
-    // The saved workspace frames name the agents of the account's servers.
     if (ended) {
       deleteRemoteWorkspaceFrames(null);
       void deleteSavedAgentPictures(null);
       keepCachedWorkflows(null);
+      deleteCachedWebHosts(null);
+      clearStorageUsageCache();
     }
     sessionGeneration += 1;
-    setState((draft) => {
-      draft.account = null;
-    });
+    flush(() =>
+      setState((draft) => {
+        draft.account = null;
+      }),
+    );
+    if (ended) {
+      clearStoredComposerDrafts();
+      clearStoredQueueEdit();
+      clearStoredThreadQueueEdit();
+    }
   }
   /** Shows this computer. A cloud page never reads the account service first. */
   async function showLocal(generation: number): Promise<void> {
@@ -225,7 +238,9 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   const accountFetch: typeof fetch = async (input, init) => {
     if (requestTargetsOpenBotCloud(input)) throw new TypeError("Failed to fetch");
     const generation = sessionGeneration;
-    const response = await fetch(input, init);
+    const url = accountRequestUrl(input);
+    const response = await fetch(input, { ...withAccountBookmark(input, url, init), redirect: "error" });
+    rememberAccountBookmark(url, response);
     if (!disposed && generation === sessionGeneration && response.status === 401) {
       const signedIn = state.account !== null && state.account.id !== LOCAL_WEB_ACCOUNT.id;
       if (signedIn) channel?.postMessage("session-changed");
@@ -236,13 +251,19 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
     }
     return response;
   };
-  async function request(path: string, body?: Record<string, never>) {
+  async function request(path: string, body?: Record<string, never>, signal?: AbortSignal) {
     const response = await accountFetch(`/api/browser/${path}`, {
       method: body ? "POST" : "GET",
       credentials: "same-origin",
       cache: "no-store",
-      headers: body ? { "Content-Type": "application/json", "X-OpenBot-Browser": "1" } : {},
+      headers: body
+        ? {
+            "Content-Type": "application/json",
+            "X-OpenBot-Browser": "1",
+          }
+        : {},
       ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
     });
     const value = await response.json();
     if (!response.ok) {
@@ -273,14 +294,13 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   }
   async function checkSession() {
     const generation = sessionGeneration;
-    // The workspace code loads beside the session check, not after it.
     void loadWorkspace().catch(() => undefined);
     try {
       if (pageUsesOpenBotCloud()) {
         await showLocal(generation);
         return;
       }
-      const session = await request("session");
+      const session = await request("session", undefined, state.loaded ? undefined : AbortSignal.timeout(15_000));
       markRemoteSync("session");
       const account = await showAccount(accountFrom(session));
       markRemoteSync("workspace-code");
@@ -321,8 +341,6 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       void checkSession();
     };
     void checkSession();
-    // A page restored from the back-forward cache still has its session; its connection ends normally.
-    // A browser also sends `pageshow` after a normal load, which can come after the session check.
     const restore = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       clearSession(false);
@@ -337,9 +355,19 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   });
   const languagePreference = createWebLanguagePreference();
   const appearancePreference = createWebAppearancePreference();
-  // The chat background of each scheme; leaving `/app` removes it.
   onSettled(() => syncWebChatBackground());
-  // The sign-in starts in the browser language; its language button opens the wheel to change it.
+  const variant = import.meta.env.DEV ? "dev" : "production";
+  const addressHadLink = !!(
+    agentTemplateId() ||
+    inviteUrl() ||
+    pluginSlug() ||
+    marketplaceListing() ||
+    startLink() ||
+    extensionConnect ||
+    initialBillingReturn ||
+    initialHostingReturn
+  );
+  const [phoneAppShown, setPhoneAppShown] = createSignal(!addressHadLink && phoneAppScreenWanted());
   return (
     <StaticI18nProvider
       locale={resolveLocale(languagePreference.language(), navigator.language)}
@@ -348,52 +376,78 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       <NotificationObserver onShown={reportNotification}>
         <div class="web-app">
           <Toaster onToastShown={reportNotification} />
-          <Show when={state.loaded}>
+          <Show when={state.loaded && phoneAppShown()}>
+            <WebPhoneAppScreen variant={variant} onContinue={() => setPhoneAppShown(false)} />
+          </Show>
+          <Show when={state.loaded && !phoneAppShown()}>
             <Show keyed when={state.account?.id}>
               {(accountId) => (
-                <Dynamic
-                  component={workspace()}
-                  accountId={accountId}
-                  accountEmail={state.account?.email ?? ""}
-                  accountName={state.account?.name ?? null}
-                  accountAvatarUrl={state.account?.avatarUrl ?? null}
-                  accountChatColor={state.account?.chatColor ?? null}
-                  accountFetch={accountFetch}
-                  onSessionCheck={checkSession}
-                  accountSessionEnded={() => sessionEnded}
-                  onLogout={logout}
-                  createRuntime={props.createRuntime}
-                  agentTemplateId={agentTemplateId()}
-                  onAgentTemplateClose={() => setAgentTemplateId(null)}
-                  inviteUrl={inviteUrl()}
-                  onInviteClose={() => setInviteUrl(null)}
-                  pluginSlug={pluginSlug()}
-                  onPluginSlugConsumed={() => setPluginSlug(null)}
-                  marketplaceListing={marketplaceListing()}
-                  onMarketplaceListingConsumed={() => setMarketplaceListing(null)}
-                  start={startLink()}
-                  onStartConsumed={() => setStartLink(null)}
-                  billingReturn={billingReturn()}
-                  onBillingReturnConsumed={() => setBillingReturn(false)}
-                  hostingReturn={hostingReturn()}
-                  onHostingReturnConsumed={() => setHostingReturn(null)}
-                  language={languagePreference.language()}
-                  onChangeLanguage={languagePreference.setLanguage}
-                  appearance={appearancePreference.appearance()}
-                  onChangeAppearance={appearancePreference.setAppearance}
-                />
+                <Show
+                  when={accountId !== LOCAL_WEB_ACCOUNT.id && extensionConnect}
+                  fallback={
+                    <Dynamic
+                      component={workspace()}
+                      accountId={accountId}
+                      accountEmail={state.account?.email ?? ""}
+                      accountName={state.account?.name ?? null}
+                      accountAvatarUrl={state.account?.avatarUrl ?? null}
+                      accountChatColor={state.account?.chatColor ?? null}
+                      accountFetch={accountFetch}
+                      onSessionCheck={checkSession}
+                      accountSessionEnded={() => sessionEnded}
+                      onLogout={logout}
+                      createRuntime={props.createRuntime}
+                      accountLive={
+                        accountId !== LOCAL_WEB_ACCOUNT.id && !pageUsesOpenBotCloud() ? startWebAccountLive : undefined
+                      }
+                      agentTemplateId={agentTemplateId()}
+                      onAgentTemplateClose={() => setAgentTemplateId(null)}
+                      inviteUrl={inviteUrl()}
+                      onInviteClose={() => setInviteUrl(null)}
+                      pluginSlug={pluginSlug()}
+                      onPluginSlugConsumed={() => setPluginSlug(null)}
+                      marketplaceListing={marketplaceListing()}
+                      onMarketplaceListingConsumed={() => setMarketplaceListing(null)}
+                      start={startLink()}
+                      onStartConsumed={() => setStartLink(null)}
+                      billingReturn={billingReturn()}
+                      onBillingReturnConsumed={() => setBillingReturn(false)}
+                      hostingReturn={hostingReturn()}
+                      onHostingReturnConsumed={() => setHostingReturn(null)}
+                      language={languagePreference.language()}
+                      onChangeLanguage={languagePreference.setLanguage}
+                      appearance={appearancePreference.appearance()}
+                      onChangeAppearance={appearancePreference.setAppearance}
+                    />
+                  }
+                >
+                  {(request) => (
+                    <WebExtensionConnect
+                      variant={variant}
+                      request={request()}
+                      accountId={accountId}
+                      email={state.account?.email ?? ""}
+                      accountFetch={accountFetch}
+                    />
+                  )}
+                </Show>
               )}
             </Show>
           </Show>
           <Show when={loadingShown()}>
             <AppLoadingScreen
-              immediate
+              label={text.t("app.loading")}
+              title={text.t("app.loading")}
+              scene={startupLoadingScene()}
               ready={state.loaded}
               onExited={() => {
                 setLoadingShown(false);
                 void loadWorkspace().catch(() => undefined);
               }}
             />
+          </Show>
+          <Show when={!state.loaded}>
+            <WebSlowLoadNotice />
           </Show>
         </div>
       </NotificationObserver>

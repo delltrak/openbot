@@ -1,9 +1,9 @@
-import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { Typography } from "heroui-native";
 import { View } from "react-native";
 import { AppLogo } from "@/features/auth/components/app-logo";
 import { SettingsContent } from "@/features/settings/components/settings-content";
+import { nativeBuildVersion } from "@/shared/lib/native-application";
 import { useText } from "@/shared/lib/text";
 
 const PRODUCT_NAME = "OpenBot";
@@ -11,8 +11,7 @@ const PRODUCT_NAME = "OpenBot";
 export function AboutSettingsScreen() {
   const { t } = useText();
   const version = Constants.expoConfig?.version ?? t("mobile.settings.about.development");
-  // The build number of the installed app. EAS sets it at build time, so app.json does not have it.
-  const build = Application.nativeBuildVersion;
+  const build = nativeBuildVersion();
   const versionLabel = build ? `${version} (${build})` : version;
   return (
     <SettingsContent>
