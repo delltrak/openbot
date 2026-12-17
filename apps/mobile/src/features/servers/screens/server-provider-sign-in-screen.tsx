@@ -1,15 +1,13 @@
 import { type AgentProviderId, isAgentProvider, relayCallbackQuery } from "@openbot/contracts/ipc";
-import { isOpenBotCloudUrl } from "@openbot/contracts/local-network";
 import * as Clipboard from "expo-clipboard";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Spinner, Typography } from "heroui-native";
-import ExternalLink from "lucide-react-native/icons/external-link";
-import RotateCcw from "lucide-react-native/icons/rotate-ccw";
-import X from "lucide-react-native/icons/x";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { PasteButton } from "@/features/servers/components/paste-button";
+import { ServerLoadFailedView } from "@/features/servers/components/server-load-failed-view";
+import { ServerUnavailablePage } from "@/features/servers/components/server-unavailable-page";
 import { SignInSteps } from "@/features/servers/components/sign-in-steps";
 import { type ProviderAdmin, relayPage } from "@/features/servers/model/provider-admin";
 import { useRelayStatusRetry } from "@/features/servers/model/use-relay-status-retry";
@@ -21,10 +19,13 @@ import {
   SettingsSection,
 } from "@/features/settings/components/settings-content";
 import { RowIcon } from "@/features/settings/components/settings-row-icon";
+import { SaveError } from "@/shared/components/save-error";
 import { SheetFormField } from "@/shared/components/sheet-form-field";
 import { SheetSaveAction } from "@/shared/components/sheet-save-action";
 import { haptics } from "@/shared/lib/haptics";
+import { signInUsesCloud } from "@/shared/lib/local-network";
 import { currentText, useText } from "@/shared/lib/text";
+import { ExternalLink, RotateCcw, X } from "@/shared/ui/icons";
 
 const RELAY_POLL_MS = 1000;
 
@@ -57,9 +58,10 @@ export function ServerProviderSignInScreen() {
   const refreshAccounts = useRefreshProviderAccounts(serverId);
   const retry = useRelayStatusRetry();
   const row = rows.find((candidate) => candidate.id === provider);
+  const off = row?.status?.off === true;
   const locked = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; cause?: unknown } | null>(null);
   const [code, setCode] = useState("");
   const [address, setAddress] = useState("");
 
@@ -71,7 +73,7 @@ export function ServerProviderSignInScreen() {
     try {
       await operation();
     } catch (cause) {
-      setError(errorMessage(cause, t("mobile.server.providers.actionFailed")));
+      setError({ text: errorMessage(cause, t("mobile.server.providers.actionFailed")), cause });
       void haptics.notification("error");
     } finally {
       locked.current = false;
@@ -151,7 +153,7 @@ export function ServerProviderSignInScreen() {
             }
             setSignIn(null);
             setAddress("");
-            setError(sourceText(relay.result.error));
+            setError({ text: sourceText(relay.result.error) });
             void haptics.notification("error");
             void refreshStatus();
             void refreshAccounts();
@@ -161,26 +163,31 @@ export function ServerProviderSignInScreen() {
           const page = relayPage(relay.authorizeUrl);
           if ("error" in page) {
             setSignIn(null);
-            setError(currentText().t(page.error));
+            setError({ text: currentText().t(page.error) });
             void admin.cancelRelay(relayFlow).then(applyStatus, () => undefined);
             return;
           }
-          if (isOpenBotCloudUrl(page.url)) {
+          if (signInUsesCloud(page.url)) {
             setSignIn(null);
-            setError(currentText().t("mobile.server.providers.openFailed"));
+            setError({ text: currentText().t("mobile.server.providers.openFailed") });
             void admin.cancelRelay(relayFlow).then(applyStatus, () => undefined);
             return;
           }
           setSignIn({ kind: "relay", flowId: relayFlow, page });
           if (!page.paste)
-            void Linking.openURL(page.url).catch(() => setError(currentText().t("mobile.server.providers.openFailed")));
+            void Linking.openURL(page.url).catch((cause: unknown) =>
+              setError({ text: currentText().t("mobile.server.providers.openFailed"), cause }),
+            );
         },
         (cause: unknown) => {
           if (!current) return;
           if (!retry.failedTooLong()) return;
           setSignIn(null);
           setAddress("");
-          setError(currentText().errorMessage(cause, currentText().t("mobile.server.providers.actionFailed")));
+          setError({
+            text: currentText().errorMessage(cause, currentText().t("mobile.server.providers.actionFailed")),
+            cause,
+          });
           void haptics.notification("error");
         },
       );
@@ -206,7 +213,7 @@ export function ServerProviderSignInScreen() {
           }
           setSignIn(null);
           setCode("");
-          setError(sourceText(status.result.error));
+          setError({ text: sourceText(status.result.error) });
           void haptics.notification("error");
           void refreshAccounts();
         },
@@ -218,7 +225,10 @@ export function ServerProviderSignInScreen() {
             .finally(() => void refreshAccounts());
           setSignIn(null);
           setCode("");
-          setError(currentText().errorMessage(cause, currentText().t("mobile.server.providers.actionFailed")));
+          setError({
+            text: currentText().errorMessage(cause, currentText().t("mobile.server.providers.actionFailed")),
+            cause,
+          });
           void haptics.notification("error");
         },
       );
@@ -230,7 +240,7 @@ export function ServerProviderSignInScreen() {
   }, [accountCode, provider, accountCodeId, sourceText, refreshAccounts, finish]);
 
   function startSignIn() {
-    if (!admin || !provider || !method || locked.current) return;
+    if (!admin || !provider || !method || off || locked.current) return;
     setReconnecting(state === "available");
     setSawConnecting(false);
     setSignIn({ kind: "starting" });
@@ -306,16 +316,23 @@ export function ServerProviderSignInScreen() {
     startSignIn();
   });
 
-  if (!available || !admin || !provider || !method || !row || !status.data)
+  if (!available)
+    return <ServerUnavailablePage serverId={serverId} permits={(checks) => checks.canManageProviders(serverId)} />;
+  if (!admin || !provider || !method || !row || !status.data)
     return (
       <SettingsContent>
-        <SettingsNote>
-          {!available || !provider || !method
-            ? t("mobile.server.providers.unavailable")
-            : status.isError
-              ? errorMessage(status.error, t("mobile.server.providers.loadFailed"))
-              : t("mobile.server.providers.loading")}
-        </SettingsNote>
+        {provider && method && status.isError ? (
+          <ServerLoadFailedView
+            title={t("mobile.server.providers.loadFailed")}
+            error={status.error}
+            retrying={status.isFetching}
+            onRetry={() => void status.refetch()}
+          />
+        ) : (
+          <SettingsNote>
+            {t(provider && method ? "mobile.server.providers.loading" : "mobile.server.providers.unavailable")}
+          </SettingsNote>
+        )}
       </SettingsContent>
     );
 
@@ -328,11 +345,7 @@ export function ServerProviderSignInScreen() {
   return (
     <SettingsContent>
       <Stack.Screen options={{ title }} />
-      {error ? (
-        <Typography.Paragraph accessibilityRole="alert" type="body-xs" className="px-4 text-danger-text">
-          {error}
-        </Typography.Paragraph>
-      ) : null}
+      <SaveError error={error?.text ?? null} cause={error?.cause} className="px-4" />
       {signIn ? (
         <SignInSection
           signIn={signIn}
@@ -343,16 +356,18 @@ export function ServerProviderSignInScreen() {
           onCode={setCode}
           onAddress={setAddress}
           onOpen={(url) => {
-            if (isOpenBotCloudUrl(url)) {
-              setError(t("mobile.server.providers.openFailed"));
+            if (signInUsesCloud(url)) {
+              setError({ text: t("mobile.server.providers.openFailed") });
               return;
             }
-            void Linking.openURL(url).catch(() => setError(t("mobile.server.providers.openFailed")));
+            void Linking.openURL(url).catch((cause: unknown) =>
+              setError({ text: t("mobile.server.providers.openFailed"), cause }),
+            );
           }}
           onCopy={(value) =>
             void Clipboard.setStringAsync(value).then(
               () => haptics.notification("success"),
-              () => setError(t("mobile.server.providers.copyFailed")),
+              (cause: unknown) => setError({ text: t("mobile.server.providers.copyFailed"), cause }),
             )
           }
           onSubmitCode={() =>
@@ -376,6 +391,12 @@ export function ServerProviderSignInScreen() {
           }
           onCancel={close}
         />
+      ) : off ? (
+        <SettingsNote>
+          {admin.providerUse
+            ? t("mobile.server.providers.turnOnToUse", { name: row.name })
+            : t("mobile.server.providers.turnOnOnComputer")}
+        </SettingsNote>
       ) : (
         <SettingsSection>
           <SettingsRow

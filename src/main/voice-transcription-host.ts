@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { deflateSync } from "node:zlib";
 import type {
   VoiceSpeechCheckRequest,
   VoiceTranscriptionEngine,
@@ -9,15 +10,38 @@ import type {
 } from "./voice-transcription-protocol";
 
 const SAMPLE_RATE = 16_000;
+const KNOWN_ENGINES: Record<VoiceTranscriptionEngine, true> = {
+  "nemo-transducer": true,
+  whisper: true,
+  "cohere-transcribe": true,
+  "qwen3-asr": true,
+  "sense-voice": true,
+  "zipformer-transducer": true,
+};
 const WINDOWED_PARTS = { maximumSamples: 28 * SAMPLE_RATE, splitSearchSamples: 4 * SAMPLE_RATE };
 const TRANSDUCER_PARTS = { maximumSamples: 90 * SAMPLE_RATE, splitSearchSamples: 20 * SAMPLE_RATE };
+const QWEN3_ASR_PARTS = { maximumSamples: 25 * SAMPLE_RATE, splitSearchSamples: 4 * SAMPLE_RATE };
+const QWEN3_ASR_DECODING = {
+  maxTotalLen: 512,
+  maxNewTokens: 256,
+  temperature: 1e-6,
+  topP: 0.8,
+  seed: 42,
+  hotwords: "",
+};
+const SPEECH_GATED_ENGINES: readonly VoiceTranscriptionEngine[] = ["whisper", "qwen3-asr"];
 const SPLIT_WINDOW_SAMPLES = SAMPLE_RATE / 50;
 const SPEECH_ABOVE_FLOOR_DB = 10;
 const SPEECH_BELOW_PEAK_DB = 40;
 const SPEECH_MARGIN_SAMPLES = (450 * SAMPLE_RATE) / 1_000;
 const SPEECH_END_SILENCE_SAMPLES = SAMPLE_RATE;
 const DIGITAL_SILENCE_DB = -90;
-const WHISPER_TOKENS_PER_SECOND = "15";
+const WHISPER_TOKENS_PER_SECOND = 15;
+const WHISPER_MAXIMUM_TOKENS = 224;
+const TOKEN_LIMIT_SHARE = 0.9;
+const REPEAT_LOOP_COMPRESSION_RATIO = 2.4;
+const REPEATED_LETTER_RUN = 10;
+const REPEATED_LETTER_SHARE = 0.6;
 const MAXIMUM_LEADING_SILENCE_SAMPLES = SAMPLE_RATE;
 const MAXIMUM_THREADS = 64;
 const SESSION_CONFIG_PATTERN = /^(?:[a-z0-9-]+\.cfg)?$/u;
@@ -51,7 +75,14 @@ interface RecognizerConfig {
       usePunct: number;
       useItn: number;
     };
-    tokens: string;
+    qwen3Asr?: typeof QWEN3_ASR_DECODING & {
+      convFrontend: string;
+      encoder: string;
+      decoder: string;
+      tokenizer: string;
+    };
+    senseVoice?: { model: string; language: string; useInverseTextNormalization: number };
+    tokens?: string;
     numThreads: number;
     provider: string;
     debug: number;
@@ -102,12 +133,19 @@ interface LoadedRecognizer {
   provider: string;
 }
 
+interface Decoded {
+  text: string;
+  tokens: number;
+}
+
 class HostFailure extends Error {
   readonly category: VoiceTranscriptionFailure;
+  readonly detail: string | undefined;
 
-  constructor(category: VoiceTranscriptionFailure) {
+  constructor(category: VoiceTranscriptionFailure, detail?: string) {
     super(category);
     this.category = category;
+    this.detail = detail;
   }
 }
 
@@ -156,8 +194,8 @@ function loadAddon(path: string): LoadedAddon {
   const module: { exports: unknown } = { exports: {} };
   try {
     process.dlopen(module, path);
-  } catch {
-    throw new HostFailure("runtime-unavailable");
+  } catch (error) {
+    throw new HostFailure("runtime-unavailable", error instanceof Error ? error.message : String(error));
   }
   if (!isAddon(module.exports)) throw new HostFailure("runtime-unavailable");
   loadedAddon = {
@@ -248,6 +286,45 @@ function recognizerConfig(
       },
     };
   }
+  if (engine === "qwen3-asr") {
+    return {
+      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+      modelConfig: {
+        qwen3Asr: {
+          convFrontend: file("conv_frontend.onnx"),
+          encoder: file("encoder.int8.onnx"),
+          decoder: file("decoder.int8.onnx"),
+          tokenizer: modelDirectory,
+          ...QWEN3_ASR_DECODING,
+        },
+        ...common,
+      },
+    };
+  }
+  if (engine === "sense-voice") {
+    return {
+      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+      modelConfig: {
+        senseVoice: { model: file("model.int8.onnx"), language: "", useInverseTextNormalization: 1 },
+        tokens: file("tokens.txt"),
+        ...common,
+      },
+    };
+  }
+  if (engine === "zipformer-transducer") {
+    return {
+      featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+      modelConfig: {
+        transducer: {
+          encoder: file("encoder.int8.onnx"),
+          decoder: file("decoder.onnx"),
+          joiner: file("joiner.int8.onnx"),
+        },
+        tokens: file("tokens.txt"),
+        ...common,
+      },
+    };
+  }
   return {
     featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
     modelConfig: {
@@ -261,6 +338,12 @@ function recognizerConfig(
       modelType: "nemo_transducer",
     },
   };
+}
+
+function partsFor(engine: VoiceTranscriptionEngine): typeof WINDOWED_PARTS {
+  if (engine === "nemo-transducer") return TRANSDUCER_PARTS;
+  if (engine === "qwen3-asr") return QWEN3_ASR_PARTS;
+  return WINDOWED_PARTS;
 }
 
 function recognizerKey(request: VoiceTranscriptionRequest): string {
@@ -328,29 +411,69 @@ function toSamples(pcm: Uint8Array, leadingSilence: number): Float32Array {
 
 async function transcribe(request: VoiceTranscriptionRequest): Promise<string> {
   const recording = toSamples(request.pcm, request.leadingSilenceSamples);
-  if (request.engine === "whisper" && !hasSpeech(request.addonPath, request.speechDetector, recording)) return "";
+  if (
+    request.pcm.byteLength >= 2 &&
+    SPEECH_GATED_ENGINES.includes(request.engine) &&
+    !hasSpeech(request.addonPath, request.speechDetector, recording)
+  )
+    return "";
   const loaded = await recognizerFor(request);
   useLanguage(loaded, request.language);
   if (request.pcm.byteLength < 2) return "";
   const speech = loaded.engine === "whisper" ? speechOnly(recording) : undefined;
   const samples = speech ?? recording;
-  const parts = splitIntoParts(samples, loaded.engine === "nemo-transducer" ? TRANSDUCER_PARTS : WINDOWED_PARTS);
+  const parts = splitIntoParts(samples, partsFor(loaded.engine));
   let text = "";
-  for (const part of parts) text = joinText(text, await decode(loaded, speech ? withEndSilence(part) : part));
+  let looped = false;
+  for (const part of parts) {
+    const audio = speech ? withEndSilence(part) : part;
+    const decoded = await decode(loaded, audio);
+    if (loaded.engine === "whisper" && isRepeatLoop(decoded, audio.length)) looped = true;
+    else text = joinText(text, decoded.text);
+  }
+  if (looped && !text) throw new HostFailure("not-understood");
   return text;
+}
+
+function isRepeatLoop({ text, tokens }: Decoded, samples: number): boolean {
+  const tokenLimit = Math.min(Math.floor((samples / SAMPLE_RATE) * WHISPER_TOKENS_PER_SECOND), WHISPER_MAXIMUM_TOKENS);
+  const stoppedAtLimit = tokens >= tokenLimit * TOKEN_LIMIT_SHARE;
+  return (stoppedAtLimit && compressionRatio(text) > REPEAT_LOOP_COMPRESSION_RATIO) || isMostlyOneRepeatedLetter(text);
+}
+
+function isMostlyOneRepeatedLetter(text: string): boolean {
+  const letters = Array.from(text).filter((character) => /\p{L}/u.test(character));
+  let longestRun = 0;
+  let run = 0;
+  letters.forEach((letter, index) => {
+    run = letter === letters[index - 1] ? run + 1 : 1;
+    longestRun = Math.max(longestRun, run);
+  });
+  return longestRun >= REPEATED_LETTER_RUN && longestRun >= letters.length * REPEATED_LETTER_SHARE;
+}
+
+function compressionRatio(text: string): number {
+  const codes = new Map<string, number>();
+  const characters = Uint8Array.from(text, (character) => {
+    const code = codes.get(character) ?? codes.size % 256;
+    codes.set(character, code);
+    return code;
+  });
+  return characters.byteLength === 0 ? 0 : characters.byteLength / deflateSync(characters).byteLength;
 }
 
 async function decode(
   { addon, recognizer, engine, language }: LoadedRecognizer,
   samples: Float32Array,
-): Promise<string> {
+): Promise<Decoded> {
   try {
     const stream = addon.createOfflineStream(recognizer);
     if (engine === "cohere-transcribe") addon.offlineStreamSetOption(stream, "language", language || "en");
-    if (engine === "whisper") addon.offlineStreamSetOption(stream, "max_tokens_per_second", WHISPER_TOKENS_PER_SECOND);
+    if (engine === "whisper")
+      addon.offlineStreamSetOption(stream, "max_tokens_per_second", String(WHISPER_TOKENS_PER_SECOND));
     addon.acceptWaveformOffline(stream, { samples, sampleRate: SAMPLE_RATE });
     await addon.decodeOfflineStreamAsync(recognizer, stream);
-    return resultText(JSON.parse(addon.getOfflineStreamResultAsJson(stream))).trim();
+    return decodedResult(JSON.parse(addon.getOfflineStreamResultAsJson(stream)));
   } catch (error) {
     if (error instanceof HostFailure) throw error;
     throw new HostFailure("inference-failed");
@@ -428,11 +551,12 @@ function joinText(left: string, right: string): string {
   return noSpace ? `${left}${right}` : `${left} ${right}`;
 }
 
-function resultText(result: unknown): string {
+function decodedResult(result: unknown): Decoded {
   if (typeof result !== "object" || result === null || !("text" in result) || typeof result.text !== "string") {
     throw new HostFailure("inference-failed");
   }
-  return result.text;
+  const tokens = "tokens" in result && Array.isArray(result.tokens) ? result.tokens.length : 0;
+  return { text: result.text.trim(), tokens };
 }
 
 function isRequest(value: unknown): value is VoiceTranscriptionRequest {
@@ -441,7 +565,8 @@ function isRequest(value: unknown): value is VoiceTranscriptionRequest {
     "modelDirectory" in value &&
     typeof value.modelDirectory === "string" &&
     "engine" in value &&
-    (value.engine === "nemo-transducer" || value.engine === "whisper" || value.engine === "cohere-transcribe") &&
+    typeof value.engine === "string" &&
+    Object.hasOwn(KNOWN_ENGINES, value.engine) &&
     "language" in value &&
     typeof value.language === "string" &&
     "leadingSilenceSamples" in value &&
@@ -487,7 +612,9 @@ function accept(value: unknown, respond: (response: VoiceTranscriptionResponse) 
     try {
       respond({ id: value.id, text: await transcribe(value) });
     } catch (error) {
-      respond({ id: value.id, error: error instanceof HostFailure ? error.category : "inference-failed" });
+      if (!(error instanceof HostFailure)) respond({ id: value.id, error: "inference-failed" });
+      else if (error.detail === undefined) respond({ id: value.id, error: error.category });
+      else respond({ id: value.id, error: error.category, detail: error.detail });
     }
   });
 }

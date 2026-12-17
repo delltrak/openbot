@@ -17,7 +17,12 @@
   -webkit-backdrop-filter: var(--ui-popover-frost-filter);
   backdrop-filter: var(--ui-popover-frost-filter);
   transform-origin: var(--kb-popover-content-transform-origin);
-  animation: avatar-editor-in var(--openbot-duration-normal) cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .avatar-editor {
+    animation: avatar-editor-in var(--openbot-duration-normal) cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
 }
 
 @keyframes avatar-editor-in {
@@ -149,12 +154,12 @@
 }
 
 .avatar-image-upload-preview > svg {
-  width: 19px;
-  height: 19px;
+  width: var(--openbot-icon-lg);
+  height: var(--openbot-icon-lg);
   fill: none;
   stroke: currentColor;
   stroke-linecap: round;
-  stroke-width: var(--openbot-icon-stroke-lg);
+  stroke-width: 1.5;
 }
 
 .avatar-image-upload-preview .agent-avatar {

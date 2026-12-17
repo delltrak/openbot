@@ -2,11 +2,6 @@ import { BILLING_PLANS, type BillingServerPlan } from "@openbot/contracts/billin
 import { Canvas, RadialGradient, Rect } from "@shopify/react-native-skia";
 import { Image } from "expo-image";
 import { Typography } from "heroui-native";
-import type { LucideIcon } from "lucide-react-native";
-import Cloud from "lucide-react-native/icons/cloud";
-import Gauge from "lucide-react-native/icons/gauge";
-import HardDrive from "lucide-react-native/icons/hard-drive";
-import Users from "lucide-react-native/icons/users";
 import { type ReactNode, useState } from "react";
 import { type LayoutChangeEvent, View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -18,6 +13,7 @@ import { OfferDivider, useOfferHighlightColor } from "@/features/settings/compon
 import { hexColor, withAlpha } from "@/features/settings/model/credit-pack-look";
 import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
 import { useText } from "@/shared/lib/text";
+import { Cloud, Gauge, HardDrive, type OpenBotIcon, Users } from "@/shared/ui/icons";
 
 const CARD_RADIUS = 16;
 const CLOUD_SIZE = 150;
@@ -26,11 +22,11 @@ const CLOUD_PLUSH_ID = "current-plan-cloud";
 const AVATAR_SIZE = 18;
 const FACT_ICON = 13;
 
-function FactPill({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
+function FactPill({ icon: Icon, label }: { icon: OpenBotIcon; label: string }) {
   const muted = String(useCSSVariable("--openbot-text-grouped-secondary"));
   return (
     <View className="flex-row items-center gap-1.5 rounded-full bg-control px-2.5 py-1">
-      <Icon size={FACT_ICON} color={muted} strokeWidth={2} />
+      <Icon size={FACT_ICON} color={muted} />
       <Typography type="body-xs" className="text-grouped-secondary">
         {label}
       </Typography>
@@ -49,7 +45,7 @@ function ServerLine({ plan }: { plan: BillingServerPlan }) {
       {server ? (
         <ServerAvatar server={server} size={AVATAR_SIZE} showStatus={false} />
       ) : (
-        <Cloud size={16} color={muted} strokeWidth={2} />
+        <Cloud size={16} color={muted} />
       )}
       <Typography.Paragraph type="body-sm" numberOfLines={1} className="min-w-0 flex-1 text-grouped-secondary">
         {plan.serverName ?? t("mobile.server.hosted.defaultName")}

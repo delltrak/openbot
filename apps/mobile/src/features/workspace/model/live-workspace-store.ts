@@ -1,11 +1,18 @@
-import type { BrowserTakeoverRequest } from "@openbot/contracts/ipc";
+import type { BrowserTakeoverRequest, TurnRetryOffer } from "@openbot/contracts/ipc";
 import type { BrowserPermissionRequestState } from "@openbot/contracts/team-protocol/browser-permissions-v1";
 import type { MobileBrowserTabs, MobileHttpSignIns } from "../../browser/model/browser-tabs";
 import type { MobileAgentActivities } from "./agent-activity";
 import type { MobileContextStates } from "./context-states";
 import type { PendingApproval } from "./pending-approvals";
+import type { MobilePromptSuggestions } from "./prompt-suggestions";
 import type { MobileThreadWait } from "./thread-waits";
 import type { TurnStepLines } from "./turn-step-lines";
+
+interface AgentErrorEntry {
+  message: string;
+  link?: string;
+  retry?: TurnRetryOffer;
+}
 
 export interface LiveWorkspaceState {
   activityByServer: Record<string, MobileAgentActivities>;
@@ -20,6 +27,8 @@ export interface LiveWorkspaceState {
   browserPermissions: Record<string, readonly BrowserPermissionRequestState[]>;
   browserHttpSignIns: Record<string, MobileHttpSignIns>;
   approvalRequests: Record<string, readonly PendingApproval[]>;
+  agentErrors: Record<string, Record<string, AgentErrorEntry>>;
+  promptSuggestionsByServer: Record<string, MobilePromptSuggestions>;
 }
 
 export type LiveAgentKey =
@@ -130,6 +139,8 @@ export class LiveWorkspaceStore {
     browserPermissions: {},
     browserHttpSignIns: {},
     approvalRequests: {},
+    agentErrors: {},
+    promptSuggestionsByServer: {},
   };
   readonly #listeners = new Set<Listener>();
   readonly #keyListeners = new Map<keyof LiveWorkspaceState, Set<Listener>>();
@@ -146,6 +157,13 @@ export class LiveWorkspaceStore {
 
   subscribeKey(key: keyof LiveWorkspaceState, listener: Listener) {
     return addListener(this.#keyListeners, key, listener);
+  }
+
+  subscribeKeys(keys: readonly (keyof LiveWorkspaceState)[], listener: Listener) {
+    const stops = keys.map((key) => this.subscribeKey(key, listener));
+    return () => {
+      for (const stop of stops) stop();
+    };
   }
 
   subscribeAgent(key: LiveAgentKey, agentId: string, listener: Listener) {

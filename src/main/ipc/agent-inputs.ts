@@ -30,6 +30,7 @@ import {
   isAgentAccess,
   isAgentBackupModels,
   isAgentModel,
+  isAgentModelChoice,
   isAgentProvider,
   isAgentTaskLimit,
   isArchivedAgentTasksCursor,
@@ -37,11 +38,13 @@ import {
   isAvatarHue,
   isAvatarSeed,
   isBusyMessageMode,
+  isCodexLiveVoice,
   isFilePreviewPageUrl,
   isMessageReaction,
   isProviderAccountId,
   isReasoningEffort,
   isRoutineSchedule,
+  isSpeechVoice,
   type ListArchivedAgentTasksInput,
   type ListChannelRoutineRunsInput,
   type ListRoutineRunsInput,
@@ -64,6 +67,7 @@ import {
   type RespondToApprovalInput,
   type RespondToBrowserTakeoverInput,
   type RespondToPromptInput,
+  type RetryTurnInput,
   ROUTINE_LIMIT_POLICIES,
   ROUTINE_MISSED_POLICIES,
   ROUTINE_RUN_PLACES,
@@ -83,6 +87,7 @@ import {
   type SidebarLayoutAction,
   type StartAgentTaskInput,
   type SteerQueuedMessageInput,
+  type StopRoutineRunInput,
   type TestChannelRoutineInput,
   type TestRoutineInput,
   type UpdateAgentInput,
@@ -95,6 +100,7 @@ import {
 } from "@openbot/contracts/ipc";
 import { isBoolean, isNumber, isOneOf, isString } from "@openbot/contracts/runtime-values";
 import { AGENT_ACTIVE_QUEUES_LIMIT } from "@openbot/contracts/team-protocol/agent-active-queues-v1";
+import { approvalAnswerScope } from "@openbot/contracts/team-protocol/approval-request-scope-v1";
 import { decodeQueueEditRequest } from "@openbot/contracts/team-protocol/queue-edit-v1";
 import { sourceText } from "@openbot/i18n/source";
 import type { PayloadDecoder } from "../trusted-ipc";
@@ -335,6 +341,10 @@ export function parseUpdateRoutine(value: unknown): UpdateRoutineInput {
     optionalMissedPolicy(value.missedPolicy),
     optionalRunPlace(value.runIn),
   );
+  if (value.checkScript !== undefined) {
+    if (value.checkScript !== null) throw new Error("checkScript can only be removed.");
+    parsed.checkScript = null;
+  }
   if (Object.keys(parsed).length === 2) throw new Error("A routine update is required.");
   return parsed;
 }
@@ -363,6 +373,11 @@ export function parseDeleteRoutine(value: unknown): DeleteRoutineInput {
     agentId: requireString(value.agentId, "agentId", INPUT_LIMITS.identifier),
     routineId: requireString(value.routineId, "routineId", INPUT_LIMITS.identifier),
   };
+}
+
+export function parseStopRoutineRun(value: unknown): StopRoutineRunInput {
+  if (!isObject(value)) throw new Error("Invalid routine run request.");
+  return { ...parseDeleteRoutine(value), runId: requireString(value.runId, "runId", INPUT_LIMITS.identifier) };
 }
 
 export function parseTestRoutine(value: unknown): TestRoutineInput {
@@ -484,6 +499,7 @@ export function parseReadConversationPage(value: unknown): ReadConversationPageI
   return {
     agentId,
     ...(anchor === undefined ? {} : { anchor }),
+    ...(value.openingChat === true ? { openingChat: true } : {}),
     limit: parsePageLimit(value.limit),
   };
 }
@@ -566,7 +582,7 @@ export function parseSendMessage(value: unknown): SendMessageInput {
   }
   if (!isString(value.text)) throw new Error("text is required.");
   if (value.text.length > INPUT_LIMITS.messageText) throw new Error(sourceText("error.agent.messageTooLong"));
-  if (!value.text.trim() && attachmentDraftIds.length === 0) {
+  if (!value.text.trim() && attachmentDraftIds.length === 0 && value.voiceRecordingDraftId === undefined) {
     throw new Error(sourceText("error.agent.messageOrAttachmentRequired"));
   }
   const replyToMessageId = value.replyToMessageId ?? null;
@@ -594,6 +610,7 @@ export function parseSendMessage(value: unknown): SendMessageInput {
   ) {
     throw new Error("Invalid voice recording draft.");
   }
+  if (value.spoken !== undefined && value.spoken !== true) throw new Error("Invalid spoken flag.");
   return {
     agentId: requireString(value.agentId, "agentId"),
     text: value.text,
@@ -602,11 +619,14 @@ export function parseSendMessage(value: unknown): SendMessageInput {
     ...(clientMessageId === undefined ? {} : { clientMessageId }),
     ...(taskId === undefined ? {} : { taskId }),
     ...(voiceRecordingDraftId === undefined ? {} : { voiceRecordingDraftId }),
+    ...(value.spoken === true ? { spoken: true } : {}),
   };
 }
 
 export function parseStartAgentTask(value: unknown): StartAgentTaskInput {
   const { agentId, text, attachmentDraftIds, clientMessageId } = parseSendMessage(value);
+  if (!text.trim() && !attachmentDraftIds?.length)
+    throw new Error(sourceText("error.agent.messageOrAttachmentRequired"));
   return {
     agentId,
     text,
@@ -621,6 +641,11 @@ export function parseRunQueuedMessageAsTask(value: unknown): RunQueuedMessageAsT
     agentId: requireString(value.agentId, "agentId"),
     deliveryId: requireString(value.deliveryId, "deliveryId"),
   };
+}
+
+export function parseReadAgentTask(value: unknown): AgentTaskInput & { openingChat?: true } {
+  const task = parseAgentTask(value);
+  return isObject(value) && value.openingChat === true ? { ...task, openingChat: true } : task;
 }
 
 export function parseAgentTask(value: unknown): AgentTaskInput {
@@ -844,10 +869,11 @@ export function parseUpdateAgent(value: unknown): UpdateAgentInput {
       throw new Error("Invalid backup models.");
     result.backupModels = value.backupModels && {
       automatic: value.backupModels.automatic,
-      order: value.backupModels.order.map(({ provider, model, providerAccountId }) => ({
+      order: value.backupModels.order.map(({ provider, model, providerAccountId, reasoningEffort }) => ({
         provider,
         model,
         ...(providerAccountId === undefined ? {} : { providerAccountId }),
+        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
       })),
     };
   }
@@ -872,6 +898,14 @@ export function parseUpdateAgent(value: unknown): UpdateAgentInput {
   if (value.chatColor !== undefined) {
     if (value.chatColor !== null && !isAvatarColor(value.chatColor)) throw new Error("Invalid chat color.");
     result.chatColor = value.chatColor;
+  }
+  if (value.liveVoice !== undefined) {
+    if (value.liveVoice !== null && !isCodexLiveVoice(value.liveVoice)) throw new Error("Invalid live voice.");
+    result.liveVoice = value.liveVoice;
+  }
+  if (value.spokenVoice !== undefined) {
+    if (value.spokenVoice !== null && !isSpeechVoice(value.spokenVoice)) throw new Error("Invalid spoken voice.");
+    result.spokenVoice = value.spokenVoice;
   }
   return result;
 }
@@ -1095,6 +1129,16 @@ export function parseInterrupt(value: unknown): InterruptTurnInput {
   };
 }
 
+export function parseRetryTurn(value: unknown): RetryTurnInput {
+  if (!isObject(value)) throw new Error("Invalid retry request.");
+  if (value.model !== undefined && !isAgentModelChoice(value.model)) throw new Error("Invalid retry model.");
+  return {
+    agentId: requireString(value.agentId, "agentId"),
+    turnId: requireString(value.turnId, "turnId"),
+    ...(value.model ? { model: value.model } : {}),
+  };
+}
+
 export function parsePromptResponse(value: unknown): RespondToPromptInput {
   if (!isObject(value) || (!isString(value.requestId) && !isNumber(value.requestId))) {
     throw new Error("Invalid prompt response.");
@@ -1157,7 +1201,8 @@ export function parseApprovalResponse(value: unknown): RespondToApprovalInput {
   if (value.decision !== "accept" && value.decision !== "decline") {
     throw new Error("Invalid approval decision.");
   }
-  return { requestId: value.requestId, decision: value.decision };
+  const scope = value.decision === "accept" ? approvalAnswerScope(value.scope) : undefined;
+  return { requestId: value.requestId, decision: value.decision, ...(scope ? { scope } : {}) };
 }
 
 export function parseBrowserTakeoverResponse(value: unknown): RespondToBrowserTakeoverInput {

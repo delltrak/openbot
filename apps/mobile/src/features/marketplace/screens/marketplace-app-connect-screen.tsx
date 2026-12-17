@@ -3,8 +3,6 @@ import { router, Stack, useLocalSearchParams } from "expo-router";
 import { usePreventRemove } from "expo-router/react-navigation";
 import { Button, Spinner, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import Check from "lucide-react-native/icons/check";
-import Lock from "lucide-react-native/icons/lock";
 import { useEffect, useState } from "react";
 import { Linking, View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -12,11 +10,13 @@ import { useMobileSession } from "@/features/auth/context/mobile-session-context
 import { RELAY_PASTE_PLACEHOLDER } from "@/features/servers/model/use-mcp-sign-in-relay";
 import { SettingsNote, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
+import { SaveError } from "@/shared/components/save-error";
 import { SheetFormField } from "@/shared/components/sheet-form-field";
 import { SheetSaveAction } from "@/shared/components/sheet-save-action";
 import { SheetScrollView } from "@/shared/components/sheet-scroll-view";
 import { useText } from "@/shared/lib/text";
 import { typeScale } from "@/shared/lib/type-scale";
+import { Check, Lock } from "@/shared/ui/icons";
 import { ListingIcon } from "../components/marketplace-parts";
 import { appListings } from "../model/marketplace-listings";
 import { pluginConnectMethod } from "../model/plugin-connect";
@@ -34,8 +34,10 @@ export function MarketplaceAppConnectScreen() {
   const plugin = listing?.kind === "app" && listing.source === "plugin" ? listing.plugin : null;
   const app = plugin?.apps[0] ?? null;
   const canRelay = useMobileWorkspaceSelector((workspace) => workspace.canRelayMcpSignIn(serverId));
-  const method = app ? pluginConnectMethod(app, canRelay) : null;
-  const connect = usePluginConnect(serverId, app, method);
+  const startMethod = app ? pluginConnectMethod(app, canRelay) : null;
+  const connect = usePluginConnect(serverId, app, startMethod);
+  const relaying = connect.state.phase === "waiting" || connect.state.phase === "signIn";
+  const method = relaying && app ? pluginConnectMethod(app, true) : startMethod;
   const [values, setValues] = useState<McpAuthValues>({});
   const [address, setAddress] = useState("");
   const phase = connect.state.phase;
@@ -58,6 +60,7 @@ export function MarketplaceAppConnectScreen() {
 
   const ready = method.kind === "link" || mcpFlowComplete(method.flow, values);
   const signingIn = connect.state.phase === "signIn" ? connect.state : null;
+  const pasteSteps = Boolean(signingIn?.paste && !signingIn.returnsToApp);
   const step = signingIn ? 1 : 0;
 
   return (
@@ -130,7 +133,7 @@ export function MarketplaceAppConnectScreen() {
               label={t("mobile.marketplace.app.stepOpen", { name: listing.name })}
             />
             <ConnectStep index={1} current={step} label={t("mobile.marketplace.app.stepAllow")} />
-            {signingIn?.paste ? (
+            {pasteSteps ? (
               <>
                 <ConnectStep index={2} current={step} label={t("mobile.marketplace.app.stepBlank")} />
                 <ConnectStep index={3} current={step} label={t("mobile.marketplace.app.stepCopy")} />
@@ -162,9 +165,11 @@ export function MarketplaceAppConnectScreen() {
               isDisabled={!address.trim() || connect.pasting}
               onPress={() => void connect.paste(address)}
             >
+              {connect.pasting ? <Spinner size="sm" color={actionForeground} /> : null}
               <Button.Label className="text-action-foreground">{t("mobile.marketplace.app.finishSignIn")}</Button.Label>
             </Button>
-          ) : signingIn ? (
+          ) : null}
+          {signingIn?.paste && !signingIn.returnsToApp ? null : signingIn ? (
             <Button variant="secondary" feedbackVariant="scale" onPress={connect.reopen}>
               <Button.Label>{t("mobile.marketplace.app.openAgain")}</Button.Label>
             </Button>
@@ -183,13 +188,9 @@ export function MarketplaceAppConnectScreen() {
           )}
         </View>
       )}
-      {connect.error ? (
-        <Typography.Paragraph accessibilityRole="alert" className="px-1 text-danger-text">
-          {connect.error}
-        </Typography.Paragraph>
-      ) : null}
+      <SaveError error={connect.error} cause={connect.errorCause} className="px-1" />
       <View className="flex-row items-start justify-center gap-2 px-4">
-        <Lock color={String(muted)} size={14} strokeWidth={2} style={{ marginTop: 2 }} />
+        <Lock color={String(muted)} size={14} style={{ marginTop: 2 }} />
         <Typography.Paragraph type="body-xs" className="shrink text-grouped-secondary">
           {method.kind === "key" ? t("mobile.marketplace.app.keySecure") : t("mobile.marketplace.app.signInIntro")}
         </Typography.Paragraph>
@@ -210,7 +211,7 @@ function ConnectStep({ index, current, label }: { index: number; current: number
           style={{ backgroundColor: done || active ? String(accent) : String(control) }}
         >
           {done ? (
-            <Check color="#ffffff" size={15} strokeWidth={2.8} />
+            <Check color="#ffffff" size={15} />
           ) : (
             <Typography.Paragraph
               className="font-semibold"

@@ -18,8 +18,14 @@ export const messages = {
   "mobile.link.plugin.description": "このプラグインを OpenBot の Web サイトで表示します。",
   "mobile.link.plugin.openFailed": "プラグインのページを開けませんでした。",
   "mobile.link.plugin.view": "プラグインを表示",
+  "mobile.link.email.title": "このメールはコンピューターで開いてください",
+  "mobile.link.email.description":
+    "メールページはコンピューターの OpenBot にあります。ブラウザーで開くこともできます。",
+  "mobile.link.email.browser": "ブラウザーで開く",
+  "mobile.link.email.openFailed": "ブラウザーでメールを開けませんでした。",
   "mobile.link.unavailable.title": "リンクを使用できません",
   "mobile.link.unavailable.description": "このリンクは無効か、利用できなくなったか、モバイルでサポートされていません。",
+  "mobile.link.unavailable.home": "ホームへ",
   "mobile.link.template.signInTitle": "サインインしてこのエージェントを追加",
   "mobile.link.template.signInDescription":
     "コンピューターの OpenBot に表示される QR コードをスキャンしてください。その後、追加する前にエージェントを確認できます。",

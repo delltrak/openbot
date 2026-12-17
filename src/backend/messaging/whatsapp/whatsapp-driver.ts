@@ -12,6 +12,7 @@ import {
 } from "@openbot/whatsapp/baileys";
 import { Effect, Result } from "effect";
 import { imageSize } from "../../image-size";
+import type { AuthoredEntry } from "../messaging-history-store";
 import type { MessagingAnswerFile } from "../messaging-threads";
 import {
   type ConnectionIdentity,
@@ -43,13 +44,14 @@ import {
 import { downloadWhatsAppMedia } from "./whatsapp-media";
 import { whatsAppChunks, whatsAppText } from "./whatsapp-render";
 import type { WhatsAppConnectionHandle, WhatsAppRuntime } from "./whatsapp-runtime";
-import { allowsContact, isReadOnlyChat, whatsAppNumberForms } from "./whatsapp-senders";
+import { allowsContact, isReadOnlyChat, lacksCountryCode, whatsAppNumberForms } from "./whatsapp-senders";
 import type { WhatsAppSocket } from "./whatsapp-session";
 import { WhatsAppTransport } from "./whatsapp-transport";
 
 const WHATSAPP_FILE_BYTES_LIMIT = 64 * 1024 * 1024;
 const WHATSAPP_CAPTION_LIMIT = 1_024;
 const WHATSAPP_POST_STOPS = new Set([
+  "place_unknown",
   "place_not_allowed",
   "place_read_only",
   "no_account",
@@ -61,7 +63,7 @@ const EDIT_WINDOW_MS = 14 * 60_000;
 const PLACE_NAME_TIMEOUT_MS = 5_000;
 const ACCOUNT_CHECK_TIMEOUT_MS = 5_000;
 const SAVED_HISTORY_NOTE =
-  "WhatsApp sends no older messages to OpenBot. OpenBot has only the messages that it received after the number was linked and the chat was allowed, up to 1 day old on arrival, for 90 days. In a chat with a contact, the messages that the user sent from their phone are not saved. Fewer messages here does not mean that the connection has a problem: tell the user what OpenBot can read.";
+  "WhatsApp sends no older messages to OpenBot. OpenBot has only the messages that it received after the number was linked and the chat was allowed, for 90 days, also those that the user sent from the phone or another linked device. An outgoing message is from this number: the user, or OpenBot. Fewer messages here does not mean that the connection has a problem: tell the user what OpenBot can read.";
 
 const REACTIONS: Record<StatusReaction, string> = {
   received: "👀",
@@ -105,6 +107,17 @@ export function whatsAppIdentity(handle: WhatsAppConnectionHandle): WhatsAppIden
   const number = me?.id ? userPart(me.id) : null;
   if (!number) return null;
   return { number, lid: me?.lid ? `${userPart(me.lid)}@lid` : null };
+}
+
+function withDirection(
+  messages: readonly AuthoredEntry[],
+  platformChannelId: string,
+  ownNumber: string | null,
+): ContextEntry[] {
+  const ownChat = ownNumber === null || platformChannelId === userJid(ownNumber);
+  return messages.map(({ authorId, ...message }) =>
+    ownChat || !authorId ? message : { ...message, direction: authorId === ownNumber ? "outgoing" : "incoming" },
+  );
 }
 
 export function maskedNumber(number: string): string {
@@ -344,7 +357,8 @@ class WhatsAppAdapter implements MessagingAdapter {
   ): Effect.Effect<RecentMessages, MessagingAdapterError> {
     return Effect.try({
       try: () => {
-        const messages = this.#handle.chats.recent(platformChannelId, threadKey, limit, filter);
+        const saved = this.#handle.chats.recent(platformChannelId, threadKey, limit, filter);
+        const messages = withDirection(saved, platformChannelId, whatsAppIdentity(this.#handle)?.number ?? null);
         return messages.length < limit ? { messages, note: SAVED_HISTORY_NOTE } : { messages };
       },
       catch: (cause) => new MessagingAdapterError({ cause }),
@@ -521,7 +535,12 @@ class WhatsAppAdapter implements MessagingAdapter {
       const allowed = isJidGroup(chatJid)
         ? rules.groups.has(chatJid)
         : user === identity.number || (user !== null && allowsContact(rules, user));
-      if (!allowed) return Effect.fail(new MessagingAdapterError({ cause: new Error("place_not_allowed") }));
+      if (!allowed) {
+        const unknown = !isJidGroup(chatJid) && parseWhatsAppPhoneNumber(user) === null;
+        return Effect.fail(
+          new MessagingAdapterError({ cause: new Error(unknown ? "place_unknown" : "place_not_allowed") }),
+        );
+      }
       return isReadOnlyChat(rules, chatJid)
         ? Effect.fail(new MessagingAdapterError({ cause: new Error("place_read_only") }))
         : Effect.void;
@@ -529,6 +548,7 @@ class WhatsAppAdapter implements MessagingAdapter {
   }
 
   #checkAccount(number: string): Effect.Effect<void, MessagingAdapterError> {
+    if (lacksCountryCode(number)) return Effect.fail(new MessagingAdapterError({ cause: new Error("no_account") }));
     const socket = this.#session().socket();
     if (!socket) return Effect.void;
     if (this.#accounts?.socket !== socket) this.#accounts = { socket, numbers: new Set() };

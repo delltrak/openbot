@@ -18,6 +18,7 @@ import {
   remoteRoutineRecovery,
   serverCanAdminister,
   serverSendsWebhookTests,
+  serverSetsWebhookDomain,
   serverSetsWebhookSenderSecret,
   serverSupportsCapability,
 } from "../servers/server-capabilities";
@@ -92,23 +93,6 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
   const prompts = createMemo(() =>
     Object.values(pendingPrompts()).flatMap((event) => (event?.type === "prompt" ? [event] : [])),
   );
-  const view = createChannelConversation({
-    channelId: props.channelId,
-    isOwnSender,
-    connectionReady: () => scope.loaded(),
-    routines: {
-      localHost: () => activeServer()?.kind === "local",
-      onceSchedule: () => serverSupportsCapability(activeServer(), "routines-once-v1"),
-      eventsServerId: () => (serverCanAdminister(activeServer(), "events-v1") ? activeServer()?.id : undefined),
-      routineRecovery: () => remoteRoutineRecovery(activeServer()),
-      webhookTests: () => serverSendsWebhookTests(activeServer()),
-      webhookSenderSecret: () => serverSetsWebhookSenderSecret(activeServer()),
-    },
-    approvals,
-    takeovers,
-    prompts,
-    pausedAgentIds: userPausedAgentIds,
-  });
   const usageLimitAskFor = useUsageLimitAsk();
   const usageLimitAsk = createMemo(() => {
     const page = channels.state.page;
@@ -125,6 +109,26 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
     }
     return undefined;
   });
+  const view = createChannelConversation({
+    channelId: props.channelId,
+    isOwnSender,
+    connectionReady: () => scope.loaded(),
+    routines: {
+      localHost: () => activeServer()?.kind === "local",
+      onceSchedule: () => serverSupportsCapability(activeServer(), "routines-once-v1"),
+      eventsServerId: () => (serverCanAdminister(activeServer(), "events-v1") ? activeServer()?.id : undefined),
+      routineRecovery: () => remoteRoutineRecovery(activeServer()),
+      webhookTests: () => serverSendsWebhookTests(activeServer()),
+      webhookSenderSecret: () => serverSetsWebhookSenderSecret(activeServer()),
+      webhookDomain: () => serverSetsWebhookDomain(activeServer()),
+    },
+    approvals,
+    takeovers,
+    prompts,
+    pausedAgentIds: userPausedAgentIds,
+    usageLimits,
+    usageLimitCardAgentId: () => usageLimitAsk()?.agentId,
+  });
   trackUsageLimitShown(usageLimitAsk);
   const shownAgentStatus = (): AgentStatus =>
     scope.loaded() ? agentStatus() : { ...agentStatus(), phase: "starting" };
@@ -136,7 +140,7 @@ function DesktopChannelConversation(props: { channelId: string; account: () => C
       platform={platform.appInfo()?.platform}
       connectors={connectors.active}
       appSettingOpener={appSettingRowOpener(
-        () => ({ platform: platform.appInfo()?.platform, chatWindow: platform.chatWindow !== null }),
+        () => ({ platform: platform.appInfo()?.platform, chatWindow: platform.secondaryWindow }),
         openAppSettingRow,
       )}
       agentStatus={shownAgentStatus()}

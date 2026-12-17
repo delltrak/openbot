@@ -1,3 +1,4 @@
+import { CHROME_EXTENSION_URL } from "@openbot/contracts/browser-extension";
 import type {
   AddedAgent,
   InstallMarketplaceAgentInput,
@@ -6,6 +7,7 @@ import type {
   SetMcpAccessInput,
 } from "@openbot/contracts/ipc";
 import type { PluginCatalog } from "@openbot/contracts/plugin-catalog";
+import type { T3CodeFound } from "@openbot/ui/features/marketplace/T3CodeConnect";
 import { appPort } from "../../app-port";
 import { type AgentSkillCalls, agentSkillCalls, type SkillsPort, skillsPort } from "../../skills-port";
 
@@ -36,6 +38,7 @@ export interface MarketplaceCalls {
   copySignInLink?: ((url: string, serverId: string) => Promise<void>) | undefined;
   macAutomation?: SkillsPort["macAutomation"]["request"] | undefined;
   shareOrigin?: string | undefined;
+  t3Code?: { find: (serverId: string) => Promise<T3CodeFound | null> } | undefined;
 }
 
 interface MarketplaceMcpAccessCalls {
@@ -66,7 +69,8 @@ export function desktopMarketplaceCalls(): MarketplaceCalls {
     },
     addAgent: async (input, serverId) =>
       serverId ? port.agent.addMarketplaceAgent(input, serverId) : (await port.marketplaceAgents.install(input)).agent,
-    openUrl: (url) => appPort().openUrl(url),
+    openUrl: (url) =>
+      url === CHROME_EXTENSION_URL ? appPort().openExternal("chrome-extension") : appPort().openUrl(url),
     signInRelay: {
       page: (url, serverId) => port.agent.mcpSignInRelay({ url }, serverId),
       open: (url, serverId) => port.agent.openMcpSignInRelay({ url }, serverId),
@@ -75,5 +79,6 @@ export function desktopMarketplaceCalls(): MarketplaceCalls {
     },
     copySignInLink: (url, serverId) => port.agent.copyMcpSignInLink({ url }, serverId),
     macAutomation: (targets) => port.macAutomation.request(targets),
+    t3Code: { find: (serverId) => port.t3Code.find(serverId) },
   };
 }

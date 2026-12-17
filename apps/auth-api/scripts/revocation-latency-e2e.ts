@@ -4,7 +4,9 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { isDynamicRecord } from "@openbot/contracts/runtime-values";
+import { decodeSignalServerMessage } from "@openbot/contracts/signal-protocol/decode";
 import { plugin } from "bun";
 import { sqliteD1 } from "./sqlite-d1";
 
@@ -62,7 +64,8 @@ async function migratedDatabase() {
 }
 
 function deadline<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return Promise.race([promise, new Promise<T>((done) => setTimeout(() => done(fallback), ms))]);
+  const timeout = new AbortController();
+  return Promise.race([promise, delay(ms, fallback, { signal: timeout.signal })]).finally(() => timeout.abort());
 }
 
 async function waitForReady(url: string, child: ChildProcess) {
@@ -476,14 +479,16 @@ async function resumeRefused(client: Client) {
   peer.socket.send(
     JSON.stringify({ type: "hello", version: 1, peer: "client", token: client.resumeToken, waitForHost: true }),
   );
-  const accepted = await deadline(
-    Promise.race([peer.next(frameType("host-waiting")), peer.closed.then(() => null)]),
-    WAIT_MS,
-    null,
-  );
-  const refused = accepted === null;
+  const accepted = await peer.next(frameType("host-waiting"));
+  const refused =
+    accepted === null &&
+    peer.closeCode === 1008 &&
+    peer.frames.some((frame) => {
+      const message = decodeSignalServerMessage(JSON.parse(frame));
+      return message?.type === "error" && message.code === "authentication_required";
+    });
   if (peer.closedAt === null) peer.socket.close();
-  return { refused, closeCode: peer.closeCode, frames: peer.frames.map((frame) => frame.slice(0, 160)) };
+  return { refused, closeCode: peer.closeCode, accepted: accepted !== null };
 }
 
 async function ticketRefused(client: Client, label: string) {
@@ -494,7 +499,7 @@ async function ticketRefused(client: Client, label: string) {
     token: account.token,
     body: JSON.stringify({ clientPublicKey }),
   });
-  return { refused: answer.status >= 400, status: answer.status };
+  return { refused: answer.status === 401 || answer.status === 403, status: answer.status };
 }
 
 function arrivalFor(sessionId: string, after: number) {
@@ -532,7 +537,6 @@ interface KindResult {
 
 const results: KindResult[] = [];
 const bystanders: Client[] = [];
-const sameHostReconnects: { kind: string; sessions: unknown[] }[] = [];
 
 async function measureKind(
   kind: string,
@@ -540,7 +544,6 @@ async function measureKind(
   client: Client,
   ticketLabel: string,
   revoke: () => Promise<Timed>,
-  hostEpochChanges = false,
 ): Promise<KindResult> {
   const answer = await revoke();
   const arrival = await waitForArrival(client.sessionId, answer.startedAt);
@@ -576,37 +579,15 @@ async function measureKind(
   );
   check(`${kind}: Signal refuses the resume token of the revoked session`, result.resume.refused, result.resume);
   check(`${kind}: the Worker refuses a new ticket for the revoked session`, result.ticket.refused, result.ticket);
-  const unrelated = bystanders.filter((bystander) => !hostEpochChanges || bystander.hostId !== HOST_ID);
   check(
     `${kind}: the unrelated sessions stay connected`,
-    unrelated.every((bystander) => bystander.peer.closedAt === null),
-    unrelated.map((bystander) => ({
+    bystanders.every((bystander) => bystander.peer.closedAt === null),
+    bystanders.map((bystander) => ({
       label: bystander.label,
       hostId: bystander.hostId,
       closeCode: bystander.peer.closeCode,
     })),
   );
-  if (hostEpochChanges) {
-    const sameHost = bystanders.filter((bystander) => bystander.hostId === HOST_ID);
-    const reconnected: { label: string; closeCode: number | null; reconnected: boolean; error?: string }[] = [];
-    for (const bystander of sameHost) {
-      await deadline(bystander.peer.closed, WAIT_MS, -1);
-      const entry = { label: bystander.label, closeCode: bystander.peer.closeCode, reconnected: false };
-      try {
-        const fresh = await openClient(bystander.label, HOST_ID);
-        bystanders[bystanders.indexOf(bystander)] = fresh;
-        reconnected.push({ ...entry, reconnected: true });
-      } catch (error) {
-        reconnected.push({ ...entry, error: error instanceof Error ? error.message : String(error) });
-      }
-    }
-    sameHostReconnects.push({ kind, sessions: reconnected });
-    check(
-      `${kind}: the other members of the host get a new ticket and connect again after the auth epoch change`,
-      reconnected.every((entry) => entry.reconnected),
-      reconnected,
-    );
-  }
   return result;
 }
 
@@ -753,17 +734,11 @@ try {
   );
 
   const removed = await openClient("removed");
-  await measureKind(
-    "remove member",
-    "DELETE /v2/remote/hosts/:hostId/members/:membershipId",
-    removed,
-    "removed",
-    () =>
-      send(`/v2/remote/hosts/${HOST_ID}/members/${encodeURIComponent(`${HOST_ID}:removed`)}`, {
-        method: "DELETE",
-        token: tokens.get("owner")?.token ?? "",
-      }),
-    true,
+  await measureKind("remove member", "DELETE /v2/remote/hosts/:hostId/members/:membershipId", removed, "removed", () =>
+    send(`/v2/remote/hosts/${HOST_ID}/members/${encodeURIComponent(`${HOST_ID}:removed`)}`, {
+      method: "DELETE",
+      token: tokens.get("owner")?.token ?? "",
+    }),
   );
 
   const idleNow = Date.now();
@@ -938,7 +913,6 @@ const report = {
   passed,
   gateMs: GATE_MS,
   kinds: results,
-  sameHostReconnects,
   idleCosts,
   retry,
   overlap,

@@ -18,6 +18,7 @@ import {
   ChevronDown,
   Confetti,
   Dialog,
+  Download,
   DropdownMenu,
   ErrorReference,
   Heading,
@@ -63,9 +64,17 @@ import {
   hostedYearlyDiscountPercent,
 } from "./HostedServerPricing";
 
-export type HostedServerSetupStatus = "payment" | "creating" | "starting" | "connecting" | "ready" | "error";
+export type HostedServerSetupStatus =
+  | "payment"
+  | "delivery"
+  | "creating"
+  | "starting"
+  | "connecting"
+  | "ready"
+  | "error";
 
 export interface CreateHostedServerInput {
+  configuration?: string | undefined;
   plan: HostedServerPlanId;
   billing: HostedServerBilling;
   currency: HostedCurrency;
@@ -91,6 +100,7 @@ interface AddServerDialogProps {
   onJoinWithInvite?: (() => void) | undefined;
   onCreateLocal?: (() => void) | undefined;
   onInstallServer?: (() => void) | undefined;
+  onDownloadApp?: (() => void) | undefined;
   onCreate: (input: CreateHostedServerInput) => Promise<CreatedHostedServer>;
   onRetry: () => void;
   onOpenServer: () => void;
@@ -199,7 +209,7 @@ export function AddServerDialog(props: AddServerDialogProps) {
 
   const [detailIndex, setDetailIndex] = createSignal(0);
   createEffect(
-    () => (running() ? currentIndex() : -1),
+    () => (running() && props.setupStatus !== "delivery" ? currentIndex() : -1),
     (index) => {
       setDetailIndex(0);
       if (index < 0) return;
@@ -226,7 +236,7 @@ export function AddServerDialog(props: AddServerDialogProps) {
   });
 
   onSettled(() => {
-    if (order && untrack(() => orderFits(order))) void create(order.plan);
+    if (order && untrack(() => orderFits(order))) void create(order.plan, order.configuration);
   });
 
   function orderFits(input: CreateHostedServerInput): boolean {
@@ -243,13 +253,13 @@ export function AddServerDialog(props: AddServerDialogProps) {
     queueMicrotask(() => stepHeading?.focus({ preventScroll: true }));
   }
 
-  async function create(plan: HostedServerPlanId): Promise<void> {
-    if (creating()) return;
+  async function create(plan: HostedServerPlanId, configuration?: string): Promise<void> {
+    if (creating() || closing()) return;
     setPendingPlan(plan);
     setCreateError(null);
     try {
       const license = props.licenseOffer && work() ? licenseOrderFor(people()) : undefined;
-      setCreated(await props.onCreate({ plan, billing: billing(), currency: currency(), license }));
+      setCreated(await props.onCreate({ plan, configuration, billing: billing(), currency: currency(), license }));
       setStep("progress");
       focusHeading();
     } catch (cause) {
@@ -260,7 +270,7 @@ export function AddServerDialog(props: AddServerDialogProps) {
   }
 
   async function openPayment(): Promise<void> {
-    if (paymentPending()) return;
+    if (paymentPending() || closing()) return;
     setPaymentPending(true);
     setPaymentError(null);
     try {
@@ -298,6 +308,10 @@ export function AddServerDialog(props: AddServerDialogProps) {
             as="section"
             class={`join-server-dialog add-server-dialog t-modal${closing() ? " is-closing" : opened() ? " is-open" : ""}`}
             data-step={step()}
+            inert={closing()}
+            onKeyDown={(event: KeyboardEvent) => {
+              if (closing()) event.preventDefault();
+            }}
             style={{ "--add-server-extra-price-chars": extraPriceChars() }}
             aria-busy={creating() ? "true" : undefined}
             onOpenAutoFocus={(event) => {
@@ -325,12 +339,16 @@ export function AddServerDialog(props: AddServerDialogProps) {
             </IconButton>
 
             <Show
-              when={step() === "pricing" && (props.onJoinWithInvite || props.onCreateLocal || props.onInstallServer)}
+              when={
+                step() === "pricing" &&
+                (props.onJoinWithInvite || props.onCreateLocal || props.onInstallServer || props.onDownloadApp)
+              }
             >
               <AddServerOtherOptions
                 disabled={creating()}
                 onCreateLocal={props.onCreateLocal}
                 onInstallServer={props.onInstallServer}
+                onDownloadApp={props.onDownloadApp}
                 onJoinWithInvite={props.onJoinWithInvite}
               />
             </Show>
@@ -508,7 +526,10 @@ export function AddServerDialog(props: AddServerDialogProps) {
                       <Show
                         when={!running()}
                         fallback={
-                          <>
+                          <Show
+                            when={props.setupStatus !== "delivery"}
+                            fallback={<Text tone="muted">{t("billing.custom.delivery")}</Text>}
+                          >
                             <span class="sr-only">{t(setupStep(currentIndex()).label)}</span>
                             <Show when={detail()} keyed>
                               {(key) => (
@@ -517,7 +538,7 @@ export function AddServerDialog(props: AddServerDialogProps) {
                                 </p>
                               )}
                             </Show>
-                          </>
+                          </Show>
                         }
                       >
                         <Text tone="muted" role={props.setupStatus === "error" ? "alert" : undefined}>
@@ -596,6 +617,7 @@ export function AddServerOtherOptions(props: {
   disabled: boolean;
   onCreateLocal: (() => void) | undefined;
   onInstallServer: (() => void) | undefined;
+  onDownloadApp?: (() => void) | undefined;
   onJoinWithInvite: (() => void) | undefined;
 }) {
   const { t } = useText();
@@ -621,6 +643,14 @@ export function AddServerOtherOptions(props: {
                 <DropdownMenu.Item onSelectAfterClose={() => onInstallServer()()}>
                   <Server aria-hidden="true" />
                   {t("server.install.title")}
+                </DropdownMenu.Item>
+              )}
+            </Show>
+            <Show when={props.onDownloadApp}>
+              {(onDownloadApp) => (
+                <DropdownMenu.Item onSelect={() => onDownloadApp()()}>
+                  <Download aria-hidden="true" />
+                  {t("webClient.notice.download")}
                 </DropdownMenu.Item>
               )}
             </Show>

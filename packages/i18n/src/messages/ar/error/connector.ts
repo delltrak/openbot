@@ -12,6 +12,7 @@ export const messages = {
   "error.connector.githubOffline":
     "لا يمكن لـ OpenBot الوصول إلى GitHub. تحقق من اتصال الإنترنت وإعدادات DNS في الكمبيوتر أو الخادم الذي يشغّل OpenBot، ثم حاول مرة أخرى.",
   "error.connector.githubExpired": "انتهت صلاحية الاتصال بـ GitHub. اتصل بـ GitHub مرة أخرى.",
+  "error.connector.githubTooManyAccounts": "يمكن لـ OpenBot أن يربط {limit} حسابات GitHub على الأكثر. أزل حسابًا أولًا.",
   "error.connector.githubFileUnreadable": "ملف اتصال GitHub غير قابل للقراءة.",
   "error.connector.githubFileTooLarge": "ملف اتصال GitHub كبير جدًا.",
   "error.connector.linkDenied": "تم رفض تسجيل الدخول إلى Link.",
@@ -98,6 +99,8 @@ export const messages = {
     "تعذّر تثبيت Bitwarden CLI على هذا الخادم. تحقق من اتصاله بالشبكة، ثم اتصل مرة أخرى.",
   "error.connector.bitwardenCliCannotStart":
     "لم يبدأ Bitwarden CLI على هذا الخادم. اتصل مرة أخرى. إذا لم يبدأ بعد ذلك، فاختر المساعدة > الإبلاغ عن مشكلة.",
+  "error.connector.bitwardenCliOutdated":
+    "رفض Bitwarden واجهة سطر أوامر Bitwarden على هذا الخادم لأنها قديمة جدًا. حدّث OpenBot على هذا الخادم، ثم اتصل مرة أخرى. إذا ثبّتَّ bw على هذا الخادم بنفسك، فحدّثه أيضًا.",
   "error.connector.bitwardenFileUnreadable": "ملف اتصال Bitwarden غير قابل للقراءة.",
   "error.connector.passwordManagerUnknown": "لا يعرف OpenBot مدير كلمات المرور هذا.",
   "error.connector.passwordManagerMethod": "لا يمكن توصيل مدير كلمات المرور هذا بهذه الطريقة.",

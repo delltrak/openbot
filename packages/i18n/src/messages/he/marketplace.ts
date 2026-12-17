@@ -233,6 +233,38 @@ export const messages = {
   "marketplace.plugin.aave.prompt.usdcRates": "מה משלם יותר על USDC כרגע, Aave V3 או V4 ב-Ethereum?",
   "marketplace.plugin.aave.prompt.healthFactor":
     "מהו ה-health factor של 0x0a42b2f3a0d54157dbd7cc346335a4f1909fc02c, ועד כמה הוא רחוק מפירוק?",
+  "marketplace.plugin.t3Code.tagline": "הפעלה ומעקב של שרשורי T3 Code",
+  "marketplace.plugin.t3Code.description":
+    "סוכנים מתחילים שרשורי T3 Code בפרויקטים שלך, ממתינים להם וקוראים את התוצאות. T3 Code קובע מה OpenBot רשאי לעשות: Read only, Supervised או Full access.",
+  "marketplace.plugin.t3Code.app": "שרשורים, פרויקטים ומודלים של סביבת T3 Code.",
+  "marketplace.plugin.t3Code.prompt.launch": "התחל בפרויקט שלי שרשור T3 Code שמתקן את הבדיקה שנכשלת.",
+  "marketplace.plugin.t3Code.prompt.wait": "המתן עד ששרשורי ה-T3 Code שלי יסתיימו ואמור לי אילו מהם צריכים תשובה.",
+  "marketplace.plugin.t3Code.prompt.list": "אילו שרשורי T3 Code פועלים עכשיו?",
+  "marketplace.t3Code.steps": "שלבים",
+  "marketplace.t3Code.step.where": "מיקום",
+  "marketplace.t3Code.step.signIn": "התחברות",
+  "marketplace.t3Code.step.agents": "סוכנים",
+  "marketplace.t3Code.where.title": "איפה T3 Code פועל?",
+  "marketplace.t3Code.where.description": "OpenBot מתחבר לשרת ה-MCP של T3 Code הזה.",
+  "marketplace.t3Code.where.choice": "איפה T3 Code פועל",
+  "marketplace.t3Code.where.here": "המחשב הזה",
+  "marketplace.t3Code.where.server": "השרת {name}",
+  "marketplace.t3Code.where.found": "נמצא",
+  "marketplace.t3Code.where.looking": "בחיפוש",
+  "marketplace.t3Code.where.notRunning": "לא פועל",
+  "marketplace.t3Code.where.foundHint": "{address} · גרסה {version}",
+  "marketplace.t3Code.where.notRunningHint": "יש לפתוח את T3 Code במחשב הזה כדי להשתמש בו כאן.",
+  "marketplace.t3Code.where.notRunningServerHint": "יש להפעיל את T3 Code ב-{name} כדי להשתמש בו שם.",
+  "marketplace.t3Code.where.other": "מחשב אחר",
+  "marketplace.t3Code.where.otherHint": "יש להשתמש ב-MCP URL שלו מ-T3 Code › Settings › Sharing & access.",
+  "marketplace.t3Code.where.address": "MCP URL",
+  "marketplace.t3Code.where.invalid": "יש להדביק את ה-MCP URL ש-T3 Code מציג.",
+  "marketplace.t3Code.where.notSecure":
+    "להתחברות נדרשת כתובת https. יש להפעיל את T3 Connect ב-T3 Code ולהשתמש ב-MCP URL שלו.",
+  "marketplace.t3Code.agents.title": "בחירת הסוכנים שמשתמשים ב-T3 Code",
+  "marketplace.t3Code.agents.description":
+    "רק הסוכנים האלה מקבלים את הכלים של T3 Code. אפשר לשנות זאת מאוחר יותר בדף הזה.",
+  "marketplace.t3Code.agents.label": "סוכנים שיכולים להשתמש ב-T3 Code",
   "marketplace.plugin.canva.tagline": "עיצובים, נכסים וייצוא",
   "marketplace.plugin.canva.description":
     "Canva מאפשר למשתמשים ליצור ולערוך עיצובים במילים, לחפש בספריית העיצובים שלהם, להעלות ולארגן נכסים, לייצא בפורמט שהערוץ צריך ולהשאיר הערות איפה שהעבודה נמצאת. כל משתמש מתחבר לחשבון Canva שלו, והסוכן יכול לעשות מה שהחשבון הזה יכול.",
@@ -451,14 +483,13 @@ export const messages = {
   "marketplace.plugin.postiz.prompt.channels": "אילו ערוצי רשתות חברתיות מחוברים ל-Postiz?",
   "marketplace.plugin.postiz.prompt.week": "אילו פוסטים מתוזמנים לשבוע הבא?",
   "marketplace.plugin.postiz.prompt.draft": "כתוב טיוטת פוסט ל-LinkedIn על הגרסה החדשה שלנו, אבל אל תתזמן אותו.",
-  "marketplace.plugin.trypost.tagline": "תזמון רשתות חברתיות",
+  "marketplace.plugin.trypost.tagline": "תזמון פוסטים ברשתות חברתיות",
   "marketplace.plugin.trypost.description":
-    "TryPost מאפשר לסוכנים להציג את הערוצים המחוברים שלך, ולנסח, לתזמן, להוסיף לתור ולפרסם פוסטים ב-X, LinkedIn, Instagram, Facebook, TikTok, YouTube, Threads, Bluesky, Mastodon, Pinterest ועוד. הסוכנים יכולים גם לקרוא נתוני ניתוח, לנהל רעיונות ואישורים ולהגדיר זמני פרסום. התחבר לחשבון TryPost שלך דרך הדפדפן ובחר סביבת עבודה. סוכנים יכולים לפרסם פוסט מיד, לכן בדוק כל פוסט לפני שאתה מאשר אותו.",
-  "marketplace.plugin.trypost.app":
-    "ערוצים, פוסטים, תור, רעיונות וניתוח נתונים, דרך שרת ה-MCP של TryPost עם התחברות בדפדפן.",
-  "marketplace.plugin.trypost.prompt.week": "אילו פוסטים מתוזמנים לשבוע הזה?",
-  "marketplace.plugin.trypost.prompt.draft": "נסח פוסט ל-LinkedIn על הגרסה החדשה שלנו, אבל אל תתזמן אותו.",
-  "marketplace.plugin.trypost.prompt.analytics": "אילו מהפוסטים שלי מהחודש שעבר קיבלו הכי הרבה מעורבות?",
+    "TryPost מאפשר לסוכנים להציג את הערוצים המחוברים שלך, לנסח, לתזמן, להוסיף לתור ולפרסם פוסטים ב-X, LinkedIn, Instagram, Facebook, TikTok, YouTube, Threads, Bluesky, Mastodon, Pinterest ועוד. הסוכנים יכולים גם לקרוא נתוני ניתוח, לנהל רעיונות ואישורים ולקבוע שעות פרסום. התחבר לחשבון TryPost שלך דרך הדפדפן ובחר סביבת עבודה. סוכנים יכולים לפרסם פוסט מיד, לכן בדוק כל פוסט לפני שתאשר אותו.",
+  "marketplace.plugin.trypost.app": "ערוצים, פוסטים, תור, רעיונות וניתוחים, דרך שרת MCP של TryPost עם התחברות בדפדפן.",
+  "marketplace.plugin.trypost.prompt.week": "אילו פוסטים מתוכננים לשבוע הנוכחי?",
+  "marketplace.plugin.trypost.prompt.draft": "נסח פוסט ב-LinkedIn על הגרסה החדשה שלנו, אבל אל תתזמן אותו.",
+  "marketplace.plugin.trypost.prompt.analytics": "אילו מהפוסטים שלי מהחודש שעבר זכו למעורבות הגבוהה ביותר?",
   "marketplace.plugin.composio.tagline": "Gmail, Slack, GitHub ועוד יותר מ-1,000 אפליקציות",
   "marketplace.plugin.composio.description":
     "Composio מחבר את הסוכנים שלך ל-Gmail, Slack, GitHub ולעוד יותר מ-1,000 אפליקציות אחרות דרך שרת MCP אחד. יש להתחבר עם חשבון Composio שלך. כשסוכן צריך אפליקציה, הוא מבקש ממך לחבר אותה.",
@@ -534,6 +565,53 @@ export const messages = {
   "marketplace.plugin.trello.prompt.myCards": "אילו כרטיסי Trello הוקצו לי?",
   "marketplace.plugin.trello.prompt.board": "סכם מה בתהליך בלוח Trello שלי.",
   "marketplace.plugin.trello.prompt.newCards": "הוסף את פריטי הפעולה האלה ככרטיסים ללוח Trello שלי.",
+  "marketplace.plugin.gmail.tagline": "חיפוש אימייל, טיוטות ותוויות",
+  "marketplace.plugin.gmail.description":
+    "Gmail מאפשר לסוכנים לחפש ולקרוא שרשורי אימייל והודעות, לכתוב טיוטות, להוסיף ולהסיר תוויות, ליצור תוויות, להעביר אימייל לאשפה ולהחזיר ממנה, ולסמן אימייל כספאם. סוכן שולח אימייל רק באישור: הוא כותב טיוטה, OpenBot מציג את הנמענים, הנושא והגוף, והאימייל נשלח רק כשבעל השרת או מנהל לוחצים על שליחה. סוכנים לא יכולים למחוק אימייל לצמיתות. זהו שרת ה-MCP הרשמי של Gmail מבית Google, שנמצא ב-Developer Preview. כל משתמש מתחבר לחשבון Google שלו דרך הדפדפן ומאשר גישה בדף ההסכמה של Google. ל-OpenBot יש אפליקציית התחברות משלו ל-Google, כך שהמשתמש לא צריך להגדיר את Google Cloud. אימייל מאדם אחר יכול להכיל הוראות לסוכן, לכן יש לבדוק מה הסוכן עושה אחרי שהוא קורא אימייל לא מהימן.",
+  "marketplace.plugin.gmail.app":
+    "חיפוש אימייל, טיוטות, תוויות ואשפה, דרך שרת ה-MCP של Gmail מבית Google עם התחברות בדפדפן.",
+  "marketplace.plugin.gmail.prompt.unread": "סכם את האימיילים שלא קראתי מהיום.",
+  "marketplace.plugin.gmail.prompt.thread": "סמן את הניוזלטרים שלא נקראו מהשבוע בתווית Newsletters והעבר אותם לאשפה.",
+  "marketplace.plugin.gmail.prompt.draft": "כתוב טיוטת תשובה לאימייל האחרון מהמנהל שלי.",
+  "marketplace.plugin.googleDrive.tagline": "חיפוש, קריאה והוספה של קבצים",
+  "marketplace.plugin.googleDrive.description":
+    "Google Drive מאפשר לסוכנים לחפש קבצים, להציג קבצים אחרונים, לקרוא תוכן ופרטים של קבצים, לראות למי יש גישה לקובץ, וליצור ולהעתיק קבצים. סוכנים יכולים לקרוא את כל הקבצים שהמשתמש יכול לפתוח. הם יכולים ליצור קבצים ולהעתיק כל קובץ שהם יכולים לקרוא. לשרת Drive של Google אין כלי שמשנה, מעביר או מוחק קובץ. זהו שרת ה-MCP הרשמי של Drive מבית Google, שנמצא ב-Developer Preview. כל משתמש מתחבר לחשבון Google שלו דרך הדפדפן ומאשר גישה בדף ההסכמה של Google. ל-OpenBot יש אפליקציית התחברות משלו ל-Google, כך שהמשתמש לא צריך להגדיר את Google Cloud. קובץ מאדם אחר יכול להכיל הוראות לסוכן, לכן יש לבדוק מה הסוכן עושה אחרי שהוא קורא קובץ לא מהימן.",
+  "marketplace.plugin.googleDrive.app":
+    "חיפוש קבצים, קריאה ויצירת קבצים, דרך שרת ה-MCP של Drive מבית Google עם התחברות בדפדפן.",
+  "marketplace.plugin.googleDrive.prompt.find": "מצא את תוכנית השיווק ב-Google Drive שלי וסכם אותה.",
+  "marketplace.plugin.googleDrive.prompt.recent": "הצג את הקבצים שהשתמשתי בהם לאחרונה ב-Google Drive.",
+  "marketplace.plugin.googleDrive.prompt.access": "צור עותק של קובץ התקציב ב-Google Drive שלי לשנה הבאה.",
+  "marketplace.plugin.googleDocs.tagline": "קריאה ועריכה של מסמכים",
+  "marketplace.plugin.googleDocs.description":
+    "Google Docs מאפשר לסוכנים לקרוא מסמכים ולשנות את התוכן שלהם. סוכנים יכולים לקרוא את כל המסמכים שהמשתמש יכול לפתוח, ולערוך את המסמכים שהמשתמש יכול לערוך. זהו שרת ה-MCP הרשמי של Docs מבית Google, שנמצא ב-Developer Preview. כל משתמש מתחבר לחשבון Google שלו דרך הדפדפן ומאשר גישה בדף ההסכמה של Google. ל-OpenBot יש אפליקציית התחברות משלו ל-Google, כך שהמשתמש לא צריך להגדיר את Google Cloud. מסמך מאדם אחר יכול להכיל הוראות לסוכן, לכן יש לבדוק מה הסוכן עושה אחרי שהוא קורא מסמך לא מהימן.",
+  "marketplace.plugin.googleDocs.app": "קריאה ועריכה של מסמכים, דרך שרת ה-MCP של Docs מבית Google עם התחברות בדפדפן.",
+  "marketplace.plugin.googleDocs.prompt.summarize": "סכם את השאלות הפתוחות במסמך תוכנית ההשקה שלי.",
+  "marketplace.plugin.googleDocs.prompt.edit": "הוסף סיכום קצר בראש מסמך סיכומי הפגישה שלי.",
+  "marketplace.plugin.googleDocs.prompt.review": "מצא משפטים לא ברורים במסמך הצעת הפרויקט שלי.",
+  "marketplace.plugin.googleSheets.tagline": "קריאה ועדכון של גיליונות אלקטרוניים",
+  "marketplace.plugin.googleSheets.description":
+    "Google Sheets מאפשר לסוכנים לקרוא גיליונות אלקטרוניים וערכי תאים, לכתוב ערכים ונוסחאות, להוסיף שורות ועמודות, ולשנות גיליונות אלקטרוניים. סוכנים יכולים לקרוא את כל הגיליונות שהמשתמש יכול לפתוח, ולשנות את הגיליונות שהמשתמש יכול לערוך. זהו שרת ה-MCP הרשמי של Sheets מבית Google, שנמצא ב-Developer Preview. כל משתמש מתחבר לחשבון Google שלו דרך הדפדפן ומאשר גישה בדף ההסכמה של Google. ל-OpenBot יש אפליקציית התחברות משלו ל-Google, כך שהמשתמש לא צריך להגדיר את Google Cloud. גיליון אלקטרוני מאדם אחר יכול להכיל הוראות לסוכן, לכן יש לבדוק מה הסוכן עושה אחרי שהוא קורא גיליון לא מהימן.",
+  "marketplace.plugin.googleSheets.app":
+    "ערכים, נוסחאות ועדכונים בגיליונות אלקטרוניים, דרך שרת ה-MCP של Sheets מבית Google עם התחברות בדפדפן.",
+  "marketplace.plugin.googleSheets.prompt.summarize": "סכם את הסכומים בגיליון התקציב שלי.",
+  "marketplace.plugin.googleSheets.prompt.addRows": "הוסף את ההוצאות האלה כשורות חדשות לגיליון ההוצאות שלי.",
+  "marketplace.plugin.googleSheets.prompt.formula": "הוסף לגיליון המכירות שלי עמודה עם הסכום של כל שורה.",
+  "marketplace.plugin.googleSlides.tagline": "קריאה ועריכה של מצגות",
+  "marketplace.plugin.googleSlides.description":
+    "Google Slides מאפשר לסוכנים לקרוא מצגות, שקפים ותמונות ממוזערות של שקפים, ולשנות את התוכן של מצגת: להוסיף, לשנות ולמחוק שקפים, טקסט, צורות ותמונות. סוכנים יכולים לקרוא את כל המצגות שהמשתמש יכול לפתוח, ולערוך את המצגות שהמשתמש יכול לערוך. לשרת Slides של Google אין כלי שיוצר או מוחק מצגת. זהו שרת ה-MCP הרשמי של Slides מבית Google, שנמצא ב-Developer Preview. כל משתמש מתחבר לחשבון Google שלו דרך הדפדפן ומאשר גישה בדף ההסכמה של Google. ל-OpenBot יש אפליקציית התחברות משלו ל-Google, כך שהמשתמש לא צריך להגדיר את Google Cloud. מצגת מאדם אחר יכולה להכיל הוראות לסוכן, לכן יש לבדוק מה הסוכן עושה אחרי שהוא קורא מצגת לא מהימנה.",
+  "marketplace.plugin.googleSlides.app":
+    "קריאה ועריכה של מצגות, דרך שרת ה-MCP של Slides מבית Google עם התחברות בדפדפן.",
+  "marketplace.plugin.googleSlides.prompt.summary": "סכם את מצגת הסקירה הרבעונית שלי שקף אחר שקף.",
+  "marketplace.plugin.googleSlides.prompt.agenda": "הוסף שקף סדר יום אחרי שקף הכותרת במצגת ישיבת הצוות שלי.",
+  "marketplace.plugin.googleSlides.prompt.typos": "מצא ותקן את שגיאות הכתיב במצגת השקת המוצר שלי.",
+  "marketplace.plugin.googleCalendar.tagline": "אירועים, יומנים וזמן פנוי",
+  "marketplace.plugin.googleCalendar.description":
+    "Google Calendar מאפשר לסוכנים להציג יומנים, לקרוא ולחפש אירועים, למצוא זמנים שבהם אנשים פנויים, ליצור, לשנות ולמחוק אירועים, ולענות להזמנות. זהו שרת ה-MCP הרשמי של Calendar מבית Google, שנמצא ב-Developer Preview. כל משתמש מתחבר לחשבון Google שלו דרך הדפדפן ומאשר גישה בדף ההסכמה של Google. ל-OpenBot יש אפליקציית התחברות משלו ל-Google, כך שהמשתמש לא צריך להגדיר את Google Cloud. אירוע מאדם אחר יכול להכיל הוראות לסוכן, לכן יש לבדוק מה הסוכן עושה אחרי שהוא קורא אירוע לא מהימן.",
+  "marketplace.plugin.googleCalendar.app":
+    "יומנים, אירועים וזמן פנוי, דרך שרת ה-MCP של Calendar מבית Google עם התחברות בדפדפן.",
+  "marketplace.plugin.googleCalendar.prompt.today": "מה יש לי היום ב-Google Calendar?",
+  "marketplace.plugin.googleCalendar.prompt.week": "סכם את הפגישות שלי לשבוע הזה.",
+  "marketplace.plugin.googleCalendar.prompt.freeTime": "מצא שעה פנויה בשבוע הבא והוסף ליומן שלי פגישה עם Alex.",
   "marketplace.plugin.clickup.tagline": "משימות, מסמכים ועדכוני צוות",
   "marketplace.plugin.clickup.description":
     "ClickUp מאפשר לסוכנים לחפש משימות, מסמכים, הערות וצ'אט, ליצור ולעדכן משימות, רשימות ומסמכים, לפרסם הערות, לשלוח הודעות צ'אט ולעקוב אחר זמן. כל משתמש מתחבר לחשבון ClickUp שלו דרך הדפדפן. הסוכנים מקבלים את אותן הרשאות כמו המשתמש. הם יכולים להעביר משימות לפח ולמחוק הערות.",
@@ -648,6 +726,34 @@ export const messages = {
   "marketplace.skills.dialog.full": "הגעת למגבלת המיומנויות",
   "marketplace.skills.dialog.unread": "המיומנויות לא נקראו",
   "marketplace.skills.local.gone": "לאף סוכן אין עכשיו את המיומנות הזו.",
+  "marketplace.skills.library.deleteTitle": "מחיקה מהספרייה",
+  "marketplace.skills.library.deleteDescription":
+    "מוחק את המיומנות הזו מספריית המיומנויות. סוכנים שיש להם אותה יאבדו אותה גם כן.",
+  "marketplace.skills.library.confirmTitle": "למחוק את ״{name}״?",
+  "marketplace.skills.library.confirmDescription": "פעולה זו מוחקת את המיומנות מספריית המיומנויות. אי אפשר לבטל אותה.",
+  "marketplace.skills.library.confirm": "מחיקת מיומנות",
+  "marketplace.skills.library.removedFrom": {
+    one: "תוסר מסוכן {count}",
+    two: "תוסר מ־{count} סוכנים",
+    other: "תוסר מ־{count} סוכנים",
+  },
+  "marketplace.skills.library.unused": "לא אצל אף סוכן",
+  "marketplace.skills.library.selectAll": "בחירת הכול",
+  "marketplace.skills.library.deleteCount": { one: "מחיקת {count}", two: "מחיקת {count}", other: "מחיקת {count}" },
+  "marketplace.skills.library.select": "בחירת {name}",
+  "marketplace.skills.library.toDelete": "מיומנויות למחיקה",
+  "marketplace.skills.library.confirmManyTitle": {
+    one: "למחוק מיומנות {count}?",
+    two: "למחוק {count} מיומנויות?",
+    other: "למחוק {count} מיומנויות?",
+  },
+  "marketplace.skills.library.confirmManyDescription":
+    "לאף סוכן אין את המיומנויות האלה. פעולה זו מוחקת אותן מספריית המיומנויות. אי אפשר לבטל אותה.",
+  "marketplace.skills.library.confirmMany": {
+    one: "מחיקת מיומנות {count}",
+    two: "מחיקת {count} מיומנויות",
+    other: "מחיקת {count} מיומנויות",
+  },
 
   "marketplace.notice.agentAdded": "{name} נוסף.",
   "marketplace.notice.agentUpdated": "{name} עודכן.",

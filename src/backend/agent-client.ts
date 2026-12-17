@@ -26,15 +26,23 @@ export function fixedContextCompaction(provider: AgentProvider): AgentClient["co
 export interface DiagnosticOrigin {
   readonly duringStop: boolean;
   readonly stderr?: boolean;
+  readonly shown?: boolean;
+}
+
+export interface AppliedCompaction {
+  readonly externalThreadId: string;
+  readonly contextTokens: number;
 }
 
 export interface AgentClient {
   readonly provider: AgentProvider;
+  readonly cliVersion?: string;
   readonly contextCompaction?: "events" | "request" | "native" | "handoff" | "unsupported";
   readonly compactsOnDemand?: boolean;
   promptCacheTtlMs?(externalThreadId: string): number | null;
   contextWindow?(externalThreadId: string): number | null;
-  readonly compactsItself?: boolean;
+  servesLocalModel?(externalThreadId: string): boolean;
+  readonly compactsItself?: (externalThreadId: string) => boolean;
   readonly provisionalAnswers?: boolean;
   readonly turnContext?: boolean;
   readonly userInputNote?: boolean;
@@ -43,15 +51,30 @@ export interface AgentClient {
   readonly readHistory?: ReadProviderHistory;
   readonly deferredMcpTools?: (externalThreadId: string) => boolean;
   readonly mcpToolsFixedAtStart?: (externalThreadId: string) => boolean;
+  readonly threadOpen?: (externalThreadId: string) => boolean;
   readonly catalogAsMcpTools?: (model: string) => boolean;
+  readonly toolCallRunsHiddenMcpTools?: (model: string) => boolean;
+  readonly quietAnswerMarker?: (externalThreadId: string) => boolean;
   readonly openCodeExecute?: (model: string) => boolean;
   readonly sessionMcpServerName?: (config: McpServerConfig, cwd: string) => string;
   readonly imageInput?: (externalThreadId: string) => boolean;
   readonly structuredOutput?: boolean;
   readonly canReleaseProcess?: () => boolean;
   readonly runsBackgroundWork?: () => boolean;
+  readonly backgroundWorkThreads?: () => readonly string[];
   runsTurn?(externalThreadId: string, turnId: string): boolean;
+  blockedThreads?(): ReadonlySet<string>;
   readonly replaceForNextTurn?: (threadIds: readonly string[]) => Effect.Effect<boolean>;
+  prepareCompaction?(
+    externalThreadId: string,
+    limitTokens: number,
+  ): Effect.Effect<boolean | null, ProviderClientOperationError>;
+  discardPreparedCompaction?(externalThreadId: string): Effect.Effect<void>;
+  applyPreparedCompaction?(
+    externalThreadId: string,
+    requested: boolean,
+  ): Effect.Effect<AppliedCompaction | null, ProviderClientOperationError>;
+  holdsPreparedCompaction?(externalThreadId: string): boolean;
   start(): void;
   stop(): Effect.Effect<void, ProviderClientOperationError>;
   markTurnsStoppedForShutdown?(): void;
@@ -67,8 +90,11 @@ export interface AgentClient {
   wakesAfterBackgroundWork?(externalThreadId: string): Effect.Effect<boolean, ProviderClientOperationError>;
   wakeAfterLostWork?(externalThreadId: string): Effect.Effect<void, ProviderClientOperationError>;
   archiveThread?(externalThreadId: string): Effect.Effect<void, ProviderClientOperationError>;
+  deleteThread?(externalThreadId: string): Effect.Effect<void, ProviderClientOperationError>;
   newestTurnId?(externalThreadId: string): Effect.Effect<string | null, ProviderClientOperationError>;
   nameThread?(externalThreadId: string, name: string): Effect.Effect<void, ProviderClientOperationError>;
+  threadProjectId?(externalThreadId: string): Effect.Effect<string | null, ProviderClientOperationError>;
+  carriedSessionId?(externalThreadId: string): Effect.Effect<string | null, ProviderClientOperationError>;
   releaseIdleThreads?(): Effect.Effect<void, ProviderClientOperationError>;
   releaseFolderProcesses?(folder: string): Effect.Effect<boolean | null>;
   releaseQuietBackgroundThreads?(): Effect.Effect<void, ProviderClientOperationError>;
@@ -81,6 +107,11 @@ export interface AgentClient {
     value: AgentSessionSettingValue,
   ): Effect.Effect<AgentSessionSettingsSnapshot, ProviderClientOperationError>;
   readUsageText?(model: string, prompt: string): Effect.Effect<string | null, ProviderClientOperationError>;
+  samplePromptSuggestion?(
+    externalThreadId: string,
+    turnId: string,
+    prompt: string,
+  ): Effect.Effect<string | null, ProviderClientOperationError>;
   request<T>(
     method: string,
     params: unknown,
@@ -121,6 +152,8 @@ export class ProviderSessionBusyError extends ProviderTurnActiveError {
     this.message = sourceText("error.provider.acpSessionBusy", { provider: providerName });
   }
 }
+
+export class ProviderSessionOpenTimedOutError extends Error {}
 
 export class ProviderSettingsConflictError extends Error {
   constructor(readonly providerName: string) {

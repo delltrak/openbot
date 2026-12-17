@@ -7,6 +7,7 @@ import {
   type WorkflowAnswerScope,
   type WorkflowAnswerSource,
   type WorkflowGraph,
+  type WorkflowWebhookSecret,
   workflowAnswerProblems,
   workflowAnswerSources,
   workflowAssetClipMedia,
@@ -30,7 +31,6 @@ import {
   useContext,
 } from "solid-js";
 import { useText } from "../../text";
-import { prefersReducedMotion } from "../../utils";
 import type { WorkflowGitHubCanvas } from "./workflow-github";
 import type { Box } from "./workflow-ink";
 import type { WorkflowLoop } from "./workflow-loops";
@@ -236,7 +236,7 @@ export interface WfnBoard {
   field: (id: string, key: string) => WfnFieldValue | undefined;
   setField: (id: string, key: string, value: WfnFieldValue, typing?: boolean) => void;
   setFields: (id: string, values: WfnFields) => void;
-  githubTriggers: (id: string) => string[];
+  triggersBefore: (id: string, trigger: string) => string[];
   answerNames: (id: string) => readonly string[];
   answerSources: (id: string) => readonly WorkflowAnswerSource[];
   answerProblems: (id: string) => readonly WorkflowAnswerProblem[];
@@ -244,6 +244,7 @@ export interface WfnBoard {
   duplicate?: ((id: string) => void) | undefined;
   status: (id: string) => WfnRunStatus | undefined;
   waiting: (id: string) => boolean;
+  startedAt: (id: string) => string | undefined;
   progress: (id: string) => WorkflowAgentProgress | undefined;
   error: (id: string) => string | undefined;
   retry?: ((id: string) => void) | undefined;
@@ -255,8 +256,9 @@ export interface WfnBoard {
   schedule: (id: string) => RoutineSchedule | undefined;
   setSchedule: (id: string, schedule: RoutineSchedule) => void;
   endScheduleEdit: () => void;
-  rotateWebhookSecret?: ((id: string) => Promise<string>) | undefined;
+  rotateWebhookSecret?: ((id: string) => Promise<WorkflowWebhookSecret>) | undefined;
   runStep: (id: string) => void;
+  waitsForEarlier: (id: string) => boolean;
   stopStep?: ((id: string) => void) | undefined;
   running: () => boolean;
   toolbarBelow: (id: string, bar: { width: number; height: number }) => boolean;
@@ -272,6 +274,7 @@ export interface WfnBoard {
   stretch: (id: string) => WfnStretch;
   resetSize?: ((id: string) => void) | undefined;
   results: (id: string) => readonly WfnResult[];
+  listsResults: (id: string) => boolean;
   pending: (id: string) => readonly WfnPending[];
   creditsShort: (id: string) => boolean;
   markCreditsShort: (id: string, short: boolean) => void;
@@ -321,6 +324,7 @@ export interface BoardOptions {
   dropFiles?: (id: string, files: readonly File[]) => void;
   status?: (id: string) => WfnRunStatus | undefined;
   waiting?: (id: string) => boolean;
+  startedAt?: (id: string) => string | undefined;
   progress?: (id: string) => WorkflowAgentProgress | undefined;
   error?: (id: string) => string | undefined;
   retry?: (id: string) => void;
@@ -329,8 +333,9 @@ export interface BoardOptions {
   schedule?: (id: string) => RoutineSchedule | undefined;
   setSchedule?: (id: string, schedule: RoutineSchedule) => void;
   endScheduleEdit?: () => void;
-  rotateWebhookSecret?: ((id: string) => Promise<string>) | undefined;
+  rotateWebhookSecret?: ((id: string) => Promise<WorkflowWebhookSecret>) | undefined;
   runStep?: (id: string) => void;
+  waitsForEarlier?: (id: string) => boolean;
   stopStep?: (id: string) => void;
   running?: () => boolean;
   toolbarBelow?: (id: string, bar: { width: number; height: number }) => boolean;
@@ -344,6 +349,7 @@ export interface BoardOptions {
   focus?: () => string | null;
   results?: Record<string, readonly WfnResult[]> | undefined;
   resultsOf?: (id: string) => readonly WfnResult[];
+  listsResults?: (id: string) => boolean;
   pendingOf?: (id: string) => readonly WfnPending[];
   fields?: Record<string, WfnFields> | undefined;
   features?: () => WorkflowFeatures | undefined;
@@ -485,7 +491,8 @@ const NO_ANSWER_PROBLEMS: readonly WorkflowAnswerProblem[] = [];
 
 const NO_PENDING: readonly WfnPending[] = [];
 
-export const showsStrip = (board: WfnBoard, id: string) => board.results(id).length + board.pending(id).length > 1;
+export const showsStrip = (board: WfnBoard, id: string) =>
+  board.listsResults(id) && board.results(id).length + board.pending(id).length > 1;
 
 export const makingTake = (board: WfnBoard, id: string): WfnPending | undefined => {
   const takes = board.pending(id);
@@ -961,7 +968,7 @@ export function createBoard(options: BoardOptions) {
       if (state.locked.length > 0) lockAll(state.locked, false);
     },
     field: (id, key) => state.fields[id]?.[key],
-    githubTriggers: (id) => {
+    triggersBefore: (id, trigger) => {
       const found: string[] = [];
       const seen = new Set([id]);
       let layer = [id];
@@ -970,7 +977,7 @@ export function createBoard(options: BoardOptions) {
         for (const edge of state.edges) {
           if (!layer.includes(edge.to) || seen.has(edge.from) || state.removed.includes(edge.from)) continue;
           seen.add(edge.from);
-          if (state.fields[edge.from]?.trigger === "github") found.push(edge.from);
+          if (state.fields[edge.from]?.trigger === trigger) found.push(edge.from);
           else next.push(edge.from);
         }
         layer = next;
@@ -1014,6 +1021,7 @@ export function createBoard(options: BoardOptions) {
     github: () => options.github?.(),
     status: (id) => options.status?.(id),
     waiting: (id) => options.waiting?.(id) ?? false,
+    startedAt: (id) => options.startedAt?.(id),
     progress: (id) => options.progress?.(id),
     error: (id) => options.error?.(id),
     retry: options.retry,
@@ -1027,6 +1035,7 @@ export function createBoard(options: BoardOptions) {
       unpick(id);
       options.runStep?.(id);
     },
+    waitsForEarlier: (id) => options.waitsForEarlier?.(id) ?? false,
     stopStep: options.stopStep,
     running: () => options.running?.() ?? false,
     toolbarBelow: (id, bar) => options.toolbarBelow?.(id, bar) ?? false,
@@ -1042,6 +1051,7 @@ export function createBoard(options: BoardOptions) {
     stretch: (id) => options.stretch?.(id) ?? "x",
     resetSize: options.resetSize,
     results: (id) => resultsOf(id),
+    listsResults: (id) => options.listsResults?.(id) ?? true,
     pending: (id) => options.pendingOf?.(id) ?? NO_PENDING,
     creditsShort: (id) => creditsShort().has(id),
     markCreditsShort,
@@ -1299,11 +1309,23 @@ export function createBoard(options: BoardOptions) {
     schedule();
   };
 
+  const cancelPortDrag = (stop: () => void) => {
+    stop();
+    suppressPress = true;
+    const release = () =>
+      setTimeout(() => {
+        suppressPress = false;
+      });
+    window.addEventListener("pointerup", release, { once: true, capture: true });
+    window.addEventListener("pointercancel", release, { once: true, capture: true });
+  };
+
   onSettled(() => {
     const onKey = (event: KeyboardEvent) => {
       const active = document.activeElement;
       if (options.root && !inCanvas(options.root(), active)) return;
       if (event.key === "Escape" && (state.pending || state.edge)) {
+        if (stopDrag) cancelPortDrag(stopDrag);
         setState((draft) => {
           draft.pending = null;
           draft.draft = null;
@@ -1364,7 +1386,6 @@ export function createBoard(options: BoardOptions) {
       if (id !== null || draft.removing !== null) draft.removing = id;
     });
   const showsActions = (id: string) => state.edge === id || (state.hover === id && state.pending === null);
-  const motion = !prefersReducedMotion();
 
   const shapeOf = (edge: WfnEdge, from: WfnPoint, to: WfnPoint) => {
     const loop = options.loops?.().get(edge.id);
@@ -1488,7 +1509,6 @@ export function createBoard(options: BoardOptions) {
         data-removing={
           state.removing === props.edge.id || isDoomed(props.edge.from) || isDoomed(props.edge.to) ? "" : undefined
         }
-        data-motion={motion ? "" : undefined}
         data-build={options.buildState?.(props.edge.id)}
       >
         <path class="wfn-edge-line" d={props.path} />

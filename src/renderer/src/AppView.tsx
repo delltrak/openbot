@@ -68,7 +68,7 @@ export function AppAccessGate() {
   if (!splashShownAtMount) startupSplashPlayed = true;
   const [splashShown, setSplashShown] = createSignal(splashShownAtMount);
   const splashExit = () => {
-    if (platform.chatWindow !== null) return undefined;
+    if (platform.secondaryWindow) return undefined;
     if (startupSplashPlayed) return "fade";
     return setup.setupState()?.completed === true ? "holdThenFade" : "playToEnd";
   };
@@ -92,16 +92,27 @@ export function AppAccessGate() {
     return LOCAL_ACCOUNT;
   });
   createEffect(
-    () => auth.centralAuth().status === "signed_in",
-    (signedIn) => {
-      if (signedIn && !languageStep.done()) languageStep.complete();
+    () => auth.centralAuth().status === "signed_in" && !languageStep.done(),
+    (complete) => {
+      if (complete) languageStep.complete();
     },
   );
   createEffect(started, (ready) => {
     if (ready) performance.mark("openbot:app-started");
   });
+  const [askedBeforeWorkspace, setAskedBeforeWorkspace] = createSignal(false);
+  createEffect(
+    () =>
+      !workspaceReady() &&
+      started() &&
+      auth.centralAuth().status !== "loading" &&
+      (updateRequired() || !workspaceShown()),
+    (asked) => {
+      if (asked) setAskedBeforeWorkspace(true);
+    },
+  );
   createEffect(workspaceReady, (ready) => {
-    if (ready && platform.chatWindow === null) reportWorkspaceReady();
+    if (ready && !platform.secondaryWindow && !askedBeforeWorkspace()) reportWorkspaceReady();
   });
 
   return (
@@ -201,7 +212,7 @@ export function AppAccessGate() {
       </Show>
       <WhatsNewOverlay
         ready={
-          !platform.chatWindow &&
+          !platform.secondaryWindow &&
           !updateRequired() &&
           !splashShown() &&
           gateAccount() !== null &&

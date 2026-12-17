@@ -18,9 +18,15 @@ export const messages = {
   "mobile.link.plugin.description": "Ver este plugin en el sitio web de OpenBot.",
   "mobile.link.plugin.openFailed": "No se pudo abrir la página del plugin.",
   "mobile.link.plugin.view": "Ver plugin",
+  "mobile.link.email.title": "Abre este correo en un ordenador",
+  "mobile.link.email.description":
+    "La página de correo está en OpenBot en tu ordenador. También puedes abrir el correo en un navegador.",
+  "mobile.link.email.browser": "Abrir en el navegador",
+  "mobile.link.email.openFailed": "No se pudo abrir el correo en el navegador.",
   "mobile.link.unavailable.title": "Enlace no disponible",
   "mobile.link.unavailable.description":
     "Este enlace no es válido, ya no está disponible o no es compatible con el móvil.",
+  "mobile.link.unavailable.home": "Ir al inicio",
   "mobile.link.template.signInTitle": "Inicia sesión para añadir este agente",
   "mobile.link.template.signInDescription":
     "Escanea el código QR en OpenBot en tu equipo. Después podrás revisar el agente antes de añadirlo.",

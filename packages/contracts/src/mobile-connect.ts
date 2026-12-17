@@ -49,6 +49,7 @@ export interface MobileConnectedDevice {
   connectedAt: number;
   lastActiveAt: number;
   via: "code" | "link";
+  connectLinkHostId?: string;
 }
 
 export interface AccountSession {
@@ -59,6 +60,7 @@ export interface AccountSession {
   connectedAt: number;
   lastActiveAt: number;
   hostedServer?: boolean;
+  revocable?: boolean;
 }
 
 export interface MobileConnectPayload {

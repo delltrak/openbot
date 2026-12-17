@@ -28,9 +28,16 @@ import {
   CUSTOM_PROVIDER_HARNESS_CAPABILITY,
   CUSTOM_PROVIDER_HARNESS_ROUTES,
 } from "@openbot/contracts/team-protocol/custom-provider-harness-v1";
+import {
+  CUSTOM_PROVIDER_MODEL_SETTINGS_CAPABILITY,
+  CUSTOM_PROVIDER_MODEL_SETTINGS_ROUTES,
+} from "@openbot/contracts/team-protocol/custom-provider-model-settings-v1";
 import { LIVE_VOICE_ACCOUNT_CAPABILITY } from "@openbot/contracts/team-protocol/live-voice-account-v1";
 import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "@openbot/contracts/team-protocol/provider-account-code-v1";
-import { PROVIDER_ACCOUNT_KEYS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-account-keys-v1";
+import {
+  PROVIDER_ACCOUNT_API_KEYS_CAPABILITY,
+  PROVIDER_ACCOUNT_KEYS_CAPABILITY,
+} from "@openbot/contracts/team-protocol/provider-account-keys-v1";
 import { PROVIDER_ACCOUNT_MODELS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-account-models-v1";
 import { PROVIDER_ACCOUNT_POOL_MODELS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-account-pool-models-v1";
 import { PROVIDER_ACCOUNT_POOL_STRATEGY_CAPABILITY } from "@openbot/contracts/team-protocol/provider-account-pool-strategy-v1";
@@ -39,6 +46,7 @@ import {
   type ProviderAccountRelay,
   providerAccountRelay,
 } from "@openbot/contracts/team-protocol/provider-account-relays";
+import { PROVIDER_ACCOUNTS_EVENTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-accounts-events-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-accounts-v1";
 import {
   decodeDetectedAgents,
@@ -50,7 +58,10 @@ import {
 } from "@openbot/contracts/team-protocol/provider-detection-v1";
 import { peerProviderAccountLimit } from "@openbot/contracts/team-protocol/provider-many-accounts-v2";
 import { providerSignInRelay } from "@openbot/contracts/team-protocol/provider-sign-in-relays";
-import { PROVIDER_SIGN_OUT_CAPABILITY } from "@openbot/contracts/team-protocol/provider-sign-out-v1";
+import {
+  PROVIDER_SIGN_OUT_CAPABILITY,
+  PROVIDER_SIGN_OUT_KEEPS_ACCOUNTS_CAPABILITY,
+} from "@openbot/contracts/team-protocol/provider-sign-out-v1";
 import { PROVIDER_USAGE_RESET_CAPABILITY } from "@openbot/contracts/team-protocol/provider-usage-reset-v1";
 import { PROVIDER_USE_CAPABILITY } from "@openbot/contracts/team-protocol/provider-use-v1";
 import { PROVIDERS_ADMIN_ROUTES } from "@openbot/contracts/team-protocol/providers-v1";
@@ -86,10 +97,13 @@ import {
   type HostProviderDefault,
   listCustomAgents,
   listCustomProviders,
-  listProviderAccountsWithModels,
+  loadProviderAccountParts,
+  type ProviderAccountPartsEntry,
+  type ProviderAccountPartsStore,
   type ProviderCodeLoginRoutes,
   type ProviderRuntimeRoutes,
   providerAccountCodeLoginStatus,
+  providerAccountPartLoaders,
   providerAccountSignInStatus,
   providerAccountUsage,
   providerHostSignInStatus,
@@ -139,6 +153,8 @@ import { remoteProviderRuntimes } from "../provider-updates/remote-provider-runt
 import { remoteAdminServer, serverCanAdminister, serverSupportsCapability } from "../servers/server-capabilities";
 import type { HostProviderSettings } from "../settings/ProviderSettingsSection";
 import { hostProviderKeyApi } from "../settings/provider-key-api";
+import { endpointWaitAgentNames } from "../settings/stores/general-store";
+import { usesOpenBotCloudRedirect } from "./cloud-page";
 import { webProviderRelay } from "./web-provider-relay";
 
 const CODE_LOGIN_POLL_MS = 3000;
@@ -156,7 +172,8 @@ const WEB_EXTERNAL_DESTINATIONS: Partial<Record<ExternalDestination, string>> = 
 
 export function openWebDestination(destination: ExternalDestination): Promise<void> {
   const url = WEB_EXTERNAL_DESTINATIONS[destination];
-  if (!url) return Promise.reject(new Error(currentText().t("webClient.error.linkDesktopOnly")));
+  if (!url || usesOpenBotCloudRedirect(new URL(url)))
+    return Promise.reject(new Error(currentText().t("webClient.error.linkDesktopOnly")));
   window.open(url, "_blank", "noopener");
   return Promise.resolve();
 }
@@ -180,6 +197,7 @@ function webProviderAdmin(
   liveVoiceAccount: () => boolean,
   providerRelay: (provider: AgentProviderId) => ReturnType<typeof providerSignInRelay>,
 ): ProviderAdminDesktopApi {
+  const accountParts = new Map<string, ProviderAccountPartsEntry>();
   return {
     startCodeLogin: async (provider, serverId) =>
       runTeamEffect(
@@ -264,16 +282,21 @@ function webProviderAdmin(
       runTeamEffect(
         deleteCustomProvider(request(serverId), input, customRoutes()).pipe(Effect.mapError((error) => error.cause)),
       ),
-    accounts: async (serverId) =>
-      runTeamEffect(
-        listProviderAccountsWithModels(
-          request(serverId),
-          accountModels(),
-          accountPools(),
-          liveVoiceAccount(),
-          accountPoolStrategy(),
-        ).pipe(Effect.mapError((error) => error.cause)),
-      ),
+    accounts: async (reload, serverId) => {
+      const loaders = providerAccountPartLoaders(request(serverId), {
+        models: accountModels(),
+        pools: accountPools(),
+        liveVoice: liveVoiceAccount(),
+        poolStrategy: accountPoolStrategy(),
+      });
+      const store: ProviderAccountPartsStore = {
+        current: () => accountParts.get(serverId) ?? null,
+        save: (entry) => accountParts.set(serverId, entry),
+      };
+      return runTeamEffect(
+        loadProviderAccountParts(loaders, reload, store).pipe(Effect.mapError((error) => error.cause)),
+      );
+    },
     accountUsage: async (serverId) =>
       runTeamEffect(providerAccountUsage(request(serverId)).pipe(Effect.mapError((error) => error.cause))),
     startAccountSignIn: async (input, serverId) =>
@@ -413,14 +436,7 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
         : serverSupportsCapability(options.server(), PROVIDERS_V5_CAPABILITY)
           ? PROVIDERS_V5_ROUTES
           : PROVIDERS_ADMIN_ROUTES,
-    () =>
-      serverSupportsCapability(options.server(), CUSTOM_PROVIDER_HARNESS_CHOICE_CAPABILITY)
-        ? CUSTOM_PROVIDER_HARNESS_CHOICE_ROUTES
-        : serverSupportsCapability(options.server(), CUSTOM_PROVIDER_EDIT_CAPABILITY)
-          ? CUSTOM_PROVIDER_EDIT_ROUTES
-          : serverSupportsCapability(options.server(), CUSTOM_PROVIDER_HARNESS_CAPABILITY)
-            ? CUSTOM_PROVIDER_HARNESS_ROUTES
-            : PROVIDERS_ADMIN_ROUTES,
+    () => webCustomProviderRoutes(options.server()),
     accountRelayOfServer,
     () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_MODELS_CAPABILITY),
     () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_POOL_CAPABILITY),
@@ -475,7 +491,9 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
   const accountsServerId = createMemo(() => remoteAdminServer(options.server(), PROVIDER_ACCOUNTS_CAPABILITY)?.id);
   const hostAccounts = createHostAccounts({
     serverId: accountsServerId,
-    accounts: (id) => admin.accounts(id),
+    hostSignalsChanges: () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNTS_EVENTS_CAPABILITY),
+    connection: () => (options.server()?.state === "online" ? "online" : undefined),
+    accounts: (id, reload) => admin.accounts(reload, id),
     usage: (id) => admin.accountUsage(id),
   });
   const status = createMemo(() =>
@@ -549,7 +567,10 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
       };
     },
     place: () => ({ kind: "web-server", server: options.server() }),
-    openVerificationUrl: (url) => void window.open(url, "_blank", "noopener"),
+    openVerificationUrl: (url) => {
+      const page = URL.parse(url);
+      if (page && !usesOpenBotCloudRedirect(page)) window.open(page, "_blank", "noopener,noreferrer");
+    },
     openAppDownload: () => void window.open("/download", "_blank", "noopener"),
   });
   function accountSignIn(id: string) {
@@ -643,7 +664,13 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
           }
         : {}),
       ...(remoteAdminServer(options.server(), PROVIDER_SIGN_OUT_CAPABILITY)?.id === id
-        ? { signOut: (provider: AgentProviderId) => changed(admin.signOut(provider, id)) }
+        ? {
+            signOut: (provider: AgentProviderId) => changed(admin.signOut(provider, id)),
+            signOutKeepsAccounts: serverSupportsCapability(
+              options.server(),
+              PROVIDER_SIGN_OUT_KEEPS_ACCOUNTS_CAPABILITY,
+            ),
+          }
         : {}),
       ...(remoteAdminServer(options.server(), PROVIDER_ACCOUNT_POOL_CAPABILITY)?.id === id
         ? {
@@ -672,12 +699,14 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
             connectWithCode: async (provider: AgentProviderId, accountId: string | null) =>
               connection.connectAccountWithCode(provider, accountId),
             pasteCodeSignIn: serverSupportsCapability(options.server(), "providers-v3"),
+            antigravityCodeSignIn: serverSupportsCapability(options.server(), "antigravity-account-code-sign-in-v1"),
           }
         : {}),
       ...(remoteAdminServer(options.server(), PROVIDER_ACCOUNT_KEYS_CAPABILITY)?.id === id
         ? {
             connectKey: (provider: AgentProviderId, accountId: string | null, key: string) =>
               changed(admin.connectAccountKey({ provider, accountId, key }, id)),
+            apiKeyAccounts: remoteAdminServer(options.server(), PROVIDER_ACCOUNT_API_KEYS_CAPABILITY)?.id === id,
           }
         : {}),
     };
@@ -762,6 +791,10 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     if (!store) throw new Error(currentText().t("webClient.error.saveEndpointOffline"));
     return store.updateCustomProvider(value);
   };
+  const refreshEndpoints = () =>
+    void customProviders()
+      ?.refreshCustomProviders()
+      .catch(() => undefined);
   const settings: HostProviderSettings = {
     get acpRegistry() {
       return registry();
@@ -782,6 +815,9 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
             .map((agent) => agent.name),
         ]),
       );
+    },
+    get providerEndpointWaits() {
+      return endpointWaitAgentNames(status(), options.agents());
     },
     get providerAccountUsers() {
       const host = hostAccounts.host();
@@ -816,7 +852,7 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     get providerAvailableVersions() {
       return runtimes.providerAvailableVersions();
     },
-    onDownloadProvider: (provider) => runtimes.downloadProviderRuntime(provider),
+    onDownloadProvider: runtimes.downloadProviderRuntime,
     onCancelProviderDownload: (provider) => runtimes.cancelProviderRuntimeDownload(provider),
     onUpdateProvider: (provider) => runtimes.startProviderUpdate(provider),
     get customProviders() {
@@ -840,6 +876,9 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     },
     get customProviderHarnessChoice() {
       return serverSupportsCapability(options.server(), CUSTOM_PROVIDER_HARNESS_CHOICE_CAPABILITY);
+    },
+    get customProviderModelSettings() {
+      return serverSupportsCapability(options.server(), CUSTOM_PROVIDER_MODEL_SETTINGS_CAPABILITY);
     },
     get providerKeys() {
       return providerKeys();
@@ -868,12 +907,13 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     get onShown() {
       const store = detection();
       const readsUse = providerUseServerId() !== undefined;
-      if (!store && !readsUse) return undefined;
       return () => {
+        refreshEndpoints();
         if (store) void store.scan();
         if (readsUse) refreshProviderUse();
       };
     },
+    refreshCustomProviders: refreshEndpoints,
     connection,
   };
   return {
@@ -882,4 +922,14 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     status,
     hostAccounts,
   };
+}
+
+function webCustomProviderRoutes(server: ServerSummary | undefined): CustomProviderRoutes {
+  if (serverSupportsCapability(server, CUSTOM_PROVIDER_MODEL_SETTINGS_CAPABILITY))
+    return CUSTOM_PROVIDER_MODEL_SETTINGS_ROUTES;
+  if (serverSupportsCapability(server, CUSTOM_PROVIDER_HARNESS_CHOICE_CAPABILITY))
+    return CUSTOM_PROVIDER_HARNESS_CHOICE_ROUTES;
+  if (serverSupportsCapability(server, CUSTOM_PROVIDER_EDIT_CAPABILITY)) return CUSTOM_PROVIDER_EDIT_ROUTES;
+  if (serverSupportsCapability(server, CUSTOM_PROVIDER_HARNESS_CAPABILITY)) return CUSTOM_PROVIDER_HARNESS_ROUTES;
+  return PROVIDERS_ADMIN_ROUTES;
 }

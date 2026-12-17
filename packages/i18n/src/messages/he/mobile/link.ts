@@ -16,8 +16,13 @@ export const messages = {
   "mobile.link.plugin.description": "הצגת התוסף הזה באתר של OpenBot.",
   "mobile.link.plugin.openFailed": "לא ניתן לפתוח את דף התוסף.",
   "mobile.link.plugin.view": "הצגת התוסף",
+  "mobile.link.email.title": "פתיחת ההודעה במחשב",
+  "mobile.link.email.description": "עמוד הדוא״ל נמצא ב-OpenBot במחשב. אפשר גם לפתוח את ההודעה בדפדפן.",
+  "mobile.link.email.browser": "פתיחה בדפדפן",
+  "mobile.link.email.openFailed": "לא ניתן לפתוח את ההודעה בדפדפן.",
   "mobile.link.unavailable.title": "הקישור אינו זמין",
   "mobile.link.unavailable.description": "הקישור הזה אינו תקין, אינו זמין עוד או אינו נתמך בנייד.",
+  "mobile.link.unavailable.home": "מעבר לדף הבית",
   "mobile.link.template.signInTitle": "התחברות להוספת הסוכן הזה",
   "mobile.link.template.signInDescription":
     "יש לסרוק את קוד ה-QR ב-OpenBot במחשב. לאחר מכן אפשר לעיין בסוכן לפני שמוסיפים אותו.",

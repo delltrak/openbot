@@ -9,6 +9,7 @@ import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { track } from "./analytics";
 import { startClientBrowser } from "./client-browser-worker";
 import { openXChat, readSession, readSharingEnabled } from "./extension-storage";
+import { installPanelWindows, openPanel } from "./panel-window";
 import {
   decodeStorageRequest,
   decodeXLabels,
@@ -18,6 +19,7 @@ import {
   OPEN_X_CHAT_MESSAGE,
   OUTBOX_FLUSH_MESSAGE,
   PANEL_PORT,
+  PANEL_WINDOW_MESSAGE,
   type StorageRequest,
   X_MESSAGE,
   X_OFFSCREEN_MESSAGE,
@@ -28,12 +30,14 @@ import {
 import { type QueuedPost, readOutbox, retryWait, stillSendable, writeOutbox } from "./x-outbox";
 
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+installPanelWindows();
 
 const RULES_KEY = "openbot.x-rules.v1";
 const RULES_CHECK_MS = 60 * 60 * 1_000;
 const OFFSCREEN_PAGE = "offscreen.html";
 const PANEL_PAGE = "sidepanel.html";
 const OUTBOX_ALARM = "openbot-x-outbox";
+const UPDATE_ALARM_PREFIX = "openbot-update:";
 
 let creating: Promise<void> | null = null;
 
@@ -95,13 +99,20 @@ function fromExtensionPage(sender: chrome.runtime.MessageSender): boolean {
 
 const X_SENT_NOTIFICATION = "openbot-x-sent-";
 const panels = new Set<chrome.runtime.Port>();
+const panelWindows = new Map<chrome.runtime.Port, number>();
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== PANEL_PORT || !port.sender?.url?.startsWith(chrome.runtime.getURL(PANEL_PAGE))) return;
   panels.add(port);
   void chrome.offscreen.closeDocument().catch(() => undefined);
+  port.onMessage.addListener((message) => {
+    if (!isString(message) || !message.startsWith(PANEL_WINDOW_MESSAGE)) return;
+    const windowId = Number(message.slice(PANEL_WINDOW_MESSAGE.length));
+    if (Number.isSafeInteger(windowId)) panelWindows.set(port, windowId);
+  });
   port.onDisconnect.addListener(() => {
     panels.delete(port);
+    panelWindows.delete(port);
     clientBrowser.panelClosed();
   });
 });
@@ -119,6 +130,7 @@ async function closeOffscreenIfIdle(): Promise<void> {
 
 const clientBrowser = startClientBrowser({
   panelOpen: () => panels.size > 0,
+  panelWindows: () => [...panelWindows.values()],
   ensureOffscreen,
   closeOffscreenIfIdle,
 });
@@ -251,23 +263,54 @@ async function queuePost(payload: XReplyPayload): Promise<void> {
   await flushOutbox();
 }
 
+function extensionBusy(): boolean {
+  return panels.size > 0 || activeOffscreenRequests > 0 || flushing !== null || clientBrowser.busy();
+}
+
+async function installUpdateWhenIdle(version: string): Promise<void> {
+  if (version === chrome.runtime.getManifest().version) return;
+  if (extensionBusy()) {
+    await chrome.alarms.create(`${UPDATE_ALARM_PREFIX}${version}`, { delayInMinutes: 1 });
+    return;
+  }
+  chrome.runtime.reload();
+}
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === OUTBOX_ALARM) void flushOutbox();
+  else if (alarm.name.startsWith(UPDATE_ALARM_PREFIX))
+    void installUpdateWhenIdle(alarm.name.slice(UPDATE_ALARM_PREFIX.length)).catch(() => undefined);
 });
+chrome.runtime.onUpdateAvailable.addListener(
+  (details) => void installUpdateWhenIdle(details.version).catch(() => undefined),
+);
 chrome.runtime.onStartup.addListener(() => void flushOutbox(true));
+async function loadPageScriptsInOpenTabs(): Promise<void> {
+  for (const script of chrome.runtime.getManifest().content_scripts ?? []) {
+    for (const tab of await chrome.tabs.query({ url: script.matches }).catch(() => [])) {
+      if (tab.id === undefined || tab.discarded) continue;
+      const target = { tabId: tab.id };
+      if (script.css?.length) await chrome.scripting.insertCSS({ target, files: script.css }).catch(() => undefined);
+      if (script.js?.length) await chrome.scripting.executeScript({ target, files: script.js }).catch(() => undefined);
+    }
+  }
+}
+
 chrome.runtime.onInstalled.addListener((details) => {
   void flushOutbox(true);
-  if (details.reason === "install" || details.reason === "update")
+  if (details.reason === "install" || details.reason === "update") {
+    void loadPageScriptsInOpenTabs();
     void track("extension_installed", {
       reason: details.reason,
       ...(details.previousVersion ? { from_version: details.previousVersion } : {}),
     });
+  }
 });
 void flushOutbox();
 chrome.notifications.onClicked.addListener((id) => {
   if (id.startsWith(X_SENT_NOTIFICATION)) {
     void track("x_reply_action", { action: "notification_opened" });
-    void chrome.sidePanel.open({ windowId: chrome.windows.WINDOW_ID_CURRENT }).catch(() => undefined);
+    openPanel();
     void openXChat(id.slice(X_SENT_NOTIFICATION.length)).then(() => {
       for (const port of panels) port.postMessage(OPEN_X_CHAT_MESSAGE);
     });

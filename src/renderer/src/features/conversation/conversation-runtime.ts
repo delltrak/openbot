@@ -1,17 +1,22 @@
 import type {
+  AgentEmailSendSettings,
   AgentNotificationLevelsSnapshot,
   AgentSessionSettings,
   AskSideQuestionInput,
   AttachmentSummary,
   FilePreview,
+  NearWalletDesktopApi,
   OpenBotDesktopApi,
   ResetAgentSessionSettingInput,
+  RetryTurnInput,
   SaveSkillSuggestionInput,
   SaveSkillSuggestionResult,
   SetAgentSessionSettingInput,
   TestRoutineInput,
+  UpdateAgentEmailSendInput,
   WithdrawFeedbackResult,
 } from "@openbot/contracts/ipc";
+import type { AgentMemorySourceApi } from "@openbot/ui/features/conversation/AgentMemorySource";
 import type { AttachmentMediaSource } from "@openbot/ui/features/conversation/AttachmentCards";
 import type { ImageCopies } from "@openbot/ui/features/conversation/ImageLightbox";
 import type { AgentSkillCalls, SkillCatalogCalls } from "../../skills-port";
@@ -25,6 +30,7 @@ import type { AgentMemoriesApi } from "./memories-port";
 import type { EventRoutinesApi } from "./routine-webhooks-api";
 import type { AgentRoutinesApi, RoutineResultsCalls } from "./routines-port";
 import type { CodexLivePort } from "./stores/codex-live-conversation-store";
+import type { GeminiLivePort } from "./stores/gemini-live-conversation-store";
 
 export interface ConversationRuntime {
   agent: Pick<
@@ -66,6 +72,8 @@ export interface ConversationRuntime {
     | "stop"
     | "answerPermission"
     | "answerHttpSignIn"
+    | "changeElementNotes"
+    | "takeElementNotes"
     | "releaseControl"
     | "setVisible"
     | "startTeach"
@@ -92,9 +100,12 @@ export interface ConversationRuntime {
   sideQuestionThreads?: boolean | undefined;
   dictation?: boolean | undefined;
   liveVoice?: CodexLivePort | undefined;
+  geminiLive?: GeminiLivePort | undefined;
   skillCatalog?: SkillCatalogCalls | undefined;
   withdrawFeedback?: ((input: { agentId: string; messageId: string }) => Promise<WithdrawFeedbackResult>) | undefined;
+  nearWallet?: NearWalletDesktopApi | undefined;
   saveSkillSuggestion?: ((input: SaveSkillSuggestionInput) => Promise<SaveSkillSuggestionResult>) | undefined;
+  retryTurn?: ((input: RetryTurnInput) => Promise<void>) | undefined;
   previewAttachment?: (attachment: AttachmentSummary) => Promise<FilePreview>;
   attachmentMedia?: AttachmentMediaSource;
   imageCopies?: ImageCopies | undefined;
@@ -117,6 +128,9 @@ export interface ConversationRuntime {
         sharedTables: SharedTableCalls;
         agentTemplates: AgentTemplatePublishCalls;
         eventRoutines?: EventRoutinesApi | undefined;
+        memorySource?: AgentMemorySourceApi | undefined;
+        emailSend?: AgentEmailSendCalls | undefined;
+        meetModelSettings?: OpenBotDesktopApi["agent"]["meetModelSettings"] | undefined;
         sessionSettings?:
           | {
               read(agentId: string): Promise<AgentSessionSettings>;
@@ -127,6 +141,12 @@ export interface ConversationRuntime {
           | undefined;
       }
     | undefined;
+}
+
+export interface AgentEmailSendCalls {
+  read(agentId: string): Promise<AgentEmailSendSettings>;
+  update(input: UpdateAgentEmailSendInput): Promise<AgentEmailSendSettings>;
+  subscribe(listener: () => void): () => void;
 }
 
 export interface AgentNotificationLevelCalls {

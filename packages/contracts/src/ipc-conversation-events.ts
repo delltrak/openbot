@@ -17,6 +17,14 @@ export interface RoutineConversationEvent {
 
 export const ROUTINE_RUN_EVENT_ITEM_TYPE_PREFIX = "routine-run-event:";
 
+export function routineCardMessageId(runId: string): string {
+  return `routine-card:${runId}`;
+}
+
+export function routineReportMessageId(runId: string): string {
+  return `routine-report:${runId}`;
+}
+
 export type RoutineRunConversationEventStatus = Exclude<RoutineRunStatus, "queued">;
 
 export interface RoutineRunConversationEvent {
@@ -350,6 +358,17 @@ export function isNoAnswerNotice(message: ConversationMessage): boolean {
     message.source === "system" &&
     message.status === "completed" &&
     message.itemType === NO_ANSWER_NOTICE_ITEM_TYPE
+  );
+}
+
+export const TURN_FAILURE_NOTICE_ITEM_TYPE = "turn-failure-notice";
+
+export function isTurnFailureNotice(message: ConversationMessage): boolean {
+  return (
+    message.author === "system" &&
+    message.source === "system" &&
+    message.status === "completed" &&
+    message.itemType === TURN_FAILURE_NOTICE_ITEM_TYPE
   );
 }
 

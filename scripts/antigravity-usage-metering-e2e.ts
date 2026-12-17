@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { AGENT_PROVIDERS, decodeUsageTokens, type UsageTokens } from "@openbot/contracts/ipc";
 import { Effect } from "effect";
 import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
+import { completeLines } from "./complete-lines";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/antigravity-usage-metering-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-antigravity-metering-"));
@@ -47,6 +48,7 @@ if (process.argv[2] === "--version") {
   process.stdout.write("1.5.4\\n");
   process.exit(0);
 }
+if (process.argv[2] === "-p") process.exit(0);
 const fs = require("node:fs");
 const NL = String.fromCharCode(10);
 const log = (entry) => fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify({ pid: process.pid, ...entry }) + NL);
@@ -72,7 +74,7 @@ function handle(message) {
     const [input, cached, output, thought] = match.slice(1).map(Number);
     return write({ id: message.id, result: { stopReason: "end_turn", usage: {
       inputTokens: input, outputTokens: output, cachedReadTokens: cached, cachedWriteTokens: 0,
-      thoughtTokens: thought, totalTokens: input + output + thought,
+      thoughtTokens: thought, totalTokens: input + cached + output,
     } } });
   }
   write({ id: message.id, result: {} });
@@ -111,6 +113,7 @@ const report: {
   cases: CaseReport[];
   analytics?: { processedTokens: number; turns: number; missingUsageTurns: number };
   planUsage?: { windows: number; googleRequests: string[]; prompts: number };
+  externalToolFallback?: boolean;
   passed: boolean;
   error?: string;
 } = { cases: [], passed: false };
@@ -162,8 +165,7 @@ function protocol(): LogEntry[] {
   } catch {
     return [];
   }
-  return text
-    .split("\n")
+  return completeLines(text)
     .filter(Boolean)
     .map((line) => JSON.parse(line));
 }
@@ -236,9 +238,9 @@ async function check(name: string, threadId: string, index: number, sent: Turn):
       uncachedInput: sent.input,
       cachedInput: sent.cached,
       cacheCreation: 0,
-      output: sent.output + sent.thought,
+      output: sent.output,
     },
-    `${name}: the turn's own tokens, with thinking as output`,
+    `${name}: the turn's own tokens, with thinking only inside the output`,
   );
   result.passed = true;
 }
@@ -261,6 +263,23 @@ const idle = (agentId: string) =>
 
 try {
   await runCauseEffect(agents.initialize());
+  await runCauseEffect(
+    agents.saveMcpServer({
+      config: {
+        id: "",
+        name: "notes",
+        transport: "http",
+        enabled: true,
+        url: "http://127.0.0.1:1/mcp",
+        headers: [],
+        command: "",
+        args: [],
+        env: [],
+        envPassthrough: [],
+        workingDirectory: "",
+      },
+    }),
+  );
   const first: Turn = { input: 12_000, cached: 4_000, output: 800, thought: 300 };
   const agent = await runCauseEffect(
     agents.createAgent({
@@ -279,8 +298,8 @@ try {
   await send(agent.id, { input: 6_000, cached: 5_000, output: 200, thought: 0 }, "smaller second turn");
   await check("smaller second turn", threadId, 1, { input: 6_000, cached: 5_000, output: 200, thought: 0 });
 
-  await send(agent.id, { input: 15_000, cached: 6_000, output: 900, thought: 400 }, "larger third turn");
-  await check("larger third turn", threadId, 2, { input: 15_000, cached: 6_000, output: 900, thought: 400 });
+  await send(agent.id, { input: 15_000, cached: 6_000, output: 29_306, thought: 12_172 }, "larger third turn");
+  await check("larger third turn", threadId, 2, { input: 15_000, cached: 6_000, output: 29_306, thought: 12_172 });
 
   const cacheRead: Turn = { input: 3_165, cached: 100_717, output: 700, thought: 120 };
   await send(agent.id, cacheRead, "turn with more cache reads than input");
@@ -305,6 +324,12 @@ try {
   const promptsBefore = protocol().filter((entry) => entry.prompt !== undefined).length;
   const plan = await runCauseEffect(agents.getUsage(agent.id));
   const prompts = protocol().flatMap((entry) => (entry.prompt === undefined ? [] : [entry.prompt]));
+  const firstPrompt = prompts[0] ?? "";
+  report.externalToolFallback =
+    firstPrompt.includes("Your MCP servers: notes") &&
+    firstPrompt.includes('openbot.tool_call: {"name":"<server>.<tool>"') &&
+    !firstPrompt.includes("for built-ins only");
+  assert.ok(report.externalToolFallback, "The agent can use tool_call for a missing tool on the notes server.");
   report.planUsage = {
     windows: plan.limits.filter((limit) => limit.primary || limit.secondary).length,
     googleRequests: [...googleRequests],
@@ -325,10 +350,7 @@ try {
     turns: analytics.totals.turns,
     missingUsageTurns: analytics.totals.missingUsageTurns,
   };
-  const sent = report.cases.reduce(
-    (sum, entry) => sum + entry.sent.input + entry.sent.cached + entry.sent.output + entry.sent.thought,
-    0,
-  );
+  const sent = report.cases.reduce((sum, entry) => sum + entry.sent.input + entry.sent.cached + entry.sent.output, 0);
   assert.equal(analytics.totals.turns, 5, "Analytics count every turn.");
   assert.equal(analytics.totals.missingUsageTurns, 0, "Every turn has usage.");
   assert.equal(analytics.totals.processedTokens, sent, "Analytics count every turn's tokens once.");

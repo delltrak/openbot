@@ -12,6 +12,7 @@ export const messages = {
   "error.connector.githubOffline":
     "OpenBot לא מצליח להגיע אל GitHub. יש לבדוק את החיבור לאינטרנט ואת הגדרות ה-DNS של המחשב או השרת שמריץ את OpenBot, ולנסות שוב.",
   "error.connector.githubExpired": "החיבור ל-GitHub פג תוקף. יש לחבר את GitHub מחדש.",
+  "error.connector.githubTooManyAccounts": "OpenBot יכול לחבר עד {limit} חשבונות GitHub. יש להסיר קודם חשבון אחד.",
   "error.connector.githubFileUnreadable": "קובץ החיבור ל-GitHub אינו קריא.",
   "error.connector.githubFileTooLarge": "קובץ החיבור ל-GitHub גדול מדי.",
   "error.connector.linkDenied": "ההתחברות ל-Link נדחתה.",
@@ -97,6 +98,8 @@ export const messages = {
     "לא ניתן להתקין את ה-CLI של Bitwarden בשרת הזה. יש לבדוק את חיבור הרשת שלו ולהתחבר שוב.",
   "error.connector.bitwardenCliCannotStart":
     "ה-CLI של Bitwarden לא הופעל בשרת הזה. יש להתחבר שוב. אם הוא עדיין לא מופעל, יש לבחור עזרה > דיווח על בעיה.",
+  "error.connector.bitwardenCliOutdated":
+    "Bitwarden דחה את ה-CLI של Bitwarden בשרת הזה כי הוא ישן מדי. עדכנו את OpenBot בשרת הזה ואז התחברו שוב. אם התקנתם את bw בשרת הזה בעצמכם, עדכנו גם אותו.",
   "error.connector.bitwardenFileUnreadable": "קובץ החיבור ל-Bitwarden אינו קריא.",
   "error.connector.passwordManagerUnknown": "OpenBot לא מכיר את מנהל הסיסמאות הזה.",
   "error.connector.passwordManagerMethod": "מנהל הסיסמאות הזה לא יכול להתחבר בדרך הזאת.",

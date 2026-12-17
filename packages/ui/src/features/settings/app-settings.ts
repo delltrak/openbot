@@ -23,10 +23,13 @@ export const ACTION_SOUND_CHOICES = ["off", ...SOUND_THEMES] as const satisfies 
 export interface GeneralSettingsValue {
   launchAtLogin: boolean | null;
   keepRunningInBackground: boolean | null;
+  showInDock: boolean | null;
   keepAwake: boolean | null;
   keepAwakeOnBattery: boolean | null;
   restoreLastWorkspace: boolean;
   quitGuard: QuitGuard | null;
+  useGpu: boolean | null;
+  useGpuAtStart: boolean | null;
   externalLinkTarget: ExternalLinkTarget;
   desktopNotifications: boolean;
   notificationPreview: boolean;
@@ -51,16 +54,20 @@ export interface GeneralSettingsValue {
   autoDownloadUpdates: boolean;
   allowRemoteUpdates: boolean;
   autoInstallUpdates: boolean;
+  earlyAccessUpdates: boolean;
   productAnalytics: boolean;
 }
 
 export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsValue = {
   launchAtLogin: null,
   keepRunningInBackground: null,
+  showInDock: null,
   keepAwake: null,
   keepAwakeOnBattery: null,
   restoreLastWorkspace: true,
   quitGuard: null,
+  useGpu: null,
+  useGpuAtStart: null,
   externalLinkTarget: DEFAULT_EXTERNAL_LINK_PREFERENCE.target,
   desktopNotifications: true,
   notificationPreview: true,
@@ -85,5 +92,6 @@ export const DEFAULT_GENERAL_SETTINGS: GeneralSettingsValue = {
   autoDownloadUpdates: true,
   allowRemoteUpdates: true,
   autoInstallUpdates: false,
+  earlyAccessUpdates: false,
   productAnalytics: false,
 };

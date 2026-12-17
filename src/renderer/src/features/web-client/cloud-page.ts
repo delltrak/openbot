@@ -1,4 +1,4 @@
-import { isOpenBotCloudHostname } from "@openbot/contracts/local-network";
+import { isOpenBotCloudHostname, isOpenBotCloudUrl } from "@openbot/contracts/local-network";
 
 /** True when this page is served by openbot.run or one of its subdomains. */
 export function pageUsesOpenBotCloud(): boolean {
@@ -16,4 +16,8 @@ export function requestTargetsOpenBotCloud(input: RequestInfo | URL): boolean {
   } catch {
     return false;
   }
+}
+
+export function usesOpenBotCloudRedirect(url: URL): boolean {
+  return isOpenBotCloudHostname(url.hostname) || url.searchParams.getAll("redirect_uri").some(isOpenBotCloudUrl);
 }

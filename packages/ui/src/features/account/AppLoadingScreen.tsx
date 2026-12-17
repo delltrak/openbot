@@ -1,6 +1,6 @@
 import type { AppTextKey } from "@openbot/i18n";
 import { createEffect, createSignal, For, onCleanup, onSettled } from "solid-js";
-import { documentStillFaces } from "../../document-rendering";
+import { stillFacesEnabled } from "../../document-rendering";
 import { PlushLoader } from "../../plush-loader";
 import { useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
@@ -32,6 +32,7 @@ export interface AppLoadingScreenProps {
   label?: string;
   /** Fixed status for the thinking or quiet scene. */
   title?: string;
+  detail?: string | undefined;
   exit?: "playToEnd" | "holdThenFade" | "fade" | undefined;
   /** Skip the entrance delay when taking over from another loading screen. */
   immediate?: boolean;
@@ -74,7 +75,7 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
       if (!ready || holdTimer !== undefined || exitTimer !== undefined || exited) return;
       clearInterval(statusTimer);
       const hold =
-        props.exit === "holdThenFade" && props.scene !== "quiet" && !prefersReducedMotion() && !documentStillFaces();
+        props.exit === "holdThenFade" && props.scene !== "quiet" && !prefersReducedMotion() && !stillFacesEnabled();
       const remaining = hold && shownAt > 0 ? MIN_SHOWN_MS - (performance.now() - shownAt) : 0;
       if (remaining > 0) {
         mountViews();
@@ -129,7 +130,9 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
       onAnimationStart={handleAnimationStart}
       onAnimationEnd={handleAnimationEnd}
     >
-      <span class="sr-only">{props.label ?? props.title ?? t("webClient.loading")}</span>
+      <span class="sr-only">
+        {props.label ?? props.title ?? t("webClient.loading")} {props.detail}
+      </span>
       {props.scene === "thinking" ? (
         <div class="app-loading-stage">
           <PlushLoader layout="stack" size={THINKING_SIZE} />
@@ -142,7 +145,7 @@ export function AppLoadingScreen(props: AppLoadingScreenProps) {
           </p>
         </div>
       ) : (
-        <AppLoadingMark title={props.scene === "quiet" ? props.title : undefined} />
+        <AppLoadingMark title={props.scene === "quiet" ? props.title : undefined} detail={props.detail} />
       )}
     </main>
   );

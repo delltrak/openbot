@@ -1,7 +1,5 @@
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import Pin from "lucide-react-native/icons/pin";
-import PinOff from "lucide-react-native/icons/pin-off";
 import { type PropsWithChildren, useEffect } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
@@ -12,6 +10,7 @@ import { useAppDrawer } from "@/features/servers/components/app-drawer-shell";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { END_X } from "@/shared/lib/text-direction";
+import { Pin, PinOff } from "@/shared/ui/icons";
 
 import { PIN_COMMIT_DISTANCE, PIN_REVEAL_DISTANCE, useAgentPinSwipe } from "./use-agent-pin-swipe";
 
@@ -76,9 +75,9 @@ function PinAction({
           style={[{ backgroundColor: pinBlocked ? danger : accent }, circleStyle]}
         />
         {pinned ? (
-          <PinOff color={String(foreground)} size={22} strokeWidth={1.8} />
+          <PinOff color={String(foreground)} size={22} />
         ) : (
-          <Pin color={String(foreground)} fill={String(foreground)} size={22} strokeWidth={1.8} />
+          <Pin color={String(foreground)} fill={String(foreground)} size={22} />
         )}
         <Typography.Paragraph type="body-xs" weight="semibold" style={{ color: foreground }}>
           {t(pinned ? "mobile.agent.pin.unpin" : "mobile.agent.pin.pin")}

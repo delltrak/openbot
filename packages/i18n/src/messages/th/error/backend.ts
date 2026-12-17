@@ -6,6 +6,7 @@ export const messages = {
   "error.backend.databaseIntegrity": "ฐานข้อมูล OpenBot ไม่ผ่านการตรวจสอบความสมบูรณ์",
   "error.backend.creditsHoldAdminOnly": "เฉพาะเจ้าของหรือผู้ดูแลของเซิร์ฟเวอร์นี้เท่านั้นที่อนุญาตให้เอเจนต์ใช้เครดิตได้",
   "error.backend.creditsHoldShort": "เครดิตยังไม่เพียงพอ",
+  "error.backend.creditsHoldAgentsOff": "เอเจนต์บนเซิร์ฟเวอร์นี้ใช้เครดิตไม่ได้ ขอให้เจ้าของหรือผู้ดูแลเซิร์ฟเวอร์เปิดใช้",
   "error.backend.webhookRouteLimit": "โฮสต์หนึ่งมีงานประจำแบบ webhook ได้ไม่เกิน {limit} รายการ",
   "error.backend.webhookSettingsInvalid": "ตรวจสอบการตั้งค่า webhook แล้วลองอีกครั้ง",
   "error.backend.webhookSenderSecretInvalid": "วางรหัสลับสำหรับการลงนามจากผู้ส่งให้ครบถ้วน รหัสลับมี 16 ถึง 1024 อักขระและไม่มีช่องว่าง",
@@ -54,12 +55,15 @@ export const messages = {
   "error.backend.browserSignInLoadFailed":
     "OpenBot ไม่สามารถโหลดหน้าในหน้าต่างลงชื่อเข้าใช้ได้ ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต แล้วเปิดหน้าต่างลงชื่อเข้าใช้อีกครั้ง",
   "error.backend.browserSignInReadFailed": "OpenBot ไม่สามารถอ่านการลงชื่อเข้าใช้จากหน้าต่างได้",
+  "error.backend.browserSignInSitePrompt":
+    "เว็บไซต์นี้ขอชื่อผู้ใช้และรหัสผ่านของตัวเอง OpenBot ส่งการลงชื่อเข้าใช้แบบนี้จากคอมพิวเตอร์เครื่องนี้ไม่ได้",
   "error.backend.browserStopUnsupported": "โฮสต์ระยะไกลนี้หยุดการโหลดหน้าไม่ได้",
   "error.backend.browserLocationFailed": "ไม่สามารถตั้งตำแหน่งสำหรับหน้านี้ได้",
   "error.backend.browserPermissionsUnsupported": "โฮสต์ระยะไกลนี้ตอบคำขอตำแหน่งไม่ได้",
   "error.backend.browserLocationRequired": "ส่งตำแหน่งของอุปกรณ์เพื่ออนุญาตคำขอ",
   "error.backend.browserHttpSignInInactive": "เว็บไซต์นี้ไม่ได้ขอให้ลงชื่อเข้าใช้แล้ว โหลดหน้าใหม่เพื่อลองอีกครั้ง",
   "error.backend.browserHttpSignInUnsupported": "โฮสต์ระยะไกลนี้รับการลงชื่อเข้าใช้เว็บไซต์ไม่ได้",
+  "error.backend.browserElementNotesUnavailable": "บันทึกบนองค์ประกอบของหน้าใช้ไม่ได้ในแท็บหรือโฮสต์นี้",
   "error.backend.sharedDataLocalOnly": "ข้อมูลที่แชร์จัดการบนคอมพิวเตอร์ที่รันเอเจนต์เหล่านี้",
   "error.backend.browserUrlProtocol": "อนุญาตเฉพาะ URL เบราว์เซอร์แบบ HTTP(S) เท่านั้น",
   "error.backend.sunshineNotReady": "Sunshine ไม่พร้อมใช้งาน",
@@ -104,6 +108,8 @@ export const messages = {
   "error.backend.channelRoutingTooLong": "คำขอนี้เกินขีดจำกัดบริบทของการกำหนดเส้นทาง เลือกสมาชิกหรือส่งคำขอที่สั้นลง",
   "error.backend.channelTaskMemberRequired": "เลือกสมาชิกสำหรับงานนี้",
   "error.backend.channelTaskStopped": "หยุดแล้ว ทำต่อหรือมอบหมายงานนี้ใหม่",
+  "error.backend.channelSteerUnconfirmed":
+    "เอเจนต์ไม่ได้ยืนยันว่าได้รับข้อความใหม่ของคุณ ตรวจสอบคำตอบล่าสุดของเอเจนต์ แล้วดำเนินการต่อหรือมอบหมายงานนี้ใหม่",
   "error.backend.channelRoutingUnreadable": "หัวหน้าช่องกำหนดเส้นทางข้อความนี้ไม่ได้ มอบหมายให้สมาชิกใหม่",
   "error.backend.channelRoutingFailed": "การกำหนดเส้นทางล้มเหลว เลือกสมาชิกหรือลองอีกครั้ง",
   "error.backend.channelLeadTimedOut": "หัวหน้าช่องไม่ตอบภายในเวลาที่กำหนด เลือกสมาชิกหรือลองอีกครั้ง",
@@ -135,6 +141,7 @@ export const messages = {
   "error.backend.memoryOperationFailed": "การดำเนินการกับความจำล้มเหลว ลองอีกครั้ง",
   "error.backend.memoryGone": "ความจำนี้ไม่มีอยู่แล้ว",
   "error.backend.routineGone": "งานประจำนี้ไม่มีอยู่แล้ว",
+  "error.backend.routineCheckScriptInvalid": "สคริปต์ตรวจสอบต้องเป็นชื่อไฟล์ในโฟลเดอร์สคริปต์ของเอเจนต์",
   "error.backend.routineRunGone": "การรันงานประจำนี้ไม่มีอยู่แล้ว",
   "error.backend.routineRunFailedNoReason": "การรันหยุดพร้อมข้อผิดพลาด แต่ไม่มีเหตุผลแจ้งมา เปิดการรันเพื่อดูว่าเอเจนต์ทำอะไรไปบ้าง",
   "error.backend.turnNotStarted": "ผู้ให้บริการไม่ได้เริ่มรอบนี้",
@@ -158,7 +165,7 @@ export const messages = {
   "error.backend.draftAttachmentLimit": "เก็บไฟล์แนบฉบับร่างได้ไม่เกิน {limit} ไฟล์",
   "error.backend.recipientRequired": "ต้องมีผู้รับอย่างน้อยหนึ่งราย",
   "error.backend.recipientLimit": "ข้อความหนึ่งมีผู้รับได้ไม่เกิน {limit} ราย",
-  "error.backend.attachmentDraftGone": "ไม่มีไฟล์แนบฉบับร่างนี้แล้ว: {id}",
+  "error.backend.attachmentDraftGone": "ไฟล์แนบไม่พร้อมใช้งานแล้ว นำออกแล้วแนบใหม่อีกครั้ง",
   "error.backend.attachmentInQueueEdit": "ไฟล์แนบเป็นของการแก้ไขในคิว",
   "error.backend.messageEmpty": "ข้อความต้องไม่ว่างเปล่า",
   "error.backend.attachLimit": "แนบไฟล์ได้ไม่เกิน {limit} ไฟล์",
@@ -253,6 +260,7 @@ export const messages = {
   "error.backend.mcpHeaderNameInvalid":
     "ชื่อส่วนหัวต้องไม่มีช่องว่างหรือสัญลักษณ์ เช่น : ( ) / ใช้ชื่ออย่าง Authorization แล้วใส่คีย์หรือโทเค็นใน “ค่า”",
   "error.backend.mcpServerNoAnswer": "เซิร์ฟเวอร์ไม่ตอบภายใน {seconds} วินาที",
+  "error.backend.mcpServerNoAnswerWithOutput": "เซิร์ฟเวอร์ไม่ตอบภายใน {seconds} วินาที เซิร์ฟเวอร์เขียนว่า: {detail}",
   "error.backend.mcpSignInNotAccepted": "เซิร์ฟเวอร์ไม่ยอมรับการลงชื่อเข้าใช้นั้น",
   "error.backend.mcpSignInGrantRefused":
     "เซิร์ฟเวอร์ไม่ยอมรับการลงชื่อเข้าใช้ ลงชื่อเข้าใช้อีกครั้ง หากยังมีปัญหา ตรวจสอบว่าบัญชีของคุณอยู่ในไซต์หรือภูมิภาคเดียวกับแอปนี้",
@@ -260,8 +268,20 @@ export const messages = {
     "เซิร์ฟเวอร์ปฏิเสธบัญชีที่คุณใช้ลงชื่อเข้าใช้ ตรวจสอบว่าบัญชีนี้ใช้บริการได้ หากต้องการใช้บัญชีอื่น ให้ออกจากระบบ แล้วลงชื่อเข้าใช้อีกครั้ง",
   "error.backend.mcpSignInClientRefused":
     "เซิร์ฟเวอร์ลงชื่อเข้าใช้ไม่ยอมรับ OpenBot ตอนทำการลงชื่อเข้าใช้ให้เสร็จ ลงชื่อเข้าใช้อีกครั้ง: OpenBot จะลงทะเบียนกับเซิร์ฟเวอร์ใหม่",
+  "error.backend.googleSignInNeedsAccount": "ลงชื่อเข้าใช้บัญชี OpenBot ก่อน OpenBot ต้องใช้บัญชีนี้เพื่อลงชื่อเข้าใช้ Google ให้เสร็จ",
+  "error.backend.googleSignInUnavailable": "OpenBot ลงชื่อเข้าใช้ Google ไม่สำเร็จ ลองอีกครั้งภายหลัง",
+  "error.backend.googleMcpDailyLimit": "{service} ใช้ถึงขีดจำกัดของ OpenBot สำหรับบัญชี Google นี้แล้ววันนี้ ใช้ได้อีกครั้งพรุ่งนี้",
+  "error.backend.googleMcpLimited": "Google จำกัดการใช้ {service} ชั่วคราว ลองอีกครั้งภายหลัง",
+  "error.backend.googleAppsLimitReached":
+    "{service} หยุดแล้ว: เซิร์ฟเวอร์นี้ใช้ขีดจำกัดเครดิตรายเดือนสำหรับแอป Google ครบแล้ว เจ้าของหรือผู้ดูแลระบบเปลี่ยนขีดจำกัดได้ที่ การตั้งค่าเซิร์ฟเวอร์ > แอป Google",
+  "error.backend.googleAppsNoCredits":
+    "{service} หยุดแล้ว: เซิร์ฟเวอร์นี้มีเครดิตไม่พอสำหรับการเรียกแอป Google เพิ่ม เจ้าของหรือผู้ดูแลระบบซื้อเครดิตได้ที่ การตั้งค่าเซิร์ฟเวอร์ > แอป Google",
+  "error.backend.googleAppsCreditsUnavailable": "ตอนนี้ OpenBot รับเครดิตสำหรับการเรียก {service} ไม่ได้ โปรดลองอีกครั้งภายหลัง",
+  "error.backend.googleAppsMonthlyLimit": "เซิร์ฟเวอร์นี้ไม่มีการเรียกแอป Google แบบชำระเงินเหลือในเดือนนี้ เพิ่มเครดิต แล้วลองอีกครั้ง",
   "error.backend.mcpSignInAppRefused":
     "เซิร์ฟเวอร์ลงชื่อเข้าใช้ไม่ยอมรับแอปลงชื่อเข้าใช้ของเซิร์ฟเวอร์นี้ ตรวจสอบ client ID และ client secret ของแอปลงชื่อเข้าใช้ แล้วลงชื่อเข้าใช้อีกครั้ง",
+  "error.backend.mcpSignInAppSecretMissing":
+    "เซิร์ฟเวอร์ลงชื่อเข้าใช้ต้องใช้ client secret ป้อน client secret ในแอปลงชื่อเข้าใช้ของเซิร์ฟเวอร์นี้ แล้วลงชื่อเข้าใช้อีกครั้ง",
   "error.backend.mcpCommandNotFound": "ไม่พบคำสั่ง: {command}",
   "error.backend.mcpProviderLimit":
     "เอเจนต์นี้ใช้เซิร์ฟเวอร์ MCP ได้จำนวนจำกัด หากต้องการใช้เซิร์ฟเวอร์นี้ ให้ปิดเซิร์ฟเวอร์ MCP ที่เอเจนต์ไม่ต้องใช้",
@@ -296,6 +316,10 @@ export const messages = {
   "error.backend.mcpServerFailedToStart": "เซิร์ฟเวอร์ไม่เริ่มทำงาน: {reason}",
   "error.backend.mcpServerProgramMissing":
     "OpenBot ไม่สามารถเริ่มเซิร์ฟเวอร์ MCP {name} ได้ เพราะไม่ได้ติดตั้งโปรแกรมของเซิร์ฟเวอร์บนคอมพิวเตอร์ที่รัน OpenBot ติดตั้งแอปที่ให้ {name} บนคอมพิวเตอร์เครื่องนั้น หรือปิด {name} ใน มาร์เก็ตเพลส, แอป",
+  "error.backend.mcpServerToolSchemaUnsupported":
+    "{provider} ใช้เซิร์ฟเวอร์ MCP {name} ไม่ได้ เพราะเครื่องมือ {tool} มีรูปแบบอินพุตที่ {provider} ไม่รองรับ เอเจนต์ {provider} ทำงานโดยไม่มี {name} เอเจนต์ที่ใช้ผู้ให้บริการอื่นยังใช้ได้",
+  "error.backend.mcpServerToolCheckPending":
+    "เอเจนต์ของ {provider} ไม่ใช้เซิร์ฟเวอร์ MCP {name} ในแชทนี้ เพราะ {name} ไม่ได้ส่งรายการเครื่องมือมาทันเวลา แชทถัดไปใช้ {name} ได้เมื่อ OpenBot ตรวจเครื่องมือของมันแล้ว",
   "error.backend.mcpServerStartAbandoned":
     "{provider} หยุดรอก่อนที่เซิร์ฟเวอร์จะเริ่ม เอเจนต์ของผู้ให้บริการนี้จึงไม่ได้รับเครื่องมือของเซิร์ฟเวอร์นี้",
   "error.backend.mcpServerStoppedDuringCall": "เซิร์ฟเวอร์ MCP หยุดก่อนตอบการเรียกนี้",
@@ -366,6 +390,21 @@ export const messages = {
   "error.backend.libraryFolderGone": "โฟลเดอร์ไม่มีอยู่หรือถูกลบไปแล้ว",
   "error.backend.libraryFolderOtherAgent": "ไฟล์ย้ายได้เฉพาะไปยังโฟลเดอร์ของเอเจนต์เจ้าของไฟล์",
   "error.backend.libraryFolderMoveInvalid": "ย้ายโฟลเดอร์นี้ไปที่นั่นไม่ได้",
+  "error.backend.dashboardCardLimit": "แดชบอร์ดมีการ์ดได้เพียง {limit} ใบ",
+  "error.backend.dashboardCardGone": "ไม่มีการ์ดนี้ หรือถูกนำออกไปแล้ว",
+  "error.backend.customWidgetLimit": "เซิร์ฟเวอร์นี้เก็บวิดเจ็ตหน้าจอโฮมได้สูงสุด {limit} รายการ",
+  "error.backend.customWidgetGone": "ไม่มีวิดเจ็ตนี้ หรือถูกลบไปแล้ว",
+  "error.backend.customWidgetPictureGone": "ไม่มีรูปภาพของวิดเจ็ตนี้ หรือถูกแทนที่ไปแล้ว",
+  "error.backend.dashboardCardSize": "การ์ดไม่สามารถมีขนาดนี้ได้",
+  "error.backend.dashboardChart": "แผนภูมิบนการ์ดไม่ถูกต้อง",
+  "error.backend.dashboardContent": "ชื่อหรือเนื้อหาของการ์ดว่างเปล่าหรือยาวเกินไป",
+  "error.backend.dashboardRefresh": "การอัปเดตอัตโนมัติต้องมีคำสั่งและช่วงเวลาตั้งแต่ 10 วินาทีถึง 1 วัน",
+  "error.backend.dashboardPageLimit": "แดชบอร์ดมีหน้าได้เพียง {limit} หน้า",
+  "error.backend.dashboardPageGone": "ไม่มีหน้านี้ หรือถูกนำออกไปแล้ว",
+  "error.backend.dashboardPagePublishUnavailable": "ลงชื่อเข้าใช้ OpenBot เพื่อเผยแพร่หน้า",
+  "error.backend.dashboardPageContent": "ชื่อหรือข้อความของหน้าว่างเปล่าหรือยาวเกินไป หรือแหล่งที่มาหรือรูทีนไม่ถูกต้อง",
+  "error.backend.dashboardPageMasked":
+    "OpenBot ซ่อนรหัสลับเมื่อแสดงหน้า และจะซ่อนข้อความบางส่วนนี้ เช่น ค่าของฟิลด์ชื่อ key เปลี่ยนชื่อฟิลด์หรือลบรหัสลับ แล้วเขียนหน้าอีกครั้ง",
   "error.backend.workflowFolderLimit": "เซิร์ฟเวอร์หนึ่งมีโฟลเดอร์เวิร์กโฟลว์ได้ไม่เกิน {limit} โฟลเดอร์",
   "error.backend.workflowFolderPlacementLimit": "มีเวิร์กโฟลว์ในโฟลเดอร์มากเกินไป",
   "error.backend.sectionNameDuplicate": "ชื่อส่วนต้องไม่ซ้ำกัน",
@@ -375,6 +414,7 @@ export const messages = {
   "error.backend.readBoundaryUnavailable": "ขอบเขตการอ่านไม่พร้อมใช้งานแล้ว",
   "error.backend.sharedFileOutside": "ไฟล์ที่แชร์ต้องอยู่ในไดเรกทอรีที่แชร์",
   "error.backend.sharedPathIsFolder": "พาธที่แชร์เป็นโฟลเดอร์ ไม่ใช่ไฟล์",
+  "error.backend.pathIsFolder": "ลิงก์นี้ชี้ไปที่โฟลเดอร์ ไม่ใช่ไฟล์ ขอให้เอเจนต์ส่งลิงก์ไปยังไฟล์ในโฟลเดอร์",
   "error.backend.sharedPathNotFile": "พาธที่แชร์ไม่ใช่ไฟล์",
   "error.backend.workspaceFileOutside": "ไฟล์เวิร์กสเปซต้องอยู่ในเวิร์กสเปซของเอเจนต์",
   "error.backend.workspacePathNotFile": "พาธเวิร์กสเปซไม่ใช่ไฟล์",
@@ -430,6 +470,14 @@ export const messages = {
   "error.backend.browserProfileProxyOrSiteClosed":
     "เว็บไซต์หรือพร็อกซีของโปรไฟล์เบราว์เซอร์นี้ปิดการเชื่อมต่อโดยไม่ตอบ จึงเปิดหน้าไม่ได้ หากเปิดเว็บไซต์ใดไม่ได้เลย ให้ตรวจสอบพร็อกซีของโปรไฟล์",
   "error.backend.browserProxyComputerUnreachable": "คอมพิวเตอร์ที่โปรไฟล์นี้ใช้ไม่ตอบ จึงเปิดหน้าไม่ได้",
+  "error.backend.browserProxyMemberComputerOffline":
+    "คอมพิวเตอร์ของ {name} ออฟไลน์อยู่ จึงเปิดหน้าไม่ได้ เปิด OpenBot บนคอมพิวเตอร์เครื่องนั้น เจ้าของหรือผู้ดูแลยังเปลี่ยนพร็อกซีของโปรไฟล์เบราว์เซอร์นี้เป็น “อัตโนมัติ” ได้ด้วย",
+  "error.backend.browserProxyComputerOffline":
+    "คอมพิวเตอร์ที่โปรไฟล์นี้ใช้ออฟไลน์อยู่ จึงเปิดหน้าไม่ได้ เปิด OpenBot บนคอมพิวเตอร์เครื่องนั้น เจ้าของหรือผู้ดูแลยังเปลี่ยนพร็อกซีของโปรไฟล์เบราว์เซอร์นี้เป็น “อัตโนมัติ” ได้ด้วย",
+  "error.backend.browserProxyComputerSiteNotFound":
+    "คอมพิวเตอร์ที่โปรไฟล์นี้ใช้หาเว็บไซต์นี้ไม่พบ จึงเปิดหน้าไม่ได้ ตรวจสอบที่อยู่ หากไม่มีเว็บไซต์ใดเปิดได้ ให้ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตของคอมพิวเตอร์เครื่องนั้น",
+  "error.backend.browserProxyComputerSiteNoAnswer":
+    "เว็บไซต์นี้ไม่ตอบคอมพิวเตอร์ที่โปรไฟล์นี้ใช้ จึงเปิดหน้าไม่ได้ ลองอีกครั้งภายหลัง หากไม่มีเว็บไซต์ใดเปิดได้ ให้ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตของคอมพิวเตอร์เครื่องนั้น",
   "error.backend.browserProxyComputerLocalAddress":
     "คอมพิวเตอร์ที่โปรไฟล์นี้ใช้เปิดได้เฉพาะเว็บไซต์สาธารณะ เปิดที่อยู่ในเครือข่ายภายในไม่ได้ จึงเปิดหน้าไม่ได้",
   "error.backend.browserCertificateUntrusted": "ใบรับรองความปลอดภัยของเว็บไซต์นี้ไม่น่าเชื่อถือ จึงเปิดหน้าไม่ได้",
@@ -461,6 +509,9 @@ export const messages = {
     "ข้อความอยู่ในช่องแล้ว แต่หน้าเว็บย้ายโฟกัสออก จึงไม่ได้ส่ง Enter ห้ามพิมพ์ข้อความซ้ำ ถ่ายสแนปช็อตใหม่",
   "error.backend.mcpServerHttpCredentials": "เซิร์ฟเวอร์ตอบ {status} ตรวจสอบคีย์ API หรือข้อมูลรับรองอื่น",
   "error.backend.mcpServerHttpUrl": "เซิร์ฟเวอร์ตอบ {status} ตรวจสอบ URL ลิงก์อาจผิด หมดอายุ หรือถูกลบแล้ว",
+  "error.backend.mcpServerTemporaryFailure": "{host} มีปัญหาอยู่ในขณะนี้ ลองอีกครั้งในอีกไม่กี่นาที",
+  "error.backend.mcpServerBlocksNetwork":
+    "{host} บล็อกการเชื่อมต่อจากเครือข่ายของคอมพิวเตอร์ที่เรียกใช้ OpenBot การลงชื่อเข้าใช้อีกครั้งไม่ช่วย ลองอีกครั้งภายหลัง หรือใช้เครือข่ายอื่น",
   "error.backend.mcpServerBearerKey":
     "เซิร์ฟเวอร์นี้ใช้คีย์ API ไม่ใช่การลงชื่อเข้าใช้ ใน “ส่วนหัว” ให้ตั้งคีย์เป็น Authorization และตั้งค่าเป็น Bearer ตามด้วยช่องว่างและคีย์ API ของคุณ",
   "error.backend.mcpSignInAppUrl": "แอปลงชื่อเข้าใช้ต้องมี URL เซิร์ฟเวอร์ที่ถูกต้อง",
@@ -493,4 +544,14 @@ export const messages = {
   "error.backend.taskRemoteUnsupported": "งานใช้ได้เฉพาะกับเอเจนต์บนคอมพิวเตอร์เครื่องนี้",
   "error.backend.taskMessageFailed": "OpenBot ไม่สามารถส่งข้อความถึงงานได้ ลองอีกครั้งภายหลัง",
   "error.backend.taskStartFailed": "OpenBot ไม่สามารถเริ่มงานได้ ทำงานในรอบนี้แทน",
+  "error.backend.uiBlockActionRunning": "OpenBot ยังทำสิ่งนี้อยู่ รอจนกว่าจะเสร็จ",
+  "error.backend.gmailDraftChanged": "ฉบับร่างเปลี่ยนไปหลังจาก OpenBot แสดงแล้ว จึงไม่ได้ส่ง ขอให้เอเจนต์แสดงอีกครั้ง",
+  "error.backend.gmailSendFailed": "Gmail ไม่ได้ส่งฉบับร่าง: {reason}",
+  "error.backend.memorySourceSignedOut": "{name} ยังไม่ได้ลงชื่อเข้าใช้สำหรับเอเจนต์นี้ ขอให้ผู้ใช้ลงชื่อเข้าใช้อีกครั้งในการตั้งค่าของคุณ",
+  "error.backend.webhookDomainInvalid": "ป้อนชื่อโดเมน เช่น hooks.example.com",
+  "error.backend.webhookDomainUnreachable":
+    "OpenBot เข้าถึง https://{domain} ไม่ได้ ตรวจสอบระเบียน DNS และใบรับรอง TLS แล้วลองอีกครั้ง",
+  "error.backend.webhookDomainNotForwarded":
+    "{domain} ไม่ได้ส่งคำขอเว็บฮุกไปยัง hooks.openbot.run โดยไม่เปลี่ยนแปลง ตรวจสอบพร็อกซีแล้วลองอีกครั้ง",
+  "error.backend.dashboardPageChanged": "หน้าแดชบอร์ดมีการเปลี่ยนแปลง โปรดตรวจสอบแล้วลองอีกครั้ง",
 } as const satisfies PartialTranslation<typeof source>;

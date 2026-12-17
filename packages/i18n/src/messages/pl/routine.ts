@@ -151,6 +151,27 @@ export const messages = {
   "routine.history.range": "{from} – {until}",
   "routine.history.activityFailed": "Nie udało się wczytać żądań webhooka.",
 
+  "routine.card.running": {
+    one: "Działa {count} rutyna",
+    few: "Działają {count} rutyny",
+    many: "Działa {count} rutyn",
+    other: "Działa {count} rutyny",
+  },
+  "routine.card.ran": {
+    one: "Uruchomiono {count} rutynę",
+    few: "Uruchomiono {count} rutyny",
+    many: "Uruchomiono {count} rutyn",
+    other: "Uruchomiono {count} rutyny",
+  },
+  "routine.card.settings": "Ustawienia rutyny",
+  "routine.card.stopped": {
+    one: "Zatrzymano {count}",
+    few: "Zatrzymano {count}",
+    many: "Zatrzymano {count}",
+    other: "Zatrzymano {count}",
+  },
+  "routine.card.progressLabel": "Zakończone rutyny",
+  "routine.card.actions": "Więcej działań: {name}",
   "routine.runStatus.queued": "W kolejce",
   "routine.runStatus.running": "Działa",
   "routine.runStatus.needsAttention": "Wymaga uwagi",
@@ -270,6 +291,9 @@ export const messages = {
   "routine.calendar.loadFailed": "Nie udało się wczytać rutyn.",
   "routine.calendar.tomorrowAt": "Jutro o {time}",
   "routine.calendar.entryMeta": "{when} · {schedule} · {status}",
+  "routine.calendar.workflowRunLabel": "Przepływ pracy {name}, {time}, {status}",
+  "routine.calendar.openWorkflow": "Otwórz przepływ pracy {name}",
+  "routine.calendar.workflowEntryMeta": "Przepływ pracy · {when} · {schedule} · {status}",
   "routine.calendar.openAgent": "Otwórz {name}",
   "routine.calendar.completed": "Zakończone",
   "routine.calendar.new": "Nowa rutyna",
@@ -329,6 +353,10 @@ export const messages = {
   "routine.webhook.urlPendingOffline": "Pojawi się, gdy host połączy się z przekaźnikiem.",
   "routine.webhook.relayOffline":
     "Host jest offline. Żądania do tego endpointu kończą się błędem, dopóki host się nie połączy.",
+  "routine.webhook.hostRemoved":
+    "Ten OpenBot został usunięty z Twojego konta, więc ten endpoint przestał działać. Połącz go ponownie, aby dostać nowy endpoint, i przekaż go nadawcy.",
+  "routine.webhook.connectAgain": "Połącz ponownie",
+  "routine.webhook.connectAgainFailed": "Nie udało się ponownie połączyć tego OpenBota. Spróbuj jeszcze raz.",
   "routine.webhook.events": "Zdarzenia",
   "routine.webhook.filterEvents": "Filtruj zdarzenia",
   "routine.webhook.eventsAll": "Wszystkie zdarzenia",
@@ -353,6 +381,10 @@ export const messages = {
   "routine.webhook.secretWarning": "Skopiuj ten sekret teraz. Nie zostanie pokazany ponownie.",
   "routine.webhook.secretHidden": "Ukryty",
   "routine.webhook.copySecret": "Kopiuj sekret",
+  "routine.webhook.secretUrl": "URL z sekretem",
+  "routine.webhook.copySecretUrl": "Kopiuj URL z sekretem",
+  "routine.webhook.secretUrlHint":
+    "Podaj ten adres URL nadawcy, który nie może utworzyć podpisu OpenBot, np. Tally lub Gumroad. Przyjmuje on dowolną treść JSON lub treść formularza.",
   "routine.webhook.regenerateSecret": "Wygeneruj nowy sekret podpisu",
   "routine.webhook.regenerateTitle": "Wygenerować nowy sekret podpisu?",
   "routine.webhook.regenerateDescription":
@@ -386,7 +418,13 @@ export const messages = {
   "routine.settings.missedPolicy.skip": "Pomiń to uruchomienie",
   "routine.settings.missedPolicy.runOnce": "Uruchom raz po otwarciu OpenBot",
   "routine.settings.runInThread": "Uruchamiaj w osobnym wątku",
+  "routine.settings.keepReportsInThread": "Zachowuj raporty w wątku procedury",
   "routine.settings.runInSaveFailed": "Rutyna jest zapisana, ale jej ustawienie osobnego wątku nie. Spróbuj ponownie.",
+  "routine.settings.checkScript.label": "Skrypt sprawdzający",
+  "routine.settings.checkScript.help":
+    "Przed każdym zaplanowanym uruchomieniem OpenBot uruchamia ten skrypt z folderu skryptów agenta. Gdy skrypt nie znajdzie nic nowego, uruchomienie kończy się bez modelu.",
+  "routine.settings.checkScript.remove": "Usuń skrypt",
+  "routine.settings.checkScript.removeFailed": "Nie usunięto skryptu sprawdzającego. Spróbuj ponownie.",
   "routine.settings.resultDestination": "Wysyłaj odpowiedzi do",
   "routine.settings.resultDestination.none": "Tylko ten czat",
   "routine.settings.resultDestination.place": "{connection} · {place}",
@@ -399,4 +437,12 @@ export const messages = {
   "routine.settings.discardDescription": "Niezapisane zmiany w tej rutynie zostaną utracone.",
   "routine.settings.discardConfirm": "Odrzuć zmiany",
   "routine.settings.keepEditing": "Edytuj dalej",
+  "routine.webhook.domainUse": "Użyj własnej domeny",
+  "routine.webhook.domainChange": "Zmień domenę",
+  "routine.webhook.domainLabel": "Domena webhooka",
+  "routine.webhook.domainPlaceholder": "hooks.example.com",
+  "routine.webhook.domainHint":
+    "Proxy w tej domenie musi wysyłać każde żądanie bez zmian do hooks.openbot.run. Wszystkie endpointy webhooków na tym serwerze jej używają. Zostaw puste, aby użyć domyślnej.",
+  "routine.webhook.domainChecking": "Sprawdzanie domeny…",
+  "routine.webhook.domainFailed": "Nie udało się zapisać domeny.",
 } as const satisfies PartialTranslation<typeof source>;

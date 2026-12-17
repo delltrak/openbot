@@ -76,6 +76,19 @@ export const messages = {
     "Los chats, los archivos y la memoria de los agentes se conservan en {host}.",
   "connector.github.keepConnected": "Mantener la conexión",
   "connector.github.close": "Cerrar",
+  "connector.github.accountsTitle": "Cuentas",
+  "connector.github.accountsDescription":
+    "Los agentes usan la cuenta que puede acceder a cada repositorio. La primera cuenta es la predeterminada.",
+  "connector.github.addAccount": "Añadir cuenta",
+  "connector.github.addAccountHint":
+    "GitHub se abrió en tu navegador. Inicia sesión allí con la cuenta que quieres añadir y escribe el código.",
+  "connector.github.removeAccount": "Quitar",
+  "connector.github.removeAccountLabel": "Quitar @{login}",
+  "connector.github.removeAccountConfirmTitle": "¿Quitar @{login}?",
+  "connector.github.removeAccountConfirmDescription":
+    "Los agentes pierden los repositorios a los que solo @{login} puede acceder. Las otras cuentas de GitHub siguen conectadas.",
+  "connector.github.disconnectAllDescription": "Desconectar quita todas las cuentas de GitHub de este ordenador.",
+  "connector.github.disconnectAllDescriptionHost": "Desconectar quita todas las cuentas de GitHub de {host}.",
   "connector.dangerZone": "Zona de peligro",
   "connector.statusUnknown": "Desconocido",
   "connector.readFailed": "OpenBot no pudo leer el estado de esta conexión.",
@@ -389,7 +402,7 @@ export const messages = {
     "Solo pueden escribir tu chat «Envíate un mensaje» y las personas que permitas. Las demás no reciben respuesta. Si está desactivado, OpenBot responde a las personas desconocidas con un código.",
   "connector.whatsapp.workingMessage": "Mensaje «Trabajando en ello…»",
   "connector.whatsapp.workingMessageDescription":
-    "OpenBot lo envía mientras el agente trabaja y luego lo sustituye por la respuesta. Una solicitud que espera a otra anterior también recibe un mensaje de espera. Con un número personal, solo tu chat «Envíate un mensaje» recibe estos mensajes. Desactívalo para enviar solo la respuesta.",
+    "OpenBot lo envía mientras el agente trabaja y luego lo sustituye por la respuesta. Una solicitud que espera a otra anterior también recibe un mensaje de espera. Solo tu chat «Envíate un mensaje» recibe estos mensajes; los demás chats y grupos no. Desactívalo para enviar solo la respuesta.",
   "connector.whatsapp.statusReactions": "Reacciones de estado",
   "connector.whatsapp.statusReactionsDescription":
     "OpenBot reacciona con 👀 cuando llega un mensaje y con ✅ cuando la respuesta está lista. Desactívalas para no enviar reacciones.",
@@ -471,6 +484,8 @@ export const messages = {
   "connector.whatsapp.senderAccess": "Acceso de {name}",
   "connector.whatsapp.senderReplies": "Puede dar tareas",
   "connector.whatsapp.senderReadOnly": "Solo lectura",
+  "connector.whatsapp.senderMentions": "Solo menciones",
+  "connector.whatsapp.senderEveryMessage": "Cada mensaje",
   "connector.whatsapp.addContact": "Añadir contacto",
   "connector.whatsapp.addGroup": "Añadir grupo",
   "connector.whatsapp.contactTitle": "Añadir un contacto",
@@ -489,11 +504,13 @@ export const messages = {
   "connector.whatsapp.groupAdded": "Añadido",
   "connector.whatsapp.requestsTitle": "Solicitudes para {number}",
   "connector.whatsapp.requestsDescription":
-    "Estas personas escribieron al número y recibieron un código. Aprueba a una persona solo si te dio el mismo código.",
+    "Estas personas escribieron al número y recibieron un código. Aprueba a una persona solo si te dio el mismo código. Si rechazas una solicitud, la persona puede volver a escribir para recibir un código nuevo.",
   "connector.whatsapp.requestsEmpty": "No hay solicitudes.",
   "connector.whatsapp.requestDetail": "Código {code} · {number}",
   "connector.whatsapp.approve": "Aprobar",
   "connector.whatsapp.deny": "Rechazar",
+  "connector.whatsapp.deniedToast": "Solicitud de {name} rechazada",
+  "connector.whatsapp.deniedToastDetail": "Si esta persona vuelve a escribir, aquí aparecerá una nueva solicitud.",
   "connector.onePassword.title": "1Password",
   "connector.onePassword.description":
     "Comparte con OpenBot una bóveda exclusiva de 1Password mediante una cuenta de servicio para que los agentes puedan iniciar sesión en sitios desde el navegador de OpenBot.",

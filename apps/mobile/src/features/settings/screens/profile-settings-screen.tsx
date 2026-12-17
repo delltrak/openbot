@@ -3,7 +3,6 @@ import { useFonts } from "@shopify/react-native-skia";
 import { router } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { Typography } from "heroui-native";
-import MonitorSmartphone from "lucide-react-native/icons/monitor-smartphone";
 import { useRef, useState } from "react";
 import { Alert, Keyboard } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -11,6 +10,7 @@ import interMedium from "@/assets/fonts/inter/Inter-Medium.ttf";
 import interSemiBold from "@/assets/fonts/inter/Inter-SemiBold.ttf";
 import { mobileUserName } from "@/features/auth/api/mobile-user-name";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
+import { ExtensionSignInSnoozeSection } from "@/features/settings/components/extension-sign-in-snooze-section";
 import { ProfileActivity } from "@/features/settings/components/profile-activity";
 import { ProfileHeaderActions } from "@/features/settings/components/profile-header-actions";
 import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
@@ -19,11 +19,16 @@ import { RowIcon } from "@/features/settings/components/settings-row-icon";
 import { renderProfileShareImage } from "@/features/settings/model/profile-share-image";
 import { useProfileActivity } from "@/features/settings/model/use-profile-activity";
 import { ProfileAvatar } from "@/shared/components/profile-avatar";
+import { SaveError } from "@/shared/components/save-error";
 import { APP_FONT } from "@/shared/lib/app-font";
 import { haptics } from "@/shared/lib/haptics";
 import { localImageUrl } from "@/shared/lib/local-network";
 import { pickAvatarPhoto } from "@/shared/lib/pick-avatar-photo";
+import { useSaveFailure } from "@/shared/lib/save-failure";
+import { inShareSheetTurn } from "@/shared/lib/share-sheet-turn";
+import { showConfirmSheet } from "@/shared/lib/state-feedback";
 import { useText } from "@/shared/lib/text";
+import { MonitorSmartphone } from "@/shared/ui/icons";
 
 type ProfileAction = "name" | "photo" | "share" | "sign-out";
 
@@ -34,7 +39,7 @@ export function ProfileSettingsScreen() {
   const [draftName, setDraftName] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<ProfileAction | null>(null);
   const locked = useRef(false);
-  const [error, setError] = useState<string | null>(null);
+  const { failure, fail, clear } = useSaveFailure();
   const activity = useProfileActivity();
   const shareColors = {
     surface: String(useCSSVariable("--openbot-paper")),
@@ -67,12 +72,11 @@ export function ProfileSettingsScreen() {
     if (locked.current) return;
     locked.current = true;
     setPendingAction(action);
-    setError(null);
+    clear();
     try {
       await operation();
     } catch (cause) {
-      setError(errorMessage(cause, fallback));
-      void haptics.notification("error");
+      fail(cause, errorMessage(cause, fallback));
     } finally {
       locked.current = false;
       setPendingAction(null);
@@ -109,18 +113,20 @@ export function ProfileSettingsScreen() {
     if (!(await Sharing.isAvailableAsync())) throw new Error(t("mobile.settings.support.sharingUnavailable"));
     const file = await renderProfileShareImage({ name: savedName, avatarUrl }, current, shareColors, shareFonts);
     try {
-      await Sharing.shareAsync(file.uri, {
-        mimeType: "image/png",
-        UTI: "public.png",
-        dialogTitle: t("mobile.settings.profile.shareTitle"),
-      });
+      await inShareSheetTurn(() =>
+        Sharing.shareAsync(file.uri, {
+          mimeType: "image/png",
+          UTI: "public.png",
+          dialogTitle: t("mobile.settings.profile.shareTitle"),
+        }),
+      );
     } finally {
       if (file.exists) file.delete();
     }
   }
 
   function confirmSignOut(): void {
-    Alert.alert(t("mobile.settings.profile.signOutTitle"), t("mobile.settings.profile.signOutBody"), [
+    showConfirmSheet(t("mobile.settings.profile.signOutTitle"), t("mobile.settings.profile.signOutBody"), [
       { text: t("common.cancel"), style: "cancel" },
       {
         text: t("mobile.settings.profile.signOut"),
@@ -176,16 +182,18 @@ export function ProfileSettingsScreen() {
         disabled={busy}
         onNameChange={(value) => {
           setDraftName(value);
-          setError(null);
+          clear();
         }}
         onNameSubmit={() => void saveName()}
         subtitle={null}
       />
-      {nameError || error ? (
+      {nameError ? (
         <Typography.Paragraph accessibilityRole="alert" className="px-1 text-danger-text">
-          {nameError ?? error}
+          {nameError}
         </Typography.Paragraph>
-      ) : null}
+      ) : (
+        <SaveError failure={failure} className="px-1" />
+      )}
       <ProfileActivity activity={activity} />
       <SettingsSection title={t("mobile.settings.profile.security")}>
         <SettingsRow
@@ -196,6 +204,7 @@ export function ProfileSettingsScreen() {
           <Typography.Paragraph>{t("mobile.settings.profile.accountSessions")}</Typography.Paragraph>
         </SettingsRow>
       </SettingsSection>
+      <ExtensionSignInSnoozeSection />
     </SettingsContent>
   );
 }

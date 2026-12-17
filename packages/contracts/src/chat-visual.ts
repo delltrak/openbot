@@ -187,6 +187,7 @@ export interface ChatVisualKey {
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
+  modifierAltGraph?: boolean;
 }
 
 export interface ChatVisualRect {
@@ -291,11 +292,15 @@ export function parseChatVisualMessage(data: unknown): ChatVisualMessage | null 
       return src && isBoundedString(name, CHAT_VISUAL_TITLE_LIMIT) ? { type: "open-image", src, name } : null;
     }
     case CHAT_VISUAL_KEY_DOWN: {
-      const { key, code, metaKey, ctrlKey, shiftKey, altKey } = params;
+      const { key, code, metaKey, ctrlKey, shiftKey, altKey, modifierAltGraph } = params;
       if (!isBoundedString(key, KEY_LIMIT) || !key || !isBoundedString(code, KEY_LIMIT)) return null;
       if (!isBoolean(metaKey) || !isBoolean(ctrlKey) || !isBoolean(shiftKey) || !isBoolean(altKey)) return null;
+      if (modifierAltGraph !== undefined && !isBoolean(modifierAltGraph)) return null;
       if (!metaKey && !ctrlKey && key !== "Escape") return null;
-      return { type: "key", key: { key, code, metaKey, ctrlKey, shiftKey, altKey } };
+      return {
+        type: "key",
+        key: { key, code, metaKey, ctrlKey, shiftKey, altKey, modifierAltGraph: modifierAltGraph === true },
+      };
     }
     case CHAT_VISUAL_FOCUSED:
       return { type: "focused" };
@@ -362,9 +367,9 @@ const BASE_STYLE = [
 ].join("");
 
 const STORAGE_STAND_IN_QUOTA = 5 * 1_024 * 1_024;
-const BOOTSTRAP = `(()=>{
+export const CHAT_VISUAL_STORAGE_STAND_IN = `(()=>{
 for(const name of ["localStorage","sessionStorage"]){
-try{window[name];continue;}catch{}
+try{if(window[name])continue;}catch{}
 const items=new Map();
 let used=0;
 const write=(key,value)=>{
@@ -394,6 +399,9 @@ getOwnPropertyDescriptor:(target,key)=>own(key)&&items.has(key)?{value:items.get
 });
 try{Object.defineProperty(window,name,{configurable:true,enumerable:true,get:()=>storage});}catch{}
 }
+})();`;
+const BOOTSTRAP = `(()=>{
+${CHAT_VISUAL_STORAGE_STAND_IN}
 const parentWindow=window.parent,root=document.documentElement,marker="#${CHAT_VISUAL_THEME_FRAGMENT}";
 const baseSheet=document.getElementById("openbot-visual-base")?.sheet;
 let themeRule;
@@ -437,7 +445,7 @@ addEventListener("load",report);
 addEventListener("focus",(event)=>{if(event.isTrusted)send({method:"${CHAT_VISUAL_FOCUSED}",params:{}});});
 const fields=new Set(["INPUT","TEXTAREA","SELECT"]);
 addEventListener("keydown",(event)=>{
-if(!event.isTrusted||event.isComposing)return;
+if(!event.isTrusted||event.isComposing||event.keyCode===229||event.key==="Process"||event.repeat)return;
 const escape=event.key==="Escape"&&displayMode==="fullscreen";
 if(!escape&&!event.metaKey&&!event.ctrlKey)return;
 const target=event.composedPath()[0];
@@ -445,7 +453,7 @@ if(!escape&&target instanceof Element&&(fields.has(target.tagName)||target.isCon
 const late=(next)=>{
 removeEventListener("keydown",late);
 if(next!==event||event.defaultPrevented)return;
-send({method:"${CHAT_VISUAL_KEY_DOWN}",params:{key:event.key,code:event.code,metaKey:event.metaKey,ctrlKey:event.ctrlKey,shiftKey:event.shiftKey,altKey:event.altKey}});
+send({method:"${CHAT_VISUAL_KEY_DOWN}",params:{key:event.key,code:event.code,metaKey:event.metaKey,ctrlKey:event.ctrlKey,shiftKey:event.shiftKey,altKey:event.altKey,modifierAltGraph:event.getModifierState("AltGraph")}});
 };
 addEventListener("keydown",late);
 setTimeout(()=>removeEventListener("keydown",late));

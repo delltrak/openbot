@@ -1,12 +1,13 @@
 import { agentProviderDescriptor, isKnownAgentProvider } from "@openbot/contracts/agent-providers";
 import { DEFAULT_AGENT_ACCESS } from "@openbot/contracts/ipc";
 import { ConfirmDialog } from "@openbot/ui";
+import { sidePanelCoversChat } from "@openbot/ui/components/SettingsPanel";
 import { AgentFolderDropOverlay, createAgentFolders } from "@openbot/ui/features/conversation/AgentFolders";
 import { MessageSelectionActions } from "@openbot/ui/features/conversation/SelectionActions";
 import { CoveredVoiceRecording } from "@openbot/ui/features/conversation/VoiceRecordingMorph";
 import { useText } from "@openbot/ui/text";
 import { Portal } from "@solidjs/web";
-import { createEffect, Show } from "solid-js";
+import { createEffect, createSignal, onSettled, Show } from "solid-js";
 import { deviceQuoteShortcut } from "../../send-shortcut-preference";
 import { agentFolderCalls } from "./agent-folders-port";
 import { ConversationComposer } from "./ConversationComposer";
@@ -31,15 +32,17 @@ export function ConversationView(props: ConversationProps) {
     dropActive,
     filePreviewOpen,
     activeRightPanel,
-    sidePanel,
+    sidePanelMaximized,
     sidePanelOpen,
     sideSplits,
-    handleChatSearchShortcut,
     sendMessageSelection,
     quoteSelection,
+    conversationPanelElement,
     setConversationPanelElement,
     setDropActive,
     sidePanelWidth,
+    toggleSidePanel,
+    focusComposer,
     submitting,
     sideThreadOpen,
     fastModeConfirmationOpen,
@@ -61,6 +64,20 @@ export function ConversationView(props: ConversationProps) {
     if (mode === "browser") return browserSidebarOpen();
     if (mode === "file-preview") return filePreviewOpen();
     return sidePanelOpen();
+  };
+  const [conversationWidth, setConversationWidth] = createSignal(0);
+  onSettled(() => {
+    const element = conversationPanelElement();
+    if (!element) return;
+    const observer = new ResizeObserver(() => setConversationWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
+  const narrowSidePanel = () => sidePanelOpen() && sidePanelCoversChat(conversationWidth());
+  const sidePanelOverlays = () => narrowSidePanel() && !sidePanelMaximized();
+  const closeOverlaidSidePanel = () => {
+    toggleSidePanel();
+    focusComposer();
   };
   const sideSplitsShown = () => sidePanelOpen() && sideSplits().length > 0;
   const sideSplitStyle = () => {
@@ -95,14 +112,15 @@ export function ConversationView(props: ConversationProps) {
           element.addEventListener("drop", () => setTimeout(() => setDropActive(false)), { capture: true });
         }}
         aria-label={t("conversation.view.label")}
-        onKeyDown={handleChatSearchShortcut}
         class={[
           "conversation-panel",
           {
             "conversation-drop-active": dropActive(),
             "browser-panel-active": sidePanelUsesBrowserWidth(),
             "side-panel-docked": sidePanelOpen(),
-            "side-panel-maximized": sidePanelOpen() && sidePanel().maximized,
+            "side-panel-maximized": sidePanelMaximized(),
+            "side-panel-narrow": narrowSidePanel(),
+            "side-panel-overlay": sidePanelOverlays(),
             "side-panel-split": sideSplitsShown(),
           },
         ]}
@@ -150,6 +168,9 @@ export function ConversationView(props: ConversationProps) {
           <ConversationThread />
         </Show>
 
+        <Show when={sidePanelOverlays()}>
+          <div class="side-panel-scrim" aria-hidden="true" onClick={closeOverlaidSidePanel} />
+        </Show>
         <ConversationPanels onOpenUsage={props.onOpenUsage} />
         <Show when={props.workspaceCovered && voicePhase() === "recording"}>
           <Portal>

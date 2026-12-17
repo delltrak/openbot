@@ -218,7 +218,7 @@ function FeedbackSentStory(props: { withdrawn: boolean; result?: WithdrawFeedbac
             messageId: "feedback-card",
             title: "The chat stops scrolling after a long reply",
             number: 5712,
-            url: "https://github.com/nightly-labs/openbot/issues/5712",
+            url: "https://github.com/openbot-hub/openbot/issues/5712",
             withdrawn: props.withdrawn,
             timestamp: "2026-11-08T10:02:00.000Z",
           }}
@@ -373,6 +373,44 @@ export const AgentMessageText: Story = {
       </main>
     );
   },
+};
+
+export const RoutineCards: Story = {
+  render: () => (
+    <main class="foundation-story">
+      <section class="chat-primitives-gallery chat-action-marker-gallery" aria-label="Routine cards">
+        {routineStatuses.map((status) => (
+          <ChatActionMarker
+            marker={{
+              ...routineMarker(status),
+              card: true,
+              routineName:
+                status === "running"
+                  ? "Morning brief for the customer support team and account managers"
+                  : "Morning brief",
+            }}
+            agents={agents}
+            routineAvailable
+            onSelectAgent={onSelectAgent}
+            onOpenRoutine={onOpenRoutine}
+            routineRunFailure={() => "The calendar service did not answer."}
+            routineCard={() => ({
+              progress: status === "running" ? "Reading the calendar" : undefined,
+              request: status === "needs-attention" ? "question" : undefined,
+              question: status === "needs-attention" ? "Which calendar should I use?" : undefined,
+              details: () => ({
+                instruction: "Prepare a list of meetings for today.",
+                steps: status === "queued" ? [] : [{ id: "calendar", text: "Check the team calendar" }],
+                answer: status === "succeeded" ? "Your first meeting starts at 10 AM." : undefined,
+              }),
+              onOpenThread: fn(),
+              onStop: status === "queued" || status === "running" || status === "needs-attention" ? fn() : undefined,
+            })}
+          />
+        ))}
+      </section>
+    </main>
+  ),
 };
 
 const timestamp = "2026-09-01T08:00:00.000Z";

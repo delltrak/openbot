@@ -2,8 +2,8 @@ import type { PartialTranslation } from "../../../message";
 import type { messages as source } from "../../en/status/provider";
 
 export const messages = {
-  "status.provider.downloadStopped": "Download interrompido. Tente novamente.",
-  "status.provider.downloadFailed": "Falha no download. Tente novamente.",
+  "status.provider.downloadStopped": "Download interrompido. Tente de novo.",
+  "status.provider.downloadFailed": "Falha no download. Tente de novo.",
   "status.provider.updateWaiting": "A atualização começa quando o turno atual terminar.",
   "status.provider.confirmContinue": "Continuar",
   "status.provider.confirmCancel": "Cancelar",
@@ -11,12 +11,25 @@ export const messages = {
     "{provider} não consegue se conectar ao servidor. Nova tentativa {attempt} de {maxAttempts}.",
   "status.provider.retryServerError":
     "O servidor do {provider} está ocupado ou com erro. Nova tentativa {attempt} de {maxAttempts}.",
+  "status.provider.retryUnreachableAgain": "{provider} não consegue se conectar ao servidor e está tentando de novo.",
+  "status.provider.retryServerErrorAgain":
+    "O servidor do {provider} está ocupado ou com erro. {provider} está tentando de novo.",
   "status.provider.modelRetryUnreachable":
     "{provider} não consegue se conectar ao provedor do modelo. Tentando de novo: tentativa {attempt}.",
   "status.provider.modelRetryServerError":
     "O provedor do modelo está ocupado ou com erro. {provider} está tentando de novo: tentativa {attempt}.",
   "status.provider.modelRetryOutOfMemory":
     "O servidor do modelo ficou sem memória para esta conversa. {provider} está tentando de novo: tentativa {attempt}. Uma nova conversa precisa de menos memória.",
+  "status.provider.modelRetryRateLimited":
+    "O provedor do modelo limita o número de solicitações. {provider} está tentando de novo: tentativa {attempt}.",
+  "status.provider.endpointRetryNotFound":
+    'O OpenBot não encontra {host}, o endereço de "{provider}". Tentando de novo: tentativa {attempt}.',
+  "status.provider.endpointRetryRefused":
+    '"{provider}" em {host} não aceita a conexão. O OpenBot tenta de novo: tentativa {attempt}.',
+  "status.provider.endpointRetryCertificate":
+    'O certificado de segurança de "{provider}" em {host} não é confiável. O OpenBot tenta de novo: tentativa {attempt}.',
+  "status.provider.endpointRetryUnreachable":
+    'O OpenBot não consegue se conectar a "{provider}" em {host}. Tentando de novo: tentativa {attempt}.',
   "status.provider.modelRetryRecovered": "O provedor do modelo voltou a responder.",
   "status.provider.modelAttemptRetried": "O modelo parou antes de terminar. {provider} tentou de novo.",
   "status.provider.retryRecovered": "{provider} voltou a receber respostas do servidor.",

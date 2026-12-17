@@ -248,6 +248,7 @@ export const CREDIT_MODEL_COSTS: readonly CreditModelCost[] = [
     variant: "768p",
   },
   { modelId: "veo-3.1-fast", name: "Veo 3.1 Fast", maker: "google", kind: "video", unit: "clip", credits: 9 },
+  { modelId: "muse-video-2", name: "Muse Video 2", maker: "meta", kind: "video", unit: "clip", credits: 9 },
   { modelId: "kling-2.6", name: "Kling 2.6", maker: "kling", kind: "video", unit: "clip", credits: 9 },
   {
     modelId: "minimax-h3",
@@ -385,6 +386,7 @@ export const CREDIT_MODEL_COSTS: readonly CreditModelCost[] = [
     unit: "image",
     credits: 0.8,
   },
+  { modelId: "nano-banana-3", name: "Nano Banana 3", maker: "google", kind: "image", unit: "image", credits: 0.8 },
   { modelId: "nano-banana-2.1", name: "Nano Banana 2.1", maker: "google", kind: "image", unit: "image", credits: 0.8 },
   { modelId: "grok-imagine", name: "Grok Imagine", maker: "xai", kind: "image", unit: "image", credits: 0.5 },
   { modelId: "seedream-5.5", name: "Seedream 5.5", maker: "bytedance", kind: "image", unit: "image", credits: 0.5 },
@@ -610,6 +612,7 @@ export interface CreditServerWallet {
   name: string;
   role: CreditServerRole;
   balance: number;
+  personalCredits?: true;
   expiring?: CreditExpiring;
 }
 
@@ -621,6 +624,34 @@ export interface CreditsState {
   servers: CreditServerWallet[];
   expiring?: CreditExpiring;
   welcome?: number;
+}
+
+export function personalCreditServer(credits: CreditsState): CreditServerWallet | null {
+  const [server] = credits.servers;
+  return credits.servers.length === 1 && server?.role === "owner" && server.personalCredits ? server : null;
+}
+
+export function primaryCreditServer(credits: CreditsState): CreditServerWallet | null {
+  const server = personalCreditServer(credits);
+  return server && credits.balance === 0 && server.balance > 0 ? server : null;
+}
+
+export interface ServerCreditBalances {
+  server: number;
+  personal: number | null;
+}
+
+export function serverCreditBalances(credits: CreditsState, server: CreditServerWallet): ServerCreditBalances {
+  return {
+    server: server.balance,
+    personal: personalCreditServer(credits)?.serverId === server.serverId ? creditsMovable(credits) : null,
+  };
+}
+
+export function hasSingleCreditBalance(credits: CreditsState): boolean {
+  if (!credits.servers.length) return true;
+  const server = personalCreditServer(credits);
+  return server !== null && (server.balance === 0 || credits.balance === 0);
 }
 
 export const CREDITS_UNAVAILABLE_STATE: CreditsState = {
@@ -714,6 +745,7 @@ function parseServerWallet(value: unknown): CreditServerWallet | null {
     role: value.role,
     balance: value.balance,
   };
+  if (wallet.role === "owner" && value.personalCredits === true) wallet.personalCredits = true;
   const expiring = parseExpiring(value.expiring);
   if (expiring) wallet.expiring = expiring;
   return wallet;
@@ -798,6 +830,7 @@ export function parseCreditCheckoutUrl(value: unknown): string | null {
 export type CreditActivityKind = "generation" | "purchase" | "move" | "free" | "expired" | "refund";
 export type CreditActivityStatus = "running" | "failed" | "canceled";
 export type CreditActivityActor = "you" | "member" | "openbot";
+export type CreditGrantSource = "license";
 
 export interface CreditActivityEntry {
   id: string;
@@ -811,6 +844,7 @@ export interface CreditActivityEntry {
   modelName?: string;
   maker?: string;
   status?: CreditActivityStatus;
+  source?: CreditGrantSource;
 }
 
 export interface CreditActivity {
@@ -830,6 +864,7 @@ const CREDIT_ACTIVITY_KINDS: readonly CreditActivityKind[] = [
 ];
 const CREDIT_ACTIVITY_STATUSES: readonly CreditActivityStatus[] = ["running", "failed", "canceled"];
 const CREDIT_ACTIVITY_ACTORS: readonly CreditActivityActor[] = ["you", "member", "openbot"];
+const CREDIT_GRANT_SOURCES: readonly CreditGrantSource[] = ["license"];
 const MAX_ACTIVITY_TEXT_LENGTH = 200;
 
 function isActivityText(value: unknown): value is string {
@@ -860,6 +895,7 @@ function parseActivityEntry(value: unknown): CreditActivityEntry | null {
   if (isActivityText(value.modelName)) entry.modelName = value.modelName;
   if (isActivityText(value.maker)) entry.maker = value.maker;
   if (isOneOf(CREDIT_ACTIVITY_STATUSES, value.status)) entry.status = value.status;
+  if (isOneOf(CREDIT_GRANT_SOURCES, value.source)) entry.source = value.source;
   return entry;
 }
 

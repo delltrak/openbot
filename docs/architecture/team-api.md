@@ -2,28 +2,71 @@
 
 ## Team API compatibility boundary
 
-Current remote connections use Team API protocol v9 over three ordered WebRTC DataChannels: `rpc`,
-`events`, and `files`. A sandboxed hidden Chromium page owns each `RTCPeerConnection`. Electron main
-uses a `MessagePort` and transfers binary data as `ArrayBuffer`. Signal carries SDP and ICE only,
-except the Slack requests of an agent's Slack app (see [Messaging connections](channels-and-messaging.md#messaging-connections)).
+The Team API uses four ordered channels for RPC, events, files and desktop data.
+A sandboxed hidden Chromium page owns the WebRTC and WebSocket connections on desktop.
+Electron main uses a `MessagePort` and transfers binary data as `ArrayBuffer`.
+Signal carries the WebRTC setup messages. It can also pass encrypted data on separate sockets
+when both peers support the [Team relay](../../remote/README.md#team-relay).
 OpenBot Mobile uses the same ticket, authentication transcript, framing, RPC codec, and event stream.
-In Expo Go, an Expo DOM component owns the browser `RTCPeerConnection` inside a hidden WebView and
-passes only serializable, validated commands and events to the native React UI; no native WebRTC
-module or development build is required.
-iOS pauses that WebView while the app is in the background, also when a voice conversation keeps
-the app running. So while a voice conversation in the phone voice mode (speech recognition and a
-reply voice on the phone) is open on iPhone and the app is in the background, the server of the call
-moves to a native transport (`native-team-transport.ts`, with
-`react-native-webrtc`). The native peer uses the same remote session: the account service gives one
-session per sign-in and host, and the host replaces the WebView's connection with the new one. The
-WebView peer is inactive meanwhile, so it does not take the session back. The native peer never ends
-the session, and when the app returns, the WebView peer connects again on it. During each move the
-server shows as resuming for up to 10 s. The native transport carries requests, events and sync;
-browser views, Remote Desktop and file transfers stay on the WebView. A GPT live voice conversation
-does not move: the host closes the local session of the old connection when a new one takes it over,
-and a closed session stops the GPT live voice session of the call.
+On a phone build with the `react-native-webrtc` module, each server connection runs in the React
+Native JavaScript runtime (`native-team-transport.ts`): the shared Team client
+(`createRemoteTeamPeer`) uses the native `RTCPeerConnection` and data channels, and carries requests,
+events, sync, file transfers, browser views and Remote Desktop streams. A server makes no peer
+connection while it is not active, so the active server connects first. The wire protocol is the
+same as on the web view path, so hosts need no change.
+The web view path stays as the fallback: an Expo DOM component owns the browser `RTCPeerConnection`
+inside a hidden WebView and passes only serializable, validated commands and events to the native
+React UI. The app uses it in Expo Go (no native WebRTC module), when the account service turns on the
+`webViewTeamTransport` flag of `/v1/mobile/features`, and for one server for the rest of the app
+run when the native peer of that server stalls two times in ICE gathering or fails to start. The app
+saves the last flag value and uses it at the next cold start; a flag that turns on during a run moves
+the servers to the web view at once. To go back to the web view for all phones, set the `upTo` of
+`webViewTeamTransport` in `apps/auth-api/src/server/mobile-features-config.ts` to the newest store
+version and deploy the account service.
+On the web view path, iOS pauses that WebView while the app is in the background, also when a voice
+conversation keeps the app running. So while a voice conversation in the phone voice mode (speech
+recognition and a reply voice on the phone) is open on iPhone and the app is in the background, the
+server of the call moves to the native transport. The native peer uses the same remote session: the
+account service gives one session per sign-in and host, and the host replaces the WebView's
+connection with the new one. The WebView peer is inactive meanwhile, so it does not take the session
+back. This handover peer never ends the session (a native peer of the foreground path ends it as the web view peer does), and when the app returns, the WebView peer connects
+again on it. During each move the server shows as resuming for up to 10 s. A GPT live voice
+conversation does not move: the host closes the local session of the old connection when a new one
+takes it over, and a closed session stops the GPT live voice session of the call.
 The `events` channel also carries keyed collection sync, the optional `sync-v1` capability. See
 [Sync engine](sync.md).
+
+### Encrypted WebSocket fallback
+
+The client starts WebRTC first. If Signal advertises `team-relay-v1` and the four data channels
+have not opened in two seconds, the client asks for relay grants. The shared client can ask
+immediately if WebRTC is unavailable. WebRTC continues while the relay connects. The client
+selects one path before it starts Team authentication. The host selects the path of the first
+client data. Neither peer moves an authenticated session to a different transport. A lost
+connection starts normal recovery. An older Signal or host, or a host in private network mode,
+keeps the original WebRTC behavior. Remote Desktop media still needs WebRTC.
+
+Each peer sends a fresh X25519 public key as its first binary message after the relay is ready.
+The binding for each key is `team-relay-v1:` followed by its unpadded base64url value. HKDF-SHA256
+expands the shared secret to 64 bytes with no salt and the UTF-8 bytes of the JSON array
+`["openbot-team-relay-v1", connectionId, clientBinding, hostBinding]` as context. The first
+32 bytes encrypt records from client to host. The last 32 encrypt records from host to client.
+The existing Team authentication signs both bindings in the fingerprint fields. The host checks
+the ticket and the client signature. The client checks the signature with the known host key.
+A relay that substitutes a key cannot complete those checks. The relay can delay or drop traffic.
+
+Each record uses ChaCha20-Poly1305. Its 12-byte nonce starts with eight zero bytes and ends with
+the big-endian record number, starting at zero in each direction. The peer closes before reuse.
+An invalid tag, replay or missing record breaks the connection. The encrypted first byte selects
+RPC, events, files, desktop or browser egress (0 to 4). Bit 7 marks text. Binary messages use
+the same chunk framing and size limits as WebRTC. Control bytes 253, 254 and 255 mean pong, ping
+and byte acknowledgement. After a frame brings the unacknowledged total to 16 KiB or more,
+the receiver sends that total as a four-byte big-endian count. The sender waits at 512 KiB
+and closes after 60 seconds without progress. An idle peer checks the path every 20 seconds
+and closes after 40 seconds without a record.
+
+### Network route and recovery
+
 The host's network route preference (`openbot-remote-network-route-v1.json`) applies to every
 remote connection to the computer. With `private`, the host gives WebRTC no ICE servers, and the
 hidden page removes each local, remote, and SDP candidate that is not a `host` candidate on a private
@@ -48,7 +91,8 @@ reconnect. When the connection from before the background stays (`kept` on the `
 no read stopped at background entry, the first attempt only checks the path with the compatibility
 read and reads the open chats again; the event stream delivered every event, or an `event-reset`
 asks for a full load. A new connection, a stopped read, a refresh and a failed check load the
-workspace again. The time away decides what happens to the connection:
+workspace again. A returning client checks an open WebSocket relay with the compatibility request.
+For WebRTC, the time away decides what happens to the connection:
 after less than 30 s the path is kept. After 30 s the host stopped using the path (ICE consent), so the
 peer renews its Signal socket and restarts ICE; a host that dropped the connection answers with a new
 fingerprint, and the peer fails at once instead of after a read timeout. A connection that is lost
@@ -75,7 +119,15 @@ at its 11th ICE restart, so the peer counts its restart offers and, after 10, ma
 on the same session instead of an 11th. While the app is open and the connection is online, the peer
 reads the selected candidate pair every 5 s (`packages/team-client/src/remote-path-watch.ts`). After
 12 s with no received bytes and no ICE consent answers, it checks the path with the compatibility
-read, which replaces a dead connection. A connection on a TURN relay restarts ICE 60 s, 3 minutes
+read, which replaces a dead connection. A reading with at least 1,000 more received bytes
+(`TRANSPORT_PROGRESS_MIN_BYTES`) counts as an answer for the 15 s read limit
+(`remoteWorkspaceReadTimeout`), so reads on a slow path wait while data arrives; the desktop
+client's WebRTC page reads the pair every 1 s while an RPC answer is due and sends
+`transport-progress` to the main process. Received bytes can also come from other channels, so a
+read also fails after 60 s with no RPC answer from the host (`REMOTE_ANSWER_IDLE_MAX_MILLISECONDS`),
+and after 5 minutes in all cases (`REMOTE_REQUEST_MAX_WAIT_MILLISECONDS`). A send on the desktop WebRTC page fails only when its data
+channel sends no bytes for 60 s (`CHANNEL_STALL_MS`), as on the web and mobile peer
+(`CHANNEL_DRAIN_IDLE_MS`), so a host keeps a slow client. A connection on a TURN relay restarts ICE 60 s, 3 minutes
 and 9 minutes after it found the relay, to find a direct path; these restarts stop while 3 or fewer
 of the 10 restarts are left. A failed attempt is retried after 0.5, 1.2, 2.7 and 4.8 s, each with
 up to 20 % more, then the recovery waits 15 s before the next 5 attempts (`REMOTE_RETRY_DELAYS_MS`,
@@ -86,7 +138,10 @@ retries stop, and each attempt waits 15 s, then two times longer, up to 5 minute
 app keeps this wait, but tries again no later than 15 s after the last attempt; a refresh and a
 network change try at once. A new connection to a known host opens its Signal socket while the ticket request runs,
 and, with ICE servers less than 30 minutes old, gathers candidates before `ready`; its first offer
-holds the candidates gathered so far. A server that was
+holds the candidates gathered so far. The phone also keeps the Signal home URL of each server from
+its last `ready` (`apps/mobile/src/features/workspace/model/signal-homes.ts`, no token), so the first
+connection after an app start opens its socket early too. When the ticket names a different home,
+the early socket closes. Sign-out, session expiry and server removal delete the URLs. A server that was
 Online when the app left keeps its Online look during the first attempt after the return, for up to
 5 s (`QUIET_RESUME_MS` in `server-connection.tsx`): the server is `resuming`, `showsOnline` is
 true, and no reconnect status, faded avatars or faded chat show. A workspace request to a resuming
@@ -212,16 +267,16 @@ and a `__DEV__` build redeems it without confirmation only when its account serv
 or private-network `http:` origin. Release builds always use the confirmed flow.
 Plugin links open their validated public page in the in-app browser. Unsupported links show a
 safe fallback. On iOS the share extension sends a share by itself, without the app: it shows the
-agents, and a hidden web view runs `share-sender.html`, a build of the Team client
+agents and the channels, and a hidden web view runs `share-sender.html`, a build of the Team client
 (`apps/mobile/src/features/share/extension/share-sender.ts`) that connects, uploads the files and
 sends the message. The extension makes every account service request itself and refuses any other
-origin. It reads the servers in the app's order, the agents with their avatar pictures, the accent
+origin. It reads the servers in the app's order, the agents with their avatar pictures, the channels, the accent
 and the localized text that `ShareExtensionSync` writes to the App Group, and the session from a
 keychain group that only the app and the extension share. The app donates `INSendMessageIntent`
 for each agent it sends to, with its avatar, so the share sheet offers those agents first. With no data, the app lock on, a share that one message cannot hold, or a failed send that the
 user gives to the app, the extension opens `openbot://expo-sharing` as before. Android always uses that
 path. The share waits in native storage through sign-in. The share
-sheet moves its files into the app cache, the user chooses an agent, and that chat's composer gets the
+sheet moves its files into the app cache, the user chooses an agent or a channel, and that chat's composer gets the
 text and files, which follow the attachment rules above. The phone reads the response headers of a
 shared link; a link to an image of at most 10 MB is downloaded and comes as a file instead of the link. Permanent invitation metadata comes from the shared Team client; revocation stops
 new joins without removing existing members.
@@ -351,8 +406,13 @@ Worker runs it once more on a `first-primary` session and sends that answer, so 
 does not have yet does not cause a refusal. A refusal from an upstream service, after replica reads that
 found their rows, is sent at once and does not call that service again. Other methods use a `first-primary` session. In them, the bearer check of the session and the
 checks above read the replica first, and read the primary when the replica has no row. The own account
-(`/v1/me` and the browser session) without a bookmark, the bearer check of billing, license, credits
-and checkout writes, sign-in codes, host tickets, credit holds and charges, invitation and owner transfer accept, and Stripe webhook dedupe still read the primary.
+(`/v1/me` and the browser session) without a bookmark, and the other session checks that ask for the
+primary, also read the replica first while the session change list of the isolate is loaded (its last
+primary read is less than 60 s old). They read the primary when the replica has no row, when the list
+or this isolate shows a recent change of the session or its user, or when the list is not loaded. So
+a session revoked in another isolate can pass for the replica lag, but not after the list shows the
+revocation (at most about 60 s). The bearer check of billing, license, credits
+and checkout writes, the team and mobile sign-in tickets and the mobile connect link (they make a new session), sign-in codes, host tickets, credit holds and charges, invitation and owner transfer accept, and Stripe webhook dedupe still read the primary.
 `apps/auth-api/scripts/d1-replica-reads-all-e2e.ts` counts primary and replica statements for each
 request type.
 Session endings and access changes use a durable D1 outbox. Cloudflare sends each revocation to Signal
@@ -377,6 +437,11 @@ Protocol v1 remains frozen for compatibility fixtures, but its public HTTP, WebS
 Tunnel transport is retired. The old public endpoints return `host_update_required`.
 
 The desktop client starts each remote connection with `GET /v1/compatibility`. The response contains the host application version, the minimum and maximum Team API protocol versions, and host capabilities. The client selects the highest protocol in the shared range. Application SemVer does not select or reject a protocol.
+
+On a WebRTC connection, the client can put this read into the `auth-complete` sign-in frame
+(`compatibilityRequest`). The host answers it in `auth-confirmed` (`compatibility`) only after the
+client proof and the nonces are correct. A host that does not know the field drops it, and the client
+then makes the read as before. See [Sync in the sign-in step](sync.md#sync-in-the-sign-in-step).
 
 The first released Team API protocol is `1`. All later HTTP requests include `OpenBot-Protocol-Version` and `OpenBot-App-Version`. The event socket uses the `openbot-team-v1` WebSocket subprotocol. A host without the compatibility endpoint is treated as an old host and is blocked. A request without the required protocol headers is treated as an old client and is blocked.
 
@@ -418,6 +483,29 @@ GET, a DELETE, the routine test POST and the remote viewer routes) is in
 WebRTC, the host reads the protocol of an `http.request` from the capability markers. A request
 with no marker comes from a release before v0.7.0, and the host refuses it with status 426 and
 `client_update_required`, as the HTTP gate refuses a request with no protocol header.
+
+Two optional capabilities make the WebRTC traffic smaller. The client sends each of them only when
+the host declares it, and mobile sends neither.
+
+- `capability-session-v1` (`capability-session-v1.ts`): the client sends its full `capabilities`
+  and `absent` lists in one request, then omits them on the next requests of the same connection.
+  The host keeps the last full list of the peer and applies it to a request with no list. A list in
+  a request always wins. A request with `absent` and no `capabilities` gets `protocol_error`. When
+  the host has no list for a peer that declared `capability-session-v1`, it answers 428 with
+  `capabilities_required`. When it has no list at all, it keeps the released 426
+  `client_update_required` answer. The client sends the request again with the full list after
+  either answer. A request that has a body transfer, and a compatibility read, always carry the
+  list. The client forgets that the host has its list when it connects and when it disconnects.
+- `frame-deflate-v1` (`frame-deflate-v1.ts`): frame type 3 is raw deflate of the JSON text, with
+  the same 17-byte header. A peer compresses a frame on the `rpc` and `events` channels only when
+  the other peer declared the capability, the JSON is 1024 bytes or more, and the result is smaller.
+  The receiver inflates it with a bound of 2 MiB. A malformed or larger frame is a protocol error.
+
+The host sends no file bytes inline in binary frames (`inline-file-binary-v1` is not used): deflate
+removes most of the base64 overhead of an inline file. The direct WebSocket of `/v1/events`
+negotiates permessage-deflate (`src/main/team-api/websocket-compression.ts`: messages of 1024 bytes
+or more, level 3, 10 parallel jobs). `scripts/wire-bwr-bench.ts` measures the saved bytes and writes
+`.openbot-build/wire-bwr-bench/report.json`.
 
 ### Server safe mode
 
@@ -572,6 +660,14 @@ reload or a reconnect, and the agent waited (#13486). `src/main/team-api/route-p
 leaves out the questions of a hidden or missing agent and of an agent that the member cannot see.
 The phone draws a question card from the chat messages, so it does not read this list.
 
+A runtime snapshot and this list cut the text of each question to 240 characters and each option
+description to 120 (`compactRuntimeQuestion`). The `prompt` event and the saved chat message keep the
+whole text. The desktop and the web client keep the whole text of a shown question when a snapshot
+comes (`keepWholePrompts` and `withWholePromptText` in `packages/team-client/src/runtime-attention.ts`),
+and the card takes its text from the saved chat message of the same turn and request. A text replaces
+the cut one only when it starts with it. Before, a long question card stopped in the middle of a word
+(#17555). `scripts/question-steer-order-e2e.ts` checks it with a stand-in Claude CLI.
+
 The optional `phone-feedback-v1` capability (protocol 9 only) adds
 `POST /v1/agent-approvals/send-phone-feedback` (`requestId`, `phone`). `phone` is what only the phone
 has: `platform` (`iOS` or `Android`), `appVersion`, `system`, `network` (the kind of connection and
@@ -626,6 +722,40 @@ routes. Run, test and delete stay on the released routes, which take the id of a
 routes: a visible agent (else 404), and `manage` on it for a save (else 403); a channel that the member
 sees, on a host with `channel-chats-v1`. An unknown routine or a date that has passed gets 400.
 Without the capability the routes answer 400, and a client hides the `once` option for that host.
+
+The optional `routine-calendar-v1` capability (protocol 10 only) adds `POST /v1/routine-calendar`
+(`from`, `to`, and an optional `upcomingRunLimit` from 1 to 100; at most 44 days). The host makes the
+calendar of the range with `buildRoutineCalendar` from its own database, so a client sends one request
+for the range, not one for each owner and each routine. It uses the visibility of the agent and channel
+lists: no agent that the member's protocol or access hides, and no archived channel or channel of only
+hidden agents (an admin sees every channel). The response has `routines`, `history` (one entry for each
+routine: `ids`, `times` and `statuses` of the runs that the host recorded in the range) and `scheduled`
+(one entry for each routine: `times`). Each `times` list is in time order: the first number is a Unix
+time in milliseconds and each next number is the gap to the one before it. A scheduled run has the id
+`<routineId>@<ISO time>`. `decodeRoutineCalendarResponse` gives the released `RoutineCalendar` shape and
+`decodeCompactRoutineCalendar` keeps the scheduled times as numbers. When the encoded calendar is larger than the WebRTC body budget (`WEBRTC_FRAME_BODY_BUDGET`), the host answers `tooLarge: true` with empty lists, both decoders give `null`, and the client builds the calendar of that range from the per-routine routes. Without the capability, the mobile
+app, the desktop with a joined server and the web client build the calendar from the per-routine routes
+as before. The host route is `src/main/team-api/route-routine-calendar.ts`.
+
+The optional `routine-calendar-workflows-v1` capability (protocol 10 only) adds
+`POST /v1/routine-calendar/workflows` with the same body. The response has `workflows`: one entry for
+each schedule trigger of a workflow that is not paused and that the member sees on the Workflows page
+(`visibleWorkflowIds`), with `workflowId`, `nodeId`, `name`, `timezone`, `schedule` and `times` (the
+next runs in the range, in the same compact form). It has no past runs. A trigger with a valid
+schedule and no run in the range stays in the list with an empty `times`, as each routine stays in
+`routines`, so the Schedule page does not show its empty state. A trigger whose one-shot time has
+passed has no next run and is not in the list. When the response is larger
+than the WebRTC body budget, the host answers `tooLarge: true` and the client shows no workflows.
+`decodeRoutineCalendarWorkflowsResponse` gives `RoutineCalendarWorkflow[]`. Without the capability,
+the desktop with a joined server and the web client do not send the request and show only routines.
+The Schedule page reads the routines and the workflows in two separate requests (IPC
+`agent:routine-calendar` and `agent:routine-calendar-workflows`). When the workflow read fails, the
+page shows the routines with no workflow entries, and it does not show the load error.
+With the capability, a `workflows-changed` event makes the Schedule page read only this route
+again, not the routines, and the page keeps its calendar when the workflow list did not change, so
+the run and step events of a workflow do not draw the page again. Without the capability the page
+does not reload on `workflows-changed`.
+The mobile Schedule screen does not show workflows yet: it reads only the `routine-calendar-v1` route. The released `routine-calendar-v1` response does not change.
 
 The optional `routine-run-command-v1` capability (protocol 9 only) adds
 `POST /v1/admin/routines/run-command` (`agentId`, `routineId`). It answers `command`, the command that
@@ -723,6 +853,15 @@ same mute (the client's Undo and the switch in the Credits rail hover card).
 `openbot-credit-asks-muted-v1.json`. An older client shows the hold as a plain approval card: Allow
 continues and Decline skips.
 
+The optional `credits-hold-own-v1` capability (protocol 10 only) lets the server owner pay a held call
+with the owner's own credits. Only a desktop host can do this: it is signed in with the owner's account,
+and a dedicated server is not. For an owner whose client has the capability, the read and the hold
+answer give `own`: the owner's own credits that the held models can use, only when they cover `cost`.
+`POST /v1/agent-approvals/media/hold/own` (`agentId`, `requestId`) checks the own credits again and
+gives `{ hold }`: `null` when the calls continue and the account service charges the owner's personal
+wallet, else the hold. A member gets 403. The `own` action is not accepted on
+`POST /v1/agent-approvals/media/hold`.
+
 The optional `provider-environment-v1` capability (protocol 9 only) adds
 `POST /v1/admin/host/provider-environment` (`provider`: `claude`, `codex` or `antigravity`) and
 `POST /v1/admin/host/provider-environment/update` (`provider`, `variables`: at most 32 of `name`,
@@ -753,10 +892,20 @@ back yet: the message id, the agent it went to, and its state (`queued`, `starti
 thread shows them as "Waiting for replies", as the agent's own chat does. A member who can send the
 agent a message can use it: a visible agent (else 404) and `chat` on it (else 403). The released
 `agent-tasks-changed` event has no requests, so a client reads the list again when a thread becomes
-idle (a turn can have sent a request), when a thread with requests changes its state (an answer or a
-note for a failed request starts the thread), and on each event while a request is `queued` (it can
-start or be cancelled with no change of the thread's state). `src/main/team-api/route-agent-thread-requests.ts` owns it. Without the
+idle (a turn can have sent a request), and on each event while a thread has requests (an answer can
+come while the thread runs, with no change of its state). The client keeps at most one read of the
+list in flight for each agent and one read after it. When an event comes during a read, the client
+still keeps the requests from the newest read. `src/main/team-api/route-agent-thread-requests.ts` owns it. Without the
 capability a thread shows no requests.
+
+The optional `agent-thread-requests-events-v1` capability (protocol 10 only) adds the
+`agent-thread-requests-changed` event (`requests`: the same `agentId` and `threads` as the list above). The
+host sends it each time the open requests of an agent change, also when a request starts in a running turn
+and when the last one is answered (then `threads` is empty). A client that gets it shows the requests at
+once and stops the reads of the list on each event. When a read of the list started before the newest
+event, the client keeps the requests of the event. The event goes only to a socket that declares the
+capability, and only for an agent on which the member has `chat` (as the list route). `AgentTasks.requestsChanged` sends it. A host
+without the capability does not send it, and the client uses the reads above.
 
 The optional `agent-usage-limit-v1` capability (protocol 9 only) adds `POST /v1/agent-usage-limit/list`
 (empty body) and `POST /v1/agent-usage-limit/switch` (`agentId`, `provider`, `model`,

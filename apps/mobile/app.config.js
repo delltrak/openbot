@@ -88,5 +88,10 @@ module.exports = ({ config }) => {
   const withServices = existsSync(join(__dirname, GOOGLE_SERVICES_FILE))
     ? { ...config, android: { ...config.android, googleServicesFile: GOOGLE_SERVICES_FILE } }
     : config;
-  return withLocalIosSigning(withServices);
+  const local = withLocalIosSigning(withServices);
+  const updates = local.updates;
+  if (updates?.url && /(^|\.)openbot\.run\.?$/iu.test(new URL(updates.url).hostname)) {
+    return { ...local, updates: { enabled: false } };
+  }
+  return local;
 };

@@ -1,9 +1,17 @@
+import type { AccountDeletionStatus } from "./account-deletion";
 import type { AgentProviderRef, DownloadableProviderId, ManagedProviderId } from "./agent-providers";
 import type { AppAppearancePreference, SetAppAppearancePreferenceInput } from "./app-appearance";
 import type { AppInterfaceSizePreference, SetAppInterfaceSizePreferenceInput } from "./app-interface-size";
 import type { AppLanguagePreference, SetAppLanguagePreferenceInput } from "./app-language";
 import type { AppLogoColorPreference, SetAppLogoColorPreferenceInput } from "./app-logo-color";
-import type { BillingPortalRequest, BillingState, BillingStorageRequest } from "./billing";
+import type {
+  BillingPlanChangePreview,
+  BillingPlanChangeRequest,
+  BillingPlanMoveRequest,
+  BillingPortalRequest,
+  BillingState,
+  BillingStorageRequest,
+} from "./billing";
 import type { BillingDetails, BillingDetailsRequest } from "./billing-details";
 import type { CreditMediaCatalog } from "./credit-media";
 import type {
@@ -15,6 +23,16 @@ import type {
   CreditTransferRequest,
 } from "./credits";
 import type { CustomServerCheckoutRequest, CustomServerCheckoutResult } from "./custom-server-plans";
+import type { EmailLink } from "./email-links";
+import type {
+  ExtensionSignInAnswer,
+  ExtensionSignInAnswerInput,
+  ExtensionSignInDenial,
+  ExtensionSignInDenyInput,
+  ExtensionSignInRequests,
+} from "./extension-sign-in";
+import type { FollowUpPreferences } from "./follow-up-preferences";
+import type { GoogleAppsLimitUpdate, GoogleAppsUsage } from "./google-apps-usage";
 import type {
   CreateHostedServerInput,
   DeleteHostedServerInput,
@@ -37,6 +55,7 @@ import type {
   AgentBackupModelSettings,
   AgentBuiltinMemorySettings,
   AgentDefaultsOverview,
+  AgentEmailSendSettings,
   AgentFastModeSettings,
   AgentHostSettings,
   AgentNewChatSettings,
@@ -46,6 +65,7 @@ import type {
   UpdateAgentBackupModelsInput,
   UpdateAgentBuiltinMemoryInput,
   UpdateAgentDefaultsInput,
+  UpdateAgentEmailSendInput,
   UpdateAgentFastModeInput,
   UpdateAgentHostSettingsInput,
   UpdateAgentNewChatInput,
@@ -94,6 +114,7 @@ import type {
   SetAgentMemoryInclusionInput,
   UpdateAgentMemoryInput,
 } from "./ipc-agent-memories";
+import type { AgentMemorySourceSettings, UpdateAgentMemorySourceInput } from "./ipc-agent-memory-source";
 import type { AgentNotificationLevelsSnapshot, SetAgentNotificationLevelInput } from "./ipc-agent-notification-levels";
 import type {
   AgentProfileDraft,
@@ -158,6 +179,7 @@ import type {
   InstallAgentTemplateResult,
   PublishAgentTemplateInput,
 } from "./ipc-agent-templates";
+import type { AgentVoiceChanges } from "./ipc-agent-voices";
 import type { AgentWaitsSnapshot, CancelAgentWaitInput } from "./ipc-agent-waits";
 import type {
   AgentDefaults,
@@ -180,9 +202,11 @@ import type {
   ComputerUseHighlightPlacement,
   ComputerUsePermissionApp,
   ComputerUseState,
+  EmailWindowTarget,
   ExportResult,
   ExternalDestination,
   HostDefaultProvider,
+  HostUpdateEarlyAccess,
   HostUpdateSettingsChange,
   HostUpdateStatus,
   IdleRestartTarget,
@@ -195,6 +219,7 @@ import type {
   SentMessageStats,
   SetAnalyticsPreferenceInput,
   SetCompanySignInEnabledInput,
+  TelemetryPreference,
   TestCompanySignInInput,
   TestCompanySignInResult,
   UpdatePreference,
@@ -227,11 +252,14 @@ import type {
   PreviewWorkspaceFileInput,
   WorkspaceDirectory,
 } from "./ipc-attachments";
+import type { BackgroundCompactionSetting } from "./ipc-background-compaction";
 import type { BitwardenConnectorStatus, BitwardenHostConnectInput } from "./ipc-bitwarden-connector";
 import type {
   BrowserBounds,
   BrowserControlState,
   BrowserDisplayState,
+  BrowserElementNote,
+  BrowserElementNotesChange,
   BrowserHttpSignInInput,
   BrowserLiveViewEvent,
   BrowserLocalSignInFinish,
@@ -264,6 +292,7 @@ import type {
   BrowserComputerSharing,
   BrowserProxyList,
   BrowserProxySummary,
+  ComputerAccessSetting,
   DeleteBrowserProxyInput,
   SaveBrowserProxyInput,
   SetBrowserProfileProxyInput,
@@ -300,8 +329,8 @@ import type {
   DeleteChannelMessageInput,
   SetChannelImageInput,
 } from "./ipc-chat-channels";
-import type { ClaudeCompactWindowSetting } from "./ipc-claude-compact-window";
 import type { ClaudeUserSetupSetting } from "./ipc-claude-user-setup";
+import type { ContextCompactionSizes, ContextCompactionSizeUpdate } from "./ipc-context-compaction-sizes";
 import type {
   CancelMessageLinkInput,
   ConversationFileSearchPage,
@@ -355,15 +384,67 @@ import type {
   SaveCustomProviderInput,
   UpdateCustomProviderInput,
 } from "./ipc-custom-providers";
+import type { DashboardAction, DashboardSnapshot, DashboardWindowTarget } from "./ipc-dashboard";
+import type {
+  DashboardPageAction,
+  DashboardPageList,
+  DashboardPageRead,
+  DashboardPageView,
+} from "./ipc-dashboard-pages";
 import type {
   BrowserTakeoverPage,
   DynamicIslandAction,
   DynamicIslandGeometry,
   DynamicIslandPreference,
   DynamicIslandPresentation,
+  DynamicIslandPublishWake,
   SetDynamicIslandInteractiveInput,
   SetDynamicIslandPreferenceInput,
 } from "./ipc-dynamic-island";
+import type {
+  EmailAccountInput,
+  EmailAccountPatch,
+  EmailAccountRef,
+  EmailAccountResult,
+  EmailApplyResult,
+  EmailAttachmentInput,
+  EmailChange,
+  EmailDetectInput,
+  EmailDetectResult,
+  EmailDraftInput,
+  EmailDraftRef,
+  EmailDraftResult,
+  EmailEnhanceInput,
+  EmailEnhanceResult,
+  EmailInlinePicture,
+  EmailListInput,
+  EmailListPage,
+  EmailLocateInput,
+  EmailLocateResult,
+  EmailMessageLinkInput,
+  EmailMessageLinkResult,
+  EmailOverview,
+  EmailPictureData,
+  EmailPictureResult,
+  EmailPictureUpload,
+  EmailSaveResult,
+  EmailSendInput,
+  EmailSendResult,
+  EmailSettings,
+  EmailSignatureCardInput,
+  EmailSignatureCardList,
+  EmailSignatureDefault,
+  EmailSignatureInput,
+  EmailSignatureResult,
+  EmailSuggestInput,
+  EmailSuggestResult,
+  EmailTemplateInput,
+  EmailTemplateLibrary,
+  EmailTemplateRef,
+  EmailTemplateResult,
+  EmailThread,
+  EmailThreadInput,
+} from "./ipc-email";
 import type {
   AgentWebhookSecret,
   EventActivity,
@@ -377,6 +458,7 @@ import type {
   SaveEventRoutineInput,
   SaveEventRoutineResult,
   SetWebhookSecretInput,
+  WebhookDomainSettings,
   WebhookSecret,
   WebhookTestResult,
 } from "./ipc-events";
@@ -388,12 +470,14 @@ import type {
 } from "./ipc-external-links";
 import type { GitHubConnectorRepositories, GitHubConnectorStatus } from "./ipc-github-connector";
 import type { GithubSkillSource } from "./ipc-github-skills";
+import type { GlobalShortcutKey, GlobalShortcutStatus } from "./ipc-global-shortcut";
 import type { ApplyHermesImportInput, HermesImportPreview } from "./ipc-hermes-import";
 import type { HiddenAgentsSnapshot, SetAgentHiddenInput } from "./ipc-hidden-agents";
 import type { HostAgentLimit, HostAgentLimitInput } from "./ipc-host-agent-limit";
 import type { HostAnalytics, HostAnalyticsInput } from "./ipc-host-analytics";
 import type { HostPersonality } from "./ipc-host-personality";
 import type { HostReleaseStatus } from "./ipc-host-release";
+import type { HostSharedInstructions } from "./ipc-host-shared-instructions";
 import type { HostSignalHomeSettings } from "./ipc-host-signal-home";
 import type { HostTimezoneSettings } from "./ipc-host-timezone";
 import type { HostTurnLimits, HostTurnLimitsInput } from "./ipc-host-turn-limits";
@@ -462,6 +546,8 @@ import type {
   AddWhatsAppOrchestratorInput,
   AnswerWhatsAppRequestInput,
   ConnectTelegramChatInput,
+  ConnectWhatsAppAgentInput,
+  ConnectWhatsAppAgentResult,
   DiscordAccess,
   DiscordRoleList,
   HostAddMessagingOrchestratorInput,
@@ -478,6 +564,7 @@ import type {
   SetMessagingEnabledInput,
   SetSlackEnabledInput,
   SetTelegramEnabledInput,
+  SetWhatsAppGroupEveryMessageInput,
   SetWhatsAppOwnNumberInput,
   SetWhatsAppSenderReadOnlyInput,
   SetWhatsAppStatusReactionsInput,
@@ -487,6 +574,8 @@ import type {
   StartWhatsAppLinkInput,
   TelegramChatInput,
   TelegramOverview,
+  WhatsAppAgentOverview,
+  WhatsAppAgentWorkspaceInput,
   WhatsAppGroupList,
   WhatsAppLinkState,
   WhatsAppOverview,
@@ -503,6 +592,12 @@ import type {
   NearWalletStatus,
 } from "./ipc-near-wallet";
 import type {
+  NotificationRules,
+  RemoveNotificationExceptionInput,
+  SetNotificationDefaultsInput,
+  SetNotificationExceptionInput,
+} from "./ipc-notification-rules";
+import type {
   NotificationOpenedEvent,
   NotificationPreference,
   WorkflowNotificationOpenedEvent,
@@ -514,6 +609,7 @@ import type {
 } from "./ipc-onepassword-connector";
 import type { PasswordManagerConnectInput, PasswordManagerId, PasswordManagerStatus } from "./ipc-password-managers";
 import type { PromptCacheTtl, PromptCacheTtlSetting } from "./ipc-prompt-cache";
+import type { PromptSuggestionsSetting } from "./ipc-prompt-suggestions";
 import type {
   DetectedModelServer,
   DiscoverModelsInput,
@@ -564,21 +660,44 @@ import type {
   Routine,
   RoutineCalendar,
   RoutineCalendarInput,
+  RoutineCalendarWorkflow,
   RoutineFeed,
   RoutineRun,
+  StopRoutineRunInput,
   TestRoutineInput,
   UpdateRoutineInput,
 } from "./ipc-routines";
+import type {
+  ScreenAskChat,
+  ScreenAskDraft,
+  ScreenAskReplies,
+  ScreenAskSnapshot,
+  ScreenAskTarget,
+  ScreenAskWorkspace,
+} from "./ipc-screen-ask";
+import type {
+  SelectionPopupAction,
+  SelectionPopupState,
+  SelectionSpeechChange,
+  SelectionSpeechConfiguration,
+  SelectionSpeechLevel,
+  SelectionSpeechPart,
+  SelectionSpeechRequest,
+  SelectionSpeechResult,
+} from "./ipc-selection-speech";
 import type { ServerAuditLog } from "./ipc-server-audit";
+import type { ServerRecap, ServerRecapRequest } from "./ipc-server-recap";
 import type { DeleteSharedTableInput, SharedTable } from "./ipc-shared-tables";
 import type { SidebarLayoutAction, SidebarLayoutSnapshot } from "./ipc-sidebar-layout";
 import type { SetSidebarPinsInput, SidebarPinsSnapshot } from "./ipc-sidebar-pins";
 import type {
   CreateLocalSkillInput,
+  DeleteLibrarySkillsInput,
   HostSkillLearning,
   InstalledSkill,
   InstallLocalSkillInput,
   InstallSkillInput,
+  LibrarySkill,
   LocalSkillRevisionInput,
   MarketplaceSkillDetail,
   MarketplaceSkillPage,
@@ -649,16 +768,28 @@ import type {
   TerminalSnapshot,
   TerminalWriteInput,
 } from "./ipc-terminal";
+import type { RetryTurnInput } from "./ipc-turn-retry";
 import type { VaultImportResult, VaultSaveInput, VaultSecretRequest, VaultState, VaultTwoStepCodes } from "./ipc-vault";
 import type {
+  GeminiLiveAsk,
+  GeminiLiveEvent,
+  GeminiLiveKeyInput,
+  GeminiLiveSession,
+  GeminiLiveStart,
+  GeminiLiveStatus,
+  GeminiLiveStop,
   HostVoiceModel,
   HostVoiceModelChange,
+  MeetModelRequest,
+  MeetModelSettings,
+  SetVoiceAudioInput,
   SpeechApiKeyInput,
   SpeechAudio,
   SpeechInput,
   SpeechModelStatus,
   SpeechSettings,
   VoiceApiKeyInput,
+  VoiceAudioSetting,
   VoiceLiveEvent,
   VoiceLiveSession,
   VoiceLiveStart,
@@ -677,6 +808,12 @@ import type {
   VoiceTranscriptionInput,
   VoiceTranscriptionResult,
 } from "./ipc-voice";
+import type {
+  OpenWorkflowBuilderInput,
+  SendWorkflowBuilderInput,
+  SetWorkflowBuilderRuntimeInput,
+  WorkflowBuilderSession,
+} from "./ipc-workflow-builder";
 import type { WorkflowFileSaveResult } from "./ipc-workflow-file";
 import type { WorkflowFolderAction, WorkflowFoldersSnapshot } from "./ipc-workflow-folders";
 import type {
@@ -689,10 +826,13 @@ import type {
 import type {
   CreateWorkflowInput,
   DecideWorkflowStepInput,
+  RemoveWorkflowQueuedInput,
   RenameWorkflowInput,
   RetryWorkflowStepInput,
+  RunWorkflowQueuedInput,
   RunWorkflowStepInput,
   SaveWorkflowGraphInput,
+  SetWorkflowConcurrencyInput,
   SetWorkflowPausedInput,
   StartWorkflowRunInput,
   WorkflowDetail,
@@ -702,12 +842,16 @@ import type {
   WorkflowMediaPrice,
   WorkflowMediaPriceRequest,
   WorkflowMediaProviders,
+  WorkflowQueueClearResult,
+  WorkflowQueueInput,
+  WorkflowQueuePage,
   WorkflowRunDetail,
   WorkflowRunPage,
   WorkflowRunsInput,
   WorkflowSaveResult,
   WorkflowStep,
   WorkflowStepSettings,
+  WorkflowStopAllRunsResult,
   WorkflowSummary,
   WorkflowTriggerInput,
   WorkflowVersion,
@@ -723,11 +867,21 @@ import type {
 } from "./license";
 import type { MarketplaceListingLink } from "./marketplace-links";
 import type { AccountSession, MobileConnectedDevice, MobileConnectLink, MobileConnectTicket } from "./mobile-connect";
+import type { McpManagementInput, McpManagementState } from "./openbot-mcp";
 import type { AcceptedOwnerTransfer, OwnerTransfer } from "./owner-transfer";
 import type { PluginCatalog } from "./plugin-catalog";
 import type { ReferralPageRequest, ReferralState } from "./referral";
 import type { AgentActiveQueues } from "./team-protocol/agent-active-queues-v1";
 import type { ChannelCompactAvailability } from "./team-protocol/channel-compact-availability-v1";
+import type {
+  FollowUpChange,
+  FollowUpInclusion,
+  FollowUpServerStatus,
+  FollowUpSnapshot,
+  FollowUpStatus,
+} from "./team-protocol/follow-ups-v1";
+import type { ProviderAccountsReload } from "./team-protocol/provider-accounts-events-v1";
+import type { T3CodeRuntime } from "./team-protocol/t3-code-v1";
 import type { WorkflowSpotInput } from "./team-protocol/workflow-presence-v1";
 
 declare const payloadType: unique symbol;
@@ -806,6 +960,8 @@ export const IPC_ENDPOINTS = {
     getAnalyticsDefault: request<undefined, AnalyticsPreference>()("app:get-analytics-default"),
     analyticsPreference: event<AnalyticsPreference>()("app:analytics-preference"),
     setAnalyticsPreference: request<SetAnalyticsPreferenceInput, AnalyticsPreference>()("app:set-analytics-preference"),
+    telemetryPreference: event<TelemetryPreference>()("app:telemetry-preference"),
+    setTelemetryPreference: request<TelemetryPreference, TelemetryPreference>()("app:set-telemetry-preference"),
     reportRendererTiming: request<RendererTimingReport, void>()("app:report-renderer-timing"),
     getApprovalAutomation: request<undefined, ApprovalAutomationPreference>()("app:get-approval-automation"),
     approvalAutomation: event<ApprovalAutomationPreference>()("app:approval-automation"),
@@ -863,6 +1019,8 @@ export const IPC_ENDPOINTS = {
     openChatWindow: request<ChatWindowTarget, void>()("app:open-chat-window"),
     getChatWindows: request<undefined, ChatWindowTarget[]>()("app:get-chat-windows"),
     chatWindows: event<ChatWindowTarget[]>()("app:chat-windows"),
+    openEmailWindow: request<EmailWindowTarget, void>()("app:open-email-window"),
+    openDashboardWindow: request<DashboardWindowTarget, void>()("app:open-dashboard-window"),
     quitShortcutHint: event<ClientAgentSummary[] | null>()("app:quit-shortcut-hint"),
   },
   maintenance: {
@@ -936,6 +1094,7 @@ export const IPC_ENDPOINTS = {
     removeSpeechModel: request<undefined, SpeechModelStatus>()("voice:remove-speech-model"),
     speak: request<SpeechInput, SpeechAudio>()("voice:speak"),
     warmSpeech: request<undefined, void>()("voice:warm-speech"),
+    prepareAgent: scopedRequest<string, void>()("voice:prepare-agent"),
     keepRecording: request<VoiceTranscriptionInput, DraftAttachment>()("voice:keep-recording"),
     speechModelStatus: event<SpeechModelStatus>()("voice:speech-model-status"),
     getServer: request<undefined, VoiceServerSettings | null>()("voice:get-server"),
@@ -945,11 +1104,19 @@ export const IPC_ENDPOINTS = {
     startLive: scopedRequest<VoiceLiveStart, VoiceLiveSession>()("voice:start-live"),
     stopLive: request<VoiceLiveStop, void>()("voice:stop-live"),
     liveEvent: event<VoiceLiveEvent>()("voice:live-event"),
+    getGeminiLiveStatus: scopedQuery<GeminiLiveStatus>()("voice:get-gemini-live-status"),
+    setGeminiLiveKey: scopedRequest<GeminiLiveKeyInput, GeminiLiveStatus>()("voice:set-gemini-live-key"),
+    startGeminiLive: scopedRequest<GeminiLiveStart, GeminiLiveSession>()("voice:start-gemini-live"),
+    askGeminiLive: request<GeminiLiveAsk, void>()("voice:ask-gemini-live"),
+    stopGeminiLive: request<GeminiLiveStop, void>()("voice:stop-gemini-live"),
+    geminiLiveEvent: event<GeminiLiveEvent>()("voice:gemini-live-event"),
   },
   dynamicIsland: {
     getPreference: request<undefined, DynamicIslandPreference>()("dynamic-island:get-preference"),
     setPreference: request<SetDynamicIslandPreferenceInput, DynamicIslandPreference>()("dynamic-island:set-preference"),
     publishPresentation: request<DynamicIslandPresentation, void>()("dynamic-island:publish-presentation"),
+    requestPublishWake: request<DynamicIslandPublishWake, void>()("dynamic-island:request-publish-wake"),
+    publishWake: event<number>()("dynamic-island:publish-wake"),
     getPresentation: request<undefined, DynamicIslandPresentation>()("dynamic-island:get-presentation"),
     presentation: event<DynamicIslandPresentation>()("dynamic-island:presentation"),
     preference: event<DynamicIslandPreference>()("dynamic-island:preference"),
@@ -974,6 +1141,33 @@ export const IPC_ENDPOINTS = {
     setFrame: request<BrowserDockFrame, void>()("browser-dock:set-frame"),
     shown: event<boolean>()("browser-dock:shown"),
   },
+  selectionSpeech: {
+    configure: request<SelectionSpeechConfiguration | null, GlobalShortcutStatus>()("selection-speech:configure"),
+    popupReady: request<number, void>()("selection-speech:popup-ready"),
+    popup: event<SelectionPopupState>()("selection-speech:popup"),
+    popupAction: request<SelectionPopupAction, void>()("selection-speech:popup-action"),
+    openSettings: event<undefined>()("selection-speech:open-settings"),
+    controls: event<SelectionSpeechChange>()("selection-speech:controls"),
+    publishLevel: request<SelectionSpeechLevel, boolean>()("selection-speech:publish-level"),
+    speak: request<SelectionSpeechPart, SpeechAudio | null>()("selection-speech:speak"),
+    reading: event<SelectionSpeechRequest | null>()("selection-speech:reading"),
+    finish: request<SelectionSpeechResult, void>()("selection-speech:finish"),
+  },
+  screenAsk: {
+    configure: request<ScreenAskWorkspace | null, GlobalShortcutStatus>()("screen-ask:configure"),
+    previewShortcut: request<GlobalShortcutKey | null, GlobalShortcutStatus>()("screen-ask:preview-shortcut"),
+    open: request<ChatWindowTarget, void>()("screen-ask:open"),
+    takeSnapshot: request<undefined, ScreenAskSnapshot>()("screen-ask:take-snapshot"),
+    ready: request<undefined, void>()("screen-ask:ready"),
+    rememberDraft: request<ScreenAskDraft, void>()("screen-ask:remember-draft"),
+    setSending: request<boolean, void>()("screen-ask:set-sending"),
+    showChat: request<ScreenAskChat, void>()("screen-ask:show-chat"),
+    openMainChat: request<undefined, void>()("screen-ask:open-main-chat"),
+    focusChat: event<ScreenAskTarget>()("screen-ask:focus-chat"),
+    watch: event<ScreenAskTarget | null>()("screen-ask:watch"),
+    publishReplies: request<ScreenAskReplies, void>()("screen-ask:publish-replies"),
+    replies: event<ScreenAskReplies>()("screen-ask:replies"),
+  },
   agentDock: {
     publishPresentation: request<AgentDockPresentation | null, void>()("agent-dock:publish-presentation"),
     getPresentation: request<undefined, AgentDockPresentation | null>()("agent-dock:get-presentation"),
@@ -985,18 +1179,22 @@ export const IPC_ENDPOINTS = {
     setExtent: request<AgentDockExtent | null, void>()("agent-dock:set-extent"),
     setXWayland: request<SetAgentDockXWaylandInput, void>()("agent-dock:set-xwayland"),
     closeChat: event<undefined>()("agent-dock:close-chat"),
+    screenChat: event<ScreenAskTarget>()("agent-dock:screen-chat"),
     listDisplays: request<undefined, AgentDockDisplayInfo[]>()("agent-dock:list-displays"),
     drag: request<AgentDockDragPhase, void>()("agent-dock:drag"),
     moved: event<AgentDockOffset>()("agent-dock:moved"),
   },
   computerUse: {
     getState: request<undefined, ComputerUseState>()("computer-use:get-state"),
+    hasScreenRecordingAccess: request<undefined, boolean>()("computer-use:has-screen-recording-access"),
+    reopenPermissionPane: request<MacPermissionId, void>()("computer-use:reopen-permission-pane"),
     openPermissionPane: request<MacPermissionId, ComputerUseState>()("computer-use:open-permission-pane"),
+    setPermissionGuideVisible: request<boolean, void>()("computer-use:set-permission-guide-visible"),
     closePermissionHelp: request<undefined, void>()("computer-use:close-permission-help"),
     getPermissionApp: request<undefined, ComputerUsePermissionApp | null>()("computer-use:get-permission-app"),
     startPermissionAppDrag: request<undefined, void>()("computer-use:start-permission-app-drag"),
     revealPermissionApp: request<undefined, void>()("computer-use:reveal-permission-app"),
-    highlightPlacement: event<ComputerUseHighlightPlacement>()("computer-use:highlight-placement"),
+    highlightPlacement: event<readonly ComputerUseHighlightPlacement[]>()("computer-use:highlight-placement"),
   },
   macAutomation: {
     request: request<readonly MacAutomationTarget[], MacAutomationResult[]>()("mac-automation:request"),
@@ -1076,7 +1274,7 @@ export const IPC_ENDPOINTS = {
       "provider-admin:host-sign-in-status",
     ),
     cancelHostSignIn: scopedRequest<AgentProviderId, AgentStatus, "required">()("provider-admin:cancel-host-sign-in"),
-    accounts: scopedQuery<HostProviderAccounts, "required">()("provider-admin:accounts"),
+    accounts: scopedRequest<ProviderAccountsReload, HostProviderAccounts, "required">()("provider-admin:accounts"),
     accountUsage: scopedQuery<AccountUsage, "required">()("provider-admin:account-usage"),
     startAccountSignIn: scopedRequest<ConnectProviderAccountInput, void, "required">()(
       "provider-admin:start-account-sign-in",
@@ -1207,6 +1405,14 @@ export const IPC_ENDPOINTS = {
     setWhatsAppSenderReadOnly: request<SetWhatsAppSenderReadOnlyInput, void>()(
       "messaging:set-whatsapp-sender-read-only",
     ),
+    setWhatsAppGroupEveryMessage: request<SetWhatsAppGroupEveryMessageInput, void>()(
+      "messaging:set-whatsapp-group-every-message",
+    ),
+    getWhatsAppAgentOverview: request<undefined, WhatsAppAgentOverview>()("messaging:get-whatsapp-agent-overview"),
+    connectWhatsAppAgent: request<ConnectWhatsAppAgentInput, ConnectWhatsAppAgentResult>()(
+      "messaging:connect-whatsapp-agent",
+    ),
+    disconnectWhatsAppAgent: request<WhatsAppAgentWorkspaceInput, void>()("messaging:disconnect-whatsapp-agent"),
     hostOverview: scopedRequest<HostMessagingPlatformInput, MessagingOverview, "required">()("messaging:host-overview"),
     hostConnect: scopedRequest<HostMessagingConnectInput, void, "required">()("messaging:host-connect"),
     hostDisconnect: scopedRequest<HostMessagingWorkspaceInput, void, "required">()("messaging:host-disconnect"),
@@ -1264,6 +1470,18 @@ export const IPC_ENDPOINTS = {
     hostSetWhatsAppSenderReadOnly: scopedRequest<SetWhatsAppSenderReadOnlyInput, void, "required">()(
       "messaging:host-set-whatsapp-sender-read-only",
     ),
+    hostSetWhatsAppGroupEveryMessage: scopedRequest<SetWhatsAppGroupEveryMessageInput, void, "required">()(
+      "messaging:host-set-whatsapp-group-every-message",
+    ),
+    hostGetWhatsAppAgentOverview: scopedQuery<WhatsAppAgentOverview, "required">()(
+      "messaging:host-get-whatsapp-agent-overview",
+    ),
+    hostConnectWhatsAppAgent: scopedRequest<ConnectWhatsAppAgentInput, ConnectWhatsAppAgentResult, "required">()(
+      "messaging:host-connect-whatsapp-agent",
+    ),
+    hostDisconnectWhatsAppAgent: scopedRequest<WhatsAppAgentWorkspaceInput, void, "required">()(
+      "messaging:host-disconnect-whatsapp-agent",
+    ),
   },
   hostAdmin: {
     updateIdentity: scopedRequest<UpdateHostIdentityInput, ServerSummary, "required">()("host-admin:update-identity"),
@@ -1277,6 +1495,10 @@ export const IPC_ENDPOINTS = {
     cancelUpdate: scopedQuery<HostUpdateStatus, "required">()("host-admin:cancel-update"),
     setUpdateSettings: scopedRequest<HostUpdateSettingsChange, HostUpdateStatus, "required">()(
       "host-admin:set-update-settings",
+    ),
+    getUpdateEarlyAccess: scopedQuery<HostUpdateEarlyAccess, "required">()("host-admin:get-update-early-access"),
+    setUpdateEarlyAccess: scopedRequest<boolean, HostUpdateEarlyAccess, "required">()(
+      "host-admin:set-update-early-access",
     ),
     getTimezone: scopedQuery<HostTimezoneSettings, "required">()("host-admin:get-timezone"),
     setTimezone: scopedRequest<string | null, HostTimezoneSettings, "required">()("host-admin:set-timezone"),
@@ -1292,6 +1514,10 @@ export const IPC_ENDPOINTS = {
     setAgentLimit: scopedRequest<HostAgentLimitInput, HostAgentLimit, "required">()("host-admin:set-agent-limit"),
     getPersonality: scopedQuery<HostPersonality, "required">()("host-admin:get-personality"),
     setPersonality: scopedRequest<HostPersonality, HostPersonality, "required">()("host-admin:set-personality"),
+    getSharedInstructions: scopedQuery<HostSharedInstructions, "required">()("host-admin:get-shared-instructions"),
+    setSharedInstructions: scopedRequest<HostSharedInstructions, HostSharedInstructions, "required">()(
+      "host-admin:set-shared-instructions",
+    ),
     getAgentMemoryLimit: scopedQuery<HostAgentMemoryLimit, "required">()("host-admin:get-agent-memory-limit"),
     setAgentMemoryLimit: scopedRequest<number, HostAgentMemoryLimit, "required">()("host-admin:set-agent-memory-limit"),
     getMemoryReview: scopedQuery<HostMemoryReview, "required">()("host-admin:get-memory-review"),
@@ -1319,21 +1545,37 @@ export const IPC_ENDPOINTS = {
     setCacheExpiryCompaction: scopedRequest<boolean, CacheExpiryCompactionSetting, "required">()(
       "host-admin:set-cache-expiry-compaction",
     ),
+    getBackgroundCompaction: scopedQuery<BackgroundCompactionSetting, "required">()(
+      "host-admin:get-background-compaction",
+    ),
+    setBackgroundCompaction: scopedRequest<boolean, BackgroundCompactionSetting, "required">()(
+      "host-admin:set-background-compaction",
+    ),
+    getPromptSuggestions: scopedQuery<PromptSuggestionsSetting, "required">()("host-admin:get-prompt-suggestions"),
+    setPromptSuggestions: scopedRequest<boolean, PromptSuggestionsSetting, "required">()(
+      "host-admin:set-prompt-suggestions",
+    ),
+    getVoiceAudio: scopedQuery<VoiceAudioSetting, "required">()("host-admin:get-voice-audio"),
+    setVoiceAudio: scopedRequest<SetVoiceAudioInput, VoiceAudioSetting, "required">()("host-admin:set-voice-audio"),
     getMediaApprovalCredits: scopedQuery<MediaApprovalCreditsSetting, "required">()(
       "host-admin:get-media-approval-credits",
     ),
     setMediaApprovalCredits: scopedRequest<MediaApprovalCreditsUpdate, MediaApprovalCreditsSetting, "required">()(
       "host-admin:set-media-approval-credits",
     ),
+    getGoogleAppsUsage: scopedQuery<GoogleAppsUsage, "required">()("host-admin:get-google-apps-usage"),
+    setGoogleAppsLimit: scopedRequest<GoogleAppsLimitUpdate, GoogleAppsUsage, "required">()(
+      "host-admin:set-google-apps-limit",
+    ),
     getClaudeUserSetup: scopedQuery<ClaudeUserSetupSetting, "required">()("host-admin:get-claude-user-setup"),
     setClaudeUserSetup: scopedRequest<boolean, ClaudeUserSetupSetting, "required">()(
       "host-admin:set-claude-user-setup",
     ),
-    getClaudeCompactWindow: scopedQuery<ClaudeCompactWindowSetting, "required">()(
-      "host-admin:get-claude-compact-window",
+    getContextCompactionSizes: scopedQuery<ContextCompactionSizes, "required">()(
+      "host-admin:get-context-compaction-sizes",
     ),
-    setClaudeCompactWindow: scopedRequest<number | null, ClaudeCompactWindowSetting, "required">()(
-      "host-admin:set-claude-compact-window",
+    setContextCompactionSize: scopedRequest<ContextCompactionSizeUpdate, ContextCompactionSizes, "required">()(
+      "host-admin:set-context-compaction-size",
     ),
     getProviderEnvironment: scopedRequest<ProviderEnvironmentProvider, ProviderEnvironment, "required">()(
       "host-admin:get-provider-environment",
@@ -1356,6 +1598,7 @@ export const IPC_ENDPOINTS = {
     connect: request<undefined, GitHubConnectorStatus>()("github-connector:connect"),
     cancel: request<undefined, GitHubConnectorStatus>()("github-connector:cancel"),
     disconnect: request<undefined, GitHubConnectorStatus>()("github-connector:disconnect"),
+    disconnectAccount: request<string, GitHubConnectorStatus>()("github-connector:disconnect-account"),
     repositories: request<undefined, GitHubConnectorRepositories>()("github-connector:repositories"),
     openVerification: request<undefined, void>()("github-connector:open-verification"),
     openInstall: request<undefined, void>()("github-connector:open-install"),
@@ -1364,6 +1607,9 @@ export const IPC_ENDPOINTS = {
     hostConnect: scopedQuery<GitHubConnectorStatus, "required">()("github-connector:host-connect"),
     hostCancel: scopedQuery<GitHubConnectorStatus, "required">()("github-connector:host-cancel"),
     hostDisconnect: scopedQuery<GitHubConnectorStatus, "required">()("github-connector:host-disconnect"),
+    hostDisconnectAccount: scopedRequest<string, GitHubConnectorStatus, "required">()(
+      "github-connector:host-disconnect-account",
+    ),
     hostRepositories: scopedQuery<GitHubConnectorRepositories, "required">()("github-connector:host-repositories"),
     hostOpenVerification: scopedQuery<void, "required">()("github-connector:host-open-verification"),
     hostOpenInstall: scopedQuery<void, "required">()("github-connector:host-open-install"),
@@ -1404,21 +1650,21 @@ export const IPC_ENDPOINTS = {
     changed: event<LinkAccountStatus>()("link-account:changed"),
   },
   nearWallet: {
-    status: request<undefined, NearWalletStatus>()("near-wallet:status"),
-    create: request<NearWalletCreateInput, NearWalletStatus>()("near-wallet:create"),
-    setBudget: request<{ dailyBudgetUsd: string }, NearWalletStatus>()("near-wallet:set-budget"),
-    setAgents: request<NearAgentsInput, NearWalletStatus>()("near-wallet:set-agents"),
-    renewGrant: request<undefined, NearWalletStatus>()("near-wallet:renew-grant"),
-    freeze: request<undefined, NearWalletStatus>()("near-wallet:freeze"),
-    unfreeze: request<undefined, NearWalletStatus>()("near-wallet:unfreeze"),
-    deposit: request<NearDepositInput, NearDepositAddress>()("near-wallet:deposit"),
-    saveRule: request<NearRuleInput, NearWalletStatus>()("near-wallet:save-rule"),
-    removeRule: request<{ domain: string }, NearWalletStatus>()("near-wallet:remove-rule"),
-    allowPayment: request<NearAllowPaymentInput, NearWalletStatus>()("near-wallet:allow-payment"),
-    openSigning: request<undefined, void>()("near-wallet:open-signing"),
-    cancelSigning: request<undefined, NearWalletStatus>()("near-wallet:cancel-signing"),
-    checkBackup: request<undefined, NearWalletStatus>()("near-wallet:check-backup"),
-    disconnect: request<undefined, NearWalletStatus>()("near-wallet:disconnect"),
+    status: scopedQuery<NearWalletStatus>()("near-wallet:status"),
+    create: scopedRequest<NearWalletCreateInput, NearWalletStatus>()("near-wallet:create"),
+    setBudget: scopedRequest<{ dailyBudgetUsd: string }, NearWalletStatus>()("near-wallet:set-budget"),
+    setAgents: scopedRequest<NearAgentsInput, NearWalletStatus>()("near-wallet:set-agents"),
+    renewGrant: scopedQuery<NearWalletStatus>()("near-wallet:renew-grant"),
+    freeze: scopedQuery<NearWalletStatus>()("near-wallet:freeze"),
+    unfreeze: scopedQuery<NearWalletStatus>()("near-wallet:unfreeze"),
+    deposit: scopedRequest<NearDepositInput, NearDepositAddress>()("near-wallet:deposit"),
+    saveRule: scopedRequest<NearRuleInput, NearWalletStatus>()("near-wallet:save-rule"),
+    removeRule: scopedRequest<{ domain: string }, NearWalletStatus>()("near-wallet:remove-rule"),
+    allowPayment: scopedRequest<NearAllowPaymentInput, NearWalletStatus>()("near-wallet:allow-payment"),
+    openSigning: scopedQuery<void>()("near-wallet:open-signing"),
+    cancelSigning: scopedQuery<NearWalletStatus>()("near-wallet:cancel-signing"),
+    checkBackup: scopedQuery<NearWalletStatus>()("near-wallet:check-backup"),
+    disconnect: scopedQuery<NearWalletStatus>()("near-wallet:disconnect"),
     changed: event<NearWalletStatus>()("near-wallet:changed"),
   },
   vault: {
@@ -1472,6 +1718,9 @@ export const IPC_ENDPOINTS = {
     getState: request<undefined, BillingState>()("billing:get-state"),
     openPortal: request<BillingPortalRequest, void>()("billing:open-portal"),
     buyStorage: request<BillingStorageRequest, BillingState>()("billing:buy-storage"),
+    previewPlanChange: request<BillingPlanChangeRequest, BillingPlanChangePreview>()("billing:preview-plan-change"),
+    changePlan: request<BillingPlanChangeRequest, BillingState>()("billing:change-plan"),
+    requestPlanMove: request<BillingPlanMoveRequest, BillingState>()("billing:request-plan-move"),
     getDetails: request<undefined, BillingDetails>()("billing:get-details"),
     setDetails: request<BillingDetailsRequest, BillingDetails>()("billing:set-details"),
   },
@@ -1495,6 +1744,7 @@ export const IPC_ENDPOINTS = {
   },
   hostedServers: {
     list: request<undefined, HostedServerList>()("hosted-servers:list"),
+    measureLatency: request<string, number | null>()("hosted-servers:measure-latency"),
     plans: request<undefined, HostedServerCatalog>()("hosted-servers:plans"),
     create: request<CreateHostedServerInput, HostedServerSummary>()("hosted-servers:create"),
     openCheckout: request<string, HostedServerSummary>()("hosted-servers:open-checkout"),
@@ -1508,6 +1758,9 @@ export const IPC_ENDPOINTS = {
     createServerClaim: request<undefined, ServerClaim>()("hosted-servers:create-server-claim"),
   },
   localServers: {
+    recoveryAvailable: request<undefined, boolean>()("local-servers:recovery-available"),
+    restoreDefault: request<undefined, void>()("local-servers:restore-default"),
+    discardDefault: request<undefined, void>()("local-servers:discard-default"),
     create: request<string, ServerSummary>()("local-servers:create"),
     restart: request<string, void>()("local-servers:restart"),
     delete: request<string, void>()("local-servers:delete"),
@@ -1537,18 +1790,23 @@ export const IPC_ENDPOINTS = {
     verifyEmailCode: request<VerifyEmailCodeInput, CentralAuthState>()("auth:verify-email-code"),
     updateName: request<string, CentralAuthState>()("auth:update-name"),
     updateAvatar: request<AvatarImageInput | null, CentralAuthState>()("auth:update-avatar"),
+    updateFollowUpPreferences: request<FollowUpPreferences, CentralAuthState>()("auth:update-follow-up-preferences"),
     updateChatColor: request<AvatarColor | null, CentralAuthState>()("auth:update-chat-color"),
     createMobileConnect: request<undefined, MobileConnectTicket>()("auth:create-mobile-connect"),
     cancelMobileConnect: request<undefined, void>()("auth:cancel-mobile-connect"),
     getMobileConnectLink: request<undefined, MobileConnectLink | null>()("auth:get-mobile-connect-link"),
     createMobileConnectLink: request<undefined, MobileConnectLink>()("auth:create-mobile-connect-link"),
     revokeMobileConnectLink: request<undefined, void>()("auth:revoke-mobile-connect-link"),
-    listMobileConnectedDevices: request<undefined, MobileConnectedDevice[]>()("auth:list-mobile-connected-devices"),
+    listMobileConnectedDevices: request<string, MobileConnectedDevice[]>()("auth:list-mobile-connected-devices"),
     listAccountSessions: request<undefined, AccountSession[]>()("auth:list-account-sessions"),
     revokeAccountSession: request<string, void>()("auth:revoke-account-session"),
+    getAccountDeletion: request<undefined, AccountDeletionStatus>()("auth:get-account-deletion"),
+    scheduleAccountDeletion: request<undefined, AccountDeletionStatus>()("auth:schedule-account-deletion"),
+    cancelAccountDeletion: request<undefined, AccountDeletionStatus>()("auth:cancel-account-deletion"),
     revokeMobileConnectedDevice: request<string, void>()("auth:revoke-mobile-connected-device"),
     logout: request<undefined, CentralAuthState>()("auth:logout"),
     openCompanySignIn: request<undefined, CentralAuthState>()("auth:open-company-sign-in"),
+    openHumanCheck: request<undefined, boolean>()("auth:open-human-check"),
     getCompanySignIn: request<string, CompanySignInSettings>()("auth:company-sign-in:get"),
     testCompanySignIn: request<TestCompanySignInInput, TestCompanySignInResult>()("auth:company-sign-in:test"),
     cancelCompanySignInTest: request<undefined, void>()("auth:company-sign-in:cancel-test"),
@@ -1561,8 +1819,17 @@ export const IPC_ENDPOINTS = {
     listOwnerTransfers: request<undefined, OwnerTransfer[]>()("auth:list-owner-transfers"),
     acceptOwnerTransfer: request<string, AcceptedOwnerTransfer>()("auth:accept-owner-transfer"),
     declineOwnerTransfer: request<string, void>()("auth:decline-owner-transfer"),
+    listExtensionSignInRequests: request<undefined, ExtensionSignInRequests>()("auth:list-extension-sign-in-requests"),
+    answerExtensionSignInRequest: request<ExtensionSignInAnswerInput, ExtensionSignInAnswer>()(
+      "auth:answer-extension-sign-in-request",
+    ),
+    denyExtensionSignInRequest: request<ExtensionSignInDenyInput, ExtensionSignInDenial>()(
+      "auth:deny-extension-sign-in-request",
+    ),
+    unsnoozeExtensionSignIn: request<undefined, void>()("auth:unsnooze-extension-sign-in"),
     event: event<CentralAuthState>()("auth:event"),
     ownerTransfersChanged: event<undefined>()("auth:owner-transfers-changed"),
+    extensionSignInRequestsChanged: event<undefined>()("auth:extension-sign-in-requests-changed"),
   },
   update: {
     getStatus: request<undefined, UpdateStatus>()("update:get-status"),
@@ -1584,6 +1851,7 @@ export const IPC_ENDPOINTS = {
     test: request<undefined, void>()("notifications:test"),
     openSettings: request<undefined, void>()("notifications:open-settings"),
     opened: event<NotificationOpenedEvent>()("notifications:opened-event"),
+    followUpsOpened: event<{ serverId: string }>()("notifications:follow-ups-opened-event"),
     workflowOpened: event<WorkflowNotificationOpenedEvent>()("notifications:workflow-opened-event"),
   },
   agent: {
@@ -1591,9 +1859,12 @@ export const IPC_ENDPOINTS = {
     getRuntimeSnapshot: scopedQuery<AgentRuntimeSnapshot | null>()("agent:get-runtime-snapshot"),
     getAnalytics: scopedRequest<AgentAnalyticsInput, AgentAnalytics | null, "required">()("agent:get-analytics"),
     getHostAnalytics: scopedRequest<HostAnalyticsInput, HostAnalytics | null, "required">()("host:get-analytics"),
+    getMemberMessageStats: scopedQuery<SentMessageStats | null, "required">()("agent:get-member-message-stats"),
+    getServerRecap: scopedRequest<ServerRecapRequest, ServerRecap | null, "required">()("host:get-recap"),
     getUsage: scopedRequest<string | undefined, AccountUsage>()("agent:get-usage"),
     listModels: scopedQuery<ClientAgentModelOption[]>()("agent:list-models"),
     listAgents: scopedQuery<ClientAgentSummary[]>()("agent:list"),
+    meetModelSettings: scopedRequest<MeetModelRequest, MeetModelSettings, "required">()("agent:meet-model-settings"),
     readAgentSessionSettings: scopedRequest<string, AgentSessionSettings>()("agent:session-settings:read"),
     setAgentSessionSetting: scopedRequest<SetAgentSessionSettingInput, AgentSessionSettings>()(
       "agent:session-settings:set",
@@ -1621,9 +1892,25 @@ export const IPC_ENDPOINTS = {
     seedSidebarPins: scopedRequest<SetSidebarPinsInput, SidebarPinsSnapshot>()("agent:sidebar-pins:seed"),
     listHiddenAgents: scopedQuery<HiddenAgentsSnapshot>()("agent:hidden:list"),
     setAgentHidden: scopedRequest<SetAgentHiddenInput, HiddenAgentsSnapshot>()("agent:hidden:set"),
+    followUpStatus: scopedRequest<FollowUpPreferences | null, FollowUpStatus, "required">()("agent:follow-ups:status"),
+    followUpServer: scopedRequest<FollowUpInclusion | null, FollowUpServerStatus, "required">()(
+      "agent:follow-ups:server",
+    ),
+    followUps: scopedQuery<FollowUpSnapshot, "required">()("agent:follow-ups:list"),
+    changeFollowUps: scopedRequest<FollowUpChange, FollowUpSnapshot, "required">()("agent:follow-ups:change"),
     listAgentNotificationLevels: scopedQuery<AgentNotificationLevelsSnapshot>()("agent:notification-levels:list"),
     setAgentNotificationLevel: scopedRequest<SetAgentNotificationLevelInput, AgentNotificationLevelsSnapshot>()(
       "agent:notification-levels:set",
+    ),
+    getNotificationRules: scopedQuery<NotificationRules>()("agent:notification-rules:get"),
+    setNotificationDefaults: scopedRequest<SetNotificationDefaultsInput, NotificationRules>()(
+      "agent:notification-rules:set-defaults",
+    ),
+    setNotificationException: scopedRequest<SetNotificationExceptionInput, NotificationRules>()(
+      "agent:notification-rules:set-exception",
+    ),
+    removeNotificationException: scopedRequest<RemoveNotificationExceptionInput, NotificationRules>()(
+      "agent:notification-rules:remove-exception",
     ),
     generateProfile: scopedRequest<GenerateAgentProfileInput, AgentProfileDraft>()("agent:generate-profile"),
     saveProfile: scopedRequest<SaveAgentProfileInput, SaveAgentProfileResult>()("agent:save-profile"),
@@ -1635,6 +1922,7 @@ export const IPC_ENDPOINTS = {
     duplicateAgent: scopedRequest<string, DuplicateAgentResult>()("agent:duplicate"),
     updateAgent: scopedRequest<UpdateAgentInput, ClientAgentSummary>()("agent:update"),
     setAvatar: scopedRequest<SetAgentAvatarInput, ClientAgentSummary>()("agent:set-avatar"),
+    setAgentVoices: scopedRequest<AgentVoiceChanges, void>()("agent:set-voices"),
     deleteAgent: scopedRequest<string, void>()("agent:delete"),
     readConversation: scopedRequest<string, ConversationWithReadState>()("agent:read-conversation"),
     readConversationPage: scopedRequest<ReadConversationPageInput, ConversationPage>()("agent:read-conversation-page"),
@@ -1670,7 +1958,7 @@ export const IPC_ENDPOINTS = {
     listArchivedTasks: scopedRequest<ListArchivedAgentTasksInput, ArchivedAgentTasksPage>()(
       "agent:tasks:list-archived",
     ),
-    readTask: scopedRequest<AgentTaskInput, ConversationSnapshot>()("agent:tasks:read"),
+    readTask: scopedRequest<AgentTaskInput & { openingChat?: true }, ConversationSnapshot>()("agent:tasks:read"),
     readTaskPage: scopedRequest<ReadAgentTaskPageInput, AgentTaskPage>()("agent:tasks:read-page"),
     readTaskAround: scopedRequest<ReadAgentTaskAroundInput, AgentTaskWindow>()("agent:tasks:read-around"),
     startTask: scopedRequest<StartAgentTaskInput, AgentTask>()("agent:tasks:start"),
@@ -1690,6 +1978,7 @@ export const IPC_ENDPOINTS = {
     updateQueuedMessage: scopedRequest<UpdateQueuedMessageInput, void>()("agent:update-queued-message"),
     reorderQueue: scopedRequest<ReorderQueueInput, void>()("agent:reorder-queue"),
     interrupt: scopedRequest<InterruptTurnInput, void>()("agent:interrupt"),
+    retryTurn: scopedRequest<RetryTurnInput, void>()("agent:retry-turn"),
     clearContext: scopedRequest<string, void>()("agent:clear-context"),
     deleteHistory: scopedRequest<string, void>()("agent:delete-history"),
     compactContext: scopedRequest<string, void>()("agent:compact-context"),
@@ -1730,10 +2019,14 @@ export const IPC_ENDPOINTS = {
     createRoutine: scopedRequest<CreateRoutineInput, Routine>()("agent:create-routine"),
     updateRoutine: scopedRequest<UpdateRoutineInput, Routine>()("agent:update-routine"),
     deleteRoutine: scopedRequest<DeleteRoutineInput, void>()("agent:delete-routine"),
+    stopRoutineRun: scopedRequest<StopRoutineRunInput, void>()("agent:stop-routine-run"),
     testRoutine: scopedRequest<TestRoutineInput, RoutineRun>()("agent:test-routine"),
     listRoutineRuns: scopedRequest<ListRoutineRunsInput, RoutineRun[]>()("agent:list-routine-runs"),
     automationRunCommand: scopedRequest<TestRoutineInput, string>()("agent:automation-run-command"),
     routineCalendar: scopedRequest<RoutineCalendarInput, RoutineCalendar>()("agent:routine-calendar"),
+    routineCalendarWorkflows: scopedRequest<RoutineCalendarInput, RoutineCalendarWorkflow[]>()(
+      "agent:routine-calendar-workflows",
+    ),
   },
   channelMemories: {
     listChannelMemories: scopedRequest<string, ChannelMemory[]>()("agent:channel-memories:list"),
@@ -1765,6 +2058,12 @@ export const IPC_ENDPOINTS = {
     create: scopedRequest<CreateWorkflowInput, WorkflowDetail>()("workflows:create"),
     rename: scopedRequest<RenameWorkflowInput, WorkflowSummary>()("workflows:rename"),
     setPaused: scopedRequest<SetWorkflowPausedInput, WorkflowSummary>()("workflows:setPaused"),
+    setConcurrency: scopedRequest<SetWorkflowConcurrencyInput, WorkflowSummary>()("workflows:set-concurrency"),
+    queue: scopedRequest<WorkflowQueueInput, WorkflowQueuePage>()("workflows:queue"),
+    runQueued: scopedRequest<RunWorkflowQueuedInput, WorkflowRunDetail>()("workflows:run-queued"),
+    removeQueued: scopedRequest<RemoveWorkflowQueuedInput, boolean>()("workflows:remove-queued"),
+    clearQueue: scopedRequest<string, WorkflowQueueClearResult>()("workflows:clear-queue"),
+    stopAllRuns: scopedRequest<string, WorkflowStopAllRunsResult>()("workflows:stop-all-runs"),
     exportFile: scopedRequest<string, WorkflowFileSaveResult>()("workflows:export-file"),
     delete: scopedRequest<string, void>()("workflows:delete"),
     saveGraph: scopedRequest<SaveWorkflowGraphInput, WorkflowSaveResult>()("workflows:save-graph"),
@@ -1799,6 +2098,11 @@ export const IPC_ENDPOINTS = {
     folders: scopedQuery<WorkflowFoldersSnapshot>()("workflows:folders"),
     folderAction: scopedRequest<WorkflowFolderAction, WorkflowFoldersSnapshot>()("workflows:folder-action"),
     setSpot: scopedRequest<WorkflowSpotInput, void>()("workflows:set-spot"),
+    builderOpen: scopedRequest<OpenWorkflowBuilderInput, WorkflowBuilderSession>()("workflows:builder-open"),
+    builderSend: scopedRequest<SendWorkflowBuilderInput, AgentTask>()("workflows:builder-send"),
+    builderRuntime: scopedRequest<SetWorkflowBuilderRuntimeInput, WorkflowBuilderSession>()(
+      "workflows:builder-runtime",
+    ),
   },
   crm: {
     overview: scopedQuery<CrmOverview>()("crm:overview"),
@@ -1811,6 +2115,38 @@ export const IPC_ENDPOINTS = {
     sourceSync: scopedRequest<CrmSourceInput, CrmApplyResult>()("crm:source-sync"),
     settings: scopedQuery<CrmSettings>()("crm:settings"),
     setSettings: scopedRequest<CrmSettings, CrmSettings>()("crm:set-settings"),
+  },
+  email: {
+    settings: scopedQuery<EmailSettings>()("email:settings"),
+    setSettings: scopedRequest<EmailSettings, EmailSettings>()("email:set-settings"),
+    overview: scopedQuery<EmailOverview>()("email:overview"),
+    detect: scopedRequest<EmailDetectInput, EmailDetectResult>()("email:detect"),
+    addAccount: scopedRequest<EmailAccountInput, EmailAccountResult>()("email:add-account"),
+    updateAccount: scopedRequest<EmailAccountPatch, EmailAccountResult>()("email:update-account"),
+    removeAccount: scopedRequest<EmailAccountRef, EmailApplyResult>()("email:remove-account"),
+    list: scopedRequest<EmailListInput, EmailListPage>()("email:list"),
+    thread: scopedRequest<EmailThreadInput, EmailThread>()("email:thread"),
+    apply: scopedRequest<EmailChange, EmailApplyResult>()("email:apply"),
+    send: scopedRequest<EmailSendInput, EmailSendResult>()("email:send"),
+    saveAttachment: scopedRequest<EmailAttachmentInput, boolean>()("email:save-attachment"),
+    previewPdf: scopedRequest<EmailAttachmentInput, string | null>()("email:preview-pdf"),
+    inlinePicture: scopedRequest<EmailAttachmentInput, EmailInlinePicture>()("email:inline-picture"),
+    saveDraft: scopedRequest<EmailDraftInput, EmailDraftResult>()("email:save-draft"),
+    deleteDraft: scopedRequest<EmailDraftRef, EmailSendResult>()("email:delete-draft"),
+    enhance: scopedRequest<EmailEnhanceInput, EmailEnhanceResult>()("email:enhance"),
+    templates: scopedQuery<EmailTemplateLibrary>()("email:templates"),
+    saveTemplate: scopedRequest<EmailTemplateInput, EmailTemplateResult>()("email:save-template"),
+    removeTemplate: scopedRequest<EmailTemplateRef, EmailSaveResult>()("email:remove-template"),
+    saveSignature: scopedRequest<EmailSignatureInput, EmailSignatureResult>()("email:save-signature"),
+    removeSignature: scopedRequest<EmailTemplateRef, EmailSaveResult>()("email:remove-signature"),
+    setDefaultSignature: scopedRequest<EmailSignatureDefault, EmailSaveResult>()("email:set-default-signature"),
+    signatureCards: scopedQuery<EmailSignatureCardList>()("email:signature-cards"),
+    saveSignatureCard: scopedRequest<EmailSignatureCardInput, EmailSignatureResult>()("email:save-signature-card"),
+    addPicture: scopedRequest<EmailPictureUpload, EmailPictureResult>()("email:add-picture"),
+    picture: scopedRequest<EmailTemplateRef, EmailPictureData>()("email:picture"),
+    suggest: scopedRequest<EmailSuggestInput, EmailSuggestResult>()("email:suggest"),
+    messageLink: scopedRequest<EmailMessageLinkInput, EmailMessageLinkResult>()("email:message-link"),
+    locate: scopedRequest<EmailLocateInput, EmailLocateResult>()("email:locate"),
   },
   routineResults: {
     options: scopedQuery<RoutineResultConnectionOption[], "required">()("routine-results:options"),
@@ -1902,6 +2238,8 @@ export const IPC_ENDPOINTS = {
       "browser:local-sign-in-finish",
     ),
     answerHttpSignIn: request<BrowserHttpSignInInput, void>()("browser:http-sign-in-answer"),
+    changeElementNotes: request<BrowserElementNotesChange, void>()("browser:element-notes-change"),
+    takeElementNotes: request<string, BrowserElementNote[]>()("browser:element-notes-take"),
   },
   browserInput: {
     sendLiveViewInput: untypedRequest("browser:send-live-view-input"),
@@ -1966,9 +2304,17 @@ export const IPC_ENDPOINTS = {
     updateAgentPlanCard: scopedRequest<UpdateAgentPlanCardInput, AgentPlanCardSettings>()(
       "agent:admin:update-plan-card",
     ),
+    getAgentEmailSend: scopedRequest<string, AgentEmailSendSettings>()("agent:admin:get-email-send"),
+    updateAgentEmailSend: scopedRequest<UpdateAgentEmailSendInput, AgentEmailSendSettings>()(
+      "agent:admin:update-email-send",
+    ),
     getAgentBuiltinMemory: scopedRequest<string, AgentBuiltinMemorySettings>()("agent:admin:get-builtin-memory"),
     updateAgentBuiltinMemory: scopedRequest<UpdateAgentBuiltinMemoryInput, AgentBuiltinMemorySettings>()(
       "agent:admin:update-builtin-memory",
+    ),
+    getAgentMemorySource: scopedRequest<string, AgentMemorySourceSettings>()("agent:admin:get-memory-source"),
+    updateAgentMemorySource: scopedRequest<UpdateAgentMemorySourceInput, AgentMemorySourceSettings>()(
+      "agent:admin:update-memory-source",
     ),
     getAgentFastMode: scopedRequest<string, AgentFastModeSettings>()("agent:admin:get-fast-mode"),
     updateAgentFastMode: scopedRequest<UpdateAgentFastModeInput, AgentFastModeSettings>()(
@@ -2000,6 +2346,8 @@ export const IPC_ENDPOINTS = {
     setBrowserComputerSharing: scopedRequest<BrowserComputerSharing, void>()(
       "agent:admin:set-browser-computer-sharing",
     ),
+    getComputerAccess: scopedQuery<ComputerAccessSetting | null, "required">()("agent:admin:get-computer-access"),
+    setComputerAccess: scopedRequest<ComputerAccessSetting, void, "required">()("agent:admin:set-computer-access"),
     listBrowserTabProfiles: scopedQuery<BrowserTabProfile[]>()("agent:admin:list-browser-tab-profiles"),
     getAgentAdminSettings: scopedRequest<string, AgentAdminSettings>()("agent:admin:get-settings"),
     updateAgentAdminSettings: scopedRequest<UpdateAgentAdminSettingsInput, AgentAdminSettings>()(
@@ -2012,6 +2360,10 @@ export const IPC_ENDPOINTS = {
       "agent:admin:set-skill-enabled",
     ),
     readGithubSkills: scopedRequest<string, GithubSkillSource, "required">()("agent:admin:read-github-skills"),
+    listLibrarySkills: scopedQuery<LibrarySkill[], "required">()("agent:admin:list-library-skills"),
+    deleteLibrarySkills: scopedRequest<DeleteLibrarySkillsInput, void, "required">()(
+      "agent:admin:delete-library-skills",
+    ),
     addMarketplaceAgent: scopedRequest<InstallMarketplaceAgentInput, AddedAgent, "required">()(
       "agent:admin:add-marketplace-agent",
     ),
@@ -2020,6 +2372,7 @@ export const IPC_ENDPOINTS = {
     ),
   },
   mcpServers: {
+    manageOpenBotMcp: scopedRequest<McpManagementInput, McpManagementState, "required">()("servers:openbot-mcp:manage"),
     listMcpServers: scopedQuery<McpServerConfig[], "required">()("servers:mcp:list"),
     saveMcpServer: scopedRequest<SaveMcpServerInput, McpServerConfig[], "required">()("servers:mcp:save"),
     removeMcpServer: scopedRequest<RemoveMcpServerInput, McpServerConfig[], "required">()("servers:mcp:remove"),
@@ -2062,6 +2415,15 @@ export const IPC_ENDPOINTS = {
     changeLibraryFolders: scopedRequest<LibraryFolderAction, LibraryFoldersSnapshot, "required">()(
       "storage:change-library-folders",
     ),
+    getDashboard: scopedQuery<DashboardSnapshot | null, "required">()("storage:get-dashboard"),
+    changeDashboard: scopedRequest<DashboardAction, DashboardSnapshot, "required">()("storage:change-dashboard"),
+    listDashboardPages: scopedQuery<DashboardPageList | null, "required">()("storage:list-dashboard-pages"),
+    getDashboardPage: scopedRequest<DashboardPageRead, DashboardPageView | null, "required">()(
+      "storage:get-dashboard-page",
+    ),
+    changeDashboardPages: scopedRequest<DashboardPageAction, DashboardPageList, "required">()(
+      "storage:change-dashboard-pages",
+    ),
     getRemovableRuntimes: request<undefined, RemovableRuntimes>()("storage:get-removable-runtimes"),
     removeRemovableRuntimes: request<undefined, RemovableRuntimes>()("storage:remove-removable-runtimes"),
   },
@@ -2075,6 +2437,9 @@ export const IPC_ENDPOINTS = {
     chooseHermes: request<undefined, HermesImportPreview | null>()("agent-import:choose-hermes"),
     applyHermes: scopedRequest<ApplyHermesImportInput, AgentImportResult, "required">()("agent-import:apply-hermes"),
     discardHermes: scopedRequest<string, void, "required">()("agent-import:discard-hermes"),
+  },
+  t3Code: {
+    find: scopedQuery<T3CodeRuntime | null, "required">()("t3-code:find"),
   },
   instanceTransfer: {
     summary: scopedQuery<InstanceTransferSummary, "required">()("instance-transfer:summary"),
@@ -2093,6 +2458,11 @@ export const IPC_ENDPOINTS = {
   marketplace: {
     takePendingListing: request<undefined, MarketplaceListingLink | null>()("marketplace:take-pending-listing"),
     openListing: event<MarketplaceListingLink>()("marketplace:open-listing"),
+  },
+  emailLinks: {
+    takePending: request<undefined, EmailLink | null>()("email-links:take-pending"),
+    openInMainWindow: request<EmailLink, void>()("email-links:open-in-main-window"),
+    open: event<EmailLink>()("email-links:open"),
   },
   host: {
     getStatus: request<undefined, HostStatus>()("host:get-status"),
@@ -2126,10 +2496,15 @@ export const IPC_ENDPOINTS = {
     setSecret: scopedRequest<SetWebhookSecretInput, void, "required">()("events:set-secret"),
     giveSecretToAgent: scopedRequest<EventRoutineRef, AgentWebhookSecret, "required">()("events:give-secret-to-agent"),
     sendTestEvent: scopedRequest<EventRoutineRef, WebhookTestResult, "required">()("events:send-test-event"),
+    getWebhookDomain: scopedQuery<WebhookDomainSettings, "required">()("events:get-webhook-domain"),
+    setWebhookDomain: scopedRequest<WebhookDomainSettings, WebhookDomainSettings, "required">()(
+      "events:set-webhook-domain",
+    ),
     listActivity: scopedRequest<ListEventActivityInput, EventActivity[], "required">()("events:list-activity"),
     listRoutineRuns: scopedRequest<ListEventRoutineRunsInput, EventRoutineRun[], "required">()(
       "events:list-routine-runs",
     ),
+    connectAgain: request<undefined, void>()("events:connect-again"),
   },
 
   remoteDesktop: {
@@ -2154,6 +2529,8 @@ export const IPC_GROUP_PATHS = {
   voice: "voice",
   dynamicIsland: "dynamicIsland",
   browserDock: "browserDock",
+  selectionSpeech: "selectionSpeech",
+  screenAsk: "screenAsk",
   agentDock: "agentDock",
   computerUse: "computerUse",
   macAutomation: "macAutomation",
@@ -2178,6 +2555,7 @@ export const IPC_GROUP_PATHS = {
   routineFeed: "routineFeed",
   workflows: "workflows",
   crm: "crm",
+  email: "email",
   routineResults: "routineResults",
   billing: "billing",
   referral: "referral",
@@ -2208,9 +2586,11 @@ export const IPC_GROUP_PATHS = {
   mcpServers: "agent",
   storage: "storage",
   agentImport: "agentImport",
+  t3Code: "t3Code",
   instanceTransfer: "instanceTransfer",
   plugins: "plugins",
   marketplace: "marketplace",
+  emailLinks: "emailLinks",
   host: "host",
   events: "events",
   remoteDesktop: "remoteDesktop",

@@ -33,9 +33,10 @@ function boxAround(boxes: readonly ShapeBox[]): ShapeBox {
 }
 
 export function DynamicIslandSurface() {
-  const { t } = useText();
+  const { t, errorMessage } = useText();
   const query = new URLSearchParams(window.location.search);
   const displayMode = query.get("display") === "island" ? "island" : "notch";
+  const builtInDisplay = query.get("built-in") === "true";
   const variant = readAppVariant(query.get("variant"));
   const queryNotchWidth = query.get("notch-width");
   const initialNotchSize: DynamicIslandNotchSize | undefined =
@@ -241,7 +242,7 @@ export function DynamicIslandSurface() {
       await dynamicIslandPort().dynamicIsland.performAction(action);
     } catch (error) {
       if (generation === actionGeneration)
-        setActionError({ message: t("island.action.failed"), reference: errorReference(error) });
+        setActionError({ message: errorMessage(error, t("island.action.failed")), reference: errorReference(error) });
       return false;
     }
     pointerInside = false;
@@ -314,6 +315,7 @@ export function DynamicIslandSurface() {
             presentation={presentation()}
             state={viewState()}
             displayMode={displayMode}
+            builtInDisplay={builtInDisplay}
             variant={variant}
             notchSize={displayMode === "notch" ? notchSize() : undefined}
             widthPercent={preference().widthPercent}

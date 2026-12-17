@@ -1,4 +1,6 @@
 import { agentTemplateIdFromWebAppSearch, WEB_APP_AGENT_TEMPLATE_PARAM } from "@openbot/contracts/agent-template-links";
+import { type EmailLink, emailLinkFromWebAppSearch, withoutEmailLinkParams } from "@openbot/contracts/email-links";
+import { decodeFollowUpPreferences } from "@openbot/contracts/follow-up-preferences";
 import { inviteUrlFromWebAppSearch, WEB_APP_INVITE_FIELDS } from "@openbot/contracts/invite-links";
 import { type CentralAuthUser, isAvatarColor } from "@openbot/contracts/ipc";
 import {
@@ -22,9 +24,12 @@ import type { DesktopAnalyticsProperties } from "../../analytics";
 import { configureWebReports, reportNotification } from "../../error-reports";
 import { StaticI18nProvider } from "../../i18n-context";
 import { startupLoadingScene } from "../../startup-animation-preference";
+import { syncTextStyle } from "../../text-style-preference";
+import { ChatChartProvider } from "../conversation/chat-chart";
 import { clearStoredQueueEdit, clearStoredThreadQueueEdit } from "../conversation/composer-draft";
 import { clearStoredComposerDrafts } from "../conversation/composer-draft-storage";
 import { clearStorageUsageCache } from "../files/storage-usage";
+import { keepLoadedSchedules } from "../schedule/schedule-cache";
 import { deleteRemoteWorkspaceFrames } from "../servers/remote-workspace-frame";
 import { WindowBackdropBubbles } from "../window/backdrop-bubbles";
 import { keepCachedWorkflows } from "../workflows/workflow-cache";
@@ -122,6 +127,14 @@ function takeMarketplaceLink(): MarketplaceListingLink | null {
   return link;
 }
 
+function takeEmailLink(): EmailLink | null {
+  const url = new URL(window.location.href);
+  const link = emailLinkFromWebAppSearch(url.search);
+  const cleared = withoutEmailLinkParams(url);
+  if (cleared.href !== url.href) window.history.replaceState(window.history.state, "", cleared);
+  return link;
+}
+
 type BillingReturn = DesktopAnalyticsProperties<"billing_return_viewed">;
 
 function takeBillingReturn(): BillingReturn | null {
@@ -177,6 +190,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   const [inviteUrl, setInviteUrl] = createSignal(takeInviteLink());
   const [pluginSlug, setPluginSlug] = createSignal(takePluginLink());
   const [marketplaceListing, setMarketplaceListing] = createSignal(takeMarketplaceLink());
+  const [emailLink, setEmailLink] = createSignal(takeEmailLink());
   const [startLink, setStartLink] = createSignal(takeStartLink());
   const extensionConnect = takeExtensionConnect();
   createEffect(
@@ -211,6 +225,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       deleteRemoteWorkspaceFrames(null);
       void deleteSavedAgentPictures(null);
       keepCachedWorkflows(null);
+      keepLoadedSchedules(null);
       deleteCachedWebHosts(null);
       clearStorageUsageCache();
     }
@@ -289,6 +304,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       name: isString(value.user.name) ? value.user.name : null,
       avatarUrl: isString(value.user.avatarUrl) ? value.user.avatarUrl : null,
       analyticsEnabled: isBoolean(value.user.analyticsEnabled) ? value.user.analyticsEnabled : null,
+      ...decodeFollowUpPreferences(value.user.followUpPreferences),
       chatColor: isAvatarColor(value.user.chatColor) ? value.user.chatColor : null,
     };
   }
@@ -356,12 +372,14 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   const languagePreference = createWebLanguagePreference();
   const appearancePreference = createWebAppearancePreference();
   onSettled(() => syncWebChatBackground());
+  onSettled(() => syncTextStyle());
   const variant = import.meta.env.DEV ? "dev" : "production";
   const addressHadLink = !!(
     agentTemplateId() ||
     inviteUrl() ||
     pluginSlug() ||
     marketplaceListing() ||
+    emailLink() ||
     startLink() ||
     extensionConnect ||
     initialBillingReturn ||
@@ -373,84 +391,91 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       locale={resolveLocale(languagePreference.language(), navigator.language)}
       formatLocale={formatLocale(languagePreference.language(), navigator.language)}
     >
-      <NotificationObserver onShown={reportNotification}>
-        <div class="web-app">
-          <Toaster onToastShown={reportNotification} />
-          <Show when={state.loaded && phoneAppShown()}>
-            <WebPhoneAppScreen variant={variant} onContinue={() => setPhoneAppShown(false)} />
-          </Show>
-          <Show when={state.loaded && !phoneAppShown()}>
-            <Show keyed when={state.account?.id}>
-              {(accountId) => (
-                <Show
-                  when={accountId !== LOCAL_WEB_ACCOUNT.id && extensionConnect}
-                  fallback={
-                    <Dynamic
-                      component={workspace()}
-                      accountId={accountId}
-                      accountEmail={state.account?.email ?? ""}
-                      accountName={state.account?.name ?? null}
-                      accountAvatarUrl={state.account?.avatarUrl ?? null}
-                      accountChatColor={state.account?.chatColor ?? null}
-                      accountFetch={accountFetch}
-                      onSessionCheck={checkSession}
-                      accountSessionEnded={() => sessionEnded}
-                      onLogout={logout}
-                      createRuntime={props.createRuntime}
-                      accountLive={
-                        accountId !== LOCAL_WEB_ACCOUNT.id && !pageUsesOpenBotCloud() ? startWebAccountLive : undefined
-                      }
-                      agentTemplateId={agentTemplateId()}
-                      onAgentTemplateClose={() => setAgentTemplateId(null)}
-                      inviteUrl={inviteUrl()}
-                      onInviteClose={() => setInviteUrl(null)}
-                      pluginSlug={pluginSlug()}
-                      onPluginSlugConsumed={() => setPluginSlug(null)}
-                      marketplaceListing={marketplaceListing()}
-                      onMarketplaceListingConsumed={() => setMarketplaceListing(null)}
-                      start={startLink()}
-                      onStartConsumed={() => setStartLink(null)}
-                      billingReturn={billingReturn()}
-                      onBillingReturnConsumed={() => setBillingReturn(false)}
-                      hostingReturn={hostingReturn()}
-                      onHostingReturnConsumed={() => setHostingReturn(null)}
-                      language={languagePreference.language()}
-                      onChangeLanguage={languagePreference.setLanguage}
-                      appearance={appearancePreference.appearance()}
-                      onChangeAppearance={appearancePreference.setAppearance}
-                    />
-                  }
-                >
-                  {(request) => (
-                    <WebExtensionConnect
-                      variant={variant}
-                      request={request()}
-                      accountId={accountId}
-                      email={state.account?.email ?? ""}
-                      accountFetch={accountFetch}
-                    />
-                  )}
-                </Show>
-              )}
+      <ChatChartProvider>
+        <NotificationObserver onShown={reportNotification}>
+          <div class="web-app">
+            <Toaster onToastShown={reportNotification} />
+            <Show when={state.loaded && phoneAppShown()}>
+              <WebPhoneAppScreen variant={variant} onContinue={() => setPhoneAppShown(false)} />
             </Show>
-          </Show>
-          <Show when={loadingShown()}>
-            <AppLoadingScreen
-              label={text.t("app.loading")}
-              title={text.t("app.loading")}
-              scene={startupLoadingScene()}
-              ready={state.loaded}
-              onExited={() => {
-                setLoadingShown(false);
-                void loadWorkspace().catch(() => undefined);
-              }}
-            />
-          </Show>
-          <Show when={!state.loaded}>
-            <WebSlowLoadNotice />
-          </Show>
-        </div>
-      </NotificationObserver>
+            <Show when={state.loaded && !phoneAppShown()}>
+              <Show keyed when={state.account?.id}>
+                {(accountId) => (
+                  <Show
+                    when={accountId !== LOCAL_WEB_ACCOUNT.id && extensionConnect}
+                    fallback={
+                      <Dynamic
+                        component={workspace()}
+                        accountId={accountId}
+                        accountEmail={state.account?.email ?? ""}
+                        accountName={state.account?.name ?? null}
+                        accountAvatarUrl={state.account?.avatarUrl ?? null}
+                        accountChatColor={state.account?.chatColor ?? null}
+                        followUpPreferences={state.account?.followUpPreferences ?? null}
+                        accountFetch={accountFetch}
+                        onSessionCheck={checkSession}
+                        accountSessionEnded={() => sessionEnded}
+                        onLogout={logout}
+                        createRuntime={props.createRuntime}
+                        accountLive={
+                          accountId !== LOCAL_WEB_ACCOUNT.id && !pageUsesOpenBotCloud()
+                            ? startWebAccountLive
+                            : undefined
+                        }
+                        agentTemplateId={agentTemplateId()}
+                        onAgentTemplateClose={() => setAgentTemplateId(null)}
+                        inviteUrl={inviteUrl()}
+                        onInviteClose={() => setInviteUrl(null)}
+                        pluginSlug={pluginSlug()}
+                        onPluginSlugConsumed={() => setPluginSlug(null)}
+                        marketplaceListing={marketplaceListing()}
+                        onMarketplaceListingConsumed={() => setMarketplaceListing(null)}
+                        emailLink={emailLink()}
+                        onEmailLinkConsumed={() => setEmailLink(null)}
+                        start={startLink()}
+                        onStartConsumed={() => setStartLink(null)}
+                        billingReturn={billingReturn()}
+                        onBillingReturnConsumed={() => setBillingReturn(false)}
+                        hostingReturn={hostingReturn()}
+                        onHostingReturnConsumed={() => setHostingReturn(null)}
+                        language={languagePreference.language()}
+                        onChangeLanguage={languagePreference.setLanguage}
+                        appearance={appearancePreference.appearance()}
+                        onChangeAppearance={appearancePreference.setAppearance}
+                      />
+                    }
+                  >
+                    {(request) => (
+                      <WebExtensionConnect
+                        variant={variant}
+                        request={request()}
+                        accountId={accountId}
+                        email={state.account?.email ?? ""}
+                        accountFetch={accountFetch}
+                      />
+                    )}
+                  </Show>
+                )}
+              </Show>
+            </Show>
+            <Show when={loadingShown()}>
+              <AppLoadingScreen
+                label={text.t("app.loading")}
+                title={text.t("app.loading")}
+                scene={startupLoadingScene()}
+                ready={state.loaded}
+                onExited={() => {
+                  setLoadingShown(false);
+                  void loadWorkspace().catch(() => undefined);
+                }}
+              />
+            </Show>
+            <Show when={!state.loaded}>
+              <WebSlowLoadNotice />
+            </Show>
+          </div>
+        </NotificationObserver>
+      </ChatChartProvider>
     </StaticI18nProvider>
   );
 }

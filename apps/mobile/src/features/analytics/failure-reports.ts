@@ -1,7 +1,8 @@
 import type { FailureProperties } from "@openbot/telemetry";
 import { errorReference } from "@openbot/user-errors";
-import { Alert, type AlertButton } from "react-native";
-import { currentText } from "@/shared/lib/text";
+import type { Alert } from "react-native";
+import { MobileSessionExpiredError } from "@/features/auth/api/mobile-auth";
+import { presentFailureSheet } from "@/shared/lib/state-feedback";
 
 export function reportMobileNotification(
   _error: unknown,
@@ -10,45 +11,35 @@ export function reportMobileNotification(
   _context: Partial<Pick<FailureProperties, "source" | "severity" | "provider" | "model">> = {},
 ): void {}
 
-/**
- * Classify the original failure before the native alert receives its display text. When the failure
- * has a code, the alert shows the code under the message and adds a button that copies it.
- */
 export function showFailureAlert(
   error: unknown,
   operation: FailureProperties["operation"],
-  ...args: Parameters<typeof Alert.alert>
+  ...alert: Parameters<typeof Alert.alert>
 ): void {
-  reportMobileNotification(error, operation, "alert");
-  const reference = errorReference(error);
-  if (!reference) {
-    Alert.alert(...args);
-    return;
-  }
-  const [title, message, buttons, options] = args;
-  const { t } = currentText();
-  const code = t("error.reference.label", { code: reference });
-  // An alert with a button list shows only those buttons, so a plain alert keeps a close button.
-  const kept: AlertButton[] = buttons?.length ? buttons : [{ text: t("common.close"), style: "cancel" }];
-  // Android shows at most three buttons. The code stays in the message when no button is free.
-  const copy: AlertButton[] =
-    kept.length < 3
-      ? [
-          {
-            text: t("error.reference.copy"),
-            // The code is also in the message, so a failed copy needs no second alert.
-            onPress: () =>
-              void import("expo-clipboard").then((clipboard) => clipboard.setStringAsync(reference)).catch(() => false),
-          },
-        ]
-      : [];
-  Alert.alert(title, message ? `${message}\n\n${code}` : code, [...kept, ...copy], options);
+  showFailureAlertWithContext(error, operation, {}, ...alert);
+}
+
+export function showFailureAlertWithContext(
+  error: unknown,
+  operation: FailureProperties["operation"],
+  context: Partial<Pick<FailureProperties, "provider" | "model">>,
+  ...[title, message, buttons, options]: Parameters<typeof Alert.alert>
+): void {
+  reportMobileNotification(error, operation, "alert", context);
+  if (error instanceof MobileSessionExpiredError) return;
+  presentFailureSheet({
+    title: title ?? "",
+    message: message ?? undefined,
+    reference: errorReference(error) ?? undefined,
+    buttons,
+    options,
+  });
 }
 
 export function showWarningAlert(
   operation: FailureProperties["operation"],
-  ...args: Parameters<typeof Alert.alert>
+  ...[title, message, buttons, options]: Parameters<typeof Alert.alert>
 ): void {
   reportMobileNotification(undefined, operation, "alert", { severity: "warning", source: "system" });
-  Alert.alert(...args);
+  presentFailureSheet({ kind: "warning", title: title ?? "", message: message ?? undefined, buttons, options });
 }

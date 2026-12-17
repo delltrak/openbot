@@ -13,11 +13,15 @@ import {
   formatCreditCode,
   parseCreditActivity,
   parseCreditRedeemRequest,
+  parseCreditsState,
   parseCreditTransferRequest,
+  personalCreditServer,
 } from "@openbot/contracts/credits";
 import { Effect } from "effect";
 import { createAccountAnalytics } from "../src/server/account-analytics";
 import { BillingError, type BillingOperationError } from "../src/server/billing-errors";
+import { BillingSales } from "../src/server/billing-sales";
+import { creditActivity as readCreditActivity } from "../src/server/credit-activity";
 import { CREDIT_AUDIT_RETENTION_MS, CreditAudit } from "../src/server/credit-audit";
 import {
   CREDIT_CODE_LIMIT_WINDOW_MS,
@@ -38,6 +42,7 @@ import {
 } from "../src/server/credit-spending";
 import { createHostedBilling } from "../src/server/hosted-billing";
 import { RemoteControlPlane } from "../src/server/remote-control-plane";
+import { SalesAnalyticsDelivery } from "../src/server/sales-analytics-delivery";
 import { EARLY_START_METADATA } from "../src/server/stripe-client";
 import { sqliteD1 } from "./sqlite-d1";
 
@@ -285,7 +290,7 @@ function addOwnedServer(database: DatabaseSync, serverId: string) {
   `);
 }
 
-async function harness(welcome: WelcomeStart = "used") {
+async function harness(welcome: WelcomeStart = "used", now?: () => number) {
   const database = migratedDatabase(welcome);
   const stripe = fakeStripe();
   const work: Promise<void>[] = [];
@@ -303,6 +308,7 @@ async function harness(welcome: WelcomeStart = "used") {
       licenseChanged: () => Effect.void,
       schedule: (effect) => work.push(Effect.runPromise(effect)),
       fetch: stripe.fetch,
+      ...(now ? { now } : {}),
     },
   );
   if (!billing) throw new Error("Billing is off.");
@@ -355,6 +361,37 @@ async function harness(welcome: WelcomeStart = "used") {
     creditEvents,
     sent: () => sent,
   };
+}
+
+async function personalCreditAccess() {
+  const { database, state } = await harness();
+  const personal = async () => {
+    const credits = parseCreditsState(await state(OWNER.id));
+    return credits ? personalCreditServer(credits)?.serverId : undefined;
+  };
+  const shared = await personal();
+  database.exec("UPDATE remote_memberships SET status = 'revoked' WHERE membership_id = 'm-member'");
+  const single = await personal();
+  database.exec(`
+    INSERT INTO remote_hosts(host_id, owner_user_id, name, created_at, updated_at)
+    VALUES ('other-host', '${OWNER.id}', 'Other', 1, 1);
+    INSERT INTO remote_memberships(membership_id, host_id, user_id, role, status, created_at, updated_at)
+    VALUES ('other-member', 'other-host', '${OWNER.id}', 'owner', 'active', 1, 1);
+  `);
+  const multiple = await personal();
+  database.exec(`
+    UPDATE remote_memberships SET status = 'revoked' WHERE membership_id = 'other-member';
+    INSERT INTO remote_owner_transfers(transfer_id, host_id, from_user_id, to_user_id, to_email, status, created_at, expires_at, updated_at)
+    VALUES ('accepted', '${SERVER_ID}', '${MEMBER.id}', '${OWNER.id}', '${OWNER.email}', 'accepted', 1, 3, 2);
+  `);
+  const transferred = await personal();
+  check("a past transfer keeps server and personal credits separate", transferred === undefined, { transferred });
+  check(
+    "only the owner's one private server reports personal credit access",
+    shared === undefined && single === SERVER_ID && multiple === undefined,
+    { shared, single, multiple },
+  );
+  database.close();
 }
 
 async function walletsAndTransfers() {
@@ -636,7 +673,50 @@ async function walletsAndTransfers() {
   const beforeInvoices = await state(OWNER.id);
   await deliver("invoice.paid", creditInvoice("in_credits_de", "DE", "none"));
   await deliver("invoice.paid", creditInvoice("in_credits_de", "DE", "none"));
-  await deliver("invoice.paid", creditInvoice("in_credits_reverse", "FR", "reverse"));
+  await deliver("invoice.paid", {
+    ...creditInvoice("in_credits_reverse", "FR", "reverse"),
+    currency: "usd",
+    amount_paid: 2_500,
+    total: 2_500,
+    total_excluding_tax: 2_500,
+  });
+  await deliver("invoice.payment_failed", creditInvoice("in_credits_failed", "US", "none"));
+  await deliver("invoice.paid", { ...creditInvoice("in_credits_free", "US", "none"), amount_paid: 0 });
+  const salesOptions = {
+    database: sqliteD1(database),
+    clientId: "openpanel-test",
+    clientSecret: "openpanel-test-secret",
+    fetch: stripe.fetch,
+  };
+  const sales = new BillingSales(salesOptions);
+  await Effect.runPromise(sales.processPending());
+  const pendingInvoices = database
+    .prepare("SELECT invoice_id FROM billing_sales_facts WHERE delivery_enqueued_at IS NULL")
+    .all();
+  check(
+    "an unavailable EUR rate leaves only the EUR credit invoice pending",
+    pendingInvoices.length === 1 && pendingInvoices[0]?.invoice_id === "in_credits_de",
+  );
+  const day = new Date().toISOString().slice(0, 10);
+  database
+    .prepare("INSERT INTO billing_fx_rates(day, currency, source_day, usd_rate) VALUES (?, 'eur', ?, 1.15)")
+    .run(day, day);
+  await Effect.runPromise(sales.processPending());
+  const delivery = new SalesAnalyticsDelivery(salesOptions);
+  await Effect.runPromise(delivery.drain());
+  const revenue = stripe.tracked.filter((event) => event.name === "revenue");
+  check(
+    "each paid credit invoice sends its amount without tax in USD once",
+    revenue.length === 2 &&
+      eventsOf(revenue, OWNER.id, {
+        product: "credits",
+        original_amount: 10_000,
+        original_currency: "eur",
+        __revenue: 11_500,
+        currency: "usd",
+      }).length === 1 &&
+      eventsOf(revenue, OWNER.id, { product: "credits", original_currency: "usd", __revenue: 2_500 }).length === 1,
+  );
   const afterInvoices = await state(OWNER.id);
   const ossRows = database.prepare("SELECT invoice_id, country, amount_eur FROM billing_vat_oss_sales").all();
   check(
@@ -644,7 +724,11 @@ async function walletsAndTransfers() {
     JSON.stringify(ossRows) === JSON.stringify([{ invoice_id: "in_credits_de", country: "DE", amount_eur: 10_000 }]),
     ossRows,
   );
-  const salesFacts = database.prepare("SELECT COUNT(*) AS count FROM billing_sales_facts").get()?.count;
+  const salesFacts = database
+    .prepare(
+      "SELECT COUNT(*) AS count FROM billing_sales_facts WHERE COALESCE(json_extract(attributes_json, '$.product'), 'server') <> 'credits'",
+    )
+    .get()?.count;
   check(
     "a credit invoice changes no wallet and writes no server or license sale",
     salesFacts === 0 && JSON.stringify(afterInvoices) === JSON.stringify(beforeInvoices),
@@ -1441,6 +1525,7 @@ async function freeMonthlyCredits() {
     { shortMonth, yearInFebruary },
   );
   const { database, credits, deliver, session, state, analytics, creditEvents } = await harness();
+  database.exec("UPDATE billing_d1_capture SET enabled = 1 WHERE id = 1");
   const start = Date.now();
   let clock = start;
   const d1 = sqliteD1(database);
@@ -1483,13 +1568,24 @@ async function freeMonthlyCredits() {
   const year = (await grantRows(OUTSIDER.id))[0];
   check(
     "a paid license gives free credits to its owner, and a trial gives none",
-    first.issued === 2 && (await grantRows(MEMBER.id)).length === 0 && team !== undefined && year !== undefined,
+    first.issued === 2 &&
+      database.prepare("SELECT count(*) AS n FROM billing_d1_changes WHERE table_name = 'credit_grants'").get()?.n ===
+        2 &&
+      (await grantRows(MEMBER.id)).length === 0 &&
+      team !== undefined &&
+      year !== undefined,
     { first, team, year },
   );
   check(
     "a Team license with 3 users gives 200 credits for its current month",
     team?.credits === 200 && team.expires_at === teamEnd && team.expires_at - team.starts_at >= 28 * DAY_MS,
     team,
+  );
+  const teamActivity = await run(readCreditActivity(d1, d1, OWNER.id));
+  check(
+    "the activity marks the credits of a license as license credits",
+    teamActivity.entries.some((item) => item.kind === "free" && item.credits === 200 && item.source === "license"),
+    teamActivity.entries,
   );
   check(
     "a yearly Starter license gives 50 credits for the current month of the year, not the whole year",
@@ -1822,8 +1918,8 @@ async function welcomeCredits() {
 }
 
 async function creditCodes() {
-  const { database, stripe, credits, state, creditEvents } = await harness();
   const now = Date.now();
+  const { database, stripe, credits, state, creditEvents } = await harness("used", () => now);
   const made: string[] = [];
   const addresses: string[] = [];
   const addCode = async (
@@ -2085,7 +2181,9 @@ async function creditCodes() {
   const activity = await Effect.runPromise(credits.activity(OWNER.id));
   check(
     "the activity shows the redeemed credits as free credits from the account",
-    activity.entries.some((item) => item.kind === "free" && item.credits === 500 && item.actor === "you"),
+    activity.entries.some(
+      (item) => item.kind === "free" && item.credits === 500 && item.actor === "you" && item.source === undefined,
+    ),
     activity.entries.filter((item) => item.kind === "free"),
   );
   const ownerState = await state(OWNER.id);
@@ -2175,6 +2273,7 @@ async function creditCodes() {
 
 let passed = false;
 try {
+  await personalCreditAccess();
   await walletsAndTransfers();
   await holdsAndSpending();
   await holdLimits();

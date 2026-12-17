@@ -1,36 +1,42 @@
-import { CREDIT_PACK_INDEXES, type CreditsState, creditStopAt, creditStopPrice } from "@openbot/contracts/credits";
+import {
+  CREDIT_PACK_INDEXES,
+  type CreditsState,
+  creditStopAt,
+  creditStopPrice,
+  creditsMovable,
+  primaryCreditServer,
+} from "@openbot/contracts/credits";
 import { router, useFocusEffect } from "expo-router";
-import { Button, Typography } from "heroui-native";
-import { useThemeColor } from "heroui-native/hooks";
-import type { LucideIcon } from "lucide-react-native";
-import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
-import History from "lucide-react-native/icons/history";
-import Hourglass from "lucide-react-native/icons/hourglass";
-import Sparkles from "lucide-react-native/icons/sparkles";
+import { Typography } from "heroui-native";
 import { useCallback } from "react";
 import { type TextStyle, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
 import { CreditCountUp } from "@/features/settings/components/credit-count-up";
 import { CreditExpiringText } from "@/features/settings/components/credit-expiring-text";
+import { CreditRowIcon } from "@/features/settings/components/credit-row-icon";
+import { CreditBalancesList, CreditBalancesPreview } from "@/features/settings/components/credit-server-balances";
 import { CreditStar } from "@/features/settings/components/credit-star";
+import { CreditUseSwitches } from "@/features/settings/components/credit-use-switches";
 import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { type CreditMoveHighlight, useCreditMoveHighlight } from "@/features/settings/model/credit-move-highlight";
 import { formatMinorMoney } from "@/features/settings/model/credit-pack-look";
 import { useCreditsState } from "@/features/settings/model/credits";
-import { offerCurrency, useStoreOffers } from "@/features/settings/model/store-offers";
+import { localCurrency } from "@/features/settings/model/local-currency";
+import { LoadFailedView } from "@/shared/components/states/state-views";
 import { useRefreshedMobileFeature } from "@/shared/lib/mobile-features";
+import { distinctDetail } from "@/shared/lib/save-failure";
 import { useText } from "@/shared/lib/text";
+import { ArrowLeftRight, History, Hourglass, Sparkles } from "@/shared/ui/icons";
 
 const HIGHLIGHT_MAX_AGE_MS = 5000;
 const HERO_STAR_SIZE = 34;
 const BALANCE_TEXT: TextStyle = { fontSize: 48, lineHeight: 56, letterSpacing: -1.4, fontVariant: ["tabular-nums"] };
 
-export function CreditsSettingsScreen() {
+export function CreditsSettingsScreen({ balancesOnly = false }: { balancesOnly?: boolean }) {
   const { t, errorMessage } = useText();
   const signedIn = useMobileSession().session !== null;
   const credits = useCreditsState();
-  const offers = useStoreOffers();
   const storedHighlight = useCreditMoveHighlight((state) => state.highlight);
   const clearHighlight = useCreditMoveHighlight((state) => state.clear);
   const highlight = storedHighlight && Date.now() - storedHighlight.at < HIGHLIGHT_MAX_AGE_MS ? storedHighlight : null;
@@ -62,14 +68,16 @@ export function CreditsSettingsScreen() {
   if (credits.isError && !credits.data) {
     return (
       <SettingsContent>
-        <View className="items-center gap-4 px-4 pt-10">
-          <Typography.Paragraph accessibilityRole="alert" align="center" className="text-danger-text">
-            {errorMessage(credits.error, t("mobile.settings.credits.loadFailed"))}
-          </Typography.Paragraph>
-          <Button size="lg" isDisabled={credits.isFetching} onPress={() => void refetchCredits()}>
-            <Button.Label className="font-sans font-semibold">{t("common.tryAgain")}</Button.Label>
-          </Button>
-        </View>
+        <LoadFailedView
+          title={t("mobile.settings.credits.loadFailed")}
+          message={distinctDetail(
+            errorMessage(credits.error, t("mobile.settings.credits.loadFailed")),
+            t("mobile.settings.credits.loadFailed"),
+          )}
+          error={credits.error}
+          retrying={credits.isFetching}
+          onRetry={() => void refetchCredits()}
+        />
       </SettingsContent>
     );
   }
@@ -83,10 +91,14 @@ export function CreditsSettingsScreen() {
     );
   }
   const state = credits.data;
+  const wallets = [...state.servers].sort((a, b) => b.balance - a.balance);
+  if (balancesOnly) return <CreditBalancesList wallets={wallets} />;
   return (
     <SettingsContent>
       <BalanceHero state={state} highlight={highlight} onHighlightDone={clearHighlight} />
-      <CreditActions state={state} offers={offers} />
+      {!primaryCreditServer(state) ? <CreditBalancesPreview wallets={wallets} /> : null}
+      <CreditUseSwitches />
+      <CreditActions state={state} />
     </SettingsContent>
   );
 }
@@ -99,35 +111,43 @@ interface HighlightProps {
 function BalanceHero({ state, highlight, onHighlightDone }: { state: CreditsState } & HighlightProps) {
   const { t, format } = useText();
   const [warningSoft, warning] = useCSSVariable(["--openbot-warning-soft", "--openbot-warning-text"]);
-  const amount = format.number(state.balance);
+  const server = primaryCreditServer(state);
+  const balance = server?.balance ?? state.balance;
+  const expiring = server ? server.expiring : state.expiring;
+  const amount = format.number(balance);
+  const label =
+    server?.name ??
+    (state.servers.some((wallet) => wallet.balance > 0)
+      ? t("mobile.settings.credits.yours")
+      : balance > 0
+        ? null
+        : t("mobile.settings.credits.none"));
   return (
     <View className="items-center gap-2 pt-2">
       <View
         accessible
-        accessibilityLabel={t("mobile.settings.credits.amount", { count: state.balance, amount })}
+        accessibilityLabel={t("mobile.settings.credits.amount", { count: balance, amount })}
         className="flex-row items-center gap-2.5"
       >
         <CreditStar size={HERO_STAR_SIZE} />
         <CreditCountUp
-          value={state.balance}
-          from={highlight?.personalFrom ?? null}
+          value={balance}
+          from={(server ? highlight?.serverFrom : highlight?.personalFrom) ?? null}
           highlightId={highlight?.id ?? null}
           className="font-sans font-bold"
           style={BALANCE_TEXT}
           onDone={onHighlightDone}
         />
       </View>
-      <Typography.Paragraph className="text-grouped-secondary">
-        {state.balance > 0 ? t("mobile.settings.credits.yours") : t("mobile.settings.credits.none")}
-      </Typography.Paragraph>
-      {state.expiring ? (
+      {label ? <Typography.Paragraph className="text-grouped-secondary">{label}</Typography.Paragraph> : null}
+      {expiring ? (
         <View
           className="mt-1 flex-row items-center gap-1.5 rounded-full px-3 py-1.5"
           style={{ backgroundColor: String(warningSoft) }}
         >
-          <Hourglass color={String(warning)} size={13} strokeWidth={2} />
+          <Hourglass color={String(warning)} size={13} />
           <Typography.Paragraph type="body-xs" className="font-medium text-warning-text">
-            <CreditExpiringText expiring={state.expiring} />
+            <CreditExpiringText expiring={expiring} />
           </Typography.Paragraph>
         </View>
       ) : null}
@@ -135,42 +155,32 @@ function BalanceHero({ state, highlight, onHighlightDone }: { state: CreditsStat
   );
 }
 
-function ActionIcon({ icon: Icon }: { icon: LucideIcon }) {
-  const [foreground] = useThemeColor(["foreground"]);
-  return (
-    <View className="mr-1">
-      <Icon color={foreground} size={22} strokeWidth={1.8} />
-    </View>
-  );
-}
-
-function CreditActions({ state, offers }: { state: CreditsState; offers: boolean }) {
+function CreditActions({ state }: { state: CreditsState }) {
   const { t, format } = useText();
-  const currency = offerCurrency(offers, state.currencies, state.currency);
+  const currency = localCurrency(state.currencies, state.currency);
   const first = creditStopAt(CREDIT_PACK_INDEXES[0] ?? 0, currency);
   const best = Math.max(...CREDIT_PACK_INDEXES.map((index) => creditStopAt(index, currency).discount));
   const billing = useRefreshedMobileFeature(useMobileSession().session?.apiUrl ?? "", "billing");
-  const owned = state.servers.filter((server) => server.role === "owner");
+  const movable = creditsMovable(state);
+  const owned = state.servers.filter((server) => server.role === "owner" && (server.balance > 0 || movable > 0));
   const onlyServer = owned.length === 1 ? owned[0] : undefined;
   return (
     <SettingsSection footer={t("mobile.settings.credits.footer")}>
       {billing ? (
         <SettingsRow
-          leading={<ActionIcon icon={Sparkles} />}
+          leading={<CreditRowIcon icon={Sparkles} />}
           supportingText={t("mobile.settings.credits.packsHint", {
             price: formatMinorMoney(format, creditStopPrice(first, currency), currency),
             percent: format.number(best / 100, { style: "percent" }),
           })}
           onPress={() => router.push("/settings/credits-buy")}
         >
-          <Typography.Paragraph>
-            {offers ? t("mobile.settings.billing.offers.credits") : t("mobile.settings.offers.creditPacks")}
-          </Typography.Paragraph>
+          <Typography.Paragraph>{t("mobile.settings.offers.creditPacks")}</Typography.Paragraph>
         </SettingsRow>
       ) : null}
       {owned.length > 0 ? (
         <SettingsRow
-          leading={<ActionIcon icon={ArrowLeftRight} />}
+          leading={<CreditRowIcon icon={ArrowLeftRight} />}
           supportingText={t("mobile.settings.credits.moveHint")}
           onPress={() =>
             router.push(
@@ -184,7 +194,7 @@ function CreditActions({ state, offers }: { state: CreditsState; offers: boolean
         </SettingsRow>
       ) : null}
       <SettingsRow
-        leading={<ActionIcon icon={History} />}
+        leading={<CreditRowIcon icon={History} />}
         supportingText={t("mobile.settings.credits.historyHint")}
         onPress={() => router.push("/settings/credits-activity")}
       >

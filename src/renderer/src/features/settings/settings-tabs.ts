@@ -15,14 +15,17 @@ import {
   Server,
   Settings,
   Smartphone,
+  Sparkles,
   UserRound,
 } from "@openbot/ui";
 import { SHORTCUT_COMMANDS, SHORTCUT_TITLES } from "@openbot/ui/features/settings/keyboard-shortcuts";
+import { screenShortcut, selectionShortcut } from "../../global-shortcut-preference";
 
 export type SettingsTab =
   | "general"
   | "appearance"
   | "app-behavior"
+  | "proactivity"
   | "notifications"
   | "voice"
   | "keyboard"
@@ -39,10 +42,20 @@ export type SettingsTab =
 type SettingsRow = {
   titleKey: AppTextKey;
   descriptionKey?: AppTextKey;
+  searchKeys?: readonly AppTextKey[];
   macOS?: boolean;
+  windows?: boolean;
 };
 
-export function settingsRowShown(row: { macOS?: boolean }, platform: AppInfo["platform"] | undefined): boolean {
+export function settingsRowShown(
+  row: SettingsRow,
+  platform: AppInfo["platform"] | undefined,
+  meetEnabled?: boolean,
+): boolean {
+  if (row.titleKey === "chat.meet.modelSection" && !meetEnabled) return false;
+  if (row.titleKey === SHORTCUT_TITLES.askScreen && !screenShortcut.available()) return false;
+  if (row.titleKey === SHORTCUT_TITLES.readSelection && !selectionShortcut.available()) return false;
+  if (row.windows !== undefined && row.windows !== (platform === "win32")) return false;
   return row.macOS === undefined || row.macOS === (platform === "darwin");
 }
 
@@ -52,6 +65,7 @@ type SettingsNavItem = {
   descriptionKey: AppTextKey;
   icon: typeof Settings;
   group?: AppTextKey;
+  searchKeys?: readonly AppTextKey[];
   rows: ReadonlyArray<SettingsRow>;
 };
 
@@ -94,9 +108,37 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
       { titleKey: "settings.interfaceSize.title", descriptionKey: "settings.interfaceSize.description" },
       { titleKey: "settings.interfaceFont.title", descriptionKey: "settings.interfaceFont.description" },
       { titleKey: "settings.codeFont.title", descriptionKey: "settings.codeFont.description" },
+      { titleKey: "settings.textWeight.title", descriptionKey: "settings.textWeight.description" },
+      { titleKey: "settings.letterSpacing.title", descriptionKey: "settings.letterSpacing.description" },
+      { titleKey: "settings.chatTextSize.title", descriptionKey: "settings.chatTextSize.description" },
+      { titleKey: "settings.chatLineSpacing.title", descriptionKey: "settings.chatLineSpacing.description" },
       { titleKey: "settings.backgroundBlur.title", descriptionKey: "settings.backgroundBlur.description" },
       { titleKey: "settings.movingFaces.title", descriptionKey: "settings.movingFaces.description" },
+      { titleKey: "settings.iconAnimations.title", descriptionKey: "settings.iconAnimations.description" },
       { titleKey: "settings.startupAnimation.title", descriptionKey: "settings.startupAnimation.description" },
+    ],
+  },
+  {
+    value: "proactivity",
+    titleKey: "followUps.title",
+    descriptionKey: "followUps.intro",
+    icon: Sparkles,
+    searchKeys: [
+      "followUps.reminders",
+      "followUps.topics",
+      "followUps.commitment",
+      "followUps.waiting",
+      "followUps.goal",
+      "followUps.idea",
+    ],
+    rows: [
+      {
+        titleKey: "server.rail.label",
+        searchKeys: ["followUps.personal", "followUps.allServers", "followUps.include"],
+      },
+      { titleKey: "followUps.data", searchKeys: ["followUps.forget"] },
+      { titleKey: "followUps.list" },
+      { titleKey: "followUps.sources", searchKeys: ["followUps.email", "followUps.github"] },
     ],
   },
   {
@@ -119,7 +161,11 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     descriptionKey: "settings.tab.voice.description",
     icon: Mic,
     rows: [
+      { titleKey: "settings.voice.recognition.title" },
+      { titleKey: "settings.voice.replyVoice.title" },
       { titleKey: "settings.voice.dictation.section" },
+      { titleKey: "chat.meet.modelSection", descriptionKey: "chat.meet.model" },
+      { titleKey: "settings.voice.languages.title", descriptionKey: "settings.voice.languages.description" },
       { titleKey: "settings.voice.language.section", descriptionKey: "settings.voice.language.description" },
       { titleKey: "settings.voice.pause.title", descriptionKey: "settings.voice.pause.description" },
       {
@@ -133,6 +179,7 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
         titleKey: "settings.voice.speech.codexLive.title",
         descriptionKey: "settings.voice.speech.codexLive.description",
       },
+      { titleKey: "settings.voice.geminiLive.title", descriptionKey: "settings.voice.geminiLive.description" },
     ],
   },
   {
@@ -140,7 +187,15 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     titleKey: "settings.tab.keyboard.title",
     descriptionKey: "settings.tab.keyboard.description",
     icon: Keyboard,
-    rows: SHORTCUT_COMMANDS.map((command) => ({ titleKey: SHORTCUT_TITLES[command] })),
+    rows: [
+      { titleKey: SHORTCUT_TITLES.askScreen, descriptionKey: "agent.screenAsk.shortcut" },
+      {
+        titleKey: SHORTCUT_TITLES.readSelection,
+        descriptionKey: "settings.shortcuts.readSelection.description",
+        searchKeys: ["settings.voice.speech.speed.title", "settings.voice.speech.voice.title"],
+      },
+      ...SHORTCUT_COMMANDS.map((command) => ({ titleKey: SHORTCUT_TITLES[command] })),
+    ],
   },
   {
     value: "profile",
@@ -201,8 +256,10 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
       { titleKey: "settings.quitGuard.title", descriptionKey: "settings.quitGuard.description", macOS: true },
       { titleKey: "settings.keepRunning.title", descriptionKey: "settings.keepRunning.description", macOS: false },
       { titleKey: "settings.menuBar.title", descriptionKey: "settings.menuBar.description", macOS: true },
+      { titleKey: "settings.showInDock.title", descriptionKey: "settings.showInDock.description", macOS: true },
       { titleKey: "settings.keepAwake.title", descriptionKey: "settings.keepAwake.description" },
       { titleKey: "settings.keepAwakeOnBattery.title", descriptionKey: "settings.keepAwakeOnBattery.description" },
+      { titleKey: "settings.useGpu.title", descriptionKey: "settings.useGpu.description", windows: true },
     ],
   },
   {
@@ -254,10 +311,10 @@ export const navItems: ReadonlyArray<SettingsNavItem> = [
     icon: CircleArrowDown,
     group: "settings.sections.group.thisComputer",
     rows: [
-      { titleKey: "settings.updates.track.title", descriptionKey: "settings.updates.track.description" },
       { titleKey: "settings.updates.idleRestart.title" },
       { titleKey: "settings.updates.autoDownload.title", descriptionKey: "settings.updates.autoDownload.description" },
       { titleKey: "settings.updates.autoInstall.title", descriptionKey: "settings.updates.autoInstall.description" },
+      { titleKey: "settings.updates.earlyAccess.title", descriptionKey: "settings.updates.earlyAccess.description" },
       { titleKey: "settings.updates.allowRemote.title", descriptionKey: "settings.updates.allowRemote.description" },
       { titleKey: "settings.updates.managed.title", descriptionKey: "settings.updates.managed.description" },
     ],
@@ -279,9 +336,10 @@ export function navItem(tab: SettingsTab): SettingsNavItem {
 
 export function settingsTabShown(
   tab: SettingsTab,
-  window: { platform: AppInfo["platform"] | undefined; chatWindow: boolean },
+  window: { platform: AppInfo["platform"] | undefined; chatWindow: boolean; proactivity?: boolean },
 ): boolean {
   if (tab === "hosted-servers") return false;
+  if (tab === "proactivity") return window.proactivity === true;
   if (tab === "dynamic-island") return dynamicIslandSettingsShown(window.platform, window.chatWindow);
   if (tab === "agent-dock") return window.platform !== undefined && !window.chatWindow;
   return true;

@@ -38,6 +38,10 @@ final class NotificationService: UNNotificationServiceExtension {
     case .failure(let reason):
       UnopenedNotifications.record(reason, servers: keys.servers.count)
     case .success(let notification):
+      if let sealed, notification.kind == "reply", notification.hasPreview {
+        PushInbox.store(id: request.identifier, serverId: notification.serverId, sealed: sealed)
+      }
+      if let badge = AppBadge.next(for: notification.kind) { content.badge = badge }
       content.title = notification.title
       content.body = notification.body
       if let serverName = notification.serverName { content.subtitle = serverName }
@@ -135,8 +139,65 @@ struct OpenedNotification {
   let kind: String
   let title: String
   let body: String
+  let hasPreview: Bool
   /// Set when the phone has more than one server, so the notification says which one it is.
   let serverName: String?
+}
+
+enum PushInbox {
+  private static let folder = "push-notification-inbox"
+  private static let maxEntries = 20
+  private static let maxAgeMs: Int64 = 24 * 60 * 60 * 1000
+
+  static func store(id: String, serverId: String, sealed: String) {
+    guard
+      let group = Bundle.main.object(forInfoDictionaryKey: "OpenBotAppGroup") as? String,
+      let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+    else { return }
+    let directory = container.appendingPathComponent(folder, isDirectory: true)
+    let fm = FileManager.default
+    do {
+      try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+      let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+      let safeId = id.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
+      let trimmedId = String(safeId.prefix(48))
+      let fileName = "\(nowMs)-\(trimmedId.isEmpty ? UUID().uuidString : trimmedId).json"
+      let payload: [String: Any] = [
+        "version": 1,
+        "id": id,
+        "serverId": serverId,
+        "sealed": sealed,
+        "receivedAt": nowMs,
+      ]
+      let data = try JSONSerialization.data(withJSONObject: payload)
+      let fileURL = directory.appendingPathComponent(fileName)
+      try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+      prune(in: directory, nowMs: nowMs)
+    } catch {
+      return
+    }
+  }
+
+  private static func prune(in directory: URL, nowMs: Int64) {
+    let fm = FileManager.default
+    guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+    let jsonFiles = files.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    let cutoff = nowMs - maxAgeMs
+    var kept: [URL] = []
+    for file in jsonFiles {
+      let stamp = file.deletingPathExtension().lastPathComponent.split(separator: "-").first.flatMap { Int64($0) }
+      if let stamp, stamp < cutoff {
+        try? fm.removeItem(at: file)
+      } else {
+        kept.append(file)
+      }
+    }
+    if kept.count > maxEntries {
+      for file in kept.prefix(kept.count - maxEntries) {
+        try? fm.removeItem(at: file)
+      }
+    }
+  }
 }
 
 enum SealedNotification {
@@ -178,6 +239,7 @@ enum SealedNotification {
         let title = json["title"] as? String,
         let text = json["body"] as? String
       else { return .failure(.contentBroken) }
+      let previewText = json["previewText"] as? String
       return .success(OpenedNotification(
         serverId: server.serverId,
         agentId: agentId,
@@ -185,6 +247,7 @@ enum SealedNotification {
         kind: kind,
         title: title,
         body: text,
+        hasPreview: previewText != nil && !(previewText?.isEmpty ?? true),
         serverName: servers.count > 1 ? server.name : nil
       ))
     }
@@ -256,6 +319,24 @@ struct NotificationKeys {
     var base64 = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
     while base64.count % 4 != 0 { base64.append("=") }
     return Data(base64Encoded: base64).map { Array($0) }
+  }
+}
+
+enum AppBadge {
+  private static let file = "push-notification-badge.json"
+  private static let unreadKinds: Set<String> = ["reply", "failed"]
+
+  static func next(for kind: String) -> NSNumber? {
+    guard unreadKinds.contains(kind), let url = NotificationKeys.appGroupFile(file) else { return nil }
+    let saved = (try? Data(contentsOf: url))
+      .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    let current = saved?["version"] as? Int == 1 ? (saved?["count"] as? Int ?? 0) : 0
+    let count = max(0, current) + 1
+    guard
+      let data = try? JSONSerialization.data(withJSONObject: ["version": 1, "count": count]),
+      (try? data.write(to: url, options: [.atomic, .noFileProtection])) != nil
+    else { return nil }
+    return NSNumber(value: count)
   }
 }
 

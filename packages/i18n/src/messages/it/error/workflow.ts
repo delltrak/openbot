@@ -16,6 +16,8 @@ export const messages = {
     "Questo flusso di lavoro ha passaggi di una versione più recente di OpenBot. Aggiorna OpenBot per modificarlo.",
   "error.workflow.nodeUnsupported":
     "Questa versione di OpenBot non può ancora eseguire passaggi di immagine, file e messaggio.",
+  "error.workflow.approvalAlone":
+    "Un passaggio di approvazione non può essere eseguito da solo. Esegui il workflow, o eseguilo da questo passaggio.",
   "error.workflow.interrupted": "OpenBot si è fermato durante questo passaggio. Eseguilo di nuovo.",
   "error.workflow.agentMissing": "Scegli un agente per questo passaggio.",
   "error.workflow.handoffFailed": "OpenBot non è riuscito a inviare questo passaggio al suo agente.",
@@ -81,6 +83,9 @@ export const messages = {
   "error.workflow.stepMissing": "Questo passaggio non esiste più.",
   "error.workflow.nodeMissing": "Questo passaggio non è nel flusso di lavoro.",
   "error.workflow.runMissing": "Questa esecuzione non esiste più.",
+  "error.workflow.queuedMissing": "Questo evento in attesa non esiste più.",
+  "error.workflow.githubItemBusy":
+    "Un'esecuzione per questa issue o pull request è ancora aperta. Questo evento parte quando quell'esecuzione finisce.",
   "error.workflow.notRetryable": "Solo un passaggio non riuscito o fermato può essere rieseguito.",
   "error.workflow.noDecision": "Questo passaggio non attende una decisione.",
   "error.workflow.outputPlaceMissing": "Scegli un luogo di messaggistica per questo output.",
@@ -93,6 +98,19 @@ export const messages = {
     "Questo output agisce sul messaggio Slack che ha avviato l’esecuzione. Avvia l’esecuzione da una menzione su Slack o scegli Pubblica nel canale.",
   "error.workflow.telegramNoMessage":
     "Questo output agisce sul messaggio Telegram che ha avviato l’esecuzione. Avvia l’esecuzione da una menzione su Telegram o scegli Pubblica nella chat.",
+  "error.workflow.emailNoMessage":
+    "Questo output risponde all’email che ha avviato l’esecuzione. Avvia l’esecuzione da una nuova email in questa casella o scegli Nuova email.",
+  "error.workflow.emailNoRecipient": "Aggiungi un indirizzo in A.",
+  "error.workflow.emailNoSubject": "Aggiungi un oggetto all’email.",
+  "error.workflow.emailMailboxGone": "La casella di questo output è stata rimossa. Scegli di nuovo una casella.",
+  "error.workflow.emailOff":
+    "OpenBot non riesce a connettersi alla casella ora. Controlla la casella in Email, poi riprova.",
+  "error.workflow.emailRefused":
+    "Il server di posta ha rifiutato l’email. Controlla gli indirizzi e la dimensione dell’email.",
+  "error.workflow.emailUncertain":
+    "L’email si è fermata durante l’invio. Potrebbe essere stata inviata. Controlla la cartella Inviate prima di riprovare.",
+  "error.workflow.emailDisabled":
+    "L’email è disattivata su questo server. Un proprietario o un amministratore può attivarla nelle impostazioni del server.",
   "error.workflow.outputConnectionOff":
     "La connessione di messaggistica di questo output è disattivata o rimossa. Scegli di nuovo un luogo.",
   "error.workflow.outputNotRunning": "La connessione di messaggistica non è attiva ora. Riprova quando è attiva.",

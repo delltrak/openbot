@@ -1,5 +1,10 @@
 import type { HostedServerEntryPoint } from "@openbot/contracts/hosted-servers";
-import type { HostStatus, ServerNotificationLevel, ServerSummary } from "@openbot/contracts/ipc";
+import {
+  type HostStatus,
+  LOCAL_SERVER_ID,
+  type ServerNotificationLevel,
+  type ServerSummary,
+} from "@openbot/contracts/ipc";
 import type { TeamCurrentCapability } from "@openbot/contracts/team-protocol/current";
 import { WAKE_RECONNECT_STATES } from "@openbot/team-client/hosted-server-wake";
 import { classifyFailure } from "@openbot/telemetry";
@@ -9,6 +14,7 @@ import { createEffect, createMemo, createSignal, flush, onSettled, untrack } fro
 import { actionToast } from "../../action-toast";
 import { FALLBACK_HOST_STATUS } from "../../app-defaults";
 import { createSimpleContext } from "../../simple-context";
+import { sameData } from "../agents/agent-runtime-snapshot";
 import {
   olderAppSide,
   remoteUpdateServer,
@@ -19,6 +25,15 @@ import { checkServerUpdate, offerServerUpdate, type ServerUpdateTarget } from ".
 import { serversPort } from "./servers-port";
 
 const LOCAL_SERVER_HIDDEN_STORAGE_KEY = "openbot:local-server-hidden";
+
+function keepEqualServers(current: ServerSummary[], next: ServerSummary[]): ServerSummary[] {
+  const known = new Map(current.map((server) => [server.id, server]));
+  const kept = next.map((server) => {
+    const previous = known.get(server.id);
+    return previous !== undefined && sameData(previous, server) ? previous : server;
+  });
+  return kept.length === current.length && kept.every((server, index) => server === current[index]) ? current : kept;
+}
 
 function readLocalServerHidden(): boolean {
   try {
@@ -33,9 +48,25 @@ const Servers = createSimpleContext({
   init: () => {
     const [serversLoaded, setServersLoaded] = createSignal(false);
     const [serversLoadFailed, setServersLoadFailed] = createSignal(false);
-    const [servers, setServers] = createSignal<ServerSummary[]>([]);
+    const [servers, writeServers] = createSignal<ServerSummary[]>([]);
+    function setServers(next: ServerSummary[] | ((current: ServerSummary[]) => ServerSummary[])): void {
+      writeServers((current) => keepEqualServers(current, typeof next === "function" ? next(current) : next));
+    }
     const [hostStatus, setHostStatus] = createSignal<HostStatus>(FALLBACK_HOST_STATUS);
     const [joinServerOpen, setJoinServerOpen] = createSignal(false);
+    const [recoveryAvailable, setRecoveryAvailable] = createSignal(false);
+    let recoveryRequest = 0;
+    function refreshRecovery(): void {
+      const request = ++recoveryRequest;
+      setRecoveryAvailable(false);
+      if (untrack(servers).some((server) => server.kind === "local")) return;
+      void serversPort()
+        .localServers.recoveryAvailable()
+        .then((available) => {
+          if (request === recoveryRequest) setRecoveryAvailable(available);
+        })
+        .catch(() => undefined);
+    }
     const [createLocalServerOpen, setCreateLocalServerOpen] = createSignal(false);
     const [installServerOpen, setInstallServerOpen] = createSignal(false);
     const [addServerEntryPoint, setAddServerEntryPoint] = createSignal<HostedServerEntryPoint | null>(null);
@@ -67,10 +98,13 @@ const Servers = createSimpleContext({
     }
 
     const activeServer = createMemo(() => servers().find((server) => server.active));
-    const activeServerId: () => string = createMemo((): string => activeServer()?.id ?? "local");
+    const activeServerId: () => string = createMemo(
+      (): string => activeServer()?.id ?? (serversLoaded() ? "" : "local"),
+    );
 
     function activeServerSupportsCapability(capability: TeamCurrentCapability): boolean {
-      return serverSupportsCapability(activeServer(), capability);
+      const server = activeServer();
+      return !!server && serverSupportsCapability(server, capability);
     }
 
     createEffect(
@@ -175,6 +209,7 @@ const Servers = createSimpleContext({
         }
       }
       setServers(value);
+      if (previous.has(LOCAL_SERVER_ID) !== value.some((server) => server.kind === "local")) refreshRecovery();
       if (!value.some((server) => server.kind === "remote") && untrack(localServerHidden)) setLocalServerHidden(false);
       moveLocalServerHiddenToAccount(value.find((server) => server.kind === "local"));
       const retryTarget = value.find(
@@ -257,18 +292,22 @@ const Servers = createSimpleContext({
     onSettled(() => {
       const unsubscribeServers = serversPort().servers.onEvent((value) => flush(() => applyServerSummaries(value)));
       const unsubscribeHost = serversPort().host.onEvent((status) => flush(() => setHostStatus(status)));
-      void refreshServers().finally(markServersLoaded);
+      void refreshServers().finally(() => {
+        refreshRecovery();
+        markServersLoaded();
+      });
       void serversPort()
         .host.getStatus()
         .then(setHostStatus)
         .catch(() => undefined);
       void refreshHostedServersAvailable();
-      let signedInUserId: string | null = null;
+      let signedInUserId: string | null | undefined;
       const unsubscribeAuth = serversPort().auth.onEvent((state) => {
         if (state.status !== "signed_in" && state.status !== "signed_out") return;
         const userId = state.status === "signed_in" ? state.user.id : null;
         if (userId === signedInUserId) return;
         signedInUserId = userId;
+        refreshRecovery();
         void refreshHostedServersAvailable();
       });
       return () => {
@@ -401,6 +440,8 @@ const Servers = createSimpleContext({
       setHostStatus,
       joinServerOpen,
       setJoinServerOpen,
+      recoveryAvailable,
+      refreshRecovery,
       createLocalServerOpen,
       setCreateLocalServerOpen,
       installServerOpen,

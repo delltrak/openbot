@@ -51,6 +51,7 @@ export const messages = {
   "mobile.marketplace.loadMore": "טעינת עוד",
   "mobile.marketplace.installFailed": "ההתקנה לא הושלמה.",
   "mobile.marketplace.listing.notFound": "הפריט הזה כבר אינו בחנות.",
+  "mobile.marketplace.listing.loadFailed": "לא ניתן לטעון את הפריט הזה.",
   "mobile.marketplace.listing.creator": "מאת {name}",
   "mobile.marketplace.facts.installs": "התקנות",
   "mobile.marketplace.facts.category": "קטגוריה",
@@ -64,8 +65,6 @@ export const messages = {
   "mobile.marketplace.facts.accessNone": "ללא התחברות",
   "mobile.marketplace.facts.accessMac": "Mac בלבד",
   "mobile.marketplace.permission.admin": "רק בעלים ומנהלים יכולים להתקין מהחנות.",
-  "mobile.marketplace.permission.unavailable":
-    "השרת הזה לא מקוון, או שגרסת OpenBot שלו ישנה מדי לכך. יש לעדכן את OpenBot במחשב שמריץ אותו.",
   "mobile.marketplace.error.agentUnsupported": "יש לעדכן את OpenBot בשרת כדי להוסיף סוכנים מהחנות.",
   "mobile.marketplace.error.agentUpdateUnsupported": "יש לעדכן את OpenBot בשרת כדי לעדכן סוכנים מהחנות.",
   "mobile.marketplace.error.signInUnsupported": "יש לעדכן את OpenBot בשרת כדי להתחבר לאפליקציות מהטלפון.",
@@ -83,6 +82,7 @@ export const messages = {
   "mobile.marketplace.skill.add": "הוספת מיומנות",
   "mobile.marketplace.skill.adding": "מוסיף מיומנות",
   "mobile.marketplace.skill.chooseAgents": "בחירת סוכנים",
+  "mobile.marketplace.skill.loadFailed": "לא ניתן לטעון את המיומנות.",
   "mobile.marketplace.skill.addNamed": "הוספת {name} אל",
   "mobile.marketplace.skill.addToHint": "יש לבחור את הסוכנים שיקבלו את המיומנות הזו.",
   "mobile.marketplace.skill.hasIt": "נוספה",
@@ -110,6 +110,7 @@ export const messages = {
   "mobile.marketplace.app.connected": "מחובר",
   "mobile.marketplace.app.connectedHint":
     "הסוכנים שלך יכולים להשתמש באפליקציה הזו. אפשר לנהל אותה בהגדרות ה-MCP של השרת.",
+  "mobile.marketplace.app.connectAgainHint": "השרת שומר את ההתחברות. כדי להוסיף את האפליקציה, חזור על אותו שלב.",
   "mobile.marketplace.app.connectFailed": "האפליקציה לא התחברה.",
   "mobile.marketplace.app.linkInvalid": "יש להשתמש בקישור https ב-{hostname}.",
   "mobile.marketplace.app.docs": "קבלת מפתח",

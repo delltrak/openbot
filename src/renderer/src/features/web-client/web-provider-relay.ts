@@ -20,6 +20,7 @@ import {
 } from "@openbot/team-client/team-admin-requests";
 import type { TeamApiRequest } from "@openbot/team-client/team-api-requests";
 import { Effect } from "effect";
+import { usesOpenBotCloudRedirect } from "./cloud-page";
 
 const POLL_MS = 1_000;
 
@@ -149,7 +150,8 @@ export function webProviderRelay(
 
 function takePage(entry: RelayedSignIn, address: string): string | null {
   const page = URL.parse(address);
-  if (page?.protocol !== "https:") return sourceText("error.backend.mcpSignInNotWebPage");
+  if (page?.protocol !== "https:" || usesOpenBotCloudRedirect(page))
+    return sourceText("error.backend.mcpSignInNotWebPage");
   const state = page.searchParams.get("state");
   const returns = loopbackCallback(page.toString()) !== null;
   if (!state && returns) return sourceText("error.mcp.relayNoState");

@@ -14,6 +14,7 @@ import {
   parseSaveAgentProfile,
   type SidebarLayoutAction,
   WORKFLOWS_USAGE_ID,
+  withoutWorkflowBuilder,
 } from "@openbot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
 import {
@@ -21,6 +22,7 @@ import {
   AGENT_MODEL_INPUTS_ROUTES,
 } from "@openbot/contracts/team-protocol/agent-model-inputs-v1";
 import { AGENT_WELCOME_CAPABILITY } from "@openbot/contracts/team-protocol/agent-welcome-v1";
+import { APPROVAL_REQUEST_SCOPE_CAPABILITY } from "@openbot/contracts/team-protocol/approval-request-scope-v1";
 import {
   BROWSER_SECRET_VAULT_CAPABILITY,
   BROWSER_SECRET_VAULT_ROUTES,
@@ -44,7 +46,14 @@ import { ForbiddenAttentionAnswer, InactiveAttentionRequest } from "../../backen
 import { runCauseEffect } from "../../backend/effect-boundary";
 import { parseSidebarLayoutAction } from "../ipc/agent-inputs";
 import type { ModelVisibility } from "../model-visibility";
-import type { TeamApiAgents, TeamApiLibraryFolders, TeamApiOptions, TeamApiSidebarLayout } from "./dependencies";
+import type {
+  TeamApiAgents,
+  TeamApiDashboard,
+  TeamApiDashboardPages,
+  TeamApiLibraryFolders,
+  TeamApiOptions,
+  TeamApiSidebarLayout,
+} from "./dependencies";
 import { HttpError } from "./http-error";
 import { isPeerHiddenProvider } from "./provider-visibility";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
@@ -52,6 +61,7 @@ import {
   agentCreate,
   agentUpdate,
   approvalDecision,
+  approvalScope,
   browserTakeoverDecision,
   markerExclusionsForCapabilities,
   memberSender,
@@ -75,6 +85,8 @@ export interface AgentRouteDependencies {
   skills?: TeamApiOptions["skills"];
   sidebarLayout: Pick<TeamApiSidebarLayout, "getSnapshot" | "mutate" | "removeAgent" | "withProfileAssignment">;
   libraryFolders?: Pick<TeamApiLibraryFolders, "removeAgent"> | undefined;
+  dashboard?: Pick<TeamApiDashboard, "removeAgent"> | undefined;
+  dashboardPages?: Pick<TeamApiDashboardPages, "removeAgent"> | undefined;
   duplicateAgent: (agentId: string, operationId: string) => Effect.Effect<DuplicateAgentResult, AgentDuplicationFailed>;
   visibleModels?: Pick<ModelVisibility, "picker">;
   hiddenAgentIds: ReadonlySet<string>;
@@ -85,8 +97,9 @@ export function visibleConversationReads(
   memberId: string,
   capabilities: ReadonlySet<string>,
   hiddenAgentIds: ReadonlySet<string>,
+  agentIds?: ReadonlySet<string>,
 ): Record<string, ConversationReadState> {
-  const reads = agents.listConversationReads(memberId, markerExclusionsForCapabilities(capabilities));
+  const reads = agents.listConversationReads(memberId, markerExclusionsForCapabilities(capabilities), agentIds);
   return Object.fromEntries(Object.entries(reads).filter(([agentId]) => !hiddenAgentIds.has(agentId)));
 }
 
@@ -97,6 +110,8 @@ export async function routeAgents(
     skills,
     sidebarLayout,
     libraryFolders,
+    dashboard,
+    dashboardPages,
     duplicateAgent,
     visibleModels,
     hiddenAgentIds,
@@ -179,8 +194,9 @@ export async function routeAgents(
     const cursor = url.searchParams.get("cursor") ?? undefined;
     return json(
       200,
-      searchPageWithinFrame(
-        (limit) => agents.searchConversationMessages(query, agentId, cursor, limit, false, hiddenAgentIds),
+      await searchPageWithinFrame(
+        (limit, budget) =>
+          agents.searchConversationMessages(query, agentId, cursor, limit, false, hiddenAgentIds, budget),
         pageLimit(url),
       ),
     );
@@ -216,7 +232,7 @@ export async function routeAgents(
     const modelId = context.protocol < 6 ? V5_AGENT_MODEL : V6_AGENT_MODEL;
     const models = (await agents.listModels())
       .filter((model) => modelId.test(model.id))
-      .map(({ steersTurns: _steersTurns, ...model }) => model);
+      .map(({ steersTurns: _steersTurns, hearsAudio: _hearsAudio, ...model }) => model);
     if (!visibleModels)
       return json(
         200,
@@ -238,7 +254,7 @@ export async function routeAgents(
     });
   }
   if (method === "GET" && url.pathname === TEAM_API_ROUTES.agents.all) {
-    return json(200, agents.listAgents());
+    return json(200, withoutWorkflowBuilder(agents.listAgents()));
   }
   if (method === "GET" && url.pathname === TEAM_API_ROUTES.agents.conversationReads) {
     return json(200, visibleConversationReads(agents, member.id, capabilities, hiddenAgentIds));
@@ -301,6 +317,8 @@ export async function routeAgents(
       }
       await runCauseEffect(sidebarLayout.removeAgent(agentId));
       if (libraryFolders) await runCauseEffect(libraryFolders.removeAgent(agentId));
+      if (dashboard) await runCauseEffect(dashboard.removeAgent(agentId));
+      if (dashboardPages) await runCauseEffect(dashboardPages.removeAgent(agentId));
       return empty(204);
     }
     if (action === "avatar") {
@@ -356,10 +374,12 @@ export async function routeAgents(
     const body = await readJson(request);
     const requestId = promptRequestId(body.requestId);
     requireRequestAgent(agents.agentIdForRequest(requestId));
+    const decision = approvalDecision(body.decision);
+    const scope = capabilities.has(APPROVAL_REQUEST_SCOPE_CAPABILITY) ? approvalScope(body.scope, decision) : undefined;
     await runCauseEffect(
       agents.respondToApproval(
-        { requestId, decision: approvalDecision(body.decision) },
-        { owner: member.role === "owner" },
+        { requestId, decision, ...(scope ? { scope } : {}) },
+        { owner: member.role === "owner", person: { id: member.id, canAdminister: canAdministerServer(member.role) } },
       ),
     ).catch(refusedPromptAnswer);
     return empty(204);
@@ -412,6 +432,7 @@ const CHAT_ACTIONS = new Set([
   "messages",
   "reactions",
   "interrupt",
+  "retry-turn",
   "failures/acknowledge",
   "queue/edit",
   "queue/cancel",

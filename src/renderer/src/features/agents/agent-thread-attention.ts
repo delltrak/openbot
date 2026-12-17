@@ -1,7 +1,9 @@
+import { X_AGENT_LISTING_ID } from "@openbot/contracts/browser-extension-x";
 import type { AgentApproval, AgentTask, BrowserTakeoverRequest } from "@openbot/contracts/ipc";
-import { isAgentTaskOpen, taskApproval } from "@openbot/team-client/agent-tasks";
+import { isAgentTaskListed, isAgentTaskOpen, taskApproval } from "@openbot/team-client/agent-tasks";
 import type { AgentProfile } from "@openbot/ui/data";
 import type { SidebarApproval, SidebarAttention } from "@openbot/ui/features/sidebar/sidebar-agent-states";
+import type { SidebarAgentState } from "@openbot/ui/features/sidebar/sidebar-types";
 import { createEffect } from "solid-js";
 import type { AgentTasks } from "../agent-tasks/agent-tasks-state";
 import type { ThreadWaits } from "../agent-threads/conversation-threads";
@@ -18,7 +20,9 @@ export interface AgentAttention {
   pendingApprovals: Record<string, SidebarApproval | undefined>;
 }
 
-type AgentThread = Pick<AgentProfile, "id" | "threadId">;
+type AgentThread = Pick<AgentProfile, "id" | "threadId" | "marketplaceSource">;
+
+const opensNewestThread = (agent: AgentThread) => agent.marketplaceSource?.listingId === X_AGENT_LISTING_ID;
 
 export function agentThreadAttention(input: AgentThreadAttentionInput): AgentAttention {
   const agentThreads = new Map(input.agents.map((agent) => [agent.id, agent.threadId]));
@@ -95,12 +99,73 @@ export function waitingSideThread(
   agent: AgentThread | undefined,
   waits: ThreadWaits,
 ): AgentTask | undefined {
-  if (!agent || !tasks?.available()) return undefined;
+  if (!agent || !tasks?.available() || mainThreadWaits(agent, waits)) return undefined;
+  return waitingTasks(tasks, agent.id, waits)[0];
+}
+
+function mainThreadWaits(agent: AgentThread, waits: ThreadWaits): boolean {
   const inMainThread = (request: { agentId: string; threadId?: string | undefined }) =>
     request.agentId === agent.id && request.threadId === agent.threadId;
-  if (waits.prompts.some(inMainThread) || waits.takeovers.some(inMainThread) || waits.approvals.some(inMainThread))
-    return undefined;
-  return waitingTasks(tasks, agent.id, waits)[0];
+  return waits.prompts.some(inMainThread) || waits.takeovers.some(inMainThread) || waits.approvals.some(inMainThread);
+}
+
+function unreadSideThread(
+  tasks: AgentTasks,
+  agentId: string,
+  state: SidebarAgentState | undefined,
+): AgentTask | undefined {
+  if (state?.kind !== "unread" || !state.inThreads) return undefined;
+  return (tasks.snapshot(agentId)?.tasks ?? [])
+    .filter((task) => tasks.unreadCount(task) > 0)
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+}
+
+function newestSideThread(tasks: AgentTasks, agent: AgentThread, waits: ThreadWaits): AgentTask | undefined {
+  if (!opensNewestThread(agent) || mainThreadWaits(agent, waits)) return undefined;
+  return (tasks.snapshot(agent.id)?.tasks ?? [])
+    .filter((task) => isAgentTaskOpen(task) && isAgentTaskListed(task))
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
+}
+
+export function sideThreadToOpen(
+  tasks: AgentTasks | undefined,
+  agent: AgentThread | undefined,
+  waits: ThreadWaits,
+  state: SidebarAgentState | undefined,
+): AgentTask | undefined {
+  if (!agent || !tasks?.available()) return undefined;
+  return (
+    waitingSideThread(tasks, agent, waits) ??
+    newestSideThread(tasks, agent, waits) ??
+    unreadSideThread(tasks, agent.id, state)
+  );
+}
+
+export function createNewestThreadLoading(input: {
+  tasks: () => AgentTasks | undefined;
+  agents: () => readonly AgentThread[];
+}): void {
+  const requested = new Set<string>();
+  createEffect(
+    () => {
+      const tasks = input.tasks();
+      if (!tasks?.available()) return;
+      const ids = input
+        .agents()
+        .filter((agent) => opensNewestThread(agent) && !tasks.snapshot(agent.id))
+        .map((agent) => agent.id);
+      return { tasks, ids };
+    },
+    (pending) => {
+      if (!pending) return;
+      const { tasks, ids } = pending;
+      for (const agentId of ids) {
+        if (requested.has(agentId)) continue;
+        requested.add(agentId);
+        void tasks.loadTasks(agentId).finally(() => requested.delete(agentId));
+      }
+    },
+  );
 }
 
 export function createSideThreadWaitLoading(input: {
@@ -112,9 +177,10 @@ export function createSideThreadWaitLoading(input: {
   createEffect(
     () => {
       const tasks = input.tasks();
-      if (!tasks?.available()) return "";
-      const mainThreads = new Map(input.agents().map((agent) => [agent.id, agent.threadId]));
+      if (!tasks?.available()) return;
       const { prompts, takeovers, approvals } = input.waits();
+      if (!prompts.length && !takeovers.length && !approvals.length) return;
+      const mainThreads = new Map(input.agents().map((agent) => [agent.id, agent.threadId]));
       const unlisted = new Set<string>();
       for (const request of [...prompts, ...takeovers, ...approvals]) {
         const mainThread = mainThreads.get(request.agentId);
@@ -122,13 +188,14 @@ export function createSideThreadWaitLoading(input: {
         const listed = tasks.snapshot(request.agentId)?.tasks.some((task) => task.threadId === request.threadId);
         if (!listed) unlisted.add(`${request.agentId}\u0000${request.threadId}`);
       }
-      return [...unlisted].sort().join("\n");
+      return { tasks, unlisted };
     },
-    (pairs) => {
-      const tasks = input.tasks();
-      if (!pairs || !tasks) return;
+    (pending) => {
+      for (const pair of requested) if (!pending?.unlisted.has(pair)) requested.delete(pair);
+      if (!pending) return;
+      const { tasks, unlisted } = pending;
       const pairsByAgent = new Map<string, string[]>();
-      for (const pair of pairs.split("\n")) {
+      for (const pair of unlisted) {
         if (requested.has(pair)) continue;
         requested.add(pair);
         const agentId = pair.slice(0, pair.indexOf("\u0000"));

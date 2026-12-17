@@ -17,14 +17,9 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.scanner.keepCentered": "Keep the QR code centered inside the frame.",
   "mobile.auth.scanner.connectFallback": "OpenBot could not connect this phone.",
   "mobile.auth.scanner.cameraFailed": "Could not start the camera. Try again.",
-  "mobile.auth.camera.title": "Camera access required",
   "mobile.auth.camera.pairingReason":
     "OpenBot uses the camera only to scan the one-time QR code shown in the desktop app.",
   "mobile.auth.camera.invitationReason": "OpenBot uses the camera only to scan the invitation QR code.",
-  "mobile.auth.camera.blocked":
-    "Camera access is blocked. Enable it for OpenBot in device settings, then return here to scan the code.",
-  "mobile.auth.camera.allow": "Allow camera access",
-  "mobile.auth.camera.openSettings": "Open settings",
   "mobile.auth.signIn.title": "Your agents, anywhere.",
   "mobile.auth.signIn.subtitle": "Connect to OpenBot on your computer.",
   "mobile.auth.signIn.helpTitle": "Where is the QR code?",
@@ -44,6 +39,12 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.email.send": "Send code",
   "mobile.auth.email.sending": "Sending code…",
   "mobile.auth.email.tryAgainIn": "Try again in {time}",
+  "mobile.auth.email.tryAgainInHours": { one: "Try again in {count} hour", other: "Try again in {count} hours" },
+  "mobile.auth.email.tryAgainInDays": { one: "Try again in {count} day", other: "Try again in {count} days" },
+  "mobile.auth.email.humanCheck": "Confirm that you are a person",
+  "mobile.auth.email.humanCheckHint":
+    "Codes did not arrive? Look in your spam folder. Or complete a short check to get one more code.",
+  "mobile.auth.email.spamHint": "Did not get the code? Look in your spam or junk folder.",
   "mobile.auth.email.checkDelivery": "Check delivery",
   "mobile.auth.email.checkAgainIn": "Check again in {time}",
   "mobile.auth.email.codeTitle": "Check your inbox",
@@ -63,6 +64,8 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.email.companyWaiting": "Waiting for your company sign-in…",
   "mobile.auth.email.developmentCode": "Development code: {code}",
   "mobile.auth.email.error.invalidEmail": "Enter a valid email address.",
+  "mobile.auth.email.suggestion": "Did you mean {email}?",
+  "mobile.auth.email.error.undeliverable": "Email to this address bounced. Check the address or use another email.",
   "mobile.auth.email.error.inviteCode": "Enter an invite link or an 8-character invite code.",
   "mobile.auth.email.error.wait": "Wait before you request another code.",
   "mobile.auth.email.error.deliveryUnconfirmed":
@@ -96,4 +99,33 @@ export const messages = defineMessages("mobile.auth", {
   "mobile.auth.error.photoConflict": "Your photo changed on another device. Try again.",
   "mobile.auth.error.profileSaveFailed": "Could not save your profile. Check your connection and try again.",
   "mobile.auth.error.signOutUnconfirmed": "Could not confirm sign-out. Check your connection and try again.",
+  "mobile.auth.extensionSignIn.sheetTitle": "Extension sign-in",
+  "mobile.auth.extensionSignIn.pendingTitle": "Sign in to the Chrome extension?",
+  "mobile.auth.extensionSignIn.pendingBody":
+    "Chrome on {platform} asks to sign in as {email}. Tap the number that the extension shows.",
+  "mobile.auth.extensionSignIn.pendingBodyUnknown":
+    "Chrome asks to sign in as {email}. Tap the number that the extension shows.",
+  "mobile.auth.extensionSignIn.number": "Number {value}",
+  "mobile.auth.extensionSignIn.deny": "Deny",
+  "mobile.auth.extensionSignIn.snooze": "Snooze",
+  "mobile.auth.extensionSignIn.snoozeMenuTitle": "Hide new sign-in requests",
+  "mobile.auth.extensionSignIn.snooze1h": "For 1 hour",
+  "mobile.auth.extensionSignIn.snooze8h": "For 8 hours",
+  "mobile.auth.extensionSignIn.snooze24h": "For 24 hours",
+  "mobile.auth.extensionSignIn.snoozeOff": "Until I turn it back on",
+  "mobile.auth.extensionSignIn.snoozedTitle": "Sign-in requests snoozed",
+  "mobile.auth.extensionSignIn.snoozedBody":
+    "OpenBot denied this request. New extension sign-in requests stay hidden until {time}.",
+  "mobile.auth.extensionSignIn.snoozedBodyOff":
+    "OpenBot denied this request. New extension sign-in requests stay hidden until you turn them back on in Settings > Profile.",
+  "mobile.auth.extensionSignIn.undo": "Undo",
+  "mobile.auth.extensionSignIn.approvedTitle": "Extension signed in",
+  "mobile.auth.extensionSignIn.approvedBody": "The extension uses {email} now.",
+  "mobile.auth.extensionSignIn.blockedTitle": "Sign-in blocked",
+  "mobile.auth.extensionSignIn.blockedBody":
+    "The number did not match, so nobody signed in. If you did not ask for this, you can ignore it.",
+  "mobile.auth.extensionSignIn.failedTitle": "Could not answer",
+  "mobile.auth.extensionSignIn.failedBody": "OpenBot could not reach the account service. The extension still waits.",
+  "mobile.auth.extensionSignIn.expiredTitle": "Request expired",
+  "mobile.auth.extensionSignIn.expiredBody": "The extension stopped waiting. Start again in the extension.",
 });

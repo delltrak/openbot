@@ -1,4 +1,5 @@
 import type { AgentProviderId, AgentProviderRef } from "@openbot/contracts/agent-providers";
+import type { GoogleApp, GoogleAppsStop } from "@openbot/contracts/google-apps-usage";
 import type {
   AgentAccess,
   AgentExchangeSummary,
@@ -20,6 +21,7 @@ import type {
   ConversationReaction,
   ConversationSubagent,
   ConversationTurnTrace,
+  DashboardPageEventAction,
   HostedSiteConversationEvent,
   ImageGenerationInfo,
   InstalledSkill,
@@ -35,6 +37,7 @@ import type {
   VideoGenerationInfo,
 } from "@openbot/contracts/ipc";
 import type { ConversationUiBlock } from "@openbot/contracts/ui-blocks";
+import type { MeetTranscript } from "@openbot/team-client/meet-transcript";
 
 export type MessageKind =
   | "text"
@@ -47,6 +50,37 @@ export type MessageKind =
   | "memory-changes"
   | "near-payment"
   | "error";
+
+export type AgentStep =
+  | { id: string; kind: "thinking"; text: string }
+  | { id: string; kind: "progress"; text: string; error?: string | undefined }
+  | { id: string; kind: "memory"; change: ConversationMemoryChange }
+  | { id: string; kind: "memory-summary"; text: string };
+
+export interface AgentStepsFacts {
+  durationMs: number;
+  failed: number;
+}
+
+export type TraceSpanKind = "model" | "tool" | "waiting" | "handoff";
+
+export type TraceSpanIcon = "agent" | "thinking" | "text" | "search" | "read" | "edit" | "command" | "web" | "tool";
+
+export interface TraceSpan {
+  id: string;
+  parentId: string | null;
+  name: string;
+  detail?: string;
+  kind: TraceSpanKind;
+  icon?: TraceSpanIcon;
+  failed?: boolean;
+  error?: string | undefined;
+  start: number;
+  end: number | null;
+  tokens?: number;
+  cachedInput?: number;
+  costUsd?: number;
+}
 
 export interface AgentMessagePlan extends ConversationPlan {
   stopped: boolean;
@@ -84,7 +118,27 @@ export interface AgentMessageMarkerModel {
   expanded?: boolean;
 }
 
+export interface RoutineRunCardControls {
+  progress?: string | undefined;
+  request?: "approval" | "question" | "takeover" | undefined;
+  question?: string | undefined;
+  details?:
+    | (() =>
+        | {
+            instruction: string;
+            endedAt?: string | undefined;
+            steps: { id: string; text: string }[];
+            answer: string | undefined;
+          }
+        | undefined)
+    | undefined;
+  onExpand?: (() => void) | undefined;
+  onOpenThread?: (() => void) | undefined;
+  onStop?: (() => void) | undefined;
+}
+
 export interface RoutineRunMarkerModel {
+  card?: boolean;
   kind: "routine-run";
   sourceAgentId: string | null;
   routineId: string;
@@ -119,6 +173,11 @@ export type ChatActionMarkerModel =
     }
   | RoutineRunMarkerModel
   | {
+      kind: "routine-run-cards";
+      runs: Array<{ id: string; marker: RoutineRunMarkerModel }>;
+      timestamp: string;
+    }
+  | {
       kind: "routine-run-group";
       routineId: string;
       routineName: string;
@@ -146,6 +205,9 @@ export type ChatActionMarkerModel =
     }
   | { kind: "marketplace-suggestion"; appId: string; timestamp: string }
   | { kind: "setting-link"; settingId: SettingLinkId; timestamp: string }
+  | { kind: "google-apps-stop"; stop: GoogleAppsStop; app: GoogleApp; timestamp: string }
+  | { kind: "dashboard-page"; action: DashboardPageEventAction; pageId: string; title: string; timestamp: string }
+  | { kind: "custom-widget"; action: "created" | "updated"; name: string; timestamp: string }
   | (SkillSuggestionEvent & { kind: "skill-suggestion"; timestamp: string })
   | { kind: "mcp-sign-in"; mcpServerId: string; timestamp: string }
   | { kind: "server-install"; name: string | null; expiresAt: number; timestamp: string }
@@ -190,7 +252,11 @@ export interface MessageReactionSummary {
   overflowCount?: number;
 }
 
+export type MeetTranscriptModel = MeetTranscript<AgentMessage>;
+
 export interface AgentMessage {
+  meetTranscript?: MeetTranscriptModel;
+  meetSpeaker?: string;
   id: string;
   turnId?: string | undefined;
   author: "you" | "agent";
@@ -270,6 +336,8 @@ export interface AgentProfile {
   avatarHue: AvatarHue | null;
   avatarColor?: AvatarColor | null;
   chatColor?: AvatarColor | undefined;
+  liveVoice?: ClientAgentSummary["liveVoice"];
+  spokenVoice?: ClientAgentSummary["spokenVoice"];
   avatarUrl: string | null;
   marketplaceSource?: NonNullable<ClientAgentSummary["marketplaceSource"]>;
   updatedAt?: string | null;

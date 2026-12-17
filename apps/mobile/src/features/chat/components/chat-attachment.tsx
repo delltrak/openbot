@@ -12,11 +12,7 @@ import { Image } from "expo-image";
 import { router } from "expo-router";
 import { Button, Skeleton, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import ChevronRight from "lucide-react-native/icons/chevron-right";
-import Download from "lucide-react-native/icons/download";
-import ExternalLink from "lucide-react-native/icons/external-link";
-import ImageOff from "lucide-react-native/icons/image-off";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useRemoteChatContent } from "@/features/servers/model/use-remote-chat-content";
@@ -24,11 +20,18 @@ import { useFullVisualPreference } from "@/features/settings/model/visual-previe
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
+import { ChevronRight, Download, ExternalLink, ImageOff } from "@/shared/ui/icons";
 import { attachmentFrame, FILL, FRAME_RADIUS, MAX_FRAME_WIDTH } from "../model/attachment-frame";
 import { storeCodePreview } from "../model/code-preview-store";
 import { type ImageDimensions, sameShape } from "../model/image-dimensions";
 import { fileLimitText, MOBILE_LARGE_FILE_BYTES, useAttachmentDownload } from "../model/large-files";
-import { attachmentTypeLabel, rememberImageDimensions, showsAsImage, useAttachmentFile } from "./attachment-preview";
+import {
+  attachmentTypeLabel,
+  rememberImageDimensions,
+  showsAsImage,
+  thumbhashPlaceholder,
+  useAttachmentFile,
+} from "./attachment-preview";
 import { ChatCodePreview } from "./chat-code-preview";
 import { useChatImageSource } from "./chat-image-viewer";
 import { HtmlPage } from "./html-page";
@@ -41,6 +44,7 @@ import { useMediaFile } from "./use-media-file";
 const reportedVisualHeights = new Map<string, number>();
 
 const UNKNOWN_RATIO = 3 / 4;
+const WARM_HOLD_MS = 120;
 
 const chatVideo: typeof import("./chat-video.native") | null = requireOptionalNativeModule("ExpoVideo")
   ? require("./chat-video.native")
@@ -183,8 +187,8 @@ function ChatVisualAttachment(props: ChatAttachmentProps) {
         )}
         {cut ? (
           <View pointerEvents="none" className="absolute inset-x-0 bottom-2.5 items-center">
-            <View className="rounded-full bg-background/70 px-2.5 py-1">
-              <Typography.Paragraph type="body-xs" className="font-semibold text-foreground">
+            <View className="rounded-full bg-action px-2.5 py-1">
+              <Typography.Paragraph type="body-xs" className="font-semibold text-action-foreground">
                 {t("mobile.chat.attachment.seeAll")}
               </Typography.Paragraph>
             </View>
@@ -223,7 +227,17 @@ function ChatFileAttachment({
   const tooLarge = download === "desktop";
   const ask = download === "ask";
   const image = showsAsImage(attachment) && download === "download";
-  const { pending, localUri, uri, dimensions, query, sharing, share } = useAttachmentFile(serverId, attachment, image);
+  const { pending, localUri, uri, dimensions, query, sharing, share, warmFullFile } = useAttachmentFile(
+    serverId,
+    attachment,
+    image,
+    !image,
+    true,
+  );
+  const opened = useRef(false);
+  const releaseFullFile = useRef<(() => void) | null>(null);
+  const warmTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(warmTimer.current), []);
   const viewable = image && !attachment.id.startsWith("mobile-draft-attachment-");
   const source = useChatImageSource(viewable ? attachment.id : null, FRAME_RADIUS);
   const maxWidth = Math.min(MAX_FRAME_WIDTH, width - 80);
@@ -253,7 +267,28 @@ function ChatFileAttachment({
               accessibilityLabel={t("mobile.chat.attachment.preview", { name: attachment.name })}
               accessibilityState={{ disabled: pending || !uri || failed }}
               disabled={pending || !uri || failed}
-              onPress={() => source.open?.(attachment)}
+              onPressIn={() => {
+                opened.current = false;
+                clearTimeout(warmTimer.current);
+                warmTimer.current = setTimeout(() => {
+                  releaseFullFile.current?.();
+                  releaseFullFile.current = warmFullFile();
+                }, WARM_HOLD_MS);
+              }}
+              onPressOut={() =>
+                requestAnimationFrame(() => {
+                  if (opened.current) return;
+                  clearTimeout(warmTimer.current);
+                  releaseFullFile.current?.();
+                })
+              }
+              onPress={() => {
+                opened.current = true;
+                clearTimeout(warmTimer.current);
+                releaseFullFile.current?.();
+                releaseFullFile.current = warmFullFile();
+                source.open?.(attachment);
+              }}
               style={FILL}
             >
               {failed ? (
@@ -285,6 +320,8 @@ function ChatFileAttachment({
                   <Animated.View style={[FILL, revealStyle]}>
                     <Image
                       source={uri}
+                      placeholder={thumbhashPlaceholder(attachment)}
+                      placeholderContentFit="contain"
                       transition={localUri ? 0 : 220}
                       contentFit="contain"
                       accessibilityLabel={attachment.name}

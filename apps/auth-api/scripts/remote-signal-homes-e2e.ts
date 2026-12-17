@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { REMOTE_TICKET_AUDIENCE } from "@openbot/contracts/signal-protocol/ticket";
 import { Effect } from "effect";
 import { jwtVerify } from "jose";
+import type { HostTruthStore } from "../src/server/host-truth";
+import type { HostTruthSourceStore } from "../src/server/host-truth-source";
 import { RemoteControlPlane, type SignalLocation } from "../src/server/remote-control-plane";
 import { sqliteD1 } from "./sqlite-d1";
 
@@ -126,7 +128,6 @@ function plane(
   entryUrl = ENTRY_URL,
   locations = "",
   countries = "",
-  ingressHomeMode?: string,
 ) {
   return new RemoteControlPlane(
     {
@@ -136,14 +137,9 @@ function plane(
       REMOTE_SIGNAL_HOMES: homes,
       REMOTE_SIGNAL_HOME_LOCATIONS: locations,
       REMOTE_SIGNAL_HOME_COUNTRIES: countries,
-      ...(ingressHomeMode === undefined ? {} : { SIGNAL_INGRESS_HOME_MODE: ingressHomeMode }),
     },
     { fetch: healthFetch },
   );
-}
-
-function ingressPlane(database: DatabaseSync, ingressHomeMode?: string) {
-  return plane(database, HOMES, ENTRY_URL, "", "", ingressHomeMode);
 }
 
 async function hostTicket(
@@ -364,6 +360,71 @@ async function racingRequestsStoreOneHome() {
     "two racing requests both write, and both answers name the one stored home",
     arrived === 2 && first.signal === stored && second.signal === stored && first.signalUrl === second.signalUrl,
     { arrived, first, second, stored },
+  );
+}
+
+async function aStaleHostCopyIsSyncedWhenTheHomeWriteMisses() {
+  const hostId = "stale-copy";
+  const database = await hostsWithSessions([hostId]);
+  database.prepare("UPDATE remote_hosts SET signal_home = 'b' WHERE host_id = ?").run(hostId);
+  let copiedHome = "a";
+  const synced: string[] = [];
+  const copiedHost = () => {
+    const row = database
+      .prepare("SELECT owner_user_id, auth_epoch, machine_token_hash FROM remote_hosts WHERE host_id = ?")
+      .get(hostId);
+    return {
+      owner_user_id: String(row?.owner_user_id),
+      auth_epoch: Number(row?.auth_epoch),
+      machine_token_hash: String(row?.machine_token_hash),
+      device_public_key: null,
+      signal_home: copiedHome,
+    };
+  };
+  const truthSource: HostTruthSourceStore = {
+    host: () => Effect.sync(() => ({ state: "valid", host: copiedHost(), recalled: false })),
+    session: () => Effect.succeed({ state: "missing" }),
+    hostSessions: () => Effect.succeed(null),
+    start: () => Effect.succeed({ state: "deleted" }),
+    end: () => Effect.succeed({ state: "missing" }),
+    copy: () => Effect.void,
+  };
+  const hostTruth: HostTruthStore = {
+    mode: "read",
+    sync: (hostIds) =>
+      Effect.sync(() => {
+        synced.push(...hostIds);
+        copiedHome = storedHome(database, hostId);
+      }),
+    compare: () => Effect.void,
+    readHost: () => Effect.succeed({ host: null, background: Effect.void }),
+    forget: () => Effect.void,
+    acceptedCredential: () => Effect.succeed(null),
+    keepCredential: () => Effect.void,
+    cachedSession: () => Effect.succeed(null),
+    keepSession: () => Effect.void,
+  };
+  const remote = new RemoteControlPlane(
+    { DB: sqliteD1(database), ...ticketKeys, REMOTE_SIGNAL_URL: ENTRY_URL, REMOTE_SIGNAL_HOMES: HOMES },
+    { fetch: healthFetch, hostTruth, truthSource },
+  );
+
+  const moved = await hostTicket(remote, hostId, asks(HOME_URLS.a));
+  check(
+    "a host whose stale copy names the home it left gets the stored home, and the copy is synced",
+    moved.signal === "b" && storedHome(database, hostId) === "b" && synced.includes(hostId) && copiedHome === "b",
+    { moved, synced, copiedHome },
+  );
+
+  const chosen = await hostTicket(remote, hostId, {
+    signalHome: true,
+    failedSignalUrl: null,
+    preferredSignalHome: "a",
+  });
+  check(
+    "after the sync, choosing the old home stores it, so the Signal home check keeps the host there",
+    chosen.signal === "a" && storedHome(database, hostId) === "a",
+    { chosen, stored: storedHome(database, hostId) },
   );
 }
 
@@ -769,7 +830,9 @@ function storedIngressHome(database: DatabaseSync, hostId: string): string {
 }
 
 function rowsChanged(database: DatabaseSync): number {
-  return Number(database.prepare("SELECT total_changes() AS changes").get()?.changes ?? 0);
+  const total = Number(database.prepare("SELECT total_changes() AS changes").get()?.changes ?? 0);
+  const captured = Number(database.prepare("SELECT count(*) AS rows FROM host_d1_changes").get()?.rows ?? 0);
+  return total - captured;
 }
 
 async function ingressTicket(remote: RemoteControlPlane, hostId: string, request: "place" | "entry" | "keep" | null) {
@@ -783,36 +846,19 @@ async function ingressAnswer(remote: RemoteControlPlane, hostId: string | null) 
   return JSON.stringify(await Effect.runPromise(remote.ingressHome(hostId)));
 }
 
-async function anIngressSocketFollowsTheSwitch() {
+async function anIngressSocketGoesToTheHostHome() {
   const database = await hostsWithSessions(["host-ingress", "host-no-home"]);
   const expected = rendezvous("host-ingress");
-  await hostTicket(ingressPlane(database, "on"), "host-ingress", asks());
+  await hostTicket(plane(database, HOMES), "host-ingress", asks());
   const entryAnswer = JSON.stringify({ id: null, url: "https://signal.test" });
   const homeAnswer = JSON.stringify({ id: expected, url: `https://signal-${expected}.test` });
 
-  for (const mode of [undefined, "", "off", "yes"]) {
-    const off = ingressPlane(database, mode);
-    const before = rowsChanged(database);
-    const placed = await ingressTicket(off, "host-ingress", "place");
-    const changed = rowsChanged(database) - before;
-    const answer = await ingressAnswer(off, "host-ingress");
-    check(
-      `with the switch ${mode === undefined ? "absent" : JSON.stringify(mode)}, a request for the home gets the entry Signal, no claim, no row write, and route-wake answers the entry`,
-      placed.signal === "none" &&
-        placed.signalUrl === ENTRY_URL &&
-        changed === 0 &&
-        storedIngressHome(database, "host-ingress") === "none" &&
-        answer === entryAnswer,
-      { placed, changed, answer, stored: storedIngressHome(database, "host-ingress") },
-    );
-  }
-
-  const on = ingressPlane(database, "on");
+  const on = plane(database, HOMES);
   const before = rowsChanged(database);
   const placed = await ingressTicket(on, "host-ingress", "place");
   const firstWrites = rowsChanged(database) - before;
   check(
-    "with the switch on, a request for the home gets the home of the host ticket, its claim and its URL, and stores it",
+    "a request for the home gets the home of the host ticket, its claim and its URL, and stores it",
     placed.signal === expected &&
       placed.signalUrl === HOME_URLS[expected] &&
       storedIngressHome(database, "host-ingress") === expected &&
@@ -833,20 +879,6 @@ async function anIngressSocketFollowsTheSwitch() {
     "a second request for the same home and a request that keeps the home write no row",
     again.signal === expected && kept.signal === expected && keepBefore - againBefore === 0 && keepWrites === 0,
     { again, kept, againWrites: keepBefore - againBefore, keepWrites },
-  );
-
-  const drain = ingressPlane(database, "drain");
-  const drained = await ingressAnswer(drain, "host-ingress");
-  const drainedTicket = await ingressTicket(drain, "host-ingress", "place");
-  const afterDrain = await ingressAnswer(drain, "host-ingress");
-  check(
-    "in drain mode, route-wake answers the stored home until the host gets new tickets, and new tickets name the entry",
-    drained === homeAnswer &&
-      drainedTicket.signal === "none" &&
-      drainedTicket.signalUrl === ENTRY_URL &&
-      storedIngressHome(database, "host-ingress") === "none" &&
-      afterDrain === entryAnswer,
-    { drained, drainedTicket, afterDrain },
   );
 
   await ingressTicket(on, "host-ingress", "place");
@@ -881,14 +913,7 @@ async function anIngressSocketFollowsTheSwitch() {
   );
 
   await ingressTicket(on, "host-ingress", "place");
-  const retired = plane(
-    database,
-    `${expected === "a" ? "b" : "a"}=${HOME_URLS[expected === "a" ? "b" : "a"]}`,
-    ENTRY_URL,
-    "",
-    "",
-    "on",
-  );
+  const retired = plane(database, `${expected === "a" ? "b" : "a"}=${HOME_URLS[expected === "a" ? "b" : "a"]}`);
   const retiredAnswer = await ingressAnswer(retired, "host-ingress");
   check(
     "when the stored ingress home is no longer configured, route-wake answers the entry",
@@ -902,6 +927,7 @@ const scenarios = [
   noHomesKeepsTheEntrySignal,
   anInvalidHomeListFailsClosed,
   racingRequestsStoreOneHome,
+  aStaleHostCopyIsSyncedWhenTheHomeWriteMisses,
   hostsSpreadOverTheHomes,
   hostsGetANearHome,
   aChosenHomeWinsAndFallsBack,
@@ -910,7 +936,7 @@ const scenarios = [
   invalidCountriesFailClosed,
   aSignalLearnsWhichHostsHaveAnotherHome,
   aSignalLearnsTheIngressHome,
-  anIngressSocketFollowsTheSwitch,
+  anIngressSocketGoesToTheHostHome,
 ];
 for (const scenario of scenarios) {
   try {

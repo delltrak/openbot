@@ -19,9 +19,15 @@ export const messages = {
   "mobile.link.plugin.description": "Bekijk deze plug-in op de website van OpenBot.",
   "mobile.link.plugin.openFailed": "Kan de pluginpagina niet openen.",
   "mobile.link.plugin.view": "Bekijk plug-in",
+  "mobile.link.email.title": "Open deze e-mail op een computer",
+  "mobile.link.email.description":
+    "De e-mailpagina staat in OpenBot op je computer. Je kunt de e-mail ook in een browser openen.",
+  "mobile.link.email.browser": "Openen in browser",
+  "mobile.link.email.openFailed": "De e-mail kan niet in de browser worden geopend.",
   "mobile.link.unavailable.title": "Link niet beschikbaar",
   "mobile.link.unavailable.description":
     "Deze link is ongeldig, niet meer beschikbaar of wordt niet ondersteund op mobiel.",
+  "mobile.link.unavailable.home": "Naar start",
   "mobile.link.template.signInTitle": "Log in om deze agent toe te voegen",
   "mobile.link.template.signInDescription":
     "Scan de QR-code in OpenBot op je computer. Daarna kun je de agent bekijken voordat je hem toevoegt.",

@@ -1,14 +1,33 @@
 import {
   CHANNEL_CHATS_CAPABILITY,
+  canAdministerServer,
   decodeChannelRoutineRuns,
   decodeChannelRoutines,
   decodeChannelSummaries,
   type Routine,
   type RoutineCalendarOwner,
   type RoutineRunPlace,
+  type UpdateRoutineInput,
 } from "@openbot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
 import { CHANNEL_ROUTES } from "@openbot/contracts/team-protocol/channels-v1";
+import {
+  decodeRoutineCalendarResponse,
+  ROUTINE_CALENDAR_CAPABILITY,
+  ROUTINE_CALENDAR_ROUTES,
+} from "@openbot/contracts/team-protocol/routine-calendar-v1";
+import {
+  decodeRoutineCalendarWorkflowsResponse,
+  ROUTINE_CALENDAR_WORKFLOWS_CAPABILITY,
+  ROUTINE_CALENDAR_WORKFLOWS_ROUTES,
+} from "@openbot/contracts/team-protocol/routine-calendar-workflows-v1";
+import { ROUTINE_CARDS_CAPABILITY, ROUTINE_CARDS_ROUTES } from "@openbot/contracts/team-protocol/routine-cards-v1";
+import {
+  decodeRemovedRoutineCheckScript,
+  decodeRoutineCheckScripts,
+  ROUTINE_CHECK_SCRIPTS_CAPABILITY,
+  ROUTINE_CHECK_SCRIPTS_ROUTES,
+} from "@openbot/contracts/team-protocol/routine-check-scripts-v1";
 import {
   decodeRoutinePauseReasons,
   ROUTINE_PAUSE_REASONS_CAPABILITY,
@@ -42,11 +61,16 @@ import {
   requireReleasedScheduleOn,
   updateAgentRoutineOnce,
 } from "@openbot/team-client/routines-once";
-import { withRoutinePauseReasons, withRoutineRunPlaces } from "@openbot/team-client/team-api-requests";
+import {
+  withRoutineCheckScripts,
+  withRoutinePauseReasons,
+  withRoutineRunPlaces,
+} from "@openbot/team-client/team-api-requests";
 import { Effect } from "effect";
 import type { AgentService } from "../../backend/agent-service";
 import { runCauseEffect } from "../../backend/effect-boundary";
-import { localRoutineCalendarSource } from "../local-routine-calendar";
+import type { WorkflowsHandle } from "../../backend/workflows/workflows";
+import { localRoutineCalendarSource, localWorkflowCalendar } from "../local-routine-calendar";
 import {
   decodeAgentSummaries,
   decodeRoutine,
@@ -54,9 +78,8 @@ import {
   decodeRoutineRuns,
   decodeRoutines,
 } from "../remote-agent-decoding";
-import { decodeVoid } from "../remote-host-decoding";
+import { acceptEmpty, decodeVoid } from "../remote-host-decoding";
 import type { RemoteServerManager } from "../remote-server-manager";
-import { syncedOrRequest } from "../remote-server-sync";
 import type { RemoteWorkflowError } from "../remote-service-effects";
 import {
   parseAgentId,
@@ -64,6 +87,7 @@ import {
   parseDeleteRoutine,
   parseListRoutineRuns,
   parseRoutineCalendar,
+  parseStopRoutineRun,
   parseTestRoutine,
   parseUpdateRoutine,
 } from "./agent-inputs";
@@ -75,49 +99,19 @@ const runPlaceLogger = createOpenBotLogger("routine-run-place");
 interface RoutineIpcDependencies {
   service: AgentService;
   remoteServers: RemoteServerManager;
+  workflows: Pick<WorkflowsHandle, "scheduledTriggers">;
 }
 
 export function routineIpcHandlers({
   service,
   remoteServers,
+  workflows,
 }: RoutineIpcDependencies): Pick<IpcGroupHandlers, "agentRoutines"> {
   return {
     agentRoutines: {
       listRoutines: scopedHandler(parseAgentId, {
         local: (agentId) => service.listRoutines(agentId),
-        remote: (agentId, serverId) =>
-          withOnceRoutines(
-            remoteServers,
-            serverId,
-            Effect.gen(function* () {
-              const routines = syncedOrRequest(remoteServers.sync.routines.values(serverId, agentId), () =>
-                remoteServers.request(serverId, TEAM_API_ROUTES.agent.routines(agentId), decodeRoutines),
-              );
-              const runPlaces = remoteServers.supportsCapability(serverId, ROUTINE_RUN_PLACE_CAPABILITY);
-              const pauseReasons = remoteServers.supportsCapability(serverId, ROUTINE_PAUSE_REASONS_CAPABILITY);
-              if (!runPlaces && !pauseReasons) return yield* routines;
-              const [list, places, reasons] = yield* Effect.all(
-                [
-                  routines,
-                  runPlaces
-                    ? remoteServers.request(serverId, ROUTINE_RUN_PLACE_ROUTES.list, decodeRoutineRunPlaces, {
-                        method: "POST",
-                        body: { agentId },
-                      })
-                    : Effect.succeed([]),
-                  pauseReasons
-                    ? remoteServers.request(serverId, ROUTINE_PAUSE_REASONS_ROUTES.list, decodeRoutinePauseReasons, {
-                        method: "POST",
-                        body: { agentId },
-                      })
-                    : Effect.succeed([]),
-                ],
-                { concurrency: "unbounded" },
-              );
-              return withRoutinePauseReasons(withRoutineRunPlaces(list, places), reasons);
-            }),
-            (send) => listOnceAgentRoutines(send, agentId),
-          ),
+        remote: (agentId, serverId) => remoteRoutines(remoteServers, serverId, agentId),
       }),
       createRoutine: scopedHandler(parseCreateRoutine, {
         local: (parsed) => service.createRoutine(parsed),
@@ -140,20 +134,7 @@ export function routineIpcHandlers({
       }),
       updateRoutine: scopedHandler(parseUpdateRoutine, {
         local: (parsed) => service.updateRoutine(parsed),
-        remote: (input, serverId) => {
-          if (remoteServers.supportsCapability(serverId, ROUTINES_ONCE_CAPABILITY))
-            return updateAgentRoutineOnce(remoteOnceSend(remoteServers, serverId), input);
-          requireReleasedScheduleOn(input.schedule, false);
-          const { runIn, ...parsed } = input;
-          return runCauseEffect(
-            remoteServers
-              .request(serverId, TEAM_API_ROUTES.agent.routine(parsed.agentId, parsed.routineId), decodeRoutine, {
-                method: "PATCH",
-                body: parsed,
-              })
-              .pipe(Effect.flatMap((routine) => withRemoteRunPlace(remoteServers, serverId, routine, runIn))),
-          );
-        },
+        remote: (input, serverId) => updateRemoteRoutine(remoteServers, serverId, input),
       }),
       deleteRoutine: scopedHandler(parseDeleteRoutine, {
         local: (parsed) => runCauseEffect(service.deleteRoutine(parsed)),
@@ -168,6 +149,19 @@ export function routineIpcHandlers({
               },
             ),
           ),
+      }),
+      stopRoutineRun: scopedHandler(parseStopRoutineRun, {
+        local: (parsed) => runCauseEffect(service.stopRoutineRun(parsed)),
+        remote: (parsed, serverId) => {
+          if (!remoteServers.supportsCapability(serverId, ROUTINE_CARDS_CAPABILITY))
+            throw new Error(sourceText("error.backend.threadRemoteUnsupported"));
+          return runCauseEffect(
+            remoteServers.request(serverId, ROUTINE_CARDS_ROUTES.stop, acceptEmpty, {
+              method: "POST",
+              body: { ...parsed },
+            }),
+          );
+        },
       }),
       testRoutine: scopedHandler(parseTestRoutine, {
         local: (parsed) => runCauseEffect(service.testRoutine(parsed)),
@@ -207,10 +201,140 @@ export function routineIpcHandlers({
       }),
       routineCalendar: scopedHandler(parseRoutineCalendar, {
         local: (input) => calendar(input, localRoutineCalendarSource(service)),
-        remote: (input, serverId) => calendar(input, remoteCalendarSource(remoteServers, serverId)),
+        remote: async (input, serverId) => {
+          const fromHost = remoteServers.supportsCapability(serverId, ROUTINE_CALENDAR_CAPABILITY)
+            ? await runCauseEffect(
+                remoteServers.request(serverId, ROUTINE_CALENDAR_ROUTES.calendar, decodeRoutineCalendarResponse, {
+                  method: "POST",
+                  body: { from: input.from, to: input.to },
+                }),
+              )
+            : null;
+          return fromHost ?? calendar(input, remoteCalendarSource(remoteServers, serverId));
+        },
+      }),
+      routineCalendarWorkflows: scopedHandler(parseRoutineCalendar, {
+        local: (input) => runCauseEffect(localWorkflowCalendar(workflows, input)),
+        remote: async (input, serverId) =>
+          remoteServers.supportsCapability(serverId, ROUTINE_CALENDAR_WORKFLOWS_CAPABILITY)
+            ? ((await runCauseEffect(
+                remoteServers.request(
+                  serverId,
+                  ROUTINE_CALENDAR_WORKFLOWS_ROUTES.workflows,
+                  decodeRoutineCalendarWorkflowsResponse,
+                  { method: "POST", body: { from: input.from, to: input.to } },
+                ),
+              )) ?? [])
+            : [],
       }),
     },
   };
+}
+
+async function remoteRoutines(remoteServers: RemoteServerManager, serverId: string, agentId: string) {
+  const [routines, checkScripts] = await Promise.all([
+    withOnceRoutines(
+      remoteServers,
+      serverId,
+      Effect.gen(function* () {
+        const routines = remoteServers.sync.settledOrRequest(
+          serverId,
+          "workspace",
+          "routines",
+          () => remoteServers.sync.routines.values(serverId, agentId),
+          () => remoteServers.request(serverId, TEAM_API_ROUTES.agent.routines(agentId), decodeRoutines),
+        );
+        const runPlaces = remoteServers.supportsCapability(serverId, ROUTINE_RUN_PLACE_CAPABILITY);
+        const pauseReasons = remoteServers.supportsCapability(serverId, ROUTINE_PAUSE_REASONS_CAPABILITY);
+        if (!runPlaces && !pauseReasons) return yield* routines;
+        const [list, places, reasons] = yield* Effect.all(
+          [
+            routines,
+            runPlaces
+              ? remoteServers.request(serverId, ROUTINE_RUN_PLACE_ROUTES.list, decodeRoutineRunPlaces, {
+                  method: "POST",
+                  body: { agentId },
+                })
+              : Effect.succeed([]),
+            pauseReasons
+              ? remoteServers.request(serverId, ROUTINE_PAUSE_REASONS_ROUTES.list, decodeRoutinePauseReasons, {
+                  method: "POST",
+                  body: { agentId },
+                })
+              : Effect.succeed([]),
+          ],
+          { concurrency: "unbounded" },
+        );
+        return withRoutinePauseReasons(withRoutineRunPlaces(list, places), reasons);
+      }),
+      (send) => listOnceAgentRoutines(send, agentId),
+    ),
+    remoteServers.supportsCapability(serverId, ROUTINE_CHECK_SCRIPTS_CAPABILITY) &&
+    canAdministerServer(remoteServers.list().find((server) => server.id === serverId)?.role)
+      ? runCauseEffect(
+          remoteServers
+            .request(serverId, ROUTINE_CHECK_SCRIPTS_ROUTES.list, decodeRoutineCheckScripts, {
+              method: "POST",
+              body: { agentId },
+            })
+            .pipe(Effect.catch(() => Effect.succeed([]))),
+        )
+      : Promise.resolve([]),
+  ]);
+  return withRoutineCheckScripts(routines, checkScripts);
+}
+
+async function removeRemoteCheckScript(
+  remoteServers: RemoteServerManager,
+  serverId: string,
+  input: { agentId: string; routineId: string },
+): Promise<void> {
+  if (!remoteServers.supportsCapability(serverId, ROUTINE_CHECK_SCRIPTS_CAPABILITY))
+    throw new Error(sourceText("error.team.routineCheckScriptsUnsupported"));
+  await runCauseEffect(
+    remoteServers.request(serverId, ROUTINE_CHECK_SCRIPTS_ROUTES.remove, decodeRemovedRoutineCheckScript, {
+      method: "POST",
+      body: { agentId: input.agentId, routineId: input.routineId },
+    }),
+  );
+}
+
+async function updateRemoteRoutine(
+  remoteServers: RemoteServerManager,
+  serverId: string,
+  { checkScript, ...input }: UpdateRoutineInput,
+): Promise<Routine> {
+  if (checkScript === null) await removeRemoteCheckScript(remoteServers, serverId, input);
+  if (Object.keys(input).length === 2) {
+    const routine = (await remoteRoutines(remoteServers, serverId, input.agentId)).find(
+      (candidate) => candidate.id === input.routineId,
+    );
+    if (!routine) throw new Error(sourceText("error.backend.routineGone"));
+    return routine;
+  }
+  const updated = await updateReleasedRemoteRoutine(remoteServers, serverId, input);
+  if (checkScript !== null) return updated;
+  const { checkScript: _removed, ...rest } = updated;
+  return rest;
+}
+
+function updateReleasedRemoteRoutine(
+  remoteServers: RemoteServerManager,
+  serverId: string,
+  input: UpdateRoutineInput,
+): Promise<Routine> {
+  if (remoteServers.supportsCapability(serverId, ROUTINES_ONCE_CAPABILITY))
+    return updateAgentRoutineOnce(remoteOnceSend(remoteServers, serverId), input);
+  requireReleasedScheduleOn(input.schedule, false);
+  const { runIn, ...parsed } = input;
+  return runCauseEffect(
+    remoteServers
+      .request(serverId, TEAM_API_ROUTES.agent.routine(parsed.agentId, parsed.routineId), decodeRoutine, {
+        method: "PATCH",
+        body: parsed,
+      })
+      .pipe(Effect.flatMap((routine) => withRemoteRunPlace(remoteServers, serverId, routine, runIn))),
+  );
 }
 
 function withRemoteRunPlace(

@@ -3,14 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { BrowserDockIsland } from "@openbot/contracts/ipc";
 import { chromium, type Page } from "playwright-core";
-
-declare global {
-  interface Window {
-    __STORYBOOK_ADDONS_CHANNEL__?: {
-      emit: (event: "updateStoryArgs", payload: { storyId: string; updatedArgs: StoryArgs }) => void;
-    };
-  }
-}
+import { updateStoryArgs } from "./storybook-args";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/browser-dock-takeover-e2e");
 const storybook = process.argv.find((arg) => arg.startsWith("--storybook="))?.slice("--storybook=".length);
@@ -51,15 +44,8 @@ async function openStory(page: Page, name: string): Promise<void> {
   await page.locator(".browser-dock").waitFor({ timeout: 60_000 });
 }
 
-async function setArgs(page: Page, name: string, updatedArgs: StoryArgs): Promise<void> {
-  await page.evaluate(
-    ({ storyId, updatedArgs }) => {
-      const channel = window.__STORYBOOK_ADDONS_CHANNEL__;
-      if (!channel) throw new Error("Storybook has no channel.");
-      channel.emit("updateStoryArgs", { storyId, updatedArgs });
-    },
-    { storyId: `${STORY}--${name}`, updatedArgs },
-  );
+function setArgs(page: Page, name: string, updatedArgs: StoryArgs): Promise<void> {
+  return updateStoryArgs(page, `${STORY}--${name}`, updatedArgs);
 }
 
 async function setIsland(page: Page, name: string, island: BrowserDockIsland | null): Promise<void> {
@@ -176,11 +162,41 @@ try {
   report.cases.push("A box with a draft stays open when a step starts.");
 
   await openStory(page, "user-control");
+  await waitTucked(page, true);
+  assert.ok(
+    await page.getByRole("button", { name: /You control this page/ }).isVisible(),
+    "The tab must say that the user controls the page.",
+  );
+  assert.ok(await page.locator(".browser-dock-tab-done").isVisible(), "The tab must show I’m done.");
+  assert.ok(await pageGetsClick(page), "The page above the tab must get the clicks while the user controls it.");
+  assert.equal(
+    await page.locator(".browser-dock-tab-avatar").getAttribute("data-unread"),
+    null,
+    "The tab must not show the unread mark while the user controls the page.",
+  );
+  await page.screenshot({ path: resolve(OUT, "user-control-tab.png") });
+  report.cases.push("When the user controls the page, the box starts as the tab with I’m done.");
+
+  await openStory(page, "agent-acting");
   await waitTucked(page, false);
-  await page.getByRole("button", { name: "I’m done", exact: true }).waitFor();
+  await setIsland(page, "agent-acting", { kind: "activity", control: "user" });
+  await waitTucked(page, true);
+  assert.ok(await pageGetsClick(page), "The page above the tab must get the clicks after Take over.");
+  await setIsland(page, "agent-acting", null);
+  await waitTucked(page, false);
   await settleMotion(page);
-  assert.equal(await page.locator(".browser-dock").getAttribute("data-phase"), "open");
-  report.cases.push("When the user takes the page, the box stays open with I’m done.");
+  assert.ok(!(await fieldHasFocus(page)), "A box that opens again by itself must not take the focus from the page.");
+  report.cases.push("Take over hides the box, and I’m done shows it again without the focus.");
+
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await openStory(page, "step-request");
+    await tab.click();
+    await page.keyboard.type("First word");
+    const field = page.getByRole("textbox", { name: /^Message to / });
+    assert.equal(await field.innerText(), "First word", "The box must accept text as soon as the user opens it.");
+    report.cases.push(`The message box accepts the first word with reduced motion set to ${reducedMotion}.`);
+  }
 
   report.passed = true;
 } catch (error) {

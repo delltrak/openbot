@@ -72,16 +72,24 @@ const LATER_TABLES = {
   projection_messaging_history: [],
   ...CRM_TABLES_AFTER_MIGRATION,
   ...THREAD_EVENT_COMPACTION_TABLES_AFTER_MIGRATION,
+  thread_file_history: [],
+  proactive_follow_ups: [],
   projection_pinned_thread_messages: [],
   sync_message_changes: [],
 
   projection_mailbox_idempotency: [],
+
+  workflow_trigger_queue: [],
 };
 
-function withChatRunPlace(before: Contents): Contents {
+function withLaterRoutineColumns(before: Contents): Contents {
   return {
     ...before,
-    projection_agent_routines: (before.projection_agent_routines ?? []).map((row) => ({ ...row, run_in: "chat" })),
+    projection_agent_routines: (before.projection_agent_routines ?? []).map((row) => ({
+      ...row,
+      run_in: "chat",
+      check_script: null,
+    })),
   };
 }
 
@@ -93,7 +101,7 @@ function columns(db: DatabaseSync, table: string): string[] {
 }
 
 function expectHealthy(db: DatabaseSync): void {
-  expect(db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()).toEqual({ version: 73 });
+  expect(db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get()).toEqual({ version: 82 });
   expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
   expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
@@ -107,7 +115,7 @@ describe("agent routine run place migration", () => {
       if (source < 56) migrateUpTo(db, 56);
       const before = contents(db);
       migrateOpenBotDatabase(db);
-      expect(contents(db)).toEqual({ ...withChatRunPlace(before), ...LATER_TABLES });
+      expect(contents(db)).toEqual({ ...withLaterRoutineColumns(before), ...LATER_TABLES });
       expect(columns(db, "projection_agent_routines")).toContain("run_in");
       expect(columns(db, "projection_channel_routines")).not.toContain("run_in");
       expectHealthy(db);
@@ -128,7 +136,7 @@ describe("agent routine run place migration", () => {
     expect(db.prepare("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
     db.exec("DROP TRIGGER fail_marker");
     migrateOpenBotDatabase(db);
-    expect(contents(db)).toEqual({ ...withChatRunPlace(before), ...LATER_TABLES });
+    expect(contents(db)).toEqual({ ...withLaterRoutineColumns(before), ...LATER_TABLES });
     expectHealthy(db);
   });
 
@@ -151,9 +159,9 @@ describe("agent routine run place migration", () => {
     seed(db);
     const before = contents(db);
     const columnsBefore = columns(db, "projection_agent_routines");
-    db.exec("INSERT INTO schema_migrations VALUES(74,'now')");
+    db.exec("INSERT INTO schema_migrations VALUES(83,'now')");
     expect(() => migrateOpenBotDatabase(db)).toThrow("newer than this application supports");
-    db.exec("DELETE FROM schema_migrations WHERE version=74; DELETE FROM schema_migrations WHERE version=54");
+    db.exec("DELETE FROM schema_migrations WHERE version= 83; DELETE FROM schema_migrations WHERE version=54");
     expect(() => migrateOpenBotDatabase(db)).toThrow("missing version 54");
     expect(contents(db)).toEqual(before);
     expect(columns(db, "projection_agent_routines")).toEqual(columnsBefore);
@@ -164,7 +172,7 @@ describe("agent routine run place migration", () => {
     seed(db);
     migrateOpenBotDatabase(db);
     const after = contents(db);
-    db.exec("INSERT INTO schema_migrations VALUES(74,'now')");
+    db.exec("INSERT INTO schema_migrations VALUES(83,'now')");
     expect(() => migrateOpenBotDatabase(db)).toThrow("newer than this application supports");
     expect(contents(db)).toEqual(after);
   });

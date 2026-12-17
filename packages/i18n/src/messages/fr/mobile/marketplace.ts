@@ -51,6 +51,7 @@ export const messages = {
   "mobile.marketplace.loadMore": "Charger plus",
   "mobile.marketplace.installFailed": "L’installation n’a pas abouti.",
   "mobile.marketplace.listing.notFound": "Cet élément n’est plus dans la Marketplace.",
+  "mobile.marketplace.listing.loadFailed": "Impossible de charger cet élément.",
   "mobile.marketplace.listing.creator": "Par {name}",
   "mobile.marketplace.facts.installs": "Installations",
   "mobile.marketplace.facts.category": "Catégorie",
@@ -65,8 +66,6 @@ export const messages = {
   "mobile.marketplace.facts.accessMac": "Mac uniquement",
   "mobile.marketplace.permission.admin":
     "Seuls les propriétaires et les administrateurs peuvent installer depuis la Marketplace.",
-  "mobile.marketplace.permission.unavailable":
-    "Ce serveur est hors ligne, ou son OpenBot est trop ancien pour cela. Mettez à jour OpenBot sur l’ordinateur qui l’exécute.",
   "mobile.marketplace.error.agentUnsupported":
     "Mettez à jour OpenBot sur le serveur pour ajouter des agents depuis la Marketplace.",
   "mobile.marketplace.error.agentUpdateUnsupported":
@@ -88,6 +87,7 @@ export const messages = {
   "mobile.marketplace.skill.add": "Ajouter",
   "mobile.marketplace.skill.adding": "Ajout de la compétence",
   "mobile.marketplace.skill.chooseAgents": "Choisir des agents",
+  "mobile.marketplace.skill.loadFailed": "Impossible de charger la compétence.",
   "mobile.marketplace.skill.addNamed": "Ajouter {name} à",
   "mobile.marketplace.skill.addToHint": "Sélectionnez les agents qui reçoivent cette compétence.",
   "mobile.marketplace.skill.hasIt": "Ajoutée",
@@ -116,6 +116,8 @@ export const messages = {
   "mobile.marketplace.app.connected": "Connectée",
   "mobile.marketplace.app.connectedHint":
     "Vos agents peuvent utiliser cette app. Gérez-la dans les réglages MCP du serveur.",
+  "mobile.marketplace.app.connectAgainHint":
+    "Le serveur garde la connexion. Pour ajouter l’app, refaites la même étape.",
   "mobile.marketplace.app.connectFailed": "Impossible de connecter l’app.",
   "mobile.marketplace.app.linkInvalid": "Utilisez un lien https sur {hostname}.",
   "mobile.marketplace.app.docs": "Obtenir une clé",

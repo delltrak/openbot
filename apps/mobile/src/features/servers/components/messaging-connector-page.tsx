@@ -32,6 +32,8 @@ import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settin
 import { SettingsSwitch } from "@/features/settings/components/settings-controls";
 import { useMobileWorkspaceActions } from "@/features/workspace/context/mobile-workspace-context";
 import type { MobileAgent, MobileServer } from "@/features/workspace/model/workspace-types";
+import { signInUsesCloud } from "@/shared/lib/local-network";
+import { showConfirmSheet } from "@/shared/lib/state-feedback";
 import { currentText, type MobileText, useText } from "@/shared/lib/text";
 
 const TITLE_KEYS = {
@@ -102,7 +104,7 @@ async function openHostPage(
   if (page.url === null) return true;
   const address = platformPage(platform, page.url);
   const text = currentText();
-  if (!address) throw new Error(text.t("mobile.server.connectors.openFailed"));
+  if (!address || signInUsesCloud(address)) throw new Error(text.t("mobile.server.connectors.openFailed"));
   if (!isWorkspacePlatform(platform)) {
     await Linking.openURL(address);
     return true;
@@ -215,7 +217,7 @@ export function MessagingConnectorPage({
             ? "mobile.server.connectors.telegram.disconnectDeleted"
             : "mobile.server.connectors.telegram.disconnectKept",
         );
-    Alert.alert(
+    showConfirmSheet(
       workspace
         ? t(workspace.disconnectTitle, { workspace: name })
         : t("mobile.server.connectors.telegram.disconnectTitle", { chat: name }),
@@ -270,7 +272,7 @@ export function MessagingConnectorPage({
         attention={attention > 0}
         description={workspace ? t(workspace.description) : t("mobile.server.connectors.telegram.description")}
       />
-      <ConnectorError message={failure} />
+      <ConnectorError message={failure} cause={action.error ?? query.error} />
       {connections.map((connection) => {
         const kind = connectionKind(connection);
         const name = connection.workspaceName;

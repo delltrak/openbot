@@ -1,5 +1,10 @@
 import { isAvatarMimeType } from "@openbot/contracts/avatar-images";
-import { parseBillingPortalRequest, parseBillingStorageRequest } from "@openbot/contracts/billing";
+import {
+  parseBillingPlanChangeRequest,
+  parseBillingPlanMoveRequest,
+  parseBillingPortalRequest,
+  parseBillingStorageRequest,
+} from "@openbot/contracts/billing";
 import { parseBillingDetailsRequest } from "@openbot/contracts/billing-details";
 import { WEB_APP_COMPANY_SIGN_IN_ERROR_PARAM } from "@openbot/contracts/company-sign-in";
 import {
@@ -23,9 +28,11 @@ import { type DynamicRecord, isBoolean, isNumber, isString } from "@openbot/cont
 import { sourceText } from "@openbot/i18n/source";
 import { Cause, Effect } from "effect";
 import { type AccountAttribution, requestFirstTouch } from "./account-attribution";
+import type { AccountDeletion } from "./account-deletion";
 import {
   type AuthService,
   AuthServiceError,
+  analyticsRegionDefault,
   isStrictAccountWrite,
   ownAccountReadsFor,
   readAnalyticsAnswer,
@@ -39,6 +46,7 @@ import { CompanySignInError, type CompanySignInService, WEB_RETURN_PATH } from "
 import { randomToken, sha256 } from "./crypto";
 import type { CustomServerOffers } from "./custom-server-offers";
 import { runApiResponse } from "./effect-runtime";
+import { ExtensionSignInError, type ExtensionSignInService, extensionSignInSnooze } from "./extension-sign-in";
 import type { readHostLogo } from "./host-logo";
 import type { HostedServerService } from "./hosted-server-service";
 import { HostedSiteInputError, requireIdempotencyKey } from "./hosted-site-contract";
@@ -47,6 +55,7 @@ import { readJsonObject } from "./json-body";
 import { startOwnerTransfer } from "./owner-transfer";
 import { type Referrals, referralPageQuery, referralState } from "./referrals";
 import { type RemoteControlPlane, RemoteControlPlaneError } from "./remote-control-plane";
+import { startSessionWithTicket } from "./session-start-ticket";
 import { sendTeamInviteEmail } from "./team-invite-email";
 import type { AuthUser, OwnerTransferEmailDelivery, SessionReads, TeamInviteEmailDelivery } from "./types";
 
@@ -63,8 +72,13 @@ export interface BrowserApiServices {
     | "verifyEmailCode"
     | "authenticate"
     | "enforceTeamInviteRateLimit"
+    | "admitInviteRecipient"
+    | "releaseInviteRecipient"
     | "updateAnalytics"
+    | "readAnalytics"
+    | "recordAnalyticsRegion"
     | "updateChatColor"
+    | "updateFollowUpPreferences"
     | "updateName"
     | "updateAvatar"
     | "listAccountSessions"
@@ -97,7 +111,9 @@ export interface BrowserApiServices {
     | "acceptOwnerTransfer"
     | "declineOwnerTransfer"
   >;
+  sessionStartTicket: () => boolean;
   companySignIn: () => CompanySignInService;
+  extensionSignIn: () => ExtensionSignInService;
   hostLogo: (hostId: string, version: string) => ReturnType<typeof readHostLogo>;
   hosting: () => Pick<
     HostedServerService,
@@ -113,6 +129,9 @@ export interface BrowserApiServices {
     | "getState"
     | "createPortal"
     | "buyStorage"
+    | "previewPlanChange"
+    | "changePlan"
+    | "requestPlanMove"
     | "getBillingDetails"
     | "setBillingDetails"
     | "license"
@@ -120,6 +139,7 @@ export interface BrowserApiServices {
     | "referralCredit"
   > | null;
   referrals: () => Pick<Referrals, "page">;
+  accountDeletion: () => AccountDeletion;
   avatarBucket: () => R2Bucket;
   hostedSites: () => Pick<HostedSiteService, "list" | "delete">;
   sourceIp: (request: Request) => string;
@@ -182,6 +202,11 @@ export function browserSessionToken(request: Request): string | null {
 
 const METHODS: ReadonlySet<string> = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const AVATAR_PATH = "v1/me/avatar";
+const ACCOUNT_DELETION_ACTIONS: Partial<Record<string, "status" | "schedule" | "cancel">> = {
+  GET: "status",
+  POST: "schedule",
+  DELETE: "cancel",
+};
 
 function browserWriteContentTypeAllowed(request: Request, path: string): boolean {
   const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
@@ -207,6 +232,16 @@ export function handleBrowserApi(request: Request, services: BrowserApiServices)
     return Promise.resolve(failure(403, "browser_request_refused", "The browser request was refused."));
   return runApiResponse(handleBrowserOperation(request, path, services), services.errorResponse);
 }
+
+const endPreviousSession = Effect.fn("BrowserApi.endPreviousSession")(
+  function* (request: Request, services: BrowserApiServices) {
+    const previous = browserSessionToken(request);
+    if (!previous) return;
+    const user = yield* services.auth.authenticate(previous);
+    if (user) yield* services.remote.endAccountSession(user.id, yield* sha256(previous));
+  },
+  (effect) => Effect.ignore(effect),
+);
 
 const finishCompanySignIn = Effect.fn("BrowserApi.finishCompanySignIn")(function* (
   request: Request,
@@ -238,11 +273,7 @@ const finishCompanySignIn = Effect.fn("BrowserApi.finishCompanySignIn")(function
       Effect.catchTag("CompanySignInError", (refusal) => Effect.succeed({ error: refusal.code })),
     );
   if ("error" in result) return back(result.error);
-  const previous = browserSessionToken(request);
-  if (previous) {
-    const user = yield* services.auth.authenticate(previous);
-    if (user) yield* services.remote.endAccountSession(user.id, yield* sha256(previous));
-  }
+  yield* endPreviousSession(request, services);
   cookies.push(`${COOKIE}=${result.session.sessionToken}; ${COOKIE_ATTRIBUTES}; Max-Age=34560000`);
   return back();
 });
@@ -272,11 +303,7 @@ const handleBrowserOperation = Effect.fn("BrowserApi.handleOperation")(function*
       firstTouch: requestFirstTouch(body.firstTouch),
       referralCode: isReferralCode(body.referralCode) ? body.referralCode : null,
     });
-    const previous = browserSessionToken(request);
-    if (previous) {
-      const user = yield* services.auth.authenticate(previous);
-      if (user) yield* services.remote.endAccountSession(user.id, yield* sha256(previous));
-    }
+    yield* endPreviousSession(request, services);
     const response = json({ user: result.user });
     response.headers.set("Set-Cookie", `${COOKIE}=${result.sessionToken}; ${COOKIE_ATTRIBUTES}; Max-Age=34560000`);
     return response;
@@ -357,6 +384,33 @@ const handleBrowserOperation = Effect.fn("BrowserApi.handleOperation")(function*
       .issueBrowserExtensionCode(user.id, { extensionId, clientChallenge })
       .pipe(Effect.map(json), refuseWith(CompanySignInError));
   }
+  if (path === "extension-sign-in/requests" && request.method === "GET") {
+    return yield* services.extensionSignIn().list(user.id).pipe(Effect.map(json), refuseWith(ExtensionSignInError));
+  }
+  const [, answeredId, answer] = /^extension-sign-in\/requests\/([^/]+)\/(answer|deny)$/u.exec(path) ?? [];
+  if (answeredId !== undefined && request.method === "POST") {
+    const body = yield* readJsonObject(request);
+    const id = decodeURIComponent(answeredId);
+    if (answer === "answer") {
+      if (!isNumber(body.number)) return failure(400, "invalid_extension_sign_in", "The answer is invalid.");
+      return yield* services
+        .extensionSignIn()
+        .answer(user.id, { id, number: body.number })
+        .pipe(Effect.map(json), refuseWith(ExtensionSignInError));
+    }
+    const snooze = extensionSignInSnooze(body.snooze);
+    if (snooze === undefined) return failure(400, "invalid_extension_sign_in", "The answer is invalid.");
+    return yield* services
+      .extensionSignIn()
+      .deny(user.id, { id, snooze })
+      .pipe(Effect.map(json), refuseWith(ExtensionSignInError));
+  }
+  if (path === "extension-sign-in/snooze" && request.method === "DELETE") {
+    return yield* services
+      .extensionSignIn()
+      .unsnooze(user.id)
+      .pipe(Effect.as(new Response(null, { status: 204 })), refuseWith(ExtensionSignInError));
+  }
   if (path === "v2/remote/hosts" && request.method === "GET")
     return json(yield* services.remote.listHostsWithTransfers(user));
   const [, removedHostId] = /^v2\/remote\/hosts\/([^/]+)$/u.exec(path) ?? [];
@@ -411,7 +465,14 @@ const handleBrowserOperation = Effect.fn("BrowserApi.handleOperation")(function*
   const body = yield* readJsonObject(request);
   if (path === "v2/remote/sessions")
     return json(
-      yield* services.remote.startSession(user.id, yield* requiredString(body, "hostId"), yield* sha256(token)),
+      yield* startSessionWithTicket(services.remote, {
+        userId: user.id,
+        hostId: yield* requiredString(body, "hostId"),
+        authSessionHash: yield* sha256(token),
+        clientPublicKey: body.clientPublicKey,
+        boundToAuthSession: true,
+        ticketOn: services.sessionStartTicket(),
+      }),
       201,
     );
   const [, encodedEndedSessionId] = /^v2\/remote\/sessions\/([^/]+)\/end$/u.exec(path) ?? [];
@@ -448,12 +509,21 @@ const handleAccount = Effect.fn("BrowserApi.handleAccount")(function* (
       return yield* new AuthServiceError(400, "invalid_profile_name", "Enter a valid display name.");
     return json(yield* services.auth.updateName(token, body.name));
   }
+  if (path === "v1/me/analytics" && request.method === "GET") {
+    return json(yield* services.auth.readAnalytics(token));
+  }
+  if (path === "v1/me/analytics" && request.method === "POST") {
+    const body = yield* readJsonObject(request);
+    return json(yield* services.auth.recordAnalyticsRegion(token, analyticsRegionDefault(request, body)));
+  }
   if (path === "v1/me/analytics" && request.method === "PUT") {
     const answer = readAnalyticsAnswer(yield* readJsonObject(request));
     if (!answer)
       return yield* new AuthServiceError(400, "invalid_analytics_preference", "The analytics setting is not valid.");
     return json(yield* services.auth.updateAnalytics(token, answer));
   }
+  if (path === "v1/me/follow-ups" && request.method === "PUT")
+    return json(yield* services.auth.updateFollowUpPreferences(user, yield* readJsonObject(request)));
   if (path === "v1/me/chat-color" && request.method === "PUT") {
     const chatColor = readChatColor(yield* readJsonObject(request));
     if (chatColor === undefined)
@@ -470,6 +540,10 @@ const handleAccount = Effect.fn("BrowserApi.handleAccount")(function* (
     return json(yield* removeAccountAvatar(services.auth, services.avatarBucket(), token, user));
   if (path === "v1/me/sessions" && request.method === "GET")
     return json({ sessions: yield* services.auth.listAccountSessions(token) });
+  if (path === "v1/me/deletion") {
+    const action = ACCOUNT_DELETION_ACTIONS[request.method];
+    if (action) return json(yield* services.accountDeletion()[action](user.id));
+  }
   if (path === "v2/server-claims" && request.method === "POST")
     return json(yield* services.auth.createServerClaimForUser(user.id));
   if (path.startsWith("v1/me/billing") || path.startsWith("v1/me/license"))
@@ -525,6 +599,22 @@ const handleBilling = Effect.fn("BrowserApi.handleBilling")(function* (
     const input = parseBillingStorageRequest(yield* readJsonObject(request));
     if (!input) return failure(400, "invalid_billing_request", "The billing request is invalid.");
     return json(yield* billing.buyStorage(user.id, input));
+  }
+  if (path === "v1/me/billing/plan/move" && request.method === "POST") {
+    if (!billing) return failure(503, "billing_unavailable", "Billing is not available.");
+    const input = parseBillingPlanMoveRequest(yield* readJsonObject(request));
+    if (!input) return failure(400, "invalid_billing_request", "The billing request is invalid.");
+    return json(yield* billing.requestPlanMove(user.id, input));
+  }
+  if ((path === "v1/me/billing/plan" || path === "v1/me/billing/plan/preview") && request.method === "POST") {
+    if (!billing) return failure(503, "billing_unavailable", "Billing is not available.");
+    const input = parseBillingPlanChangeRequest(yield* readJsonObject(request));
+    if (!input) return failure(400, "invalid_billing_request", "The billing request is invalid.");
+    return json(
+      path === "v1/me/billing/plan"
+        ? yield* billing.changePlan(user.id, input)
+        : yield* billing.previewPlanChange(user.id, input),
+    );
   }
   if (path === "v1/me/license" && request.method === "GET")
     return json(billing ? yield* billing.license.getState(user.id) : LICENSE_UNAVAILABLE_STATE);
@@ -610,6 +700,7 @@ const handleHosting = Effect.fn("BrowserApi.handleHosting")(function* (
           interval: body.interval,
           currency: body.currency,
           entryPoint: body.entryPoint,
+          configuration: body.configuration,
           license: body.license,
           earlyStart: body.earlyStart,
         },

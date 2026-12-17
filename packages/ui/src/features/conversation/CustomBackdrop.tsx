@@ -7,7 +7,8 @@ import {
   chatVisualStaticDocument,
   chatVisualStaticFrameUrl,
 } from "@openbot/contracts/chat-visual";
-import { Match, onSettled, Switch } from "solid-js";
+import { createEffect, Match, onSettled, Switch } from "solid-js";
+import { useAmbientMotion } from "../../ambient-motion";
 import { documentColorScheme } from "../../document-color-scheme";
 import { REDUCED_MOTION_QUERY } from "../../utils";
 
@@ -20,11 +21,17 @@ export type CustomBackdropSource =
 function BackdropVideo(props: { url: string }) {
   let video: HTMLVideoElement | undefined;
   const reducedMotion = window.matchMedia(REDUCED_MOTION_QUERY);
+  const ambient = useAmbientMotion();
+  let moving = true;
   const sync = () => {
     if (!video) return;
-    if (reducedMotion.matches || document.hidden) video.pause();
+    if (reducedMotion.matches || document.hidden || !moving) video.pause();
     else void video.play().catch(() => undefined);
   };
+  createEffect(ambient, (on) => {
+    moving = on;
+    sync();
+  });
   onSettled(() => {
     reducedMotion.addEventListener("change", sync);
     document.addEventListener("visibilitychange", sync);
@@ -61,7 +68,10 @@ export function CustomBackdrop(props: {
   const theme = () => chatVisualAppTheme(documentColorScheme());
   const staticPage = () => props.remoteContent !== true;
   return (
-    <div class="chat-backdrop chat-backdrop-custom" aria-hidden="true">
+    <div
+      class={["chat-backdrop chat-backdrop-custom", { "chat-backdrop-page": props.source.kind === "page" }]}
+      aria-hidden="true"
+    >
       <Switch>
         <Match when={props.source.kind === "image" ? props.source.url : undefined}>
           {(url) => <img class="chat-backdrop-media" src={url()} alt="" draggable={false} />}

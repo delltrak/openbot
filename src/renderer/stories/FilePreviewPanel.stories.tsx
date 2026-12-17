@@ -1,4 +1,4 @@
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import FilePreviewPanel from "../src/features/conversation/FilePreviewPanel";
@@ -8,6 +8,7 @@ import {
   DOCX_PREVIEW,
   IMAGE_PREVIEW,
   MARKDOWN_PREVIEW,
+  MARKDOWN_REVIEW_PREVIEW,
   MARKDOWN_SHORT_PREVIEW,
   PDF_PREVIEW,
   SOURCE_PREVIEW,
@@ -48,7 +49,7 @@ const meta = {
           maxWidth={() => Math.min(PANEL_MAX, Math.max(PANEL_MIN, stageWidth() - CONVERSATION_MIN))}
           onWidthChange={(next) => {
             setWidth(next);
-            args.onWidthChange(next);
+            untrack(() => args.onWidthChange(next));
           }}
         />
       </div>
@@ -61,6 +62,10 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Markdown: Story = {};
+
+export const MarkdownReview: Story = {
+  args: { preview: MARKDOWN_REVIEW_PREVIEW },
+};
 
 export const MarkdownShort: Story = {
   name: "Markdown (short)",
@@ -165,5 +170,54 @@ export const Folder: Story = {
     },
     onOpenWorkspaceFolder: fn(),
     onBack: fn(),
+  },
+};
+
+const serverTransfer = () => new Promise<void>(() => undefined);
+
+export const FileFromServer: Story = {
+  name: "File from a joined server",
+  args: {
+    preview: IMAGE_PREVIEW,
+    onOpenExternally: serverTransfer,
+    onDownload: serverTransfer,
+    onReveal: serverTransfer,
+  },
+};
+
+const TRANSFER_TOTAL = 48_234_496;
+const TRANSFER_STEP = 786_432;
+const TRANSFER_TICK_MS = 250;
+
+export const FileFromServerWithProgress: Story = {
+  name: "File from a joined server with progress",
+  args: FileFromServer.args,
+  render: (args) => {
+    const [received, setReceived] = createSignal<number | null>(null);
+    const transfer = () => {
+      const bytes = received();
+      return bytes === null ? undefined : { received: bytes, total: TRANSFER_TOTAL };
+    };
+    const download = () =>
+      new Promise<void>((resolve) => {
+        setReceived(0);
+        const timer = window.setInterval(() => {
+          const next = Math.min(TRANSFER_TOTAL, (received() ?? 0) + TRANSFER_STEP);
+          setReceived(next);
+          if (next < TRANSFER_TOTAL) return;
+          window.clearInterval(timer);
+          setReceived(null);
+          resolve();
+        }, TRANSFER_TICK_MS);
+      });
+    return meta.render({
+      ...args,
+      onOpenExternally: download,
+      onDownload: download,
+      onReveal: download,
+      get transfer() {
+        return transfer();
+      },
+    });
   },
 };

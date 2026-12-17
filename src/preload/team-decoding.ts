@@ -1,3 +1,4 @@
+import { BILLING_PLAN_IDS } from "@openbot/contracts/billing";
 import { parseCustomServerPlan } from "@openbot/contracts/custom-server-plans";
 import {
   type DirectConversationPage,
@@ -5,6 +6,7 @@ import {
   type DirectConversationSnapshot,
   type DirectMessage,
   type DirectThreadSummary,
+  HOSTED_SERVER_START_STEPS,
   type HostedServerIssue,
   type HostedServerStart,
   type HostStatus,
@@ -59,6 +61,11 @@ const SERVER_ISSUE_CODES = [
   "authentication_required",
   "network_unavailable",
 ] as const;
+
+export function decodeServerRecoveryAvailable(value: unknown): boolean {
+  if (!isBoolean(value)) throw new Error("Invalid server recovery state.");
+  return value;
+}
 
 export function decodeServer(value: unknown): ServerSummary {
   return server(decodeRecord(value, "server"));
@@ -289,6 +296,7 @@ function server(summary: DynamicRecord): ServerSummary {
     customPlan,
     keyChangedAt,
     thisComputer,
+    mobileConnectAvailable,
     hidden,
     appearance,
     username,
@@ -314,6 +322,8 @@ function server(summary: DynamicRecord): ServerSummary {
   ) {
     throw new Error("Invalid keyChangedAt.");
   }
+  if (mobileConnectAvailable !== undefined && mobileConnectAvailable !== true)
+    throw new Error("Invalid mobileConnectAvailable.");
   if (thisComputer !== undefined && thisComputer !== true) throw new Error("Invalid thisComputer.");
   if (hidden !== undefined && !isBoolean(hidden)) throw new Error("Invalid hidden.");
   if (username !== undefined && !isString(username)) throw new Error("Invalid username.");
@@ -358,6 +368,7 @@ function server(summary: DynamicRecord): ServerSummary {
     ...(paymentRequired === undefined ? {} : { paymentRequired }),
     ...(plan === undefined ? {} : { customPlan: plan }),
     ...(keyChangedAt === undefined ? {} : { keyChangedAt }),
+    ...(mobileConnectAvailable === undefined ? {} : { mobileConnectAvailable }),
     ...(thisComputer === undefined ? {} : { thisComputer }),
     ...(hidden === undefined ? {} : { hidden }),
   };
@@ -509,8 +520,12 @@ function decodeHostedIssue(value: unknown): HostedServerIssue | null {
 function decodeHostedStart(value: unknown): HostedServerStart | null {
   if (value === null) return null;
   const start = decodeRecord(value, "hosted start");
-  const { step } = start;
-  if (step !== "machine" && step !== "restore" && step !== "openbot" && step !== "provider_limit")
-    throw new Error("Invalid hostedStart.");
-  return { step, startedAt: requiredNumber(start, "startedAt") };
+  const { step, movingTo } = start;
+  if (!isOneOf(HOSTED_SERVER_START_STEPS, step)) throw new Error("Invalid hostedStart.");
+  if (movingTo !== undefined && !isOneOf(BILLING_PLAN_IDS, movingTo)) throw new Error("Invalid hostedStart.");
+  return {
+    step,
+    startedAt: requiredNumber(start, "startedAt"),
+    ...(movingTo === undefined ? {} : { movingTo }),
+  };
 }

@@ -12,6 +12,8 @@ export const messages = {
   "error.connector.githubOffline":
     "OpenBot ne peut pas joindre GitHub. Vérifiez la connexion internet et les réglages DNS de l’ordinateur ou du serveur qui exécute OpenBot, puis réessayez.",
   "error.connector.githubExpired": "La connexion GitHub a expiré. Connectez GitHub à nouveau.",
+  "error.connector.githubTooManyAccounts":
+    "OpenBot peut connecter au plus {limit} comptes GitHub. Retirez d’abord un compte.",
   "error.connector.githubFileUnreadable": "Le fichier de connexion GitHub est illisible.",
   "error.connector.githubFileTooLarge": "Le fichier de connexion GitHub est trop volumineux.",
   "error.connector.nearSignIn": "Connectez-vous à OpenBot pour utiliser le portefeuille crypto.",
@@ -95,6 +97,8 @@ export const messages = {
     "Impossible d’installer la CLI Bitwarden sur ce serveur. Vérifiez sa connexion réseau, puis connectez-vous à nouveau.",
   "error.connector.bitwardenCliCannotStart":
     "La CLI Bitwarden n’a pas démarré sur ce serveur. Connectez-vous à nouveau. Si elle ne démarre toujours pas, choisissez Aide > Signaler un problème.",
+  "error.connector.bitwardenCliOutdated":
+    "Bitwarden a refusé la CLI Bitwarden de ce serveur, car elle est trop ancienne. Mettez à jour OpenBot sur ce serveur, puis reconnectez-vous. Si vous avez installé bw vous-même sur ce serveur, mettez-le aussi à jour.",
   "error.connector.bitwardenFileUnreadable": "Le fichier de connexion Bitwarden est illisible.",
   "error.connector.passwordManagerUnknown": "OpenBot ne connaît pas ce gestionnaire de mots de passe.",
   "error.connector.passwordManagerMethod": "Ce gestionnaire de mots de passe ne peut pas se connecter de cette façon.",

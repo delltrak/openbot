@@ -69,7 +69,39 @@ export const StartingOpenBot: Story = {
     />
   ),
 };
-/** The provider refused the start for a short time, and the account server tries again. */
+export const StartRestoring: Story = {
+  render: () => (
+    <ServerConnectionNotice
+      name="My server"
+      phase="waking"
+      start={{ step: "restore", startedAt: Date.now() - 3 * 60_000 }}
+      initial
+      onRetry={() => {}}
+    />
+  ),
+};
+export const StartMoving: Story = {
+  render: () => (
+    <ServerConnectionNotice
+      name="My server"
+      phase="waking"
+      start={{ step: "move_copy", startedAt: Date.now() - 2 * 60_000, movingTo: "standard" }}
+      initial
+      onRetry={() => {}}
+    />
+  ),
+};
+export const MovingReconnect: Story = {
+  render: () => (
+    <ServerConnectionNotice
+      name="My server"
+      phase="waking"
+      start={{ step: "move_save", startedAt: Date.now() - 40_000, movingTo: "pro" }}
+      initial={false}
+      onRetry={() => {}}
+    />
+  ),
+};
 export const StartRateLimited: Story = {
   render: () => (
     <ServerConnectionNotice

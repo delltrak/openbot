@@ -317,6 +317,8 @@ const fakeAgents: TeamApiAgents = {
   getUsage: unused("getUsage"),
   getAnalytics: unused("getAnalytics"),
   getHostAnalytics: unused("getHostAnalytics"),
+  getMemberMessageStats: unused("getMemberMessageStats"),
+  getServerRecap: unused("getServerRecap"),
   listModels: unused("listModels"),
   listAgents: () => {
     counters.listAgents += 1;
@@ -343,6 +345,7 @@ const fakeAgents: TeamApiAgents = {
   deleteMemory: unused("deleteMemory"),
   clearMemories: unused("clearMemories"),
   listRoutines: unused("listRoutines"),
+  mainChatRoutineIds: unused("mainChatRoutineIds"),
   createRoutine: unused("createRoutine"),
   updateRoutine: unused("updateRoutine"),
   deleteRoutine: unused("deleteRoutine"),
@@ -363,6 +366,7 @@ const fakeAgents: TeamApiAgents = {
   resolveAvatar: unused("resolveAvatar"),
   readConversation: unused("readConversation"),
   readConversationFor: unused("readConversationFor"),
+  readConversationMetadataFor: unused("readConversationMetadataFor"),
   readConversationPageFor: unused("readConversationPageFor"),
   searchConversationMessages: unused("searchConversationMessages"),
   searchConversationFiles: unused("searchConversationFiles"),
@@ -390,6 +394,7 @@ const fakeAgents: TeamApiAgents = {
   editQueuedMessage: unused("editQueuedMessage"),
   reorderQueue: unused("reorderQueue"),
   interrupt: unused("interrupt"),
+  retryTurn: unused("retryTurn"),
   clearAgentContext: unused("clearAgentContext"),
   deleteAgentHistory: unused("deleteAgentHistory"),
   clearChannelContext: unused("clearChannelContext"),
@@ -403,6 +408,7 @@ const fakeAgents: TeamApiAgents = {
   pendingMediaApproval: unused("pendingMediaApproval"),
   pendingCreditsHold: unused("pendingCreditsHold"),
   pendingPrompts: unused("pendingPrompts"),
+  attentionQueue: unused("attentionQueue"),
   respondToPrompt: unused("respondToPrompt"),
   respondToApproval: unused("respondToApproval"),
   respondToMediaApproval: unused("respondToMediaApproval"),
@@ -438,6 +444,8 @@ const browser: TeamApiBrowser = {
   answerViewDialog: unused("answerViewDialog"),
   importSignIn: unused("importSignIn"),
   answerHttpSignIn: unused("answerHttpSignIn"),
+  changeElementNotes: unused("changeElementNotes"),
+  takeElementNotes: unused("takeElementNotes"),
 };
 
 const mailbox: TeamApiMailbox = { resolveAttachment: () => Effect.succeed(null) };

@@ -6,6 +6,7 @@ import {
   relayPageUrl,
   type SignInRelayStatus,
 } from "@openbot/contracts/ipc";
+import { isOpenBotCloudUrl } from "@openbot/contracts/local-network";
 import { SIGN_IN_RELAY_ROUTES } from "@openbot/contracts/team-protocol/sign-in-relay-v1";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
@@ -232,9 +233,11 @@ export class SignInRelayClient {
       noPort: () => new Error("The sign-in relay listener was given no port."),
       receive: (url) => {
         const state = url.searchParams.get("state");
-        return state !== null && this.deliver(state, url.search.slice(1))
+        if (state === null || relayCallbackQuery(url.href, state) === null)
+          return { status: 400, message: "error.mcp.redirectNotSignIn" };
+        return this.deliver(state, url.search.slice(1))
           ? { status: 200, message: "error.mcp.redirectRelayed" }
-          : { status: 400, message: "error.mcp.redirectNoSignIn" };
+          : { status: 400, message: "error.mcp.redirectNotWaiting" };
       },
     }).catch((error: unknown) => {
       logger.warn("OpenBot could not listen for a relayed sign-in, so only a pasted address works:", toLogValue(error));
@@ -277,6 +280,8 @@ function awaitResult<E>(remote: SignInRelayRemote<E>, flowId: string) {
 function safePage(address: string): URL | null {
   try {
     const url = new URL(address);
+    const redirect = url.searchParams.get("redirect_uri");
+    if (isOpenBotCloudUrl(address) || (redirect && isOpenBotCloudUrl(redirect))) return null;
     return url.protocol === "https:" ? url : null;
   } catch {
     return null;

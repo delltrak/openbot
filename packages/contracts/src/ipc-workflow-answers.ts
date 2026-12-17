@@ -2,6 +2,7 @@ import { workflowForwardEdges, workflowNamePathProblems } from "./ipc-workflow-a
 import { WORKFLOW_TEMPLATE_FIELDS } from "./ipc-workflow-nodes";
 import { workflowTriggerFields } from "./ipc-workflow-trigger-fields";
 import type { WorkflowEdge, WorkflowGraph, WorkflowNode, WorkflowNodeKind } from "./ipc-workflows";
+import { parseJsonValue } from "./json-value";
 import { type DynamicRecord, isDynamicRecord } from "./runtime-values";
 
 export const WORKFLOW_ANSWER_FIELD = "answer";
@@ -266,7 +267,7 @@ export function lastJsonObject(text: string): DynamicRecord | null {
 
 function parseRecord(text: string): DynamicRecord | null {
   try {
-    const value = JSON.parse(text);
+    const value = parseJsonValue(text);
     return isDynamicRecord(value) ? value : null;
   } catch {
     return null;
@@ -673,6 +674,10 @@ export function workflowAnswerProblemText(problem: WorkflowAnswerProblem): strin
     case "repeated":
       return `two steps before it can both give the field ${problem.name} in the same run, so it is not clear which value it uses. Rename one of them.`;
   }
+}
+
+export function workflowLiteralTemplateText(problem: { field: string; name: string }): string {
+  return `${problem.field} uses {{${problem.name}}}, but no connected step before it gives that field in its answer. No step before it declares answer fields, so the step runs and gets {{${problem.name}}} as literal text. To fill it, add ${problem.name} to the answer of a step that connects before it.`;
 }
 
 function specProblemText(problem: WorkflowAnswerSpecProblem): string {

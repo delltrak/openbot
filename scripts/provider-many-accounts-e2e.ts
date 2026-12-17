@@ -172,6 +172,8 @@ const teamBrowser: TeamApiBrowser = {
   answerViewDialog: unused,
   importSignIn: unused,
   answerHttpSignIn: unused,
+  changeElementNotes: unused,
+  takeElementNotes: unused,
 };
 
 const root = await mkdtemp(join(tmpdir(), "openbot-provider-many-accounts-"));
@@ -307,7 +309,14 @@ function providersAdmin(store: ProviderAccountStore, agents: AgentService): Team
         checkForUpdates: unused,
         startKeyProviderCli: () => Effect.succeed(false),
       },
-      customProviders: { list: notUsed, save: unused, peerUpdate: unused, peerHarnessUpdate: unused, remove: unused },
+      customProviders: {
+        list: notUsed,
+        save: unused,
+        peerUpdate: unused,
+        peerHarnessUpdate: unused,
+        peerModelSettingsUpdate: unused,
+        remove: unused,
+      },
       pasteSignIn: false,
     },
   };

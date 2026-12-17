@@ -1,7 +1,6 @@
 import { type BillingPlanId, siteLimitForPlan } from "@openbot/contracts/billing";
 import { GlassView } from "expo-glass-effect";
 import { Typography } from "heroui-native";
-import Check from "lucide-react-native/icons/check";
 import { type PropsWithChildren, type ReactNode, useMemo, useState } from "react";
 import { type LayoutChangeEvent, View } from "react-native";
 import { useCSSVariable } from "uniwind";
@@ -9,6 +8,7 @@ import { GlowFrame, type GlowTiers } from "@/features/settings/components/glow-f
 import { withAlpha } from "@/features/settings/model/credit-pack-look";
 import { useText } from "@/shared/lib/text";
 import { useLiquidGlass } from "@/shared/lib/use-liquid-glass";
+import { Check } from "@/shared/ui/icons";
 
 const OFFER_RADIUS = 16;
 
@@ -125,7 +125,7 @@ export function PlanFactList({ facts }: { facts: PlanFacts }) {
     <View accessibilityRole="list" className="gap-2.5">
       {lines.map((line) => (
         <View key={line} accessible className="flex-row items-center gap-3">
-          <Check size={18} color={mark} strokeWidth={2.2} />
+          <Check size={18} color={mark} />
           <Typography.Paragraph className="min-w-0 flex-1">{line}</Typography.Paragraph>
         </View>
       ))}

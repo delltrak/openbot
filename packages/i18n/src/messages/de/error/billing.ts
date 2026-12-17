@@ -12,6 +12,10 @@ export const messages = {
   "error.billing.storageUnavailable": "Dieser Speicher ist für diesen Server nicht verfügbar.",
   "error.billing.storagePaymentFailed":
     "Die Zahlung für den Speicher ist fehlgeschlagen. Aktualisiere die Zahlungsmethode und versuche es erneut.",
+  "error.billing.planChangeUnavailable": "Dieser Tarifwechsel ist für diesen Server nicht verfügbar.",
+  "error.billing.planPaymentFailed":
+    "Die Zahlung für den neuen Tarif ist fehlgeschlagen. Aktualisiere die Zahlungsmethode und versuche es erneut.",
+  "error.billing.planQuoteExpired": "Der Preis hat sich geändert. Prüfe den neuen Preis und versuche es erneut.",
   "error.billing.licenseExists": "Dieses Konto hat bereits eine Lizenz. Ändern Sie stattdessen ihre Nutzerzahl.",
   "error.billing.licenseCurrency": "Die Lizenz muss die Währung Ihrer anderen Pläne verwenden.",
   "error.billing.planCurrency": "Ein neuer Plan muss die Währung Ihrer anderen Pläne verwenden.",
@@ -20,6 +24,11 @@ export const messages = {
   "error.billing.licensePaymentFailed":
     "Die Zahlung für die zusätzlichen Nutzer ist fehlgeschlagen. Aktualisieren Sie die Zahlungsmethode und versuchen Sie es erneut.",
   "error.billing.licenseUnavailable": "Lizenzen sind derzeit nicht verfügbar.",
+  "error.billing.googleAppsHostRequired": "Nur ein OpenBot-Server kann Google-App-Aufrufe kaufen.",
+  "error.billing.googleAppsRequestInvalid": "Die Anfrage für Google-App-Aufrufe ist ungültig.",
+  "error.billing.googleAppsMonthInvalid": "Du kannst Google-App-Aufrufe nur für diesen oder den letzten Monat kaufen.",
+  "error.billing.googleAppsBlockReleased":
+    "Dieser Kauf von Google-App-Aufrufen wurde gestoppt. Sende ihn mit einer neuen Anfrage-ID erneut.",
   "error.billing.mediaContentRefused":
     "Die Sicherheitsprüfung des Modells hat den Prompt oder die Bilder abgelehnt. Sie lehnt oft echte Personen, bekannte Figuren, Marken, Gewalt und Inhalte für Erwachsene ab. Ändere sie und versuche es erneut. Es wurden keine Credits verbraucht.",
   "error.billing.licenseOneUser": "Diese Lizenz gilt für 1 Nutzer. Wechsle zu Team, um Nutzer hinzuzufügen.",

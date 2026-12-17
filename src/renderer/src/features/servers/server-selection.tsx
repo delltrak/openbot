@@ -1,3 +1,4 @@
+import type { EmailLink } from "@openbot/contracts/email-links";
 import type {
   AddedAgent,
   AgentProviderId,
@@ -5,15 +6,18 @@ import type {
   ServerSummary,
   WorkflowNotificationOpenedEvent,
 } from "@openbot/contracts/ipc";
+import { LOCAL_SERVER_ID } from "@openbot/contracts/ipc";
 import { currentText } from "@openbot/ui/text";
 import { onSettled } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { desktopAnalytics } from "../../analytics";
+import { appPort } from "../../app-port";
 import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
 import { useAgents } from "../agents/agents-context";
 import { useConversationController } from "../conversation/conversation-controller-context";
 import { useDirectMessages } from "../conversation/direct-messages-context";
+import { requestEmailThread, setEmailLinkOpener } from "../email/email-link-requests";
 import { useSetup } from "../onboarding/onboarding-context";
 import { useRemoteDesktop } from "../remote-desktop/remote-desktop-context";
 import { useSettings } from "../settings/settings-context";
@@ -26,7 +30,7 @@ import { activeServerId, serversPort } from "./servers-port";
 const ServerSelection = createSimpleContext({
   name: "Server selection",
   init: () => {
-    const { servers, setServers, beginServerSelection } = useServers();
+    const { servers, setServers, beginServerSelection, hostStatus } = useServers();
     const { pendingInviteUrl, setPendingInviteUrl, saveSetup } = useSetup();
     const { setSkillsMarketplaceOpen } = useSettings();
     const { disconnectRemoteDesktopWorkspace } = useRemoteDesktop();
@@ -36,11 +40,12 @@ const ServerSelection = createSimpleContext({
       setPendingChannelSelection,
       setPendingThreadSelection,
       setPreviousServerId,
+      serverOpenTiming,
     } = useServerSwitch();
     const { agentList, agentSetupOpen, creatingAgent } = useAgents();
     const { stopComposerTyping } = useConversationController();
     const { setDirectTyping } = useDirectMessages();
-    const { chatWindow } = usePlatform();
+    const { secondaryWindow } = usePlatform();
     const windowPage = useWindowPage();
 
     async function selectServer(
@@ -49,12 +54,17 @@ const ServerSelection = createSimpleContext({
       recoverAuthoritativeServer = true,
     ): Promise<boolean> {
       if (agentSetupOpen() && creatingAgent()) return false;
-      if (chatWindow) return false;
+      if (secondaryWindow) return false;
       const selectionIsCurrent = beginServerSelection();
       const analytics = desktopAnalytics.scope();
       const previousServerId = servers().find((server) => server.active)?.id;
       const switchingServers = Boolean(previousServerId && previousServerId !== serverId);
       if (switchingServers) setBrowserVisibilitySuspended(true);
+      if (switchingServers && recoverAuthoritativeServer) {
+        serverOpenTiming.begin(servers().find((server) => server.id === serverId));
+      } else if (!switchingServers) {
+        serverOpenTiming.cancelOtherThan(serverId);
+      }
       try {
         if (switchingServers) {
           stopComposerTyping();
@@ -72,6 +82,7 @@ const ServerSelection = createSimpleContext({
           if (!selectionIsCurrent()) return false;
           const authoritativeServerId = nextServers.find((server) => server.active)?.id;
           if (authoritativeServerId !== serverId) {
+            serverOpenTiming.drop(serverId);
             if (authoritativeServerId) await selectServer(authoritativeServerId, false, false);
             return false;
           }
@@ -83,6 +94,7 @@ const ServerSelection = createSimpleContext({
             });
           }
         } catch (error) {
+          serverOpenTiming.drop(serverId);
           if (!selectionIsCurrent()) return false;
           if (trackSelection) {
             analytics.track("team_action", {
@@ -147,13 +159,47 @@ const ServerSelection = createSimpleContext({
       windowPage.openWorkflows(null, event);
     }
 
+    async function openLinkedEmail(link: EmailLink): Promise<void> {
+      const localId = hostStatus().serverId ?? (await serversPort().host.getStatus()).serverId;
+      const serverId = link.serverId === localId ? LOCAL_SERVER_ID : link.serverId;
+      const known = servers().length > 0 ? servers() : await serversPort().servers.list();
+      if (!known.some((server) => server.id === serverId)) {
+        actionToast.error(currentText().t("email.link.noServer"));
+        return;
+      }
+      const onServer = servers().find((server) => server.active)?.id === serverId;
+      if (!onServer && !(await selectServer(serverId, false))) return;
+      requestEmailThread({ serverId, accountId: link.accountId, messageId: link.messageId });
+      windowPage.openEmail(null);
+    }
+
+    function emailLinkFailed(): void {
+      actionToast.error(currentText().t("email.link.openFailed"));
+    }
+
+    onSettled(() => {
+      if (secondaryWindow)
+        return setEmailLinkOpener((link) => void appPort().emailLinks.openInMainWindow(link).catch(emailLinkFailed));
+      const open = (link: EmailLink) => void openLinkedEmail(link).catch(emailLinkFailed);
+      const stopOpener = setEmailLinkOpener(open);
+      const stopEvents = appPort().emailLinks.onOpen(open);
+      void appPort()
+        .emailLinks.takePending()
+        .then((link) => link && open(link))
+        .catch(() => undefined);
+      return () => {
+        stopOpener();
+        stopEvents();
+      };
+    });
+
     onSettled(() =>
       serversPort().notifications.onWorkflowOpened((event) => {
         void openNotifiedWorkflow(event).catch(() => undefined);
       }),
     );
 
-    if (!chatWindow)
+    if (!secondaryWindow)
       watchAgentWorkflows({
         activeServer: () => servers().find((server) => server.active),
         workflowsOnScreen: () => windowPage.page() === "workflows",

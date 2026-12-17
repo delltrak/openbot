@@ -21,6 +21,42 @@ export const GUIDES_COLLECTION: ContentCollection<"guides"> = {
   imageLayout: "headline",
   articles: publishedFirst([
     {
+      slug: "ai-agents-for-content-creation",
+      title: "Build a Content Research Team With Codex, Claude, and Grok",
+      description:
+        "Set up Codex, Claude and Grok in one OpenBot channel. Give each agent a role and pass shared files from research to writing to fact-checking.",
+      publishedAt: "2026-12-10",
+      author: NEWS_AUTHOR,
+      imageHeadline: { topic: "CODEX / CLAUDE / GROK", lines: ["Build a content", "research team."] },
+    },
+    {
+      slug: "ai-agent-tutorial",
+      title: "AI Agent Tutorial: Build a Research Teammate Step by Step",
+      description:
+        "Build a research agent in OpenBot. Set its instructions and permissions, collect evidence from official sources, and save a report you can verify.",
+      publishedAt: "2026-12-08",
+      author: NEWS_AUTHOR,
+      imageHeadline: { topic: "AI AGENT TUTORIAL", lines: ["Build a research", "teammate."] },
+    },
+    {
+      slug: "whatsapp-ai-agent",
+      title: "WhatsApp AI Agent: Talk to Your OpenBot Agents From WhatsApp",
+      description:
+        "Link a WhatsApp number to OpenBot and send tasks to your agents from your phone. Allow contacts and groups, send routine results and run it on a server.",
+      publishedAt: "2026-12-04",
+      author: NEWS_AUTHOR,
+      imageHeadline: { topic: "OPENBOT + WHATSAPP", lines: ["Your agents,", "in WhatsApp."] },
+    },
+    {
+      slug: "upgrade-openbot-hosted-server",
+      title: "How to Upgrade Your OpenBot Hosted Server",
+      description:
+        "Upgrade your OpenBot hosted server in Billing. Review the prorated charge, follow the server move, and learn how to switch to a smaller plan at renewal.",
+      publishedAt: "2026-12-02",
+      author: NEWS_AUTHOR,
+      imageHeadline: { topic: "OPENBOT HOSTED SERVERS", lines: ["Upgrade your", "hosted server."] },
+    },
+    {
       slug: "is-openbot-open-source",
       title: "Is OpenBot Open Source? License, GitHub and Commercial Use",
       description:
@@ -55,15 +91,6 @@ export const GUIDES_COLLECTION: ContentCollection<"guides"> = {
       publishedAt: "2026-11-17",
       author: NEWS_AUTHOR,
       imageHeadline: { topic: "AI WORKFLOWS", lines: ["Make agents", "work together."] },
-    },
-    {
-      slug: "ai-agent-workflow",
-      title: "AI Agent Workflow: From Task to Finished Result",
-      description:
-        "Follow a practical AI agent workflow in OpenBot. Write a clear brief, check official sources, save a result and review it before you share it.",
-      publishedAt: "2026-11-12",
-      author: NEWS_AUTHOR,
-      imageHeadline: { topic: "AI AGENT WORKFLOW", lines: ["From task", "to done."] },
     },
     {
       slug: "ai-teammates-vs-ai-chatbots",
@@ -109,6 +136,7 @@ export const GUIDES_COLLECTION: ContentCollection<"guides"> = {
       description:
         "Move your Grok Bot agents into OpenBot with one ZIP export. Follow the steps for instructions, skills, memories, routines and optional files.",
       publishedAt: "2026-10-23",
+      updatedAt: "2026-12-10",
       author: NEWS_AUTHOR,
       imageHeadline: { topic: "GROK BOT → OPENBOT", lines: ["Move Grok Bot", "agents."] },
     },

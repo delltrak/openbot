@@ -2,12 +2,6 @@ import { avatarHeadColor } from "@openbot/brand/bloub-avatar";
 import { GlassView } from "expo-glass-effect";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import ChevronLeft from "lucide-react-native/icons/chevron-left";
-import ChevronRight from "lucide-react-native/icons/chevron-right";
-import MessageCircle from "lucide-react-native/icons/message-circle";
-import Mic from "lucide-react-native/icons/mic";
-import MicOff from "lucide-react-native/icons/mic-off";
-import X from "lucide-react-native/icons/x";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, useColorScheme, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -35,6 +29,7 @@ import { useText } from "@/shared/lib/text";
 import { layoutDirection } from "@/shared/lib/text-direction";
 import { useLiquidGlass } from "@/shared/lib/use-liquid-glass";
 import { clamp } from "@/shared/lib/worklet-math";
+import { ChevronLeft, ChevronRight, MessageCircle, Mic, MicOff, X } from "@/shared/ui/icons";
 import { useVoiceCall, type VoiceCallDisplay } from "../model/voice-call";
 import { openVoiceCallChat } from "../model/voice-call-link";
 import { loadVoiceCallTabPlace, saveVoiceCallTabPlace, useVoiceCallTabPlace } from "../model/voice-call-tab-place";
@@ -393,7 +388,7 @@ function EdgeTab({
                 />
               ) : null}
               {muted ? (
-                <MicOff color={warning} size={15} strokeWidth={2} />
+                <MicOff color={warning} size={15} />
               ) : (
                 <LevelBars level={live.level} breathing={busy} reduced={reduced} color={ink} />
               )}
@@ -476,9 +471,9 @@ function EdgeTab({
                   })}
                 >
                   {side === 1 ? (
-                    <ChevronRight color={String(mutedInk)} size={20} strokeWidth={2} />
+                    <ChevronRight color={String(mutedInk)} size={20} />
                   ) : (
-                    <ChevronLeft color={String(mutedInk)} size={20} strokeWidth={2} />
+                    <ChevronLeft color={String(mutedInk)} size={20} />
                   )}
                 </Pressable>
               </View>
@@ -490,14 +485,10 @@ function EdgeTab({
                   selected={muted}
                   onPress={live.toggleMute}
                 >
-                  {muted ? (
-                    <MicOff color={String(background)} size={18} strokeWidth={1.9} />
-                  ) : (
-                    <Mic color={ink} size={18} strokeWidth={1.9} />
-                  )}
+                  {muted ? <MicOff color={String(background)} size={18} /> : <Mic color={ink} size={18} />}
                 </ActionButton>
                 <ActionButton label={t("mobile.chat.liveVoice.open")} ink={ink} fill={null} onPress={openVoiceCallChat}>
-                  <MessageCircle color={ink} size={18} strokeWidth={1.9} />
+                  <MessageCircle color={ink} size={18} />
                   <Typography.Paragraph type="body-sm" style={{ color: ink, fontWeight: "600" }}>
                     {t("common.open")}
                   </Typography.Paragraph>
@@ -508,7 +499,7 @@ function EdgeTab({
                   fill={accent?.fill ?? null}
                   onPress={live.end}
                 >
-                  <X color={accent?.glyph ?? ink} size={18} strokeWidth={2} />
+                  <X color={accent?.glyph ?? ink} size={18} />
                 </ActionButton>
               </View>
             </View>

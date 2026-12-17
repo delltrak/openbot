@@ -1,10 +1,10 @@
 {
-  "version": "1.4.15",
+  "version": "1.4.17",
   "highlights": [
-    "Chats open faster, and long chats scroll and stream more smoothly.",
-    "Agents, channels and the newest messages now stay up to date by themselves.",
-    "Change the provider or model of an agent while it works: it uses the new choice from its next turn.",
-    "New privacy setting: \"Load remote content in chats\", in Server Settings > Agents.",
-    "On Android, dictation now continues until you tap Stop."
+    "OpenBot is on CarPlay: talk to your agents by voice, hear new channel messages and start workflows from the car (iOS 26.4+).",
+    "New Home Screen and Lock Screen widgets show who needs you, your agents, the newest replies and the next routines, plus an \"Ask your agent\" widget.",
+    "The chat camera is new, with a zoom dial, document scanning and Camera Control on iPhone 16 and newer.",
+    "Agents can read and log your Apple Health data, and the Dashboard is now in the app.",
+    "Connect Gmail, Drive, Docs, Sheets, Slides and Calendar from the Marketplace, with no Google Cloud setup."
   ]
 }

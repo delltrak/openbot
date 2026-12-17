@@ -15,6 +15,7 @@ const SOURCE = join(ROOT, "apps", "auth-api");
 const OUT_DIR = join(ROOT, ".openbot-build", "session-idle-expiry");
 const WRANGLER = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const NOW = Date.now();
 const USER_ID = "idle-expiry-user";
 
@@ -22,6 +23,8 @@ const SESSIONS = [
   { name: "used yesterday", token: "session-used-yesterday", lastUsedAt: NOW - DAY_MS, active: true },
   { name: "unused 179 days", token: "session-unused-179-days", lastUsedAt: NOW - 179 * DAY_MS, active: true },
   { name: "unused 181 days", token: "session-unused-181-days", lastUsedAt: NOW - 181 * DAY_MS, active: false },
+  { name: "used 5 hours ago", token: "session-used-5-hours-ago", lastUsedAt: NOW - 5 * HOUR_MS, active: true },
+  { name: "used 7 hours ago", token: "session-used-7-hours-ago", lastUsedAt: NOW - 7 * HOUR_MS, active: true },
 ] as const;
 const PHONES = [
   { token: "phone-used-yesterday", lastUsedAt: NOW - DAY_MS, active: true },
@@ -72,6 +75,8 @@ const proxy = await getPlatformProxy<{ DB: D1Database }>({
 
 try {
   const database = proxy.env.DB;
+  if (process.env.HOST_D1_CAPTURE === "on")
+    await database.prepare("UPDATE host_d1_capture SET enabled = 1 WHERE id = 1").run();
   await database
     .prepare("INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(USER_ID, `e2e:${USER_ID}`, "idle@example.test", "Idle", NOW - 200 * DAY_MS, NOW - 200 * DAY_MS)
@@ -156,11 +161,44 @@ try {
     );
   }
 
+  const replaced = await Effect.runPromise(
+    repository.replaceMobileConnectLink({
+      linkHash: "link-replaced",
+      desktopSessionToken: SESSIONS[1].token,
+      userId: USER_ID,
+      host: { hostId: HOST_ID, fingerprint: hash(DEVICE_KEY) },
+      createdAt: NOW,
+    }),
+  );
+  const openLinks = await database
+    .prepare("SELECT link_hash FROM mobile_connect_links WHERE user_id = ? AND revoked_at IS NULL")
+    .bind(USER_ID)
+    .all<{ link_hash: string }>();
+  check(
+    "a new connect link of an active desktop session is stored and closes the older links",
+    replaced && JSON.stringify(openLinks.results.map((link) => link.link_hash)) === JSON.stringify(["link-replaced"]),
+    { replaced, open: openLinks.results },
+  );
+
   const refreshed = await database
     .prepare("SELECT last_used_at FROM auth_sessions WHERE id = ?")
     .bind(SESSIONS[1].token)
     .first<{ last_used_at: number }>();
   check("use of a session restarts its idle period", refreshed?.last_used_at === NOW, refreshed?.last_used_at);
+  const usedAt = async (token: string) =>
+    (
+      await database
+        .prepare("SELECT last_used_at FROM auth_sessions WHERE id = ?")
+        .bind(token)
+        .first<{ last_used_at: number }>()
+    )?.last_used_at;
+  const recent = await usedAt(SESSIONS[3].token);
+  const older = await usedAt(SESSIONS[4].token);
+  check(
+    "a session used in the last 6 hours keeps its last use, and an older one gets the new time",
+    recent === SESSIONS[3].lastUsedAt && older === NOW,
+    { recentHoursAgo: recent === undefined ? null : (NOW - recent) / HOUR_MS, olderIsNow: older === NOW },
+  );
 
   const later = NOW + 179 * DAY_MS;
   const stillActive = await Effect.runPromise(repository.authenticate(SESSIONS[1].token, later));

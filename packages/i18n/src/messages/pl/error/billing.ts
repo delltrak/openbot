@@ -12,6 +12,10 @@ export const messages = {
   "error.billing.storageUnavailable": "Ta pamięć nie jest dostępna dla tego serwera.",
   "error.billing.storagePaymentFailed":
     "Płatność za pamięć nie powiodła się. Zaktualizuj metodę płatności i spróbuj ponownie.",
+  "error.billing.planChangeUnavailable": "Ta zmiana planu nie jest dostępna dla tego serwera.",
+  "error.billing.planPaymentFailed":
+    "Płatność za nowy plan nie powiodła się. Zaktualizuj metodę płatności i spróbuj ponownie.",
+  "error.billing.planQuoteExpired": "Cena się zmieniła. Sprawdź nową cenę i spróbuj ponownie.",
   "error.billing.licenseExists": "To konto ma już licencję. Zamiast tego zmień liczbę jej użytkowników.",
   "error.billing.licenseCurrency": "Licencja musi używać waluty Twoich innych planów.",
   "error.billing.planCurrency": "Nowy plan musi używać waluty Twoich innych planów.",
@@ -20,6 +24,11 @@ export const messages = {
   "error.billing.licensePaymentFailed":
     "Płatność za dodanych użytkowników nie powiodła się. Zaktualizuj metodę płatności i spróbuj ponownie.",
   "error.billing.licenseUnavailable": "Licencje są teraz niedostępne.",
+  "error.billing.googleAppsHostRequired": "Tylko serwer OpenBot może kupić wywołania aplikacji Google.",
+  "error.billing.googleAppsRequestInvalid": "Żądanie wywołań aplikacji Google jest nieprawidłowe.",
+  "error.billing.googleAppsMonthInvalid": "Wywołania aplikacji Google możesz kupić tylko na ten lub poprzedni miesiąc.",
+  "error.billing.googleAppsBlockReleased":
+    "Ten zakup wywołań aplikacji Google został zatrzymany. Wyślij go ponownie z nowym identyfikatorem żądania.",
   "error.billing.mediaContentRefused":
     "Kontrola bezpieczeństwa modelu odrzuciła prompt lub obrazy. Często odrzuca prawdziwe osoby, znane postacie, marki, przemoc i treści dla dorosłych. Zmień je i spróbuj ponownie. Nie użyto żadnych kredytów.",
   "error.billing.licenseOneUser": "Ta licencja obejmuje 1 użytkownika. Zmień ją na Team, aby dodać użytkowników.",

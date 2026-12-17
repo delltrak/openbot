@@ -16,9 +16,14 @@ export const messages = {
   "mobile.link.plugin.description": "OpenBot 웹사이트에서 이 플러그인을 확인하세요.",
   "mobile.link.plugin.openFailed": "플러그인 페이지를 열지 못했어요.",
   "mobile.link.plugin.view": "플러그인 보기",
+  "mobile.link.email.title": "컴퓨터에서 이 메일 열기",
+  "mobile.link.email.description": "메일 페이지는 컴퓨터의 OpenBot에 있습니다. 브라우저에서 메일을 열 수도 있습니다.",
+  "mobile.link.email.browser": "브라우저에서 열기",
+  "mobile.link.email.openFailed": "브라우저에서 메일을 열 수 없습니다.",
   "mobile.link.unavailable.title": "사용할 수 없는 링크",
   "mobile.link.unavailable.description":
     "이 링크가 올바르지 않거나, 더 이상 사용할 수 없거나, 모바일에서 지원되지 않아요.",
+  "mobile.link.unavailable.home": "홈으로",
   "mobile.link.template.signInTitle": "로그인하여 이 에이전트 추가",
   "mobile.link.template.signInDescription":
     "컴퓨터의 OpenBot에서 QR 코드를 스캔하세요. 그런 다음 에이전트를 추가하기 전에 확인할 수 있어요.",

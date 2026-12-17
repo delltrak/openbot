@@ -15,8 +15,13 @@ export const messages = {
   "mobile.link.plugin.description": "اعرض هذه الإضافة على موقع OpenBot.",
   "mobile.link.plugin.openFailed": "تعذّر فتح صفحة الإضافة.",
   "mobile.link.plugin.view": "عرض الإضافة",
+  "mobile.link.email.title": "افتح هذا البريد على كمبيوتر",
+  "mobile.link.email.description": "صفحة البريد موجودة في OpenBot على الكمبيوتر. يمكنك أيضًا فتح البريد في متصفح.",
+  "mobile.link.email.browser": "فتح في المتصفح",
+  "mobile.link.email.openFailed": "تعذّر فتح البريد في المتصفح.",
   "mobile.link.unavailable.title": "الرابط غير متاح",
   "mobile.link.unavailable.description": "هذا الرابط غير صالح، أو لم يعد متاحًا، أو غير مدعوم على الهاتف.",
+  "mobile.link.unavailable.home": "الانتقال إلى الرئيسية",
   "mobile.link.template.signInTitle": "سجّل الدخول لإضافة هذا الوكيل",
   "mobile.link.template.signInDescription":
     "امسح رمز QR في OpenBot على حاسوبك. بعد ذلك يمكنك مراجعة الوكيل قبل إضافته.",

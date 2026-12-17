@@ -65,6 +65,19 @@ export const messages = {
   "connector.github.disconnectEffectKeptHost": "Chats, bestanden en het geheugen van agents blijven op {host}.",
   "connector.github.keepConnected": "Verbonden houden",
   "connector.github.close": "Sluiten",
+  "connector.github.accountsTitle": "Accounts",
+  "connector.github.accountsDescription":
+    "Agents gebruiken het account dat bij elke repository kan. Het eerste account is de standaard.",
+  "connector.github.addAccount": "Account toevoegen",
+  "connector.github.addAccountHint":
+    "GitHub is geopend in je browser. Meld je daar aan met het account dat je wilt toevoegen en typ dan de code.",
+  "connector.github.removeAccount": "Verwijderen",
+  "connector.github.removeAccountLabel": "@{login} verwijderen",
+  "connector.github.removeAccountConfirmTitle": "@{login} verwijderen?",
+  "connector.github.removeAccountConfirmDescription":
+    "Agents verliezen de repositories die alleen @{login} kan bereiken. De andere GitHub-accounts blijven verbonden.",
+  "connector.github.disconnectAllDescription": "Ontkoppelen verwijdert alle GitHub-accounts van deze computer.",
+  "connector.github.disconnectAllDescriptionHost": "Ontkoppelen verwijdert alle GitHub-accounts van {host}.",
   "connector.dangerZone": "Gevarenzone",
   "connector.statusUnknown": "Onbekend",
   "connector.readFailed": "OpenBot kan de status van deze verbinding niet lezen.",
@@ -377,7 +390,7 @@ export const messages = {
     "Alleen je chat “Bericht aan jezelf” en de mensen die je toestaat kunnen schrijven. Andere mensen krijgen geen antwoord. Als dit uit staat, antwoordt OpenBot onbekende mensen met een code.",
   "connector.whatsapp.workingMessage": "Bericht “Mee bezig…”",
   "connector.whatsapp.workingMessageDescription":
-    "OpenBot stuurt het terwijl de agent werkt en vervangt het daarna door het antwoord. Een verzoek dat op een eerder verzoek wacht, krijgt ook een wachtbericht. Bij een persoonlijk nummer krijgt alleen je chat “Bericht aan jezelf” deze berichten. Zet dit uit om alleen het antwoord te sturen.",
+    "OpenBot stuurt het terwijl de agent werkt en vervangt het daarna door het antwoord. Een verzoek dat op een eerder verzoek wacht, krijgt ook een wachtbericht. Alleen je chat “Bericht aan jezelf” krijgt deze berichten, andere chats en groepen niet. Zet dit uit om alleen het antwoord te sturen.",
   "connector.whatsapp.statusReactions": "Statusreacties",
   "connector.whatsapp.statusReactionsDescription":
     "OpenBot reageert met 👀 als er een bericht binnenkomt en met ✅ als het antwoord klaar is. Zet dit uit om geen reacties te sturen.",
@@ -460,6 +473,8 @@ export const messages = {
   "connector.whatsapp.senderAccess": "Toegang voor {name}",
   "connector.whatsapp.senderReplies": "Kan taken geven",
   "connector.whatsapp.senderReadOnly": "Alleen lezen",
+  "connector.whatsapp.senderMentions": "Alleen vermeldingen",
+  "connector.whatsapp.senderEveryMessage": "Elk bericht",
   "connector.whatsapp.addContact": "Contact toevoegen",
   "connector.whatsapp.addGroup": "Groep toevoegen",
   "connector.whatsapp.contactTitle": "Voeg een contact toe",
@@ -478,11 +493,13 @@ export const messages = {
   "connector.whatsapp.groupAdded": "Toegevoegd",
   "connector.whatsapp.requestsTitle": "Verzoeken voor {number}",
   "connector.whatsapp.requestsDescription":
-    "Deze mensen schreven naar het nummer en kregen een code. Keur een persoon alleen goed als die je dezelfde code gaf.",
+    "Deze mensen schreven naar het nummer en kregen een code. Keur een persoon alleen goed als die je dezelfde code gaf. Als je een verzoek weigert, kan de persoon opnieuw schrijven en een nieuwe code krijgen.",
   "connector.whatsapp.requestsEmpty": "Geen verzoeken.",
   "connector.whatsapp.requestDetail": "Code {code} · {number}",
   "connector.whatsapp.approve": "Goedkeuren",
   "connector.whatsapp.deny": "Weigeren",
+  "connector.whatsapp.deniedToast": "Verzoek van {name} geweigerd",
+  "connector.whatsapp.deniedToastDetail": "Als deze persoon opnieuw schrijft, verschijnt hier een nieuw verzoek.",
   "connector.onePassword.title": "1Password",
   "connector.onePassword.description":
     "Deel een aparte 1Password-kluis met OpenBot via een serviceaccount, zodat agents kunnen inloggen op sites in de OpenBot-browser.",

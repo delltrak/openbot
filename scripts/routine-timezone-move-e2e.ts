@@ -17,6 +17,7 @@ import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { RoutineTimer } from "../src/backend/routine-timer";
 import { parseSaveEventRoutine } from "../src/main/host-events-inputs";
+import { routineTestThreads } from "./routine-test-threads";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".openbot-build", "routine-timezone-move-e2e");
@@ -69,10 +70,14 @@ const scheduler = new RoutineScheduler({
     excludedAgents: () => new Set(),
     isRunning: () => false,
     usageLimited: () => false,
-    routineThread: () => null,
+    routineThread: routineTestThreads(store, mailbox, conversation),
     waitThread: () => null,
     queueHold: () => null,
     routineDeleted: () => Effect.void,
+    checkScriptSkips: () => Effect.succeed(false),
+    forkRun: (run) => {
+      Effect.runFork(run);
+    },
   },
 });
 const runStore = new AgentRoutineStore(database);

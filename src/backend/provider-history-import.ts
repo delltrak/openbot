@@ -3,8 +3,10 @@ import { type AgentProviderId, type ConversationMessage, ROUTINE_QUIET_ANSWER_IT
 import { Duration, Effect } from "effect";
 import { generatedMediaKind } from "./agent/image-generation";
 import {
+  isFillerAnswer,
   isNoUpdateAnswer,
   isNoUpdateToolCall,
+  isRoutineNoUpdateLookalike,
   isTextAnswer,
   keptQuietAnswer,
   quietNarration,
@@ -70,10 +72,12 @@ export interface ProviderHistoryImportInput {
   retired?: boolean;
   findDelivery(deliveryId: string): DeliveryContext | null;
   findMessageDelivery(messageId: string): DeliveryContext | null;
+  redactModelText(text: string): string;
   quietRoutineDelivery(deliveryId: string): boolean;
   quietTeammateThread?: boolean;
   continuesQuietRun?(delivery: DeliveryContext["delivery"]): boolean;
   requestAnswered?(deliveryId: string): boolean;
+  requestReplied?(deliveryId: string): boolean;
   followsUpOwnAnswer?(delivery: DeliveryContext["delivery"]): boolean;
 }
 
@@ -300,7 +304,9 @@ function importCompletedTurn(
           input.findMessageDelivery,
         ),
       };
-      const pageMessages = (keep === null ? partial.messages : partial.messages.flatMap(keep)).map(toLiveTurn);
+      const pageMessages = (keep === null ? partial.messages : partial.messages.flatMap(keep)).map((message) =>
+        maskedReply(toLiveTurn(message), input.redactModelText),
+      );
       const reconciled =
         input.provider === "claude"
           ? mergeProviderHistoryMessages(
@@ -335,7 +341,11 @@ function importCompletedTurn(
   });
 }
 
-type RoutineTurnAnswers = "none" | "answered" | "image" | "quiet";
+function maskedReply(message: ConversationMessage, redact: (text: string) => string): ConversationMessage {
+  return message.author === "assistant" && message.text ? { ...message, text: redact(message.text) } : message;
+}
+
+type RoutineTurnAnswers = "none" | "answered" | "image" | "quiet" | "replied";
 
 function routineTurnAnswers(
   input: ProviderHistoryImportInput,
@@ -346,7 +356,12 @@ function routineTurnAnswers(
     let routine: boolean | undefined;
     let requestsOnly = true;
     let markers = 0;
+    let lookalikes = 0;
+    let lookalikeFillers = 0;
+    let routineOnly = true;
     let reported = false;
+    let filler = false;
+    let replied = true;
     let noUpdateCalled = false;
     let failureReported = false;
     let imageGenerated = false;
@@ -375,10 +390,16 @@ function routineTurnAnswers(
               (delivery.sender.kind === "routine" && input.quietRoutineDelivery(delivery.id)) ||
               continuesQuietRun);
           requestsOnly &&= delivery !== undefined && teammateRequest(delivery);
+          routineOnly &&= delivery?.sender.kind === "routine";
+          replied &&= delivery !== undefined && input.requestReplied?.(delivery.id) === true;
           if (delivery?.status === "completed" && delivery.error !== null) failureReported = true;
         }
         if (item.type === "agentMessage" && typeof item.text === "string" && item.text && item.phase !== "commentary") {
           if (isNoUpdateAnswer(item.text)) markers += 1;
+          else if (isRoutineNoUpdateLookalike(item.text)) {
+            lookalikes += 1;
+            if (isFillerAnswer(item.text)) lookalikeFillers += 1;
+          } else if (isFillerAnswer(item.text)) filler = true;
           else reported = true;
         }
         if (generatedMediaKind(item)) imageGenerated = true;
@@ -390,10 +411,17 @@ function routineTurnAnswers(
       afterIndex = last.itemIndex;
     }
     if (!routine || (needsNoUpdate && !noUpdateCalled)) return "none";
+    if (!routineOnly && lookalikeFillers > 0) filler = true;
+    if (!routineOnly && lookalikes > lookalikeFillers) reported = true;
     if (failureReported) return "answered";
-    if (noUpdateCalled) return imageGenerated ? "image" : "quiet";
-    if (requestsOnly) return imageGenerated || reported || storedTurnReport(input, turnId) ? "answered" : "quiet";
-    return markers > 0 && !reported && !imageGenerated ? "quiet" : "answered";
+    if (noUpdateCalled) return imageGenerated ? "image" : requestsOnly && replied && filler ? "replied" : "quiet";
+    if (requestsOnly)
+      return imageGenerated || reported || (filler && !replied) || storedTurnReport(input, turnId)
+        ? "answered"
+        : filler
+          ? "replied"
+          : "quiet";
+    return markers + lookalikes > 0 && !reported && !filler && !imageGenerated ? "quiet" : "answered";
   });
 }
 
@@ -413,7 +441,8 @@ function keptRoutineMessage(routine: Exclude<RoutineTurnAnswers, "none">, provid
   const narration = quietNarration(provider);
   return (message: ConversationMessage): ConversationMessage[] => {
     if (message.author !== "assistant") return [message];
-    if (routine === "quiet") {
+    if (routine === "replied" && isTextAnswer(message) && isFillerAnswer(message.text)) return [];
+    if (routine === "quiet" || routine === "replied") {
       return keptQuietAnswer(message) || narration(message)
         ? [{ ...message, itemType: ROUTINE_QUIET_ANSWER_ITEM_TYPE }]
         : [];

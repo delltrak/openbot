@@ -266,7 +266,7 @@ async function rootPassword(machine: Vps) {
 
 async function newestRelease() {
   const body = JSON.parse(
-    execFileSync("gh", ["api", "repos/nightly-labs/openbot/releases/latest"], {
+    execFileSync("gh", ["api", "repos/openbot-hub/openbot/releases/latest"], {
       encoding: "utf8",
       maxBuffer: 16 * 1024 * 1024,
     }),
@@ -295,7 +295,7 @@ async function restart(machine: Vps) {
 async function preparePool(machine: Vps, release: { url: string; sha256: string }, keys: string) {
   await reinstall(machine);
   const password = await rootPassword(machine);
-  remote(machine, "bash -s", { input: prepareScript(machine.id, release, AUTH_API, keys), password });
+  remote(machine, "bash -s", { input: prepareScript(`lsw-${machine.id}`, release, AUTH_API, keys), password });
   await restart(machine);
   remote(machine, "bash -s", { input: hostingCopy() });
 }

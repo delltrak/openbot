@@ -1,5 +1,6 @@
 import { agentSteersTurns } from "@openbot/contracts/agent-providers";
 import type {
+  AgentSummary,
   ConversationMessageSender,
   QueueDelivery,
   QueueSnapshot,
@@ -7,6 +8,7 @@ import type {
   SteerQueuedMessageInput,
   UpdateQueuedMessageInput,
 } from "@openbot/contracts/ipc";
+import type { ClientComputerInfo } from "@openbot/contracts/team-protocol/client-computer-v1";
 import { QueueEditRejectedError, type QueueEditRequest } from "@openbot/contracts/team-protocol/queue-edit-v1";
 import { sourceText } from "@openbot/i18n/source";
 import { Effect, Schema } from "effect";
@@ -19,7 +21,13 @@ import { type MailboxStore, QUEUE_EDIT_HOLD_MS } from "../mailbox-store";
 import { decodeRecordResponse } from "../protocol";
 import type { ConversationRuntime } from "./conversation-runtime";
 import type { CustomEndpoints } from "./custom-endpoints";
-import { agentNamesById, deliveryPromptInput, type TagReferenceSource } from "./delivery-content";
+import {
+  agentNamesById,
+  type ChatGuidance,
+  deliveryPromptInput,
+  readPastedTexts,
+  type TagReferenceSource,
+} from "./delivery-content";
 import { steerNote } from "./developer-instructions";
 import { type DrainScheduler, REMOVED_ENDPOINT_MESSAGE } from "./drain-scheduler";
 import type { LiveVoiceRelayed } from "./live-voice";
@@ -35,7 +43,13 @@ export interface QueueControlsHooks {
   tagReferences(agentId: string, threadId: string | null): TagReferenceSource;
   liveVoiceRelayed(deliveryId: string): LiveVoiceRelayed | null;
   fromChrome(deliveryId: string): boolean;
-  turnSession(turnId: string): string | undefined;
+  sendsVoiceAudio(provider: string): boolean;
+  sharedComputers(memberId: string | undefined): readonly ClientComputerInfo[];
+  closedQuestions(deliveryId: string): readonly string[];
+  chatGuidance: ChatGuidance;
+  routineRunsTurn(agent: AgentSummary, threadId: string | null, turnId: string): boolean;
+  runningSession(agent: AgentSummary, threadId: string | null): string | undefined;
+  asksUserInTurn(agentId: string, threadId: string, turnId: string): boolean;
 }
 
 export interface QueueControlsOptions {
@@ -249,36 +263,36 @@ export class QueueControls {
     busyModeSteer = false,
   ) {
     const agent = yield* this.#store.existing(input.agentId).pipe(toQueueOperationFailed);
-    const { client, session, snapshot, context, turnId, routineTurn, publicThreadId, turnModel } = yield* queueStep(
-      () => {
+    const { client, session, snapshot, context, turnId, routineTurn, routineRun, publicThreadId, turnModel } =
+      yield* queueStep(() => {
         const client = this.#providers.requireReadyClientForAgent(agent);
         const taskThreadId = this.#hooks.taskThreadId(input.deliveryId);
         const publicThreadId = taskThreadId ?? agent.threadId;
-        const routineSession = publicThreadId ? this.#conversation.routineSession(agent.id, publicThreadId) : undefined;
         const snapshot = this.#conversation.ensureSnapshot(agent.id, taskThreadId ?? agent.threadId);
-        const activeTurnSession = snapshot.activeTurnId ? this.#hooks.turnSession(snapshot.activeTurnId) : undefined;
-        const routineTurn =
-          routineSession !== undefined &&
-          (activeTurnSession === undefined || this.#conversation.isRoutineSession(activeTurnSession));
-        const session = routineTurn
-          ? routineSession
-          : taskThreadId
-            ? this.#store.database.activeProviderSession(taskThreadId, agent.provider)?.externalSessionId
-            : this.#store.activeProviderSession(agent.id)?.externalSessionId;
+        const session = this.#hooks.runningSession(agent, publicThreadId);
         if (!session || !snapshot.activeTurnId || snapshot.activeTurnId !== input.expectedTurnId)
           throw new Error(sourceText("error.backend.steerTurnChanged"));
         if (this.#hooks.channelAssignment(input.deliveryId))
           throw new Error(sourceText("error.backend.useChannelTaskControls"));
         const context = this.#mailbox.getDelivery(input.deliveryId);
-        if (!context || context.delivery.recipientAgentId !== agent.id || context.delivery.status !== "queued")
+        if (
+          !context ||
+          context.delivery.recipientAgentId !== agent.id ||
+          context.delivery.status !== "queued" ||
+          this.#mailbox.isReminderDelivery(input.deliveryId)
+        )
           throw new Error(sourceText("error.backend.steerQueuedOnly"));
         const turnId = snapshot.activeTurnId;
+        const routineRun =
+          context.delivery.sender.kind === "routine" ? this.#routines.runForDelivery(input.deliveryId) : null;
+        const routineTurn =
+          this.#hooks.routineRunsTurn(agent, publicThreadId, turnId) ||
+          Boolean(routineRun && this.#routines.cards.route(routineRun));
         const turnModel = this.#drain.modelForTurn(agent.id, turnId) ?? agent.model;
         if (!this.#endpoints.servesClient(turnModel, client.provider, this.#providers.configRevision(client)))
           throw new Error(REMOVED_ENDPOINT_MESSAGE);
-        return { client, session, snapshot, context, turnId, routineTurn, publicThreadId, turnModel };
-      },
-    );
+        return { client, session, snapshot, context, turnId, routineTurn, routineRun, publicThreadId, turnModel };
+      });
     if (routineTurn) {
       yield* this.#mailbox.markSteerFallback(input.deliveryId, "steer-failed").pipe(toQueueOperationFailed);
       this.#mailboxSync.emitQueue(agent.id);
@@ -295,8 +309,6 @@ export class QueueControls {
     yield* this.#mailbox.markSteering(input.deliveryId, turnId).pipe(toQueueOperationFailed);
     this.#mailboxSync.emitQueue(agent.id);
     const note = steerNoteFor(providerForAgent(agent), context.delivery.sender, context.delivery.text);
-    const routineRun =
-      context.delivery.sender.kind === "routine" ? this.#routines.runForDelivery(input.deliveryId) : null;
     const turnDeliveries = this.#mailbox
       .findDeliveriesByTurn(agent.id, turnId)
       .filter(({ delivery }) => delivery.id !== input.deliveryId);
@@ -309,6 +321,7 @@ export class QueueControls {
           (follow) => this.#mailbox.followsUpOwnAnswer(follow),
         ),
       );
+    const pastedTexts = yield* readPastedTexts([context]);
     yield* client
       .request(
         "turn/steer",
@@ -316,18 +329,27 @@ export class QueueControls {
           threadId: session,
           expectedTurnId: turnId,
           clientUserMessageId: input.deliveryId,
-          ...(busyModeSteer && providerForAgent(agent) === "claude" && context.delivery.sender.kind !== "user"
+          ...(providerForAgent(agent) === "claude" &&
+          busyModeSteer &&
+          (context.delivery.sender.kind !== "user" ||
+            (publicThreadId !== null && this.#hooks.asksUserInTurn(agent.id, publicThreadId, turnId)))
             ? { waitsForRunningTools: true }
             : {}),
           input: [
             ...(note ? [{ type: "text" as const, text: note }] : []),
             ...deliveryPromptInput(context, {
+              meetingContext:
+                context.delivery.sender.kind === "user" && publicThreadId !== agent.threadId
+                  ? this.#drain.meetingContext(agent, publicThreadId, context.delivery.text)
+                  : undefined,
               agentNames: agentNamesById(this.#store.list()),
               snapshot,
               routineRun: routineRun ?? this.#routines.linkedRunForDelivery(input.deliveryId),
               skippedRoutineRuns: routineRun ? this.#routines.skippedBefore(routineRun) : null,
               workflowRunSource:
                 context.delivery.sender.kind === "routine" ? this.#routines.workflowRunSource(input.deliveryId) : null,
+              workflowStepFeedsWork:
+                context.delivery.sender.kind === "routine" && this.#routines.workflowStepFeedsWork(input.deliveryId),
               wokenWaits: context.delivery.sender.kind === "routine" ? this.#routines.wokenWaits(input.deliveryId) : [],
               continuesWait:
                 context.delivery.sender.kind === "routine" && this.#routines.continuesWait(input.deliveryId),
@@ -337,13 +359,20 @@ export class QueueControls {
                   : undefined,
               answeredRoutine: this.#drain.answeredRoutine(context.delivery),
               followsUpOwnAnswer: this.#mailbox.followsUpOwnAnswer(context.delivery),
+              repeatsHandledResult: this.#mailbox.answersHandledRequest(input.deliveryId),
               taskReport: this.#drain.taskReport(context),
               taskReportWaiting: this.#drain.taskReportWaiting(context),
               tags: this.#hooks.tagReferences(agent.id, publicThreadId),
               liveVoice: this.#hooks.liveVoiceRelayed(input.deliveryId),
               fromChrome: this.#hooks.fromChrome(input.deliveryId),
+              sendsVoiceAudio: this.#hooks.sendsVoiceAudio(providerForAgent(agent)),
+              sharedComputers: this.#hooks.sharedComputers(this.#mailbox.senderMember(context.delivery.messageId)?.id),
+              sender: this.#mailbox.senderMember(context.delivery.messageId),
+              closedQuestions: this.#hooks.closedQuestions(input.deliveryId),
+              chatGuidance: !routineTurn && publicThreadId === agent.threadId ? this.#hooks.chatGuidance : undefined,
               steerFramedAsUser: providerForAgent(agent) === "claude",
               steersQuietTurn,
+              pastedTexts,
             }),
           ],
         },

@@ -11,6 +11,8 @@ export const messages = defineMessages("error.connector", {
   "error.connector.githubOffline":
     "OpenBot cannot reach GitHub. Check the internet connection and the DNS settings of the computer or server that runs OpenBot, then try again.",
   "error.connector.githubExpired": "The GitHub connection expired. Connect GitHub again.",
+  "error.connector.githubTooManyAccounts":
+    "OpenBot can connect at most {limit} GitHub accounts. Remove an account first.",
   "error.connector.githubFileUnreadable": "The GitHub connection file is unreadable.",
   "error.connector.githubFileTooLarge": "The GitHub connection file is too large.",
   "error.connector.linkDenied": "The Link sign-in was refused.",
@@ -98,6 +100,8 @@ export const messages = defineMessages("error.connector", {
     "Could not install the Bitwarden CLI on this server. Check its network connection, then connect again.",
   "error.connector.bitwardenCliCannotStart":
     "The Bitwarden CLI did not start on this server. Connect again. If it still does not start, choose Help > Report a problem.",
+  "error.connector.bitwardenCliOutdated":
+    "Bitwarden refused the Bitwarden CLI on this server because it is too old. Update OpenBot on this server, then connect again. If you installed bw on this server yourself, update it too.",
   "error.connector.bitwardenFileUnreadable": "The Bitwarden connection file is unreadable.",
   "error.connector.passwordManagerUnknown": "OpenBot does not know this password manager.",
   "error.connector.passwordManagerMethod": "This password manager cannot connect this way.",

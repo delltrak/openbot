@@ -25,6 +25,16 @@ describe("buildContentSecurityPolicy", () => {
     expect(directives.find((directive) => directive.startsWith("script-src "))).toBe("script-src 'self'");
   });
 
+  it("keeps the public Gemini Live socket out of the LAN renderer", () => {
+    const connect = buildContentSecurityPolicy(true)
+      .split("; ")
+      .find((directive) => directive.startsWith("connect-src "));
+
+    expect(connect).not.toContain("wss://generativelanguage.googleapis.com");
+    expect(connect).not.toContain("https://generativelanguage.googleapis.com");
+    expect(connect).not.toContain("*.googleapis.com");
+  });
+
   it("lets the renderer play an attachment recording, but only from the attachment schemes", () => {
     const policy = buildContentSecurityPolicy(true);
 

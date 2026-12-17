@@ -1,5 +1,11 @@
+import { type AccountDeletionStatus, parseAccountDeletionStatus } from "@openbot/contracts/account-deletion";
 import { isAgentTemplateId } from "@openbot/contracts/agent-template-links";
-import { type BillingState, parseBillingState } from "@openbot/contracts/billing";
+import {
+  type BillingPlanChangePreview,
+  type BillingState,
+  parseBillingPlanChangePreview,
+  parseBillingState,
+} from "@openbot/contracts/billing";
 import { type BillingDetails, parseBillingDetails } from "@openbot/contracts/billing-details";
 import { type CreditMediaCatalog, parseCreditMediaCatalog } from "@openbot/contracts/credit-media";
 import {
@@ -14,6 +20,8 @@ import {
   type CustomServerCheckoutResult,
   parseCustomServerCheckoutResult,
 } from "@openbot/contracts/custom-server-plans";
+import { type EmailLink, emailLinkFromParts } from "@openbot/contracts/email-links";
+import { isFollowUpPreferences } from "@openbot/contracts/follow-up-preferences";
 import {
   type HostedServerCatalog,
   type HostedServerList,
@@ -66,6 +74,9 @@ import {
   type ExternalLinkBrowsers,
   type ExternalLinkFallback,
   type ExternalLinkPreference,
+  type GeminiLiveEvent,
+  type GeminiLiveSession,
+  type GeminiLiveStatus,
   type GitHubConnectorRepositories,
   type GitHubConnectorStatus,
   type HostedSiteList,
@@ -99,6 +110,7 @@ import {
   isDiscoverModelsResult,
   isElevenLabsSpeechVoice,
   isPlanStartAfterMs,
+  isPreferredVoiceLanguages,
   isProviderDetectionSettings,
   isRemoteDesktopSetupStatus,
   isRemoteDesktopTestStatus,
@@ -137,6 +149,7 @@ import {
   type SpeechAudio,
   type SpeechModelStatus,
   type SpeechSettings,
+  type TelemetryPreference,
   UPDATE_PHASES,
   type UpdatePreference,
   type UpdateStatus,
@@ -189,7 +202,9 @@ export function decodeAppInfo(value: unknown): AppInfo {
     variant,
     analyticsCaptureUrl,
     analyticsInstallId,
+    telemetryOff,
     softwareRendering,
+    meetEnabled,
     hourCycle,
     aboveAppsSupport,
     dynamicIslandUnavailable,
@@ -200,6 +215,8 @@ export function decodeAppInfo(value: unknown): AppInfo {
     throw new Error("Invalid analytics capture URL.");
   if (analyticsInstallId !== undefined && !isString(analyticsInstallId))
     throw new Error("Invalid analytics install ID.");
+  if (telemetryOff !== undefined && telemetryOff !== true) throw new Error("Invalid telemetry switch.");
+  if (meetEnabled !== undefined && !isBoolean(meetEnabled)) throw new Error("Invalid Meet availability.");
   if (softwareRendering !== undefined && !isBoolean(softwareRendering))
     throw new Error("Invalid software rendering flag.");
   if (hourCycle !== undefined && !isOneOf(["h12", "h23"] as const, hourCycle)) throw new Error("Invalid hour cycle.");
@@ -217,6 +234,8 @@ export function decodeAppInfo(value: unknown): AppInfo {
     variant,
     ...(analyticsCaptureUrl === undefined ? {} : { analyticsCaptureUrl }),
     ...(analyticsInstallId === undefined ? {} : { analyticsInstallId }),
+    ...(telemetryOff === undefined ? {} : { telemetryOff }),
+    ...(meetEnabled === undefined ? {} : { meetEnabled }),
     ...(softwareRendering === undefined ? {} : { softwareRendering }),
     ...(hourCycle === undefined ? {} : { hourCycle }),
     ...(aboveAppsSupport === undefined ? {} : { aboveAppsSupport }),
@@ -241,6 +260,10 @@ export function decodeAppSetupState(value: unknown): AppSetupState {
 
 export function decodeAnalyticsPreference(value: unknown): AnalyticsPreference {
   return { enabled: requiredBoolean(decodeRecord(value, "analytics preference"), "enabled") };
+}
+
+export function decodeTelemetryPreference(value: unknown): TelemetryPreference {
+  return { off: requiredBoolean(decodeRecord(value, "telemetry preference"), "off") };
 }
 
 export const decodeApprovalAutomationPreference: (value: unknown) => ApprovalAutomationPreference = guardedDecoder(
@@ -386,8 +409,17 @@ function decodeCentralAuthUser(value: unknown): CentralAuthUser {
     name: nullableString(user, "name"),
     avatarUrl: nullableString(user, "avatarUrl"),
     ...optionalAnalyticsEnabled(user),
+    ...optionalFollowUpPreferences(user),
     ...optionalChatColor(user),
   };
+}
+
+function optionalFollowUpPreferences(user: DynamicRecord): Pick<CentralAuthUser, "followUpPreferences"> {
+  const { followUpPreferences } = user;
+  if (followUpPreferences === undefined) return {};
+  if (followUpPreferences !== null && !isFollowUpPreferences(followUpPreferences))
+    throw new Error("Invalid personal follow-up preferences.");
+  return { followUpPreferences };
 }
 
 function optionalChatColor(user: DynamicRecord): Pick<CentralAuthUser, "chatColor"> {
@@ -406,15 +438,27 @@ function optionalAnalyticsEnabled(user: DynamicRecord): Pick<CentralAuthUser, "a
 
 function decodeCentralAuthIssue(value: unknown): CentralAuthIssue {
   const issue = decodeRecord(value, "account issue");
-  const { retryAfterSeconds, reference } = issue;
+  const { suggestion, retryAfterSeconds, reference, humanCheckUrl } = issue;
+  if (suggestion !== undefined && !isString(suggestion)) throw new Error("Invalid suggestion.");
+  if (humanCheckUrl !== undefined && !(isString(humanCheckUrl) && isWebAddress(humanCheckUrl))) {
+    throw new Error("Invalid humanCheckUrl.");
+  }
   if (retryAfterSeconds !== undefined && !isNumber(retryAfterSeconds)) throw new Error("Invalid retryAfterSeconds.");
   if (reference !== undefined && !isString(reference)) throw new Error("Invalid reference.");
   return {
     code: requiredString(issue, "code"),
     message: requiredString(issue, "message"),
+    ...(suggestion === undefined ? {} : { suggestion }),
     ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
     ...(reference === undefined ? {} : { reference }),
+    ...(humanCheckUrl === undefined ? {} : { humanCheckUrl }),
   };
+}
+
+function isWebAddress(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const { protocol } = new URL(value);
+  return protocol === "https:" || protocol === "http:";
 }
 
 export function decodeMobileConnectTicket(value: unknown): MobileConnectTicket {
@@ -447,15 +491,19 @@ export function decodeMobileConnectedDevices(value: unknown): MobileConnectedDev
       connectedAt: requiredNumber(device, "connectedAt"),
       lastActiveAt: requiredNumber(device, "lastActiveAt"),
       via: device.via === "link" ? "link" : "code",
+      ...(device.connectLinkHostId === undefined
+        ? {}
+        : { connectLinkHostId: requiredString(device, "connectLinkHostId") }),
     };
   });
 }
 
 export function decodeAccountSessions(value: unknown): AccountSession[] {
   return decodeList(value, "account session list", (session) => {
-    const { kind, hostedServer } = session;
+    const { kind, hostedServer, revocable } = session;
     if (!isOneOf(["desktop", "mobile"] as const, kind)) throw new Error("Invalid kind.");
     if (hostedServer !== undefined && !isBoolean(hostedServer)) throw new Error("Invalid hostedServer.");
+    if (revocable !== undefined && !isBoolean(revocable)) throw new Error("Invalid revocable.");
     return {
       sessionId: requiredString(session, "sessionId"),
       name: requiredString(session, "name"),
@@ -464,6 +512,7 @@ export function decodeAccountSessions(value: unknown): AccountSession[] {
       connectedAt: requiredNumber(session, "connectedAt"),
       lastActiveAt: requiredNumber(session, "lastActiveAt"),
       ...(hostedServer === undefined ? {} : { hostedServer }),
+      ...(revocable === undefined ? {} : { revocable }),
     };
   });
 }
@@ -509,6 +558,7 @@ export function decodeUpdatePreference(value: unknown): UpdatePreference {
     autoDownload: requiredBoolean(preference, "autoDownload"),
     allowRemoteUpdates: requiredBoolean(preference, "allowRemoteUpdates"),
     autoInstall: requiredBoolean(preference, "autoInstall"),
+    earlyAccess: requiredBoolean(preference, "earlyAccess"),
   };
 }
 
@@ -517,9 +567,12 @@ export function decodeAppBehaviorPreference(value: unknown): AppBehaviorPreferen
   return {
     launchAtLogin: nullableBoolean(preference, "launchAtLogin"),
     keepRunningInBackground: nullableBoolean(preference, "keepRunningInBackground"),
+    showInDock: nullableBoolean(preference, "showInDock"),
     keepAwake: nullableBoolean(preference, "keepAwake"),
     keepAwakeOnBattery: nullableBoolean(preference, "keepAwakeOnBattery"),
     quitGuard: decodeQuitGuard(preference.quitGuard),
+    useGpu: nullableBoolean(preference, "useGpu"),
+    useGpuAtStart: nullableBoolean(preference, "useGpuAtStart"),
   };
 }
 
@@ -587,6 +640,10 @@ export function decodeNotificationOpenedEvent(value: unknown): NotificationOpene
   };
 }
 
+export function decodeFollowUpsOpenedEvent(value: unknown): { serverId: string } {
+  return { serverId: requiredString(decodeRecord(value, "opened follow-up notification"), "serverId") };
+}
+
 export function decodeWorkflowNotificationOpenedEvent(value: unknown): WorkflowNotificationOpenedEvent {
   const opened = decodeRecord(value, "opened workflow notification");
   return { serverId: requiredString(opened, "serverId"), workflowId: requiredString(opened, "workflowId") };
@@ -608,9 +665,12 @@ export function decodeVoiceModelStatuses(value: unknown): VoiceModelStatus[] {
 }
 
 export function decodeVoiceSettings(value: unknown): VoiceSettings {
-  const { modelId, language } = decodeRecord(value, "voice settings");
+  const { modelId, language, preferredLanguages } = decodeRecord(value, "voice settings");
   if (!isVoiceModelId(modelId) || !isVoiceLanguage(language)) throw new Error("Invalid voice settings.");
-  return { modelId, language };
+  if (preferredLanguages === undefined || preferredLanguages === null)
+    return { modelId, language, preferredLanguages: null };
+  if (!isPreferredVoiceLanguages(preferredLanguages)) throw new Error("Invalid voice settings.");
+  return { modelId, language, preferredLanguages: [...preferredLanguages] };
 }
 
 export function decodeVoiceSettingsState(value: unknown): VoiceSettingsState {
@@ -661,6 +721,7 @@ export function decodeSpeechSettings(value: unknown): SpeechSettings {
     speed,
     codexLive: requiredBoolean(settings, "codexLive"),
     codexLiveVoice,
+    geminiLive: requiredBoolean(settings, "geminiLive"),
     turnPauseMs,
   };
 }
@@ -668,6 +729,34 @@ export function decodeSpeechSettings(value: unknown): SpeechSettings {
 export function decodeVoiceLiveSession(value: unknown): VoiceLiveSession {
   const session = decodeRecord(value, "live voice session");
   return { sessionId: requiredString(session, "sessionId"), sdp: requiredString(session, "sdp") };
+}
+
+export function decodeGeminiLiveStatus(value: unknown): GeminiLiveStatus {
+  const status = decodeRecord(value, "Gemini live voice status");
+  return { available: requiredBoolean(status, "available") };
+}
+
+export function decodeGeminiLiveSession(value: unknown): GeminiLiveSession {
+  const session = decodeRecord(value, "Gemini live voice session");
+  return {
+    sessionId: requiredString(session, "sessionId"),
+    token: requiredString(session, "token"),
+    setup: requiredString(session, "setup"),
+  };
+}
+
+export function decodeGeminiLiveEvent(value: unknown): GeminiLiveEvent {
+  const event = decodeRecord(value, "Gemini live voice event");
+  const sessionId = requiredString(event, "sessionId");
+  if (event.type === "ended") return { type: "ended", sessionId, error: nullableString(event, "error") };
+  if (event.type !== "answer") throw new Error("Invalid Gemini live voice event.");
+  return {
+    type: "answer",
+    sessionId,
+    callId: requiredString(event, "callId"),
+    success: requiredBoolean(event, "success"),
+    text: requiredString(event, "text"),
+  };
 }
 
 export function decodeVoiceLiveEvent(value: unknown): VoiceLiveEvent {
@@ -722,6 +811,12 @@ export function decodePendingAgentTemplate(value: unknown): string | null {
   return typeof value === "string" && isAgentTemplateId(value) ? value : null;
 }
 
+export function decodePendingEmailLink(value: unknown): EmailLink | null {
+  if (!isDynamicRecord(value) || !isString(value.serverId) || !isString(value.accountId) || !isString(value.messageId))
+    return null;
+  return emailLinkFromParts(value.serverId, value.accountId, value.messageId);
+}
+
 export function decodePendingMarketplaceListing(value: unknown): MarketplaceListingLink | null {
   if (!isDynamicRecord(value) || !isString(value.id)) return null;
   if (value.kind === "agent" && isMarketplaceAgentId(value.id)) return { kind: "agent", id: value.id };
@@ -735,6 +830,11 @@ export function decodeAgentImportSkill(value: unknown): string {
 }
 
 export const decodeVoid = emptyDecoder("IPC returned unexpected data.");
+
+export function decodeHumanCheckPassed(value: unknown): boolean {
+  if (typeof value === "boolean") return value;
+  throw new Error("Invalid human check response.");
+}
 
 export function decodeHostedSite(value: unknown): HostedSiteSummary {
   const site = parseHostedSiteSummary(value);
@@ -790,10 +890,22 @@ export function decodeBillingState(value: unknown): BillingState {
   return state;
 }
 
+export function decodeBillingPlanChangePreview(value: unknown): BillingPlanChangePreview {
+  const preview = parseBillingPlanChangePreview(value);
+  if (!preview) throw new Error("Invalid plan change response.");
+  return preview;
+}
+
 export function decodeBillingDetails(value: unknown): BillingDetails {
   const details = parseBillingDetails(value);
   if (!details) throw new Error("Invalid billing details response.");
   return details;
+}
+
+export function decodeAccountDeletionStatus(value: unknown): AccountDeletionStatus {
+  const status = parseAccountDeletionStatus(value);
+  if (!status) throw new Error("Invalid account deletion response.");
+  return status;
 }
 
 export function decodeReferralState(value: unknown): ReferralState {
@@ -848,6 +960,11 @@ export function decodeServerClaim(value: unknown): ServerClaim {
   const claim = parseServerClaim(value);
   if (!claim) throw new Error("Invalid server claim response.");
   return claim;
+}
+
+export function decodeHostedServerLatency(value: unknown): number | null {
+  if (value === null || (isNumber(value) && Number.isSafeInteger(value) && value >= 1 && value <= 6000)) return value;
+  throw new Error("Invalid server latency.");
 }
 
 export function decodeHostedServerCatalog(value: unknown): HostedServerCatalog {

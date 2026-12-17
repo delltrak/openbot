@@ -1,8 +1,8 @@
 import type { AgentProviderRef } from "@openbot/contracts/agent-providers";
 import type { ConversationMessage, QueueDelivery } from "@openbot/contracts/ipc";
 import { useQuery } from "@tanstack/react-query";
-import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCarPlayConnected } from "@/features/car-play/car-play-native";
 import { useChannel } from "@/features/channels/components/use-channels";
 import { channelRecipient } from "@/features/channels/model/channel-draft";
 import { useGptLiveConversation } from "@/features/chat/components/use-gpt-live-conversation";
@@ -22,6 +22,7 @@ import { showsOnline } from "@/features/workspace/model/server-status";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 import { useAppForeground } from "@/shared/lib/use-app-foreground";
 import { replyVoiceReady } from "../model/reply-voice";
+import { showReplyVoiceMissing } from "../model/reply-voice-missing";
 import {
   beginVoiceCall,
   closeVoiceCall,
@@ -80,7 +81,7 @@ function useSendToOutbox(target: (text: string) => OutboxTarget) {
   const targetRef = useRef(target);
   targetRef.current = target;
   return useCallback(
-    (text: string) => store.add(targetRef.current(text), { text, replyToMessageId: null, files: [] }),
+    (text: string) => store.add(targetRef.current(text), { text, replyToMessageId: null, files: [], spoken: true }),
     [store],
   );
 }
@@ -211,7 +212,8 @@ function useCallOutbox(key: string): readonly OutboxMessage[] {
 }
 
 function useCallForeground(): boolean {
-  return useAppForeground() || voiceCallRunsInBackground;
+  const car = useCarPlayConnected();
+  return useAppForeground() || voiceCallRunsInBackground || car;
 }
 
 function useShownHere(key: string): boolean {
@@ -239,7 +241,7 @@ function GptVoiceCall({ request, online, source }: RunnerProps) {
     onPhoneVoice: () => {
       markGptLiveMissing(serverId);
       if (replyVoiceReady()) beginVoiceCall(request.target, "phone");
-      else router.push("/settings/voice");
+      else showReplyVoiceMissing();
     },
   });
   useCallLifecycle(request, live, source.display);
@@ -247,7 +249,16 @@ function GptVoiceCall({ request, online, source }: RunnerProps) {
 }
 
 function PhoneVoiceCall({ request, online, source }: RunnerProps) {
+  const workspace = useMobileWorkspaceReader();
+  const { kind, id, serverId } = request.target;
+  useEffect(() => {
+    if (online && kind === "agent" && source.provider === "codex")
+      void workspace()
+        .prepareVoiceAgent(id, serverId)
+        .catch(() => undefined);
+  }, [workspace, online, kind, id, serverId, source.provider]);
   const foreground = useCallForeground();
+  const car = useCarPlayConnected();
   const shown = useShownHere(request.key);
   const outboxMessages = useCallOutbox(request.key);
   const live = useLiveConversation({
@@ -255,7 +266,7 @@ function PhoneVoiceCall({ request, online, source }: RunnerProps) {
     online,
     focused: true,
     foreground,
-    background: voiceCallRunsInBackground,
+    background: voiceCallRunsInBackground || car,
     endsOnBack: shown,
     conversation: source.conversation,
     provider: source.provider,

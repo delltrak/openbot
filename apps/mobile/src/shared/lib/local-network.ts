@@ -11,3 +11,15 @@ export function localImageUrl(value: string | null | undefined, base?: string): 
     return null;
   }
 }
+
+export function signInUsesCloud(value: string): boolean {
+  try {
+    const page = new URL(value);
+    if (isOpenBotCloudHostname(page.hostname)) return true;
+    return page.searchParams
+      .getAll("redirect_uri")
+      .some((address) => isOpenBotCloudHostname(new URL(address, page).hostname));
+  } catch {
+    return true;
+  }
+}

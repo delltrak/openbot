@@ -2,6 +2,7 @@ import type { AgentModelId } from "./ipc-agent-identity";
 import type { AgentInstructionFileName } from "./ipc-agent-instructions";
 import type { AccountUsageLimit, AgentAuthState } from "./ipc-agent-status";
 import type { ExternalDestination } from "./ipc-app-auth";
+import { decodedModelId } from "./model-id-encoding";
 import { isOneOf, isString } from "./runtime-values";
 
 export const AGENT_PROVIDERS = [
@@ -71,10 +72,12 @@ export interface AgentProviderDescriptor {
   readonly authKind: AgentAuthState["kind"];
   readonly pickerOrder: number;
   readonly localCodeSignIn: "device" | "paste" | null;
-  readonly windowsCodeSignIn?: "paste" | "link";
+  readonly windowsCodeSignIn?: "link";
   readonly accountSignIn?: "key";
+  readonly accountApiKeySignIn?: true;
   readonly accountCodeSignIn?: "device" | "paste";
   readonly signInPageEnd: "callback" | "page";
+  readonly globalSignInSite?: string;
   readonly mainlandChinaSignInSite?: string;
   readonly skillFolders: readonly [string, ...string[]];
   readonly homeSkills: "native" | "plugin" | "instructions";
@@ -95,12 +98,13 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     onboardingDescription: "Included with OpenBot",
     signInMessage: "Connect ChatGPT to continue.",
     installGuideLink: null,
-    defaultModel: "gpt-6-luna",
+    defaultModel: "gpt-6.3-astra",
     legacyModelPrefix: null,
     authKind: "chatgpt",
     pickerOrder: 1,
     localCodeSignIn: "device",
     accountCodeSignIn: "device",
+    accountApiKeySignIn: true,
     signInPageEnd: "callback",
     skillFolders: [".agents/skills"],
     homeSkills: "native",
@@ -126,6 +130,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     localCodeSignIn: "paste",
     windowsCodeSignIn: "link",
     accountCodeSignIn: "paste",
+    accountApiKeySignIn: true,
     signInPageEnd: "callback",
     skillFolders: [".claude/skills"],
     homeSkills: "plugin",
@@ -191,20 +196,20 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     onboardingDescription: "Google AI Pro or Ultra plan",
     signInMessage: "Sign in with Google to use Gemini.",
     installGuideLink: null,
-    defaultModel: "",
+    defaultModel: "gemini-4-neon",
     legacyModelPrefix: null,
     authKind: "antigravity",
     pickerOrder: 4,
     localCodeSignIn: "paste",
-    windowsCodeSignIn: "paste",
+    accountApiKeySignIn: true,
     signInPageEnd: "callback",
     skillFolders: [".gemini/skills", ".agents/skills"],
     homeSkills: "instructions",
-    workspaceInstructionFiles: [],
+    workspaceInstructionFiles: ["AGENTS.md"],
     workspaceEnforcement: "confined-process",
     steer: "native",
     concurrentTurns: true,
-    reportsUsage: false,
+    reportsUsage: true,
     approvalsInFullAccess: true,
     foldersInFullAccess: true,
   },
@@ -268,6 +273,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     pickerOrder: 7,
     localCodeSignIn: "device",
     signInPageEnd: "page",
+    globalSignInSite: "kimi.ai",
     mainlandChinaSignInSite: "kimi.com",
     skillFolders: [".kimi/skills", ".claude/skills", ".codex/skills", ".agents/skills"],
     homeSkills: "native",
@@ -540,6 +546,23 @@ export function agentSteersTurns(
   );
 }
 
+export function agentHearsAudio(
+  runtime: { provider: AgentProviderRef; model: string },
+  models: readonly { provider: string; id: string; hearsAudio?: boolean | undefined }[],
+): boolean {
+  if (runtime.provider !== "acp")
+    return models.some(
+      (model) => model.provider === runtime.provider && model.id === runtime.model && model.hearsAudio === true,
+    );
+  const agentId = customAgentIdOfModel(runtime.model);
+  return models.some(
+    (model) =>
+      model.provider === runtime.provider &&
+      model.hearsAudio === true &&
+      (agentId === null ? model.id === runtime.model : customAgentIdOfModel(model.id) === agentId),
+  );
+}
+
 export function agentProviderName(provider: AgentProviderId): string {
   return AGENT_PROVIDER_DESCRIPTOR_TABLE[provider].displayName;
 }
@@ -596,11 +619,28 @@ export function isLocalOnlyProvider(provider: AgentProviderId): boolean {
   return isOneOf(LOCAL_ONLY_PROVIDERS, provider);
 }
 
+export const UNPOOLED_ACCOUNT_PROVIDERS = ["antigravity"] as const satisfies readonly AgentProviderId[];
+
+export function poolsProviderAccounts(provider: AgentProviderRef): boolean {
+  return !isOneOf(UNPOOLED_ACCOUNT_PROVIDERS, provider);
+}
+
 export const KEY_ONLY_PROVIDERS = ["inception", "deepseek", "openrouter"] as const satisfies readonly AgentProviderId[];
 export type KeyOnlyProviderId = (typeof KEY_ONLY_PROVIDERS)[number];
 
 export function isKeyOnlyProvider(provider: AgentProviderRef): provider is KeyOnlyProviderId {
   return isOneOf(KEY_ONLY_PROVIDERS, provider);
+}
+
+export const PROMPT_SUGGESTION_PROVIDERS = [
+  "claude",
+  "codex",
+  "pi",
+  ...KEY_ONLY_PROVIDERS,
+] as const satisfies readonly AgentProviderId[];
+
+export function suggestsNextMessage(provider: AgentProviderRef): boolean {
+  return isOneOf(PROMPT_SUGGESTION_PROVIDERS, provider);
 }
 
 export function pasteCodeSignInSupported(platform: string): boolean {
@@ -609,6 +649,10 @@ export function pasteCodeSignInSupported(platform: string): boolean {
 
 export function browserAddressPasteSupported(provider: AgentProviderId, platform: string): boolean {
   return provider === "antigravity" && platform !== "win32";
+}
+
+export function browserSignInOnThisComputer(provider: AgentProviderId, platform: string): boolean {
+  return provider !== "antigravity" || platform !== "win32";
 }
 
 export const CUSTOM_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -674,8 +718,12 @@ export function isFreeOpencodeModel(id: string, name: string): boolean {
 
 export function accountUsageCoversModel(provider: AgentProviderId, model: string | null | undefined): boolean {
   if (provider === "opencode") return Boolean(model?.toLowerCase().startsWith("opencode-go/"));
-  if (provider === "antigravity") return !/^(?:claude|gpt)/iu.test(model ?? "");
+  if (provider === "antigravity") return !/^(?:claude|gpt)/iu.test(decodedModelId(model ?? ""));
   return true;
+}
+
+export function accountUsageHasReading(limit: Pick<AccountUsageLimit, "primary" | "secondary" | "groups">): boolean {
+  return Boolean(limit.primary || limit.secondary || limit.groups?.some((group) => group.primary || group.secondary));
 }
 
 export function usageQuotaForModel(
@@ -691,7 +739,7 @@ export function usageGroupForModel<Group extends { models: readonly string[] }>(
   groups: readonly Group[],
   model: string,
 ): Group | undefined {
-  const id = new Set(modelWords(model));
+  const id = new Set(modelWords(decodedModelId(model)));
   let best: { group: Group; length: number } | undefined;
   for (const group of groups)
     for (const listed of group.models) {

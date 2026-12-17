@@ -3,6 +3,7 @@ import type { MarketplaceListingLink } from "@openbot/contracts/marketplace-link
 import { MAC_APPS_LIMIT_CAPABILITY } from "@openbot/contracts/team-protocol/mac-apps-limit-v1";
 import type { BrowserViewRuntime } from "@openbot/ui/features/browser/BrowserLiveView";
 import type { MarketplaceAppsBlock } from "@openbot/ui/features/marketplace/marketplace-model";
+import type { SettingsPageBack } from "@openbot/ui/features/settings/SettingsDialogShell";
 import type { ComponentProps } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, Loading, omit, Show } from "solid-js";
 import type { AgentTemplateInstallCalls } from "./features/agent-templates/agent-templates-port";
@@ -31,6 +32,7 @@ import {
   marketplacePlugins,
   marketplacePluginsForServer,
 } from "./features/settings/marketplace-plugin-source";
+import { matchesShortcut } from "./keyboard-shortcut-preference";
 import {
   AgentTemplateInstall,
   GlobalSearch,
@@ -53,6 +55,7 @@ export function JoinServerOverlay(props: { open: boolean } & ComponentProps<type
 export function MarketplaceOverlay(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onBack?: ((back: SettingsPageBack | null) => void) | undefined;
   server: ServerSummary | undefined;
   agents: readonly MarketplaceAgentRow[];
   activeAgentId: string;
@@ -153,6 +156,7 @@ export function MarketplaceOverlay(props: {
           agentUpdateServerId={remoteAdminServer(props.server, "agent-update-v1")?.id}
           xApp={manage() && serverCanAdminister(props.server, "agent-install-v1")}
           githubSkills={manage() && serverCanAdminister(props.server, "github-skills-v1")}
+          skillLibrary={manage() && serverCanAdminister(props.server, "skill-library-v1")}
           onOpenChange={(open) => {
             if (!open) {
               props.onPluginSlugConsumed();
@@ -160,6 +164,7 @@ export function MarketplaceOverlay(props: {
             }
             props.onOpenChange(open);
           }}
+          onBack={props.onBack}
           onTrySkill={
             composerFree()
               ? (agentId, skill) => appendExample(agentId, (target) => controller.appendSkillExample(target, skill))
@@ -189,6 +194,7 @@ export function MarketplaceOverlay(props: {
           pluginHostView={pluginHostView()}
           pluginAccounts={serverSupportsCapability(props.server, "mcp-accounts-v1")}
           pluginAccess={serverCanAdminister(props.server, "mcp-access-v1")}
+          t3CodeFind={serverCanAdminister(props.server, "t3-code-v1")}
           onRunPluginPrompt={
             composerFree()
               ? (agentId, prompt) =>
@@ -249,7 +255,11 @@ export function ServerSettingsOverlay(
         }
         hostUpdate={
           remoteUpdateServer(props.server)
-            ? { ...props.hostUpdate, canManage: serverRoleCanAdminister(props.server) }
+            ? {
+                ...props.hostUpdate,
+                canManage: serverRoleCanAdminister(props.server),
+                earlyAccess: serverCanAdminister(props.server, "host-update-early-access-v1"),
+              }
             : undefined
         }
       />
@@ -262,7 +272,7 @@ export function GlobalSearchOverlay(props: ComponentProps<typeof GlobalSearch>) 
   return (
     <Show when={props.open}>
       <Loading>
-        <GlobalSearch open={true} {...search} />
+        <GlobalSearch open={true} {...search} isToggleShortcut={(event) => matchesShortcut(event, "globalSearch")} />
       </Loading>
     </Show>
   );

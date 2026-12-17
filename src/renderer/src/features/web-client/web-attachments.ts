@@ -4,6 +4,7 @@ import { type AttachmentSummary, type FilePreview, filePreviewKindForFile } from
 import { base64ToBytes } from "@openbot/team-client/base64";
 import type { RemoteDownloadWatch } from "@openbot/team-client/remote-peer";
 import { currentText } from "@openbot/ui/text";
+import { usesOpenBotCloudRedirect } from "./cloud-page";
 import type { WebAttachmentMedia } from "./web-attachment-media";
 import { createDownloadLimit, type DownloadLimit } from "./web-download-limit";
 import { createWebFileSaver } from "./web-file-download";
@@ -113,7 +114,7 @@ function previewOf(name: string, mimeType: string, bytes: Uint8Array<ArrayBuffer
 
 export async function openWebLink(value: string): Promise<void> {
   const url = new URL(value);
-  if (url.protocol !== "https:" && url.protocol !== "http:")
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || usesOpenBotCloudRedirect(url))
     throw new Error(currentText().t("webClient.error.linkBlocked"));
   window.open(url.href, "_blank", "noopener,noreferrer");
 }
