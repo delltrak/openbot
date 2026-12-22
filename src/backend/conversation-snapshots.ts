@@ -456,7 +456,8 @@ export function isClaudeLocalCommand(text: string): boolean {
 }
 
 export function isClaudeInterruptMarker(text: string): boolean {
-  return /^\[Request interrupted by user[^\]]*\]$/.test(text.trim());
+  const marker = text.trim();
+  return marker.startsWith("[Request interrupted by user") && marker.indexOf("]") === marker.length - 1;
 }
 
 function isStoredClaudeNotice(message: ConversationMessage): boolean {

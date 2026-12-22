@@ -5,6 +5,12 @@ export const messages = {
   "status.agent.followUpsFailedTitle": "Prüfungen von {pull} beheben",
   "status.agent.followUpsFailedReason": "Eine GitHub-Prüfung für den letzten Commit ist fehlgeschlagen.",
   "status.agent.mcpToolApproval": "App {app} verwenden: {tool}",
+  "status.agent.mcpConsentAllowOnce": "Einmal erlauben",
+  "status.agent.mcpConsentAllowOnceDetail": "Diese Anfrage von {name} erlauben.",
+  "status.agent.mcpConsentAllowAlways": "Immer erlauben",
+  "status.agent.mcpConsentAllowAlwaysDetail": "Diesen Zugriff für künftige Anfragen von {name} merken.",
+  "status.agent.mcpConsentDecline": "Nicht erlauben",
+  "status.agent.mcpConsentDeclineDetail": "Der Zugriff bleibt gesperrt.",
   "status.agent.claudeWriteOutside":
     "In {path} schreiben, außerhalb des Agentenarbeitsbereichs, des geteilten Ordners und der temporären Ordner.",
   "status.agent.contextCleared": "Kontext geleert. Hier beginnt ein neuer Chat.",
@@ -192,9 +198,13 @@ export const messages = {
   "status.agent.gmailSend.attachments": "Anhänge",
   "status.agent.gmailSend.noSubject": "(kein Betreff)",
   "status.agent.gmailSend.bodyCut": "Die E-Mail ist länger. Öffne den Entwurf in Gmail, um alles zu lesen.",
+  "status.agent.outlookSend.bodyCut": "Die E-Mail ist länger. Öffne den Entwurf in Outlook, um alles zu lesen.",
+  "status.agent.gmailSend.redirectedLinks":
+    "Gmail hat die Links unten in Google-Weiterleitungslinks geändert. Der Empfänger bekommt die Weiterleitungslinks. Um die ursprünglichen Links zu senden, sende diese E-Mail nicht und korrigiere den Entwurf in Gmail.",
   "status.agent.gmailSend.textVersion": "Mail-Apps, die nur reinen Text zeigen, zeigen diese Version:",
   "status.agent.gmailSend.send": "E-Mail senden",
   "status.agent.gmailSend.cancel": "Nicht senden",
   "status.agent.gmailSend.sendAlways": "Senden, nicht mehr fragen",
   "status.agent.gmailSend.automaticTitle": "Diese E-Mail wird gesendet",
+  "status.agent.questionLateSkipped": "Ich habe diese Frage übersprungen.",
 } as const satisfies PartialTranslation<typeof source>;

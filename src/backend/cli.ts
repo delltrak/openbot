@@ -777,6 +777,10 @@ export function parseBunVersion(output: string): string {
   return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
 }
 
+export function claudeRestoresUsageTotals(version: string): boolean {
+  return isMinimumVersion(version, [2, 1, 280]);
+}
+
 export function claudeTakesPromptSnapshotFlag(version: string): boolean {
   return isMinimumVersion(version, [2, 1, 263]);
 }
@@ -1381,9 +1385,18 @@ function loginShellCommand(
 const LOGIN_SHELL_TIMEOUT_MS = 5_000;
 const LOGIN_SHELL_MAX_OUTPUT_BYTES = 64 * 1024;
 
+interface LoginShellLimits {
+  readonly timeoutMs: number;
+  readonly terminateGraceMs: number;
+}
+
+const LOOKUP_SHELL_LIMITS: LoginShellLimits = { timeoutMs: LOGIN_SHELL_TIMEOUT_MS, terminateGraceMs: 0 };
+const RECOVERY_SHELL_LIMITS: LoginShellLimits = { timeoutMs: 120_000, terminateGraceMs: 10_000 };
+
 export function runInLoginShell(
   script: string,
   shell = loginShellCommand(),
+  limits = LOOKUP_SHELL_LIMITS,
 ): Effect.Effect<string, ProviderClientOperationError> {
   return Effect.callback<string, ProviderClientOperationError>((resume) => {
     const resolve = (value: string) => resume(Effect.succeed(value));
@@ -1397,18 +1410,34 @@ export function runInLoginShell(
     const chunks: Buffer[] = [];
     let size = 0;
     let failure: Error | null = null;
-    const stop = (error: Error) => {
-      if (failure) return;
-      failure = error;
-      child.stdout.destroy();
-      child.stderr.destroy();
+    let killTimer: NodeJS.Timeout | undefined;
+    const signalGroup = (signal: NodeJS.Signals) => {
       try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        if (child.pid !== undefined) process.kill(-child.pid, signal);
       } catch {}
     };
+    const kill = () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      signalGroup("SIGKILL");
+    };
+    const stop = (error: Error, graceMs = 0) => {
+      if (failure) return;
+      failure = error;
+      if (graceMs === 0) {
+        kill();
+        return;
+      }
+      signalGroup("SIGTERM");
+      killTimer = setTimeout(kill, graceMs);
+    };
     const timer = setTimeout(
-      () => stop(new Error(`The login shell did not finish in ${LOGIN_SHELL_TIMEOUT_MS / 1000} seconds.`)),
-      LOGIN_SHELL_TIMEOUT_MS,
+      () =>
+        stop(
+          new Error(`The login shell did not finish in ${limits.timeoutMs / 1000} seconds.`),
+          limits.terminateGraceMs,
+        ),
+      limits.timeoutMs,
     );
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;
@@ -1424,41 +1453,67 @@ export function runInLoginShell(
     child.once("close", (code, signal) => {
       finished = true;
       clearTimeout(timer);
-      if (failure) reject(failure);
-      else if (code !== 0) reject(new Error(`The login shell exited with ${signal ?? `code ${code}`}.`));
+      clearTimeout(killTimer);
+      if (failure) {
+        signalGroup("SIGKILL");
+        reject(failure);
+      } else if (code !== 0) reject(new Error(`The login shell exited with ${signal ?? `code ${code}`}.`));
       else resolve(Buffer.concat(chunks).toString("utf8"));
     });
     return Effect.sync(() => {
       clearTimeout(timer);
-      if (!finished) stop(new Error("Login shell interrupted."));
+      clearTimeout(killTimer);
+      if (finished) return;
+      failure ??= new Error("Login shell interrupted.");
+      kill();
     });
   });
 }
 
 const LOGIN_PATH_TTL_MS = 60_000;
+const LOGIN_PATH_RECOVERY_DELAY_MS = 30_000;
+const LOGIN_PATH_RECOVERY_READS = 10;
 
 let loginPath: { value: Deferred.Deferred<readonly string[]>; readAt: number } | null = null;
 let loginPathRefreshing = false;
+let lastShellPath: string | null = null;
 
-const readLoginPath = (): Effect.Effect<readonly string[]> =>
-  runInLoginShell('printf %s "$PATH"').pipe(
-    Effect.catch(() => Effect.succeed("")),
-    Effect.map((stdout) => stdout.split(/\r?\n/u).pop()?.trim() ?? ""),
+const readShellPath = Effect.fnUntraced(function* (limits: LoginShellLimits) {
+  const stdout = yield* runInLoginShell('printf %s "$PATH"', loginShellCommand(), limits);
+  const shellPath = stdout.split(/\r?\n/u).pop()?.trim();
+  if (!shellPath) return yield* providerFailure(new Error("The login shell gave an empty PATH."));
+  lastShellPath = shellPath;
+  return shellPath;
+});
+
+const readLoginPath = (limits = LOOKUP_SHELL_LIMITS): Effect.Effect<readonly string[]> =>
+  readShellPath(limits).pipe(
+    Effect.catch(({ cause }) =>
+      Effect.sync(() => {
+        logger.warn("The login shell did not give its PATH.", {
+          message: cause instanceof Error ? cause.message : String(cause),
+          keptLast: lastShellPath !== null,
+        });
+        return lastShellPath ?? "";
+      }),
+    ),
     Effect.map((shellPath) => [
       ...new Set([...shellPath.split(delimiter), ...(process.env.PATH ?? "").split(delimiter)].filter(Boolean)),
     ]),
   );
 
+const replaceLoginPath = Effect.fnUntraced(function* (limits = LOOKUP_SHELL_LIMITS) {
+  const folders = yield* readLoginPath(limits);
+  const value = Deferred.makeUnsafe<readonly string[]>();
+  yield* Deferred.succeed(value, folders);
+  loginPath = { value, readAt: Date.now() };
+});
+
 const refreshLoginPath = Effect.fn("Cli.refreshLoginPath")(function* () {
   if (loginPathRefreshing) return;
   loginPathRefreshing = true;
   yield* Effect.forkDetach(
-    Effect.gen(function* () {
-      const folders = yield* readLoginPath();
-      const value = Deferred.makeUnsafe<readonly string[]>();
-      yield* Deferred.succeed(value, folders);
-      loginPath = { value, readAt: Date.now() };
-    }).pipe(
+    replaceLoginPath().pipe(
       Effect.ignore,
       Effect.ensuring(
         Effect.sync(() => {
@@ -1482,6 +1537,22 @@ export const loginSearchPath = Effect.fn("Cli.loginSearchPath")(function* () {
   yield* Deferred.done(value, exit);
   return yield* exit;
 }, Effect.uninterruptible);
+
+export function loginShellUnread(): boolean {
+  return loginPath !== null && lastShellPath === null;
+}
+
+export function forgetLoginPath(): void {
+  if (loginPath && Deferred.isDoneUnsafe(loginPath.value)) loginPath = null;
+}
+
+export const recoverLoginPath = Effect.fn("Cli.recoverLoginPath")(function* () {
+  for (let read = 0; lastShellPath === null && read < LOGIN_PATH_RECOVERY_READS; read += 1) {
+    yield* Effect.sleep(LOGIN_PATH_RECOVERY_DELAY_MS);
+    if (lastShellPath === null) yield* replaceLoginPath(RECOVERY_SHELL_LIMITS);
+  }
+  return lastShellPath !== null;
+});
 
 export const agentLaunchPath = Effect.fn("Cli.agentLaunchPath")(function* (
   platform: NodeJS.Platform = process.platform,

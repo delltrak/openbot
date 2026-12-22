@@ -416,14 +416,14 @@ export function createMainWindowController({
 
     if (onTilingLinuxDesktop) window.webContents.setZoomMode("isolated");
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    window.webContents.on("did-navigate", onRendererLoadStarted);
     window.webContents.on("did-navigate", () => {
+      onRendererLoadStarted();
       applyMainWindowZoom(window);
       applyMainWindowMinimumSize(window);
     });
-    window.webContents.on("render-process-gone", onRendererGone);
     window.webContents.once("destroyed", onRendererGone);
     window.webContents.on("render-process-gone", (_event, details) => {
+      onRendererGone();
       logger.warn("The main window renderer stopped.", { reason: details.reason, exitCode: details.exitCode });
       if (firstLoadPending) firstLoadRendererExits.push(isBlockedSandboxedRenderer(details));
       const now = Date.now();

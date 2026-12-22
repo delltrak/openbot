@@ -27,6 +27,10 @@ export interface ResolvedWorkspaceFile extends ResolvedSharedFile {
 
 const LOCATION_SUFFIX = /(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/u;
 
+export function withoutLocationSuffix(path: string): string {
+  return path.replace(LOCATION_SUFFIX, "");
+}
+
 function withoutSlashBeforeDrive(path: string): string {
   return process.platform === "win32" && /^[/\\][A-Za-z]:[/\\]/u.test(path) ? path.slice(1) : path;
 }
@@ -76,12 +80,12 @@ function counterpartWorkspaceRoot(workspacePath: string, agentId: string): strin
 
 export function isWithin(root: string, candidate: string): boolean {
   const relativePath = relative(root, candidate);
-  return (
-    relativePath !== "" && relativePath !== ".." && !relativePath.startsWith(`..${sep}`) && !isAbsolute(relativePath)
-  );
+  if (!relativePath || isAbsolute(relativePath)) return false;
+  const [first] = relativePath.split(sep, 1);
+  return first !== "..";
 }
 
-function decodePath(value: string): string {
+export function decodePath(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {

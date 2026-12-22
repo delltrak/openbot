@@ -48,7 +48,8 @@ import { isModelSwitchErrorEvent, type ModelSwitchErrorEvent } from "./team-prot
 import { isProviderAccountsReload, type ProviderAccountsReload } from "./team-protocol/provider-accounts-events-v1";
 import { isWorkflowSpotEvent, type WorkflowSpotEvent } from "./team-protocol/workflow-presence-v1";
 
-export type AgentTurnOrigin = "user" | "routine" | "agent" | "unknown";
+const turnOrigins = ["user", "routine", "agent", "unknown"] as const;
+export type AgentTurnOrigin = (typeof turnOrigins)[number];
 
 export const AGENT_STEP_ACTIVITIES = [
   "searching",
@@ -64,10 +65,6 @@ export type AgentStepActivity = (typeof AGENT_STEP_ACTIVITIES)[number];
 
 export function agentStepActivity(value: string | undefined): AgentStepActivity | null {
   return AGENT_STEP_ACTIVITIES.find((activity) => activity === value) ?? null;
-}
-
-function isAgentTurnOrigin(value: unknown): value is AgentTurnOrigin {
-  return value === "user" || value === "routine" || value === "agent" || value === "unknown";
 }
 
 export interface RoutineReportTarget {
@@ -412,7 +409,7 @@ export function isAgentEvent(value: unknown): value is AgentEvent {
         isString(value.agentId) &&
         isString(value.threadId) &&
         isString(value.turnId) &&
-        (value.origin === undefined || isAgentTurnOrigin(value.origin)) &&
+        (value.origin === undefined || turnOrigins.some((origin) => origin === value.origin)) &&
         (value.quiet === undefined || value.quiet === true) &&
         (value.continues === undefined || value.continues === true) &&
         (value.answersUser === undefined || value.answersUser === true) &&

@@ -246,6 +246,8 @@ export const messages = {
     "Endpoint „{provider}” odrzucił swój klucz API lub nagłówki. Wpisz je ponownie w Ustawieniach serwera → Dostawcy, a potem spróbuj ponownie.",
   "error.provider.customEndpointAccessRefused":
     "Endpoint „{provider}” odrzucił żądanie. Jego klucz API lub nagłówki mogą być błędne albo jego konto nie może używać tego modelu. Sprawdź je w Ustawieniach serwera → Dostawcy lub wybierz inny model. Potem spróbuj ponownie.",
+  "error.provider.customEndpointRefusalReason":
+    "Endpoint „{provider}” odrzucił żądanie. Spróbuj później, sprawdź go w Ustawieniach serwera → Dostawcy lub wybierz inny model. Powód:\n{detail}",
   "error.provider.customEndpointKeyMissing":
     "Endpoint „{provider}” wymaga klucza API. Dodaj klucz w Ustawieniach serwera → Dostawcy, a potem spróbuj ponownie.",
   "error.provider.customEndpointEffortRefused":
@@ -273,6 +275,8 @@ export const messages = {
   "error.provider.opencodeEventTooLarge":
     "OpenCode zatrzymał się, ponieważ agent otworzył plik zbyt duży dla OpenCode. Zatrzymało to pracę wszystkich agentów OpenCode jednocześnie. Wyślij wiadomość ponownie. Poproś agentów, aby nie otwierali plików większych niż około 7 MB.",
   "error.provider.opencodeStillStarting": "OpenCode nie zakończył ładowania na czas. OpenBot spróbuje ponownie.",
+  "error.provider.opencodeLocalServiceBlocked":
+    "OpenCode nie może połączyć się z własną usługą lokalną na komputerze, na którym działa. Może to blokować zapora, aplikacja zabezpieczająca albo aplikacja proxy lub VPN. Zezwól na OpenCode w tej aplikacji, a potem spróbuj ponownie.",
   "error.provider.opencodeRateLimited":
     "Dostawca modelu odrzucił żądanie z powodu limitu zapytań. Zaczekaj kilka minut lub wybierz inny model, a potem spróbuj ponownie.\n{detail}",
   "error.provider.opencodeBilling":
@@ -344,6 +348,8 @@ export const messages = {
   "error.provider.channelNoAnswer":
     "{provider} zakończył turę bez odpowiedzi. Na kanale kliknij Dalej, aby uruchomić zadanie ponownie, albo Przekaż, aby dać je innemu członkowi.",
   "error.provider.acpProcessStopped": "{provider} zatrzymał się przed odpowiedzią. Wyślij wiadomość ponownie.",
+  "error.provider.acpProcessStoppedWithOutput":
+    "{provider} zatrzymał się przed odpowiedzią. Wyślij wiadomość ponownie. Napisał: {detail}",
   "error.provider.lowMemoryStopped":
     "{provider} zatrzymał się, gdy na tym serwerze brakowało pamięci. Pozwól pracować mniejszej liczbie agentów naraz, a potem wyślij wiadomość ponownie.",
   "error.provider.lowMemoryStoppedHosted":
@@ -384,7 +390,7 @@ export const messages = {
     "Gemini odrzucił to żądanie. Wybierz inny model i wyślij wiadomość ponownie. Jeśli znów się nie uda, rozpocznij nowy czat.\n{detail}",
   "error.provider.antigravityNetwork": "Gemini utracił połączenie z Google. Wyślij wiadomość ponownie. ({cause})",
   "error.provider.antigravitySessionRejected":
-    "Gemini odrzucił to żądanie i nie podał przyczyny. Może to powodować element historii czatu, na przykład obraz otwarty przez agenta. OpenBot rozpoczął nową sesję Gemini z historią czatu. Spróbuj ponownie. Jeśli błąd się powtarza, wybierz inny model.",
+    "Gemini odrzucił to żądanie i nie podał przyczyny. OpenBot rozpoczął nową sesję Gemini z historią czatu. Spróbuj ponownie. Jeśli błąd się powtarza, wybierz inny model.",
   "error.provider.antigravityHistoryUnreadable":
     "Gemini nie mógł odczytać zapisanej historii tego czatu. OpenBot uruchomił nową sesję Gemini z historią czatu. Wyślij wiadomość ponownie.",
   "error.provider.acpTurnStuck":
@@ -437,6 +443,10 @@ export const messages = {
   "error.provider.kimiNotStarted": "Nie udało się uruchomić Kimi. Uruchom `kimi --version` w terminalu.",
   "error.provider.kimiVersionUnreadable": "Nie można odczytać wersji Kimi CLI.",
   "error.provider.kimiSignIn": "Zaloguj się przez Kimi Code, aby używać Kimi.",
+  "error.provider.kimiAccessDenied":
+    "Kimi odmówiło dostępu (HTTP 403). Sprawdź, czy Twój plan obejmuje Kimi Code i wybrany model.",
+  "error.provider.kimiRejectedRequest":
+    "Kimi odrzuciło żądanie (HTTP {status}). Zanim spróbujesz ponownie, sprawdź model, pliki i połączone aplikacje.",
   "error.provider.devinSignIn": "Zaloguj się do Devin, aby z niego korzystać.",
   "error.provider.copilotSignIn": "Zaloguj się przez GitHub lub ustaw COPILOT_GITHUB_TOKEN, aby używać GitHub Copilot.",
   "error.provider.mistralSignIn": "Zaloguj się przez Mistral lub ustaw MISTRAL_API_KEY, aby używać Mistral.",
@@ -445,8 +455,12 @@ export const messages = {
   "error.provider.hermesVersionUnreadable": "Nie można odczytać wersji Hermes Agent.",
   "error.provider.hermesSignIn":
     "Zaloguj się przez Nous Portal lub uruchom `hermes setup` w terminalu, aby używać Hermes.",
+  "error.provider.hermesImageRejected":
+    "Model nie mógł użyć obrazu z tego czatu. Wyślij mniejszy obraz lub użyj innego pliku.",
+  "error.provider.hermesRequestInvalid":
+    "Model odrzucił format żądania z Hermes. Rozpocznij nowy czat lub wybierz inny model.",
   "error.provider.hermesTurnFailed":
-    "Hermes nie mógł dokończyć tej tury. Jeśli odpowiedź podaje powód, postępuj zgodnie z nią. Jeśli nie, serwer MCP tego agenta może być niedostępny: sprawdź go w Marketplace, Aplikacje, a potem wyślij wiadomość ponownie.",
+    "Hermes nie mógł dokończyć tej tury. Jeśli odpowiedź powyżej podaje powód, postępuj zgodnie z nią. Jeśli nie, wyślij wiadomość ponownie albo wybierz inny model dla tego agenta.",
   "error.provider.hermesProviderFailed":
     "Hermes nie mógł dokończyć tej tury, bo dostawca modelu zwrócił błąd. Postępuj zgodnie z komunikatem dostawcy poniżej albo wybierz inny model dla tego agenta, a potem wyślij wiadomość ponownie.\n{detail}",
   "error.provider.hermesRefused":
@@ -480,6 +494,8 @@ export const messages = {
     "Dostawca {provider} nie przyjął wcześniejszego rozumowania z tego czatu, ponieważ otrzymało je inne konto lub inny klucz API. OpenBot rozpoczął nową sesję {provider} z historią czatu. Spróbuj ponownie.",
   "error.provider.blankHistoryText":
     "Model nie przyjął tego czatu, ponieważ jego zapisana historia zawiera pustą wiadomość. OpenBot rozpoczął nową sesję {provider} z historią czatu. Spróbuj ponownie.",
+  "error.provider.duplicateToolResult":
+    "Model nie przyjął tego czatu, ponieważ jego zapisana historia zawiera dwa wyniki jednego wywołania narzędzia. OpenBot rozpoczął nową sesję {provider} z historią czatu. Spróbuj ponownie.",
   "error.provider.codexHistoryItemMissing":
     "Codex nie mógł kontynuować tego czatu, ponieważ w jego zapisanej historii brakuje elementu. OpenBot rozpoczął nową sesję Codex z historią czatu. Spróbuj ponownie.",
   "error.provider.codexRequestRefused":

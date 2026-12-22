@@ -5,6 +5,12 @@ export const messages = {
   "status.agent.followUpsFailedTitle": "Controles van {pull} herstellen",
   "status.agent.followUpsFailedReason": "Een GitHub-controle is mislukt bij de laatste commit.",
   "status.agent.mcpToolApproval": "De app {app} gebruiken: {tool}",
+  "status.agent.mcpConsentAllowOnce": "Eén keer toestaan",
+  "status.agent.mcpConsentAllowOnceDetail": "Dit verzoek van {name} toestaan.",
+  "status.agent.mcpConsentAllowAlways": "Altijd toestaan",
+  "status.agent.mcpConsentAllowAlwaysDetail": "Deze toegang onthouden voor volgende verzoeken van {name}.",
+  "status.agent.mcpConsentDecline": "Niet toestaan",
+  "status.agent.mcpConsentDeclineDetail": "De toegang blijft geblokkeerd.",
   "status.agent.claudeWriteOutside":
     "{path} schrijven, buiten de werkruimte van de agent, de gedeelde map en de tijdelijke mappen.",
   "status.agent.contextCleared": "Context gewist. Hier begint een nieuwe chat.",
@@ -221,9 +227,13 @@ export const messages = {
   "status.agent.gmailSend.attachments": "Bijlagen",
   "status.agent.gmailSend.noSubject": "(geen onderwerp)",
   "status.agent.gmailSend.bodyCut": "De e-mail is langer. Open het concept in Gmail om alles te lezen.",
+  "status.agent.outlookSend.bodyCut": "De e-mail is langer. Open het concept in Outlook om alles te lezen.",
+  "status.agent.gmailSend.redirectedLinks":
+    "Gmail heeft de links hieronder veranderd in doorstuurlinks van Google. De ontvanger krijgt de doorstuurlinks. Wil je de oorspronkelijke links versturen? Verstuur deze e-mail dan niet en pas het concept aan in Gmail.",
   "status.agent.gmailSend.textVersion": "Mail-apps die alleen platte tekst tonen, tonen deze versie:",
   "status.agent.gmailSend.send": "E-mail versturen",
   "status.agent.gmailSend.cancel": "Niet versturen",
   "status.agent.gmailSend.sendAlways": "Versturen, niet meer vragen",
   "status.agent.gmailSend.automaticTitle": "Deze e-mail wordt verstuurd",
+  "status.agent.questionLateSkipped": "Ik heb deze vraag overgeslagen.",
 } as const satisfies PartialTranslation<typeof source>;

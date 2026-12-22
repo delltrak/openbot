@@ -5,6 +5,12 @@ export const messages = {
   "status.agent.followUpsFailedTitle": "{pull} のチェックを修正",
   "status.agent.followUpsFailedReason": "最新のコミットで GitHub のチェックが失敗しました。",
   "status.agent.mcpToolApproval": "{app} アプリを使用: {tool}",
+  "status.agent.mcpConsentAllowOnce": "今回のみ許可",
+  "status.agent.mcpConsentAllowOnceDetail": "{name} のこのリクエストを許可します。",
+  "status.agent.mcpConsentAllowAlways": "常に許可",
+  "status.agent.mcpConsentAllowAlwaysDetail": "今後の {name} のリクエストでもこのアクセスを記憶します。",
+  "status.agent.mcpConsentDecline": "許可しない",
+  "status.agent.mcpConsentDeclineDetail": "アクセスはブロックされたままです。",
   "status.agent.claudeWriteOutside":
     "{path} に書き込みます。これはエージェントのワークスペース、共有フォルダー、一時フォルダーの外です。",
   "status.agent.contextCleared": "コンテキストを消去しました。ここから新しいチャットが始まります。",
@@ -187,9 +193,13 @@ export const messages = {
   "status.agent.gmailSend.attachments": "添付ファイル",
   "status.agent.gmailSend.noSubject": "(件名なし)",
   "status.agent.gmailSend.bodyCut": "メールはもっと長いです。全文は Gmail で下書きを開いて確認してください。",
+  "status.agent.outlookSend.bodyCut": "メールはもっと長いです。全文は Outlook で下書きを開いて確認してください。",
+  "status.agent.gmailSend.redirectedLinks":
+    "Gmail が下のリンクを Google のリダイレクト リンクに変更しました。受信者にはリダイレクト リンクが届きます。元のリンクを送るには、このメールを送信せずに、Gmail で下書きを修正してください。",
   "status.agent.gmailSend.textVersion": "プレーンテキストだけを表示するメールアプリでは、この版が表示されます:",
   "status.agent.gmailSend.send": "メールを送信",
   "status.agent.gmailSend.cancel": "送信しない",
   "status.agent.gmailSend.sendAlways": "送信して今後は確認しない",
   "status.agent.gmailSend.automaticTitle": "このメールを送信します",
+  "status.agent.questionLateSkipped": "この質問はスキップしました。",
 } as const satisfies PartialTranslation<typeof source>;

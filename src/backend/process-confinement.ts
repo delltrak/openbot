@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { type AgentProviderId, agentProviderDescriptor } from "@openbot/contracts/agent-providers";
 import { sourceText } from "@openbot/i18n/source";
 import { workspaceTemporaryPaths } from "./agent/workspace-sandbox";
 import { isPathInside } from "./path-containment";
@@ -507,6 +508,10 @@ export function canConfineProcesses(platform: NodeJS.Platform = process.platform
   return platform === "darwin";
 }
 
+export function workspaceOnlyUnavailable(provider: AgentProviderId): boolean {
+  return agentProviderDescriptor(provider).workspaceEnforcement === "confined-process" && !canConfineProcesses();
+}
+
 function unavailable(tool: string): string {
   return sourceText("error.agent.workspaceOnlyToolMissing", { tool });
 }
@@ -530,6 +535,7 @@ function seatbeltProfile(
   const lockFiles = unique(lockFilesIn.flatMap(realPaths)).flatMap((folder) => [
     `(regex ${sbplString(`^${regexText(folder)}/(.+/)?\\.(-|[A-Za-z0-9_])+\\.lock$`)})`,
     `(regex ${sbplString(`^${regexText(folder)}/(.+/)?\\.leases(/[^/]+)?$`)})`,
+    `(regex ${sbplString(`^${regexText(folder)}/[^/]+/(locks|leases)(/|$)`)})`,
   ]);
   const names = inProjects?.names.map(regexText).join("|");
   const denied = [

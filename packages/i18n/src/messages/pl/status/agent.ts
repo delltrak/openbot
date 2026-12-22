@@ -5,6 +5,12 @@ export const messages = {
   "status.agent.followUpsFailedTitle": "Napraw kontrole {pull}",
   "status.agent.followUpsFailedReason": "Kontrola GitHub ostatniego commitu nie powiodła się.",
   "status.agent.mcpToolApproval": "Użyj aplikacji {app}: {tool}",
+  "status.agent.mcpConsentAllowOnce": "Zezwól raz",
+  "status.agent.mcpConsentAllowOnceDetail": "Zezwól na to żądanie {name}.",
+  "status.agent.mcpConsentAllowAlways": "Zawsze zezwalaj",
+  "status.agent.mcpConsentAllowAlwaysDetail": "Zapamiętaj ten dostęp dla przyszłych żądań {name}.",
+  "status.agent.mcpConsentDecline": "Nie zezwalaj",
+  "status.agent.mcpConsentDeclineDetail": "Dostęp pozostaje zablokowany.",
   "status.agent.claudeWriteOutside":
     "Zapis {path} poza obszarem roboczym agenta, folderem współdzielonym i folderami tymczasowymi.",
   "status.agent.contextCleared": "Kontekst wyczyszczony. Tutaj zaczyna się nowy czat.",
@@ -202,9 +208,13 @@ export const messages = {
   "status.agent.gmailSend.attachments": "Załączniki",
   "status.agent.gmailSend.noSubject": "(bez tematu)",
   "status.agent.gmailSend.bodyCut": "E-mail jest dłuższy. Otwórz wersję roboczą w Gmailu, aby przeczytać całość.",
+  "status.agent.outlookSend.bodyCut": "E-mail jest dłuższy. Otwórz wersję roboczą w Outlooku, aby przeczytać całość.",
+  "status.agent.gmailSend.redirectedLinks":
+    "Gmail zmienił poniższe linki na linki przekierowania Google. Odbiorca dostanie linki przekierowania. Aby wysłać oryginalne linki, nie wysyłaj tego e-maila i popraw wersję roboczą w Gmailu.",
   "status.agent.gmailSend.textVersion": "Aplikacje pocztowe, które pokazują tylko zwykły tekst, pokażą tę wersję:",
   "status.agent.gmailSend.send": "Wyślij e-mail",
   "status.agent.gmailSend.cancel": "Nie wysyłaj",
   "status.agent.gmailSend.sendAlways": "Wyślij i nie pytaj więcej",
   "status.agent.gmailSend.automaticTitle": "Wysyłanie tego e-maila",
+  "status.agent.questionLateSkipped": "Pomijam to pytanie.",
 } as const satisfies PartialTranslation<typeof source>;

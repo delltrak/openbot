@@ -7,6 +7,7 @@ import {
   type AgentSummary,
   CHANNEL_RESUME_ITEM_TYPE,
   type ConversationMessage,
+  type TeamRole,
 } from "@openbot/contracts/ipc";
 import type { ClientComputerInfo } from "@openbot/contracts/team-protocol/client-computer-v1";
 import { isFixedSourceText, matchingSourceKeys, sourceText } from "@openbot/i18n/source";
@@ -139,17 +140,17 @@ export interface DrainHooks {
   fromChrome(deliveryId: string): boolean;
   sendsVoiceAudio(provider: string): boolean;
   sharedComputers(memberId: string | undefined): readonly ClientComputerInfo[];
+  senderRole(memberId: string | undefined): TeamRole | null;
   closedQuestions(deliveryId: string): readonly string[];
   chatGuidance: ChatGuidance;
   reminderText(agent: AgentSummary, threadId: string, ref: ReminderReference): string | null;
   reminderFailed(ref: ReminderReference): void;
   requeueChannelDelivery(deliveryId: string, continueWork?: boolean): Effect.Effect<boolean>;
   mayFailOver(agentId: string): boolean;
-  followUsageLimit(agentId: string): boolean;
-  followPendingRuntime(agentId: string): boolean;
+  followUsageLimit(agentId: string, returnOnly?: boolean): boolean;
   pendingRuntimeWaits(agentId: string): boolean;
   settleStaleTaskTurns(agentId: string): void;
-  turnEnded(turnId: string): boolean;
+  turnEndState(turnId: string): "completing" | "ended" | null;
   turnRunning(turnId: string): boolean;
   staleTurnSettlement(
     agentId: string,
@@ -165,6 +166,7 @@ export interface DrainHooks {
   deliveriesStarting(deliveryIds: readonly string[], start: DeliveryStart): void;
   startRequestedNewChat(agentId: string, queuedRuns?: readonly string[]): Effect.Effect<void>;
   dropRequestedNewChat(agentId: string): void;
+  newChatBeforeQueued(agentId: string, deliveryIds: readonly string[]): boolean;
   signInWait(agentId: string, provider: AgentProvider): void;
   stoppedTurnBlocks(agentId: string): boolean;
   waitsForStoppedTurn(agentId: string): boolean;
@@ -693,7 +695,8 @@ export class DrainScheduler {
     if (hold === "active-turn") this.#settleStaleTurn(lane);
     if (hold === "pending-runtime") this.#hooks.settleStaleTaskTurns(lane.agentId);
     if (hold === "machine") this.#recoverIdleLane(lane);
-    if (followUsageLimit && hold === "sign-in" && this.#hooks.followPendingRuntime(lane.agentId)) return true;
+    if (hold === "pending-runtime") queueMicrotask(() => this.#recoverIdleLane(lane));
+    if (followUsageLimit && hold === "sign-in" && this.#hooks.followUsageLimit(lane.agentId, true)) return true;
     if (followUsageLimit && (!hold || hold === "usage-limit") && this.#hooks.followUsageLimit(lane.agentId))
       return true;
     if (hold) return false;
@@ -808,7 +811,7 @@ export class DrainScheduler {
       if (hold === "stopped-turn") this.#recheckStoppedTurn(agentId);
       if (hold === "active-turn") this.#settleStaleTurn(lane);
       if (hold === "pending-runtime") this.#hooks.settleStaleTaskTurns(agentId);
-      if (hold === "machine") this.#recoverIdleLane(lane);
+      if (hold === "machine" || hold === "pending-runtime") this.#recoverIdleLane(lane);
       return;
     }
     this.#reportedHolds.delete(key);
@@ -842,14 +845,16 @@ export class DrainScheduler {
         const ownSession = this.#runsInOwnSession(context);
         if (agent && publicThreadId === agent.threadId) {
           const queued = this.#mailbox.laneQueuedIds(agentId, null);
+          const waiting = [...new Set([context.delivery.id, ...queued])];
           if (
-            ownSession &&
-            queued.every((id) => {
-              const queuedContext = this.#mailbox.getDelivery(id);
-              return queuedContext !== null && this.#runsInOwnSession(queuedContext);
-            })
+            (ownSession &&
+              queued.every((id) => {
+                const queuedContext = this.#mailbox.getDelivery(id);
+                return queuedContext !== null && this.#runsInOwnSession(queuedContext);
+              })) ||
+            this.#hooks.newChatBeforeQueued(agentId, waiting)
           )
-            yield* this.#hooks.startRequestedNewChat(agentId, queued);
+            yield* this.#hooks.startRequestedNewChat(agentId, ownSession ? queued : waiting);
           this.#hooks.dropRequestedNewChat(agentId);
         }
         const session =
@@ -1130,6 +1135,10 @@ export class DrainScheduler {
                 item.delivery.sender.kind === "routine"
                   ? this.#routines.timezoneForDelivery(item.delivery.id)
                   : undefined,
+              routineEndsAt:
+                item.delivery.sender.kind === "routine"
+                  ? this.#routines.endTimeForDelivery(item.delivery.id)
+                  : undefined,
               answeredRoutine: followsUpOwnAnswer
                 ? null
                 : routineTaskOnce(this.answeredRoutine(item.delivery), item.delivery, routineTasksSent),
@@ -1146,6 +1155,7 @@ export class DrainScheduler {
               sendsVoiceAudio: this.#hooks.sendsVoiceAudio(providerForAgent(agent)),
               sharedComputers: this.#hooks.sharedComputers(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               sender: this.#mailbox.senderMember(item.delivery.messageId),
+              senderRole: this.#hooks.senderRole(this.#mailbox.senderMember(item.delivery.messageId)?.id),
               closedQuestions: this.#hooks.closedQuestions(item.delivery.id),
               chatGuidance:
                 mainLane && index === openThreadsItem && !item.resumeAfterUsageLimit
@@ -1381,7 +1391,7 @@ export class DrainScheduler {
           this.#threads.logRecovery(agent.id, client.provider, "resumed");
         }
       }
-      if (!this.#hooks.turnEnded(response.turn.id)) snapshot.activeTurnId = response.turn.id;
+      if (this.#hooks.turnEndState(response.turn.id) === null) snapshot.activeTurnId = response.turn.id;
       confirmedTurnId = response.turn.id;
       acceptRoutineContext?.();
       this.#hooks.clearStopNote(threadId, sentStopNotes.get(threadId));
@@ -1409,7 +1419,8 @@ export class DrainScheduler {
       if (this.#channels)
         yield* this.#channels.accepted(delivery.id, threadId, response.turn.id).pipe(toDeliveryStartFailed);
       if (messagingDelivery) this.#messaging?.accepted(delivery.id, threadId);
-      if (this.#hooks.turnEnded(response.turn.id)) {
+      const endState = this.#hooks.turnEndState(response.turn.id);
+      if (endState === "ended") {
         for (const item of batch) {
           const current = this.#mailbox.getDelivery(item.delivery.id)?.delivery;
           if (current?.status !== "running" || current.turnId !== response.turn.id) continue;
@@ -1425,7 +1436,7 @@ export class DrainScheduler {
         for (const item of batch) this.#mailboxSync.syncDeliveryMessage(live, item.delivery.id);
         this.#mailboxSync.emitQueue(agent.id);
         this.#conversation.emitConversation(live);
-      } else {
+      } else if (endState === null) {
         const currentDelivery = this.#mailbox.getDelivery(delivery.id)?.delivery;
         if (currentDelivery?.status === "running" && currentDelivery.turnId === response.turn.id) {
           for (const item of batch) this.#mailboxSync.syncDeliveryMessage(snapshot, item.delivery.id);

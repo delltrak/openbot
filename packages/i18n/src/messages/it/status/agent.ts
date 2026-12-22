@@ -5,6 +5,12 @@ export const messages = {
   "status.agent.followUpsFailedTitle": "Correggi i controlli di {pull}",
   "status.agent.followUpsFailedReason": "Un controllo GitHub non è riuscito sull’ultimo commit.",
   "status.agent.mcpToolApproval": "Usa l’app {app}: {tool}",
+  "status.agent.mcpConsentAllowOnce": "Consenti una volta",
+  "status.agent.mcpConsentAllowOnceDetail": "Consenti questa richiesta di {name}.",
+  "status.agent.mcpConsentAllowAlways": "Consenti sempre",
+  "status.agent.mcpConsentAllowAlwaysDetail": "Ricorda questo accesso per le prossime richieste di {name}.",
+  "status.agent.mcpConsentDecline": "Non consentire",
+  "status.agent.mcpConsentDeclineDetail": "L'accesso resta bloccato.",
   "status.agent.claudeWriteOutside":
     "Scrivi {path}, fuori dal workspace dell’agente, dalla cartella condivisa e dalle cartelle temporanee.",
   "status.agent.contextCleared": "Contesto cancellato. Qui inizia una nuova chat.",
@@ -192,9 +198,13 @@ export const messages = {
   "status.agent.gmailSend.attachments": "Allegati",
   "status.agent.gmailSend.noSubject": "(nessun oggetto)",
   "status.agent.gmailSend.bodyCut": "L'email è più lunga. Apri la bozza in Gmail per leggerla tutta.",
+  "status.agent.outlookSend.bodyCut": "L'email è più lunga. Apri la bozza in Outlook per leggerla tutta.",
+  "status.agent.gmailSend.redirectedLinks":
+    "Gmail ha cambiato i link qui sotto in link di reindirizzamento di Google. Il destinatario riceve i link di reindirizzamento. Per inviare i link originali, non inviare questa email e correggi la bozza in Gmail.",
   "status.agent.gmailSend.textVersion": "Le app di posta che mostrano solo testo semplice mostrano questa versione:",
   "status.agent.gmailSend.send": "Invia email",
   "status.agent.gmailSend.cancel": "Non inviare",
   "status.agent.gmailSend.sendAlways": "Invia, non chiedere più",
   "status.agent.gmailSend.automaticTitle": "Invio di questa email",
+  "status.agent.questionLateSkipped": "Ho ignorato questa domanda.",
 } as const satisfies PartialTranslation<typeof source>;

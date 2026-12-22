@@ -10,6 +10,12 @@ export const messages = {
   "status.agent.mcpSignInPageDeclineDetail": "คำขอจะหยุด",
   "status.agent.mcpToolApproval": "ใช้แอป {app}: {tool}",
   "status.agent.elicitationMoreOptions": "ตัวเลือกเพิ่มเติม: {options} หากต้องการเลือก ให้พิมพ์เป็นคำตอบ",
+  "status.agent.mcpConsentAllowOnce": "อนุญาตครั้งเดียว",
+  "status.agent.mcpConsentAllowOnceDetail": "อนุญาตคำขอนี้ของ {name}",
+  "status.agent.mcpConsentAllowAlways": "อนุญาตเสมอ",
+  "status.agent.mcpConsentAllowAlwaysDetail": "จดจำสิทธิ์นี้สำหรับคำขอของ {name} ครั้งต่อไป",
+  "status.agent.mcpConsentDecline": "ไม่อนุญาต",
+  "status.agent.mcpConsentDeclineDetail": "การเข้าถึงยังถูกบล็อกอยู่",
   "status.agent.planApprovalHeader": "อนุมัติแผน",
   "status.agent.planApprovalEmpty": "เอเจนต์ไม่ได้เขียนแผน",
   "status.agent.planApprovalDetail": "อนุมัติแผนเพื่อให้เอเจนต์ลงมือทำ หากต้องการแก้ไข ให้เขียนสิ่งที่ต้องการเปลี่ยน",
@@ -219,6 +225,9 @@ export const messages = {
   "status.agent.gmailSend.attachments": "ไฟล์แนบ",
   "status.agent.gmailSend.noSubject": "(ไม่มีหัวเรื่อง)",
   "status.agent.gmailSend.bodyCut": "อีเมลยาวกว่านี้ เปิดฉบับร่างใน Gmail เพื่ออ่านทั้งหมด",
+  "status.agent.outlookSend.bodyCut": "อีเมลยาวกว่านี้ เปิดฉบับร่างใน Outlook เพื่ออ่านทั้งหมด",
+  "status.agent.gmailSend.redirectedLinks":
+    "Gmail เปลี่ยนลิงก์ด้านล่างเป็นลิงก์เปลี่ยนเส้นทางของ Google ผู้รับจะได้รับลิงก์เปลี่ยนเส้นทาง หากต้องการส่งลิงก์เดิม อย่าส่งอีเมลนี้ และแก้ไขฉบับร่างใน Gmail",
   "status.agent.gmailSend.textVersion": "แอปอีเมลที่แสดงเฉพาะข้อความธรรมดาจะแสดงเวอร์ชันนี้:",
   "status.agent.gmailSend.send": "ส่งอีเมล",
   "status.agent.gmailSend.cancel": "ไม่ส่ง",
@@ -227,4 +236,5 @@ export const messages = {
   "status.agent.importedChatTitle": "แชทที่นำเข้า",
   "status.agent.takeoverLateCompleted": "ฉันควบคุมเบราว์เซอร์แทนในแท็บ {tabId} เสร็จแล้ว ถ่ายสแนปช็อตใหม่แล้วทำต่อ",
   "status.agent.takeoverLateCancelled": "ฉันยกเลิกการควบคุมเบราว์เซอร์แทนในแท็บ {tabId} แล้ว อย่าลองอีกจนกว่าฉันจะขอ",
+  "status.agent.questionLateSkipped": "ฉันข้ามคำถามนี้",
 } as const satisfies PartialTranslation<typeof source>;

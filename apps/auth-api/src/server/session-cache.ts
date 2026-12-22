@@ -4,6 +4,7 @@ import { observedD1Session } from "./observed-d1";
 import type { AuthUser } from "./types";
 
 const SESSION_CACHE_TTL_MS = 10 * 60_000;
+const SESSION_ENTRY_KEPT_MS = 60 * 60_000;
 const SESSION_CHANGES_POLL_MS = 30_000;
 const SESSION_CHANGES_WINDOW_MS = 15 * 60_000;
 export const SESSION_CHANGES_STALE_MS = 120_000;
@@ -25,6 +26,7 @@ export type SessionCacheKey = `token:${string}` | `session:${string}`;
 
 export interface CachedSession {
   sessionId: string;
+  tokenHash?: string;
   user: AuthUser;
   expiresAt: number;
   mobile: boolean;
@@ -71,9 +73,12 @@ interface ChangeRow {
   changed_at: number;
 }
 
+export type SessionMiss = "absent" | "changed" | "under20m" | "under30m" | "under45m" | "under60m" | "over60m";
+
 export interface SessionLookup {
   cached: CachedSession | null;
   mark: number | null;
+  miss?: SessionMiss;
 }
 
 export type SessionCacheSubject = `session:${string}` | `user:${string}`;
@@ -303,6 +308,16 @@ function entryValid(entry: CacheEntry, list: ChangeList, now: number): boolean {
   return !changedSince(list, entry.sessionId, entry.user.id, entry.changeMark, entry.readAt);
 }
 
+function missReason(entry: CacheEntry | null, list: ChangeList, now: number): SessionMiss {
+  if (!entry || now >= entry.expiresAt) return "absent";
+  if (changedSince(list, entry.sessionId, entry.user.id, entry.changeMark, entry.readAt)) return "changed";
+  const minutes = (now - entry.readAt) / 60_000;
+  if (minutes < 20) return "under20m";
+  if (minutes < 30) return "under30m";
+  if (minutes < 45) return "under45m";
+  return minutes < 60 ? "under60m" : "over60m";
+}
+
 function answerFresh(entry: CacheEntry | null, now: number): entry is CacheEntry {
   if (!entry || now - entry.readAt > SESSION_ANSWER_MAX_AGE_MS || now >= entry.expiresAt) return false;
   return !subjects(entry.sessionId, entry.user.id).some((subject) => {
@@ -394,13 +409,15 @@ export class SessionCache {
     function* (this: SessionCache, key: SessionCacheKey, now: number) {
       const list = yield* this.#changes(now);
       if (!list) return { cached: null, mark: null } satisfies SessionLookup;
-      const remembered = memo.get(key);
+      const remembered = memo.get(key) ?? null;
       if (remembered && entryValid(remembered, list, now)) {
         return { cached: remembered, mark: list.mark } satisfies SessionLookup;
       }
       if (remembered) memo.delete(key);
       const cache = yield* openCache();
-      if (!cache) return { cached: null, mark: list.mark } satisfies SessionLookup;
+      if (!cache) {
+        return { cached: null, mark: list.mark, miss: missReason(remembered, list, now) } satisfies SessionLookup;
+      }
       const request = yield* entryRequest(key);
       const response = yield* Effect.tryPromise(() => cache.match(request)).pipe(Effect.orElseSucceed(() => undefined));
       const shared = yield* readJson<CacheEntry>(response);
@@ -408,7 +425,11 @@ export class SessionCache {
         remember(key, shared);
         return { cached: shared, mark: list.mark } satisfies SessionLookup;
       }
-      return { cached: null, mark: list.mark } satisfies SessionLookup;
+      return {
+        cached: null,
+        mark: list.mark,
+        miss: missReason(shared ?? remembered, list, now),
+      } satisfies SessionLookup;
     },
     Effect.orElseSucceed((): SessionLookup => ({ cached: null, mark: null })),
   ).bind(this);
@@ -458,7 +479,9 @@ export class SessionCache {
       const cache = yield* openCache();
       if (!cache) return;
       const request = yield* entryRequest(key);
-      yield* Effect.tryPromise(() => cache.put(request, cacheResponse(entry, cachedUntil - now)));
+      yield* Effect.tryPromise(() =>
+        cache.put(request, cacheResponse(entry, Math.min(SESSION_ENTRY_KEPT_MS, session.expiresAt - now))),
+      );
     },
     (operation) => Effect.ignore(operation),
   ).bind(this);

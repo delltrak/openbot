@@ -1,9 +1,11 @@
-import { LOCAL_SERVER_ID, type ServerSummary } from "@openbot/contracts/ipc";
+import { LOCAL_SERVER_ID, type ServerSummary, type SpreadsheetFileTarget } from "@openbot/contracts/ipc";
+import { AGENT_MEMORY_ARCHIVE_CAPABILITY } from "@openbot/contracts/team-protocol/agent-memory-archive-v1";
 import { AGENT_MEMORY_LIMIT_CAPABILITY } from "@openbot/contracts/team-protocol/agent-memory-limit-v1";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-notification-levels-v1";
 import { BROWSER_PROFILES_CAPABILITY } from "@openbot/contracts/team-protocol/browser-profiles-v1";
 import { AGENT_MEET_CAPABILITY, AGENT_MEET_RECOVERY_CAPABILITY } from "@openbot/contracts/team-protocol/current";
 import { ROUTINE_RUN_COMMAND_CAPABILITY } from "@openbot/contracts/team-protocol/routine-run-command-v1";
+import { SPREADSHEET_CELLS_CAPABILITY } from "@openbot/contracts/team-protocol/spreadsheet-cells-v1";
 import { WORKSPACE_DIRECTORY_CAPABILITY } from "@openbot/contracts/team-protocol/workspace-directory-v1";
 import type { MeetAction } from "@openbot/team-client/meet-transcript";
 import { classifyFailure } from "@openbot/telemetry";
@@ -29,6 +31,10 @@ import {
   SidePanelToggle,
 } from "@openbot/ui/features/conversation/SidePanel";
 import { SideQuestionPanel } from "@openbot/ui/features/conversation/SideQuestionPanel";
+import type {
+  OpenSpreadsheetCanvas,
+  SpreadsheetCellEditing,
+} from "@openbot/ui/features/conversation/SpreadsheetFilePreview";
 import { SubagentPanel } from "@openbot/ui/features/conversation/Subagents";
 import { ThreadsPane } from "@openbot/ui/features/conversation/threads/ThreadsPane";
 import { VoicePill } from "@openbot/ui/features/conversation/VoicePill";
@@ -85,7 +91,7 @@ import { createGeminiLiveConversation, type GeminiLivePort } from "./stores/gemi
 import { MAX_SIDE_SPLITS } from "./stores/panels-store";
 import type { VoiceConversationKind } from "./stores/voice-session-store";
 import { useVoiceTalkKey } from "./voice-talk-key";
-import { setVoiceTalkMode, useVoiceTalkMode } from "./voice-talk-mode";
+import { useVoiceControls } from "./voice-talk-mode";
 
 const loadAgentSettingsPanel = () => import("./AgentSettingsPanel");
 
@@ -179,8 +185,7 @@ function VoiceConversation(paneProps: VoicePillPresence & { kind: VoiceConversat
       return createGeminiLiveConversation({ agentId, serverId, ...(ports?.gemini ? { port: ports.gemini } : {}) });
     return startVoiceConversation(agentId);
   });
-  const talkMode = useVoiceTalkMode();
-  createEffect(talkMode, (mode) => conversation.setTalkMode(mode));
+  const controls = useVoiceControls(conversation);
   const talkKey = useVoiceTalkKey(() => props.platform);
   const transcribed = kind === "transcribed";
   const replySpeed = () => (transcribed ? speechSpeed() : undefined);
@@ -202,13 +207,8 @@ function VoiceConversation(paneProps: VoicePillPresence & { kind: VoiceConversat
           onOpenVoiceSettings={openVoiceSettings()}
           downloadProgress={conversation.downloadProgress()}
           onToggleMute={conversation.toggleMute}
-          talkMode={talkMode()}
-          onTalkModeChange={setVoiceTalkMode}
+          {...controls}
           talkKey={talkKey()}
-          talking={conversation.talking()}
-          onTalkStart={conversation.startTalking}
-          onTalkEnd={conversation.stopTalking}
-          onTalkCancel={conversation.cancelTalking}
           onInterrupt={conversation.interrupt}
           onEnd={endVoiceConversation}
           speed={replySpeed()}
@@ -241,12 +241,14 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     closeBrowserTab,
     downloadSidebarFile,
     revealSidebarFile,
+    refreshSidebarFilePreview,
     conversationPanelElement,
     filePreviewOpen,
     openBrowserAddress,
     openExternalMessageUrl,
     openRoutineRunMessage,
     openSharedFile,
+    openFileFromThread,
     previewAttachment,
     openSidebarFileExternally,
     openWorkspaceFolder,
@@ -316,6 +318,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     startNewThread,
     channel,
     replyJump,
+    startNewMainChat,
   } = useConversationViewScope();
   const remoteChatContent = useRemoteChatContent();
   const { t, errorMessage } = useText();
@@ -367,6 +370,9 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     if (!serverCanAdminister(props.server, "agent-memory-source-v1")) return false;
     return props.runtime ? props.runtime.admin?.memorySource !== undefined : true;
   });
+  const memorySourceSelfHosted = createMemo(() =>
+    serverCanAdminister(props.server, "agent-memory-source-self-hosted-v1"),
+  );
   const folderCalls = createMemo(() => {
     if (!props.runtime && props.server?.kind === "local") return localFolderCalls;
     const serverId = folderServerId();
@@ -491,7 +497,9 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     Boolean(props.agent) && !channel && props.server?.kind === "local" && !props.runtime && !platform.chatWindow;
   const filesSource = (): ChatFilesSource | undefined => {
     if (channel) return { scope: "channel", channelId: channel.id };
-    const threadId = props.agent?.threadId;
+    const openThread = props.threads?.open;
+    if (openThread === null) return { scope: "draft" };
+    const threadId = openThread ? openThread.threadId : props.agent?.threadId;
     return threadId ? { scope: "conversation", conversationId: threadId } : undefined;
   };
   const filesServer = () => {
@@ -500,7 +508,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
     if (channel) return serverHasChannelStorage(server) ? server : undefined;
     return serverHasStorage(server) ? server : undefined;
   };
-  const filesTitle = () => channel?.name() ?? props.agent?.name ?? "this chat";
+  const filesTitle = () => channel?.name() ?? props.threads?.open?.title ?? props.agent?.name ?? "this chat";
   const workspaceAgents = createMemo(() => {
     if (!serverSupportsCapability(props.server, WORKSPACE_DIRECTORY_CAPABILITY)) return [];
     if (!channel) return props.agent ? [props.agent] : [];
@@ -509,7 +517,9 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
   });
   const openAgentWorkspace = (agentId: string) => openWorkspaceFolder(".", agentId, "tab");
   function showFileMessage(messageId: string) {
+    const openThread = props.threads?.open;
     if (channel) void replyJump.reveal(messageId, undefined, undefined);
+    else if (openThread) void props.threads?.onOpenMessage(openThread.id, messageId);
     else void props.onOpenSearchMessage?.(messageId);
   }
   const channelBrowserPane = () => !channel || channel.browserOwner() !== null || browserTabs().length > 0;
@@ -776,7 +786,9 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
                 conversationTitle={filesTitle()}
                 canManage={canManageStorage(server())}
                 onClose={() => closeSidePanelPane("files")}
-                onPreviewFile={(file) => void previewAttachment(file)}
+                onPreviewFile={(file) =>
+                  openFileFromThread(props.threads?.open?.id, () => void previewAttachment(file))
+                }
                 onShowMessage={showFileMessage}
                 calls={props.runtime?.storageCalls}
                 workspaceAgents={workspaceAgents()}
@@ -1045,6 +1057,9 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
               routineCheckScripts={
                 props.server?.kind === "remote" && serverSupportsCapability(props.server, "routine-check-scripts-v1")
               }
+              routineEndTimes={
+                props.server?.kind === "remote" && serverSupportsCapability(props.server, "routine-end-times-v1")
+              }
               routineResultsServerId={routineResultsServerId()}
               routineRunCommand={routineRunCommand()}
               folders={folderCalls()}
@@ -1052,6 +1067,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
               sessionSettingsEditable={serverCanAdminister(props.server, "agent-session-settings-v1")}
               emailSendEditable={serverCanAdminister(props.server, "agent-email-send-v1")}
               memorySourceEditable={memorySourceEditable()}
+              memorySourceSelfHosted={memorySourceSelfHosted()}
               serverName={props.server?.name}
               adminCalls={props.runtime?.admin}
               skillCatalog={props.runtime?.skillCatalog}
@@ -1097,7 +1113,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
               agentDefaults={localAgentDefaults()}
               memoryLimit={agentMemoryLimit()}
               agents={props.agents}
-              onStartNewChat={props.onClearAgentContext}
+              onStartNewChat={startNewMainChat()}
               onDeleteHistory={props.onDeleteAgentHistory}
               onDeleteAgent={props.onDeleteAgent}
               onCreateSkill={
@@ -1178,6 +1194,7 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
               eventRoutines={desktopChatEventRoutinesApi(props.server, props.runtime)}
               routines={props.runtime?.routines}
               memoriesApi={props.runtime?.agentMemories}
+              memoryArchive={serverSupportsCapability(props.server, AGENT_MEMORY_ARCHIVE_CAPABILITY)}
             />
           </AgentSettingsBoundary>
         )}
@@ -1277,6 +1294,101 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
             const state = attachment ? attachmentDownloads.state(attachment.id) : undefined;
             return state?.phase === "downloading" ? state : undefined;
           };
+          const spreadsheetEditConfig = createMemo(
+            () => {
+              const { readSpreadsheetCell, editSpreadsheetCell } = conversationRuntime(props).agent;
+              if (!readSpreadsheetCell || !editSpreadsheetCell) return undefined;
+              const server = props.server;
+              const local = !props.runtime && server?.kind === "local";
+              if (!local && !serverSupportsCapability(server, SPREADSHEET_CELLS_CAPABILITY)) return undefined;
+              const source = file().source;
+              const serverId = server?.id ?? LOCAL_SERVER_ID;
+              if (source.kind === "shared") {
+                if (!serverCanAdminister(server)) return undefined;
+                return {
+                  readSpreadsheetCell,
+                  editSpreadsheetCell,
+                  serverId,
+                  kind: "shared" as const,
+                  agentId: "",
+                  path: source.path,
+                };
+              }
+              if (source.kind === "workspace") {
+                return {
+                  readSpreadsheetCell,
+                  editSpreadsheetCell,
+                  serverId,
+                  kind: "workspace" as const,
+                  agentId: source.agentId,
+                  path: source.path,
+                };
+              }
+              return undefined;
+            },
+            {
+              equals: (prev, next) =>
+                prev === next ||
+                (prev !== undefined &&
+                  next !== undefined &&
+                  prev.readSpreadsheetCell === next.readSpreadsheetCell &&
+                  prev.editSpreadsheetCell === next.editSpreadsheetCell &&
+                  prev.serverId === next.serverId &&
+                  prev.kind === next.kind &&
+                  prev.agentId === next.agentId &&
+                  prev.path === next.path),
+            },
+          );
+          const spreadsheetEditing = createMemo<SpreadsheetCellEditing | undefined>(() => {
+            const config = spreadsheetEditConfig();
+            if (!config) return undefined;
+            const target: SpreadsheetFileTarget =
+              config.kind === "shared"
+                ? { kind: "shared", path: config.path }
+                : { kind: "workspace", agentId: config.agentId, path: config.path };
+            return {
+              read: (cell) => config.readSpreadsheetCell({ file: target, ...cell }, config.serverId),
+              save: async (cell, input) => {
+                await config.editSpreadsheetCell({ file: target, ...cell, input }, config.serverId);
+                refreshSidebarFilePreview({ afterEdit: true });
+              },
+            };
+          });
+          const openSpreadsheetCanvas = createMemo<OpenSpreadsheetCanvas | undefined>(() => {
+            const {
+              openSpreadsheetPreview,
+              renderSpreadsheetViewport,
+              readSpreadsheetMedia,
+              readSpreadsheetPreviewCell,
+              closeSpreadsheetPreview,
+            } = conversationRuntime(props).agent;
+            if (
+              !openSpreadsheetPreview ||
+              !renderSpreadsheetViewport ||
+              !readSpreadsheetMedia ||
+              !closeSpreadsheetPreview
+            )
+              return undefined;
+            return async (bytes) => {
+              const session = await openSpreadsheetPreview(bytes);
+              let closed = false;
+              return {
+                sheetInfo: session.sheetInfo,
+                renderViewport: (sheetIndex, viewport) =>
+                  renderSpreadsheetViewport({ handleId: session.handleId, sheetIndex, viewport }),
+                readMedia: (assetId) => readSpreadsheetMedia({ handleId: session.handleId, assetId }),
+                readCell: readSpreadsheetPreviewCell
+                  ? (sheetIndex, row, column) =>
+                      readSpreadsheetPreviewCell({ handleId: session.handleId, sheetIndex, row, column })
+                  : undefined,
+                dispose: () => {
+                  if (closed) return;
+                  closed = true;
+                  void closeSpreadsheetPreview(session.handleId).catch(() => undefined);
+                },
+              };
+            };
+          });
           return (
             <Loading>
               <FilePreviewPanel
@@ -1314,6 +1426,8 @@ export function ConversationPanels(panelProps: { onOpenUsage?: ((trigger: HTMLBu
                 onDownload={downloadSidebarFile}
                 onReveal={props.runtime ? undefined : revealSidebarFile}
                 transfer={transfer()}
+                spreadsheetEditing={spreadsheetEditing()}
+                openSpreadsheetCanvas={openSpreadsheetCanvas()}
                 onClose={closeShownSidePanelFile}
               />
             </Loading>

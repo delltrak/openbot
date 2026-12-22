@@ -159,6 +159,7 @@ export class MemoryReview {
   }).bind(this);
 
   readonly cancel = Effect.fn("MemoryReview.cancel")(function* (this: MemoryReview, agentId: string) {
+    yield* this.#forgetAgentData(agentId);
     for (const conversation of [...this.#conversations.values()]) {
       if (conversation.agentId !== agentId) continue;
       this.#conversations.delete(conversation.key);
@@ -166,9 +167,15 @@ export class MemoryReview {
     }
     const running = this.#running;
     if (running?.agentId === agentId) yield* Fiber.interrupt(running.fiber);
-    yield* this.#options.cursors?.forgetAgent(agentId) ?? Effect.void;
-    yield* this.#options.browsing?.forgetAgent(agentId) ?? Effect.void;
+    yield* this.#forgetAgentData(agentId);
   }).bind(this);
+
+  #forgetAgentData(agentId: string): Effect.Effect<void> {
+    return Effect.andThen(
+      this.#options.cursors?.forgetAgent(agentId) ?? Effect.void,
+      this.#options.browsing?.forgetAgent(agentId) ?? Effect.void,
+    );
+  }
 
   readonly saveSuggestion = Effect.fn("MemoryReview.saveSuggestion")(function* (
     this: MemoryReview,

@@ -217,6 +217,8 @@ export const messages = {
     "端點「{provider}」拒絕了它的 API 金鑰或請求標頭。請在「伺服器設定 → 供應商」中重新輸入，然後重試。",
   "error.provider.customEndpointAccessRefused":
     "端點「{provider}」拒絕了請求。它的 API 金鑰或請求標頭可能有誤，或者它的帳戶無法使用此模型。請在「伺服器設定 → 供應商」中檢查，或選擇其他模型，然後重試。",
+  "error.provider.customEndpointRefusalReason":
+    "端點「{provider}」拒絕了請求。請稍後重試，在「伺服器設定 → 供應商」中檢查它，或選擇其他模型。原因：\n{detail}",
   "error.provider.customEndpointKeyMissing":
     "端點「{provider}」需要 API 金鑰。請在「伺服器設定 → 供應商」中新增金鑰，然後重試。",
   "error.provider.customEndpointEffortRefused":
@@ -244,6 +246,8 @@ export const messages = {
   "error.provider.opencodeEventTooLarge":
     "由於某個智慧體開啟了對 OpenCode 來說過大的檔案，OpenCode 已停止。這使所有 OpenCode 智慧體的工作同時停止。請重新發送訊息，並告訴智慧體不要開啟大於約 7 MB 的檔案。",
   "error.provider.opencodeStillStarting": "OpenCode 未能及時完成載入。OpenBot 會再試一次。",
+  "error.provider.opencodeLocalServiceBlocked":
+    "OpenCode 無法連線到執行它的電腦上它自己的本機服務。防火牆、安全軟體或代理、VPN 應用可能會攔截它。在該應用中允許 OpenCode，然後重試。",
   "error.provider.opencodeRateLimited":
     "模型供應商因速率限制拒絕了該請求。請等幾分鐘或選擇其他模型，然後重試。\n{detail}",
   "error.provider.opencodeBilling":
@@ -306,6 +310,7 @@ export const messages = {
   "error.provider.channelNoAnswer":
     "{provider} 結束本輪對話時沒有給出回答。請在頻道中點選「繼續」再次執行任務，或點選「重新分配」將它交給其他成員。",
   "error.provider.acpProcessStopped": "{provider} 在回答前停止了。請重新發送訊息。",
+  "error.provider.acpProcessStoppedWithOutput": "{provider} 在回答前停止了。請重新發送訊息。它輸出了：{detail}",
   "error.provider.lowMemoryStopped":
     "{provider} 在該伺服器記憶體不足時停止了。請減少同時工作的智慧體數量，然後重新發送訊息。",
   "error.provider.lowMemoryStoppedHosted":
@@ -343,7 +348,7 @@ export const messages = {
     "Gemini 拒絕了此請求。請改用其他模型，然後重新發送訊息。如果仍然失敗，請開始新對話。\n{detail}",
   "error.provider.antigravityNetwork": "Gemini 與 Google 的連線已斷開。請重新發送訊息。({cause})",
   "error.provider.antigravitySessionRejected":
-    "Gemini 拒絕了此請求，但沒有給出原因。聊天記錄中的某一項可能導致這種情況，例如智慧體開啟的圖片。OpenBot 已帶著聊天記錄開啟新的 Gemini 會話，請重試。如果仍然報錯，請換一個模型。",
+    "Gemini 拒絕了此請求，但沒有給出原因。OpenBot 已帶著聊天記錄開啟新的 Gemini 會話，請重試。如果仍然報錯，請換一個模型。",
   "error.provider.antigravityHistoryUnreadable":
     "Gemini 無法讀取此聊天的已儲存記錄。OpenBot 已帶著聊天記錄開啟新的 Gemini 會話。請重新發送你的訊息。",
   "error.provider.acpTurnStuck":
@@ -392,6 +397,8 @@ export const messages = {
   "error.provider.kimiNotStarted": "Kimi 無法啟動。請在終端中執行 `kimi --version`。",
   "error.provider.kimiVersionUnreadable": "無法讀取 Kimi CLI 版本。",
   "error.provider.kimiSignIn": "請使用 Kimi Code 登入以使用 Kimi。",
+  "error.provider.kimiAccessDenied": "Kimi 拒絕訪問（HTTP 403）。請檢查你的方案是否包含 Kimi Code 和所選模型。",
+  "error.provider.kimiRejectedRequest": "Kimi 拒絕了請求（HTTP {status}）。請檢查模型、檔案和已連線的應用後重試。",
   "error.provider.devinSignIn": "請使用 Devin 登入以使用 Devin。",
   "error.provider.copilotSignIn": "請使用 GitHub 登入，或設定 COPILOT_GITHUB_TOKEN 以使用 GitHub Copilot。",
   "error.provider.mistralSignIn": "請使用 Mistral 登入，或設定 MISTRAL_API_KEY 以使用 Mistral。",
@@ -399,8 +406,10 @@ export const messages = {
   "error.provider.hermesNotStarted": "無法啟動 Hermes Agent。請在終端中執行 `hermes --version`。",
   "error.provider.hermesVersionUnreadable": "無法讀取 Hermes Agent 的版本。",
   "error.provider.hermesSignIn": "要使用 Hermes，請使用 Nous Portal 登入，或在終端中執行 `hermes setup`。",
+  "error.provider.hermesImageRejected": "模型無法使用此聊天中的一張圖片。請傳送更小的圖片，或使用其他檔案。",
+  "error.provider.hermesRequestInvalid": "模型拒絕了 Hermes 的請求格式。請開始新聊天或選擇其他模型。",
   "error.provider.hermesTurnFailed":
-    "Hermes 未能完成本輪。如果它的回覆說明了原因，請按回復操作。如果沒有，此智慧體的某個 MCP 伺服器可能不可用：請在 市場、應用 中檢查，然後重新發送訊息。",
+    "Hermes 未能完成本輪。如果它在上方的回覆說明了原因，請按回復操作。如果沒有，請重新發送訊息，或為此智慧體改用其他模型。",
   "error.provider.hermesProviderFailed":
     "模型供應商返回了錯誤，因此 Hermes 未能完成本輪。請按下方供應商的訊息操作，或為此智慧體改用其他模型，然後重新發送訊息。\n{detail}",
   "error.provider.hermesRefused":
@@ -433,6 +442,8 @@ export const messages = {
     "{provider} 不接受該對話中之前的推理內容，因為它是由另一個帳戶或 API 金鑰收到的。OpenBot 已帶著對話歷史開啟了新的 {provider} 會話。請重試。",
   "error.provider.blankHistoryText":
     "已儲存的歷史記錄中有一條空訊息，因此模型未接受此聊天。OpenBot 已帶著聊天記錄開啟新的 {provider} 會話，請重試。",
+  "error.provider.duplicateToolResult":
+    "已儲存的歷史記錄中，同一次工具呼叫有兩個結果，因此模型未接受此聊天。OpenBot 已帶著聊天記錄開啟新的 {provider} 會話，請重試。",
   "error.provider.codexHistoryItemMissing":
     "Codex 儲存的歷史記錄中缺少一項內容，因此無法繼續此聊天。OpenBot 已帶著聊天記錄開啟新的 Codex 會話，請重試。",
   "error.provider.codexRequestRefused":

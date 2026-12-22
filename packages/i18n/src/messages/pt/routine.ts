@@ -129,6 +129,10 @@ export const messages = {
   "routine.card.ran": { one: "{count} rotina executada", other: "{count} rotinas executadas" },
   "routine.card.settings": "Configurações da rotina",
   "routine.card.stopped": { one: "{count} interrompida", other: "{count} interrompidas" },
+  "routine.card.showEarlier": {
+    one: "Mostrar {count} execução anterior",
+    other: "Mostrar {count} execuções anteriores",
+  },
   "routine.card.progressLabel": "Rotinas finalizadas",
   "routine.card.actions": "Outras ações de {name}",
   "routine.runStatus.queued": "Em fila",
@@ -379,5 +383,16 @@ export const messages = {
   "routine.webhook.domainHint":
     "Um proxy neste domínio deve enviar cada solicitação sem alterações para hooks.openbot.run. Todos os endpoints de webhook deste servidor o usam. Deixe vazio para usar o padrão.",
   "routine.webhook.domainChecking": "Verificando o domínio…",
+  "routine.end.cutoffNotice":
+    "A rotina “{name}” chegou à hora de término e parou. Nenhuma outra verificação será feita.",
+  "routine.settings.endTime.label": "Hora de término",
+  "routine.settings.endTime.help":
+    "Nesta hora, o OpenBot para a rotina e publica uma atualização no chat. O agente pode encerrá-la antes quando a tarefa estiver concluída.",
+  "routine.settings.endTime.add": "Adicionar hora de término",
+  "routine.settings.endTime.remove": "Remover hora de término",
+  "routine.settings.endsAt": "Termina {time}",
+  "routine.settings.endedDone": "Concluída · {time}",
+  "routine.settings.endedCutoff": "Parada na hora de término · {time}",
+  "routine.settings.endTime.resumeHint": "Para retomar esta rotina, defina uma hora de término posterior ou remova-a.",
   "routine.webhook.domainFailed": "Não foi possível salvar o domínio.",
 } as const satisfies PartialTranslation<typeof source>;

@@ -66,7 +66,7 @@ interface FakeCall {
 const calls = (...items: FakeCall[]) => `<<CALLS${JSON.stringify(items)}CALLS>>`;
 const reportFailure = (reason: string): FakeCall => ({ tool: "routine_report_failure", arguments: { reason } });
 const noUpdate: FakeCall = { tool: "routine_no_update", arguments: {} };
-const listRoutines: FakeCall = { tool: "list_routines", arguments: {} };
+const inspectRoutines = (...next: FakeCall[]) => calls({ tool: "list_routines", arguments: {} }, ...next);
 const pauseRoutine = (routineId: string): FakeCall => ({
   tool: "update_routine",
   arguments: { routineId, active: false },
@@ -398,11 +398,8 @@ try {
   const finisher = await createAgent("Finisher");
   const since = new Date().toISOString();
 
-  const health = createRoutine(
-    checker.id,
-    "Health check",
-    `Check the server. ${calls(listRoutines, reportFailure(REASON))}`,
-  );
+  const healthName = "Health check";
+  const health = createRoutine(checker.id, healthName, `Check the server. ${inspectRoutines(reportFailure(REASON))}`);
   const plain = createRoutine(checker.id, "Plain check", "Check the build.");
   const broken = createRoutine(checker.id, "Broken check", "Check the disk. PROVIDER-FAIL", "chat");
   const silent = createRoutine(checker.id, "Silent check", "Check the disk. SILENT-FAIL");
@@ -689,12 +686,11 @@ try {
       healthPrompt.includes("Do not call the routine_report_failure tool only because a reply has not come yet."),
     healthPrompt,
   );
-  pass(
-    "The routine prompt does not forbid listing routines",
-    healthPrompt?.includes("Do not create, update, delete, or test routines during this run.") === true &&
-      !healthPrompt.includes("delete, list, or test routines"),
-    healthPrompt,
-  );
+  const rule = healthPrompt ?? "";
+  const permitsListing =
+    rule.includes("Do not create, update, delete, or test routines during this run.") &&
+    rule.indexOf("delete, list, or test routines") === -1;
+  pass("The routine prompt does not forbid listing routines", permitsListing, healthPrompt);
   const routineLanguageLine =
     "in the language that the routine task names, else the language that your instructions name, else the language of the user's chat messages";
   pass(
@@ -703,13 +699,10 @@ try {
       healthPrompt.indexOf(routineLanguageLine) < healthPrompt.lastIndexOf("--- routine task ---"),
     healthPrompt,
   );
-  const listRoutinesTool = toolResults(healthRun.delivery.turnId, "list_routines")[0]?.result;
-  pass(
-    "A routine run can list routines",
-    listRoutinesTool?.success === true &&
-      listRoutinesTool.contentItems.some((item) => item.text.includes("Health check")),
-    listRoutinesTool,
-  );
+  const [discovery] = toolResults(healthTurnId, "list_routines");
+  const inventory = discovery?.result;
+  const foundHealth = inventory?.contentItems.some(({ text }) => text.includes(healthName));
+  pass("A routine run can list routines", Boolean(inventory?.success && foundHealth), inventory);
   const healthTransitions = (await runCauseEffect(agents.readConversation(checker.id))).messages
     .map(routineRunConversationEvent)
     .filter((event) => event?.runId === healthRun.run.id)
@@ -769,7 +762,7 @@ try {
   );
 
   const laterReceipt = await runCauseEffect(
-    agents.sendMessage({ agentId: checker.id, text: `Anything else? ${calls(listRoutines)}` }),
+    agents.sendMessage({ agentId: checker.id, text: `Anything else? ${inspectRoutines()}` }),
   );
   const laterId = laterReceipt.deliveries[0]?.id;
   assert.ok(laterId);

@@ -127,10 +127,10 @@ export interface AppIpcDependencies {
   busyMessageMode: BusyMessageModePreferenceStore;
   agentDefaults: AgentDefaultsPreferenceStore;
   agentMemoryLimit: AgentMemoryLimitSetting;
-  remoteSessionReuse: RemoteSessionReusePreferenceStore;
+  remoteSessionReuse: Pick<RemoteSessionReusePreferenceStore, "get" | "set">;
   remoteNetworkRoute: RemoteNetworkRoutePreferenceStore;
   applyRemoteNetworkRoute: () => Promise<void>;
-  remoteSessionCache: RemoteSessionCache;
+  remoteSessionCache: Pick<RemoteSessionCache, "setEnabled">;
   externalLinkPreference: ExternalLinkPreferenceStore;
   externalLinks: ExternalLinkOpener;
   openLink: (url: string) => Promise<void>;
@@ -247,12 +247,14 @@ export function appIpcHandlers({
       getBusyMessageModePreference: handler(() => busyMessageMode.get()),
       getAgentDefaults: handler(() => agentDefaults.get()),
       getAgentMemoryLimitPreference: handler(() => agentMemoryLimit.get()),
-      getRemoteSessionReusePreference: handler(() => remoteSessionReuse.get()),
-      setRemoteSessionReusePreference: payloadHandler(parseRemoteSessionReusePreference, async (parsed) => {
-        const saved = await runCauseEffect(remoteSessionReuse.set(parsed));
-        await Effect.runPromise(remoteSessionCache.setEnabled(saved.keepBetweenRuns));
-        return saved;
-      }),
+      getRemoteSessionReusePreference: handler(remoteSessionReuse.get.bind(remoteSessionReuse)),
+      setRemoteSessionReusePreference: payloadHandler(parseRemoteSessionReusePreference, (preference) =>
+        runCauseEffect(
+          remoteSessionReuse
+            .set(preference)
+            .pipe(Effect.tap(({ keepBetweenRuns }) => remoteSessionCache.setEnabled(keepBetweenRuns))),
+        ),
+      ),
       getRemoteNetworkRoute: handler(() => ({
         ...remoteNetworkRoute.get(),
         tailscaleConnected: isTailscaleConnected(),

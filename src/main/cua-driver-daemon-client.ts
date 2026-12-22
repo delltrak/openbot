@@ -51,8 +51,15 @@ export class CuaDriverDaemonClient {
     this.#limits = limits;
   }
 
-  call(name: string, args: DynamicRecord): Effect.Effect<CuaDriverAnswer, CuaDriverFailure> {
-    return this.#exchange({ method: "call", name, args, session_id: this.#sessionId, client_kind: "cli" }).pipe(
+  call(
+    name: string,
+    args: DynamicRecord,
+    timeoutMs = this.#limits.timeoutMs,
+  ): Effect.Effect<CuaDriverAnswer, CuaDriverFailure> {
+    return this.#exchange(
+      { method: "call", name, args, session_id: this.#sessionId, client_kind: "cli" },
+      timeoutMs,
+    ).pipe(
       Effect.map(
         (answer): CuaDriverAnswer =>
           answer.ok === true ? { ok: true, result: answer.result } : { ok: false, error: refusal(answer) },
@@ -88,9 +95,9 @@ export class CuaDriverDaemonClient {
     return this.#request({ method: "sessions_list", client_kind: "cli" });
   }
 
-  close(): Effect.Effect<void, CuaDriverFailure> {
+  close(endsDroppedSession = false): Effect.Effect<void, CuaDriverFailure> {
     return Effect.gen({ self: this }, function* () {
-      if (this.#socket)
+      if (this.#socket || endsDroppedSession)
         yield* this.#request({ method: "session_end", session_id: this.#sessionId, client_kind: "cli" }).pipe(
           Effect.catch(() => Effect.void),
         );
@@ -111,6 +118,7 @@ export class CuaDriverDaemonClient {
   #exchange = Effect.fn("CuaDriverDaemon.exchange")(function* (
     this: CuaDriverDaemonClient,
     payload: DaemonReadRequest,
+    timeoutMs = this.#limits.timeoutMs,
   ) {
     const socket = yield* this.#connection();
     return yield* Effect.callback<DynamicRecord, CuaDriverFailure>((resume) => {
@@ -129,7 +137,7 @@ export class CuaDriverDaemonClient {
       });
     }).pipe(
       Effect.timeoutOrElse({
-        duration: this.#limits.timeoutMs,
+        duration: timeoutMs,
         orElse: () =>
           Effect.fail(new CuaDriverFailure({ cause: new Error("The Computer Use driver did not answer in time.") })),
       }),

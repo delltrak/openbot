@@ -12,6 +12,7 @@ export function syncedFollowUps(scope: QueryScope, serverId: string): QueryFilte
 
 type AgentRecordPart =
   | "memories"
+  | "archived-memories"
   | "memory-selection"
   | "routines"
   | "storage"
@@ -97,6 +98,10 @@ export const queryKeys = {
   agentRoutineCheckScripts: (scope: QueryScope, serverId: string, agentId: string) => [
     ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
     "check-scripts",
+  ],
+  agentRoutineEndTimes: (scope: QueryScope, serverId: string, agentId: string) => [
+    ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
+    "end-times",
   ],
   agentRoutineResultDestination: (scope: QueryScope, serverId: string, agentId: string, routineId: string) => [
     ...queryKeys.agentRecord(scope, serverId, agentId, "routines"),
@@ -199,6 +204,11 @@ export const queryKeys = {
   ],
   serverDisk: (scope: QueryScope, serverId: string) => ["server-disk", ...scope, serverId],
   serverSites: (scope: QueryScope, serverId: string) => ["server-sites", ...scope, serverId],
+  emailSettings: (scope: QueryScope, serverId: string) => ["email-settings", ...scope, serverId],
+  emailComposeThread: (scope: QueryScope, serverId: string) => ["email-compose-thread", ...scope, serverId],
+  emailOverview: (scope: QueryScope, serverId: string) => ["email-overview", ...scope, serverId],
+  emailTemplates: (scope: QueryScope, serverId: string) => ["email-templates", ...scope, serverId],
+  emailSignatureCards: (scope: QueryScope, serverId: string) => ["email-signature-cards", ...scope, serverId],
   serverVault: (scope: QueryScope, serverId: string) => ["server-vault", ...scope, serverId],
   serverVaultCodes: (scope: QueryScope, serverId: string) => ["server-vault-codes", ...scope, serverId],
   instanceTransferSummary: (scope: QueryScope, serverId: string) => ["instance-transfer-summary", ...scope, serverId],
@@ -281,12 +291,14 @@ export const queryKeys = {
     serverId,
     ...range,
   ],
+  widgetRoutines: (scope: QueryScope, serverId: string) => ["widget-routines", ...scope, serverId],
   serverRoutineSearch: (scope: QueryScope, serverId: string, ownerKey: string) => [
     ...queryKeys.serverRoutines(scope, serverId),
     "search",
     ownerKey,
   ],
   serverTasks: (scope: QueryScope, serverId: string) => ["server-tasks", ...scope, serverId],
+  assistance: (scope: QueryScope, serverId: string) => ["proactive-assistance", ...scope, serverId],
   followUps: (scope: QueryScope, serverId: string) => ["follow-ups", ...scope, serverId],
   followUpServer: (scope: QueryScope, serverId: string) => ["follow-ups-server", ...scope, serverId],
   followUpsReady: (scope: QueryScope, serverId: string) => ["follow-ups-ready", ...scope, serverId],

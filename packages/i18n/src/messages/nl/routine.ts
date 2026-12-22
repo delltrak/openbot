@@ -117,6 +117,7 @@ export const messages = {
   "routine.card.ran": { one: "{count} routine uitgevoerd", other: "{count} routines uitgevoerd" },
   "routine.card.settings": "Routine-instellingen",
   "routine.card.stopped": { one: "{count} gestopt", other: "{count} gestopt" },
+  "routine.card.showEarlier": { one: "{count} eerdere run tonen", other: "{count} eerdere runs tonen" },
   "routine.card.progressLabel": "Voltooide routines",
   "routine.card.actions": "Meer acties voor {name}",
   "routine.runStatus.queued": "In de wachtrij",
@@ -389,5 +390,16 @@ export const messages = {
   "routine.webhook.domainHint":
     "Een proxy op dit domein moet elk verzoek ongewijzigd naar hooks.openbot.run sturen. Alle webhook-eindpunten op deze server gebruiken het. Laat leeg om de standaard te gebruiken.",
   "routine.webhook.domainChecking": "Domein controleren…",
+  "routine.end.cutoffNotice":
+    "Routine “{name}” heeft de eindtijd bereikt en is gestopt. Er worden geen controles meer uitgevoerd.",
+  "routine.settings.endTime.label": "Eindtijd",
+  "routine.settings.endTime.help":
+    "Op dit tijdstip stopt OpenBot de routine en plaatst één update in de chat. De agent kan haar eerder beëindigen als de taak klaar is.",
+  "routine.settings.endTime.add": "Eindtijd toevoegen",
+  "routine.settings.endTime.remove": "Eindtijd verwijderen",
+  "routine.settings.endsAt": "Eindigt {time}",
+  "routine.settings.endedDone": "Afgerond · {time}",
+  "routine.settings.endedCutoff": "Gestopt op de eindtijd · {time}",
+  "routine.settings.endTime.resumeHint": "Stel een latere eindtijd in of verwijder die om deze routine te hervatten.",
   "routine.webhook.domainFailed": "Het domein kon niet worden opgeslagen.",
 } as const satisfies PartialTranslation<typeof source>;

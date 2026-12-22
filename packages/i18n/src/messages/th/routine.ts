@@ -111,6 +111,7 @@ export const messages = {
   "routine.card.ran": { other: "เรียกใช้งานประจำแล้ว {count} งาน" },
   "routine.card.settings": "การตั้งค่างานประจำ",
   "routine.card.stopped": { other: "หยุดแล้ว {count} งาน" },
+  "routine.card.showEarlier": { other: "แสดงการทำงานก่อนหน้าอีก {count} รายการ" },
   "routine.card.progressLabel": "งานประจำที่เสร็จแล้ว",
   "routine.card.actions": "การดำเนินการเพิ่มเติมสำหรับ {name}",
   "routine.runStatus.queued": "อยู่ในคิว",
@@ -366,5 +367,15 @@ export const messages = {
   "routine.webhook.domainHint":
     "พร็อกซีบนโดเมนนี้ต้องส่งคำขอแต่ละรายการไปยัง hooks.openbot.run โดยไม่เปลี่ยนแปลง ปลายทางเว็บฮุกทั้งหมดบนเซิร์ฟเวอร์นี้ใช้โดเมนนี้ เว้นว่างไว้เพื่อใช้ค่าเริ่มต้น",
   "routine.webhook.domainChecking": "กำลังตรวจสอบโดเมน…",
+  "routine.end.cutoffNotice": "งานประจำ “{name}” ถึงเวลาสิ้นสุดแล้วและหยุดทำงาน จะไม่มีการตรวจสอบอีก",
+  "routine.settings.endTime.label": "เวลาสิ้นสุด",
+  "routine.settings.endTime.help":
+    "เมื่อถึงเวลานี้ OpenBot จะหยุดงานประจำและโพสต์อัปเดตหนึ่งครั้งในแชต เอเจนต์สามารถจบงานก่อนได้เมื่องานเสร็จ",
+  "routine.settings.endTime.add": "เพิ่มเวลาสิ้นสุด",
+  "routine.settings.endTime.remove": "ลบเวลาสิ้นสุด",
+  "routine.settings.endsAt": "สิ้นสุด {time}",
+  "routine.settings.endedDone": "เสร็จแล้ว · {time}",
+  "routine.settings.endedCutoff": "หยุดเมื่อถึงเวลาสิ้นสุด · {time}",
+  "routine.settings.endTime.resumeHint": "หากต้องการทำงานประจำนี้ต่อ ให้ตั้งเวลาสิ้นสุดที่ช้ากว่าเดิมหรือลบออก",
   "routine.webhook.domainFailed": "บันทึกโดเมนไม่ได้",
 } as const satisfies PartialTranslation<typeof source>;

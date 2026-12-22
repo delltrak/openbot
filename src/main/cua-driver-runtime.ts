@@ -1,7 +1,8 @@
 import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { getDefaultEnvironment, StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -20,12 +21,14 @@ import { agentDisplayEnvironment } from "./agent-display";
 import {
   type ComputerUseAgentSession,
   CuaDriverActionTap,
+  type CuaInputOutcome,
   type ObservedAction,
   type ObservedPointer,
 } from "./cua-driver-action-tap";
 import { CUA_DRIVER_VENDOR_CALLS_OFF } from "./cua-driver-artifact";
 import { CuaDriverFailure, cuaIO, cuaSync, toCuaDriverFailure } from "./cua-driver-effects";
 import { LifecycleGate } from "./lifecycle-gate";
+import { readPreferenceFile, writePreferenceFile } from "./preference-file";
 import { forwardDiagnosticLines, stopRemoteProcess } from "./remote-diagnostics";
 
 const SOCKET_FILE = "driver.sock";
@@ -43,6 +46,10 @@ const WAYLAND_INPUT_CHECK_TIMEOUT_MS = 4_000;
 const WAYLAND_BACKEND_CHECK = "wayland_backend";
 const RECHECK_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const;
 const RECHECK_STABLE_MS = 5 * 60_000;
+const INPUT_LOSS_RESTART_DELAY_MS = 1_000;
+const DEAD_INPUT_RESTART_GAP_MS = 60_000;
+const DEAD_INPUT_RESTART_MAX_GAP_MS = 30 * 60_000;
+const PORTAL_INPUT_GRANT = ["cua-driver", "libei-persistent.token"] as const;
 
 const EMBEDDED_ENV = "CUA_DRIVER_EMBEDDED";
 const PARENT_LIVENESS_ENV = "CUA_DRIVER_PARENT_LIVENESS_STDIN";
@@ -153,6 +160,7 @@ export interface CuaDriverRuntimeOptions {
   waitForSocket?: (path: string) => Promise<void>;
   actionTap?: CuaDriverActionTap;
   quitting?: () => boolean;
+  now?: () => number;
 }
 
 export class CuaDriverRuntime {
@@ -160,7 +168,7 @@ export class CuaDriverRuntime {
   readonly #spawn: SpawnDriverProcess;
   readonly #listeners = new Set<(state: ComputerUseState) => void>();
   readonly #mcpListeners = new Set<() => void>();
-  #announcedMcpServer = "";
+  #announcedMcpServer: ChildProcess | null = null;
   #quiet = false;
   #command: string | null = null;
   #child: ChildProcess | null = null;
@@ -172,8 +180,15 @@ export class CuaDriverRuntime {
   #restartRequired = false;
   #recheckTimer: ReturnType<typeof setTimeout> | null = null;
   #recheckAttempt = 0;
+  #inputWorked = false;
+  #spawnedAt = 0;
+  #lastInputRestartAt: number | null = null;
+  #deadRestartGapMs = DEAD_INPUT_RESTART_GAP_MS;
+  #deadRestartGrantWrittenAt = 0;
+  #inputRestartTimer: ReturnType<typeof setTimeout> | null = null;
   #readySince: number | null = null;
   #permissionsRead = false;
+  #browserProfileAccess: boolean | undefined;
 
   constructor(options: CuaDriverRuntimeOptions) {
     this.#options = options;
@@ -181,7 +196,8 @@ export class CuaDriverRuntime {
     this.#executable = options.executable;
     this.#tap = options.actionTap ?? new CuaDriverActionTap();
     this.#tap.onAccessibilityRefused(() => this.#requireRestart());
-    this.#state = initialState(options.platform, options.supported, options.executable);
+    this.#tap.onInputAnswered((outcome) => this.#inputAnswered(outcome));
+    this.#state = { ...this.#initialState(), browserProfileAccess: false };
   }
 
   get lastState(): ComputerUseState {
@@ -295,6 +311,7 @@ export class CuaDriverRuntime {
     return this.#lifecycle.start(() =>
       Effect.gen({ self: this }, function* () {
         if (this.running()) return;
+        yield* this.#loadBrowserProfileAccess();
         yield* this.#start();
         this.#announceMcpServer();
       }),
@@ -303,6 +320,7 @@ export class CuaDriverRuntime {
 
   stop(): Effect.Effect<void, CuaDriverFailure> {
     this.#cancelRecheck();
+    this.#cancelInputRestart();
     return this.#lifecycle.stop(() => this.#stop());
   }
 
@@ -312,9 +330,40 @@ export class CuaDriverRuntime {
     return this.#checks.withPermit(this.#check());
   }
 
+  get #browserProfileFile(): string {
+    return join(this.#options.stateDirectory, "openbot-browser-profile-access.json");
+  }
+
+  readonly #loadBrowserProfileAccess = Effect.fn("CuaDriver.loadBrowserProfileAccess")(function* (
+    this: CuaDriverRuntime,
+  ) {
+    if (this.#browserProfileAccess !== undefined) return;
+    this.#browserProfileAccess = yield* readPreferenceFile(
+      this.#browserProfileFile,
+      (value) => isDynamicRecord(value) && value.version === 1 && value.enabled === true,
+    ).pipe(Effect.catch(() => Effect.succeed(false)));
+  });
+
+  setBrowserProfileAccess(enabled: boolean): Effect.Effect<ComputerUseState, CuaDriverFailure> {
+    return this.#checks.withPermit(
+      Effect.gen({ self: this }, function* () {
+        yield* this.#loadBrowserProfileAccess();
+        if (enabled !== this.#browserProfileAccess) {
+          yield* writePreferenceFile(this.#browserProfileFile, { version: 1, enabled }, { createDirectory: true }).pipe(
+            toCuaDriverFailure,
+          );
+          this.#browserProfileAccess = enabled;
+          yield* this.stop();
+        }
+        return yield* this.#check();
+      }).pipe(Effect.uninterruptible),
+    );
+  }
+
   readonly #check = Effect.fn("CuaDriver.state")(function* (
     this: CuaDriverRuntime,
   ): Effect.fn.Return<ComputerUseState, CuaDriverFailure> {
+    yield* this.#loadBrowserProfileAccess();
     if (!this.#options.supported) return this.#publish(this.#initialState());
     if (!this.#executable) {
       const resolve = this.#options.resolveExecutable;
@@ -392,7 +441,6 @@ export class CuaDriverRuntime {
     yield* this.#tap.close();
     if (child) yield* stopRemoteProcess(child).pipe(toCuaDriverFailure);
     yield* this.#removeSocket();
-    this.#announcedMcpServer = "";
   });
 
   #start = Effect.fn("CuaDriver.start")(function* (this: CuaDriverRuntime): Effect.fn.Return<void, CuaDriverFailure> {
@@ -417,7 +465,15 @@ export class CuaDriverRuntime {
     yield* cuaIO(() => mkdir(this.#options.stateDirectory, { recursive: true, mode: 0o700 }));
     this.#command = yield* this.#linkCommandAlias(executable);
     const tapListening = yield* this.#startTap(socketPath);
-    const serveArguments = ["serve", "--socket", socketPath, ...(this.#options.drawsCursor ? [] : ["--no-overlay"])];
+    this.#inputWorked = false;
+    this.#spawnedAt = Date.now();
+    const serveArguments = [
+      "serve",
+      "--socket",
+      socketPath,
+      ...(this.#browserProfileAccess ? ["--grant", "existing-profile"] : []),
+      ...(this.#options.drawsCursor ? [] : ["--no-overlay"]),
+    ];
     const child = yield* cuaSync(() =>
       this.#spawn(executable, serveArguments, {
         cwd: dirname(executable),
@@ -573,25 +629,99 @@ export class CuaDriverRuntime {
     this.#recheckTimer.unref?.();
   }
 
+  #inputAnswered(outcome: CuaInputOutcome): void {
+    if (outcome === "worked") {
+      this.#inputWorked = true;
+      return;
+    }
+    if (!cuaDriverDrivesWayland(this.#options.platform)) return;
+    if (outcome === "lost" && this.#inputWorked) {
+      this.#inputWorked = false;
+      this.#scheduleInputRestart("lost");
+    } else if (outcome === "dead") {
+      this.#scheduleInputRestart("dead");
+    }
+  }
+
+  #now(): number {
+    return this.#options.now?.() ?? Date.now();
+  }
+
+  #deadRestartWaits(grantWrittenAt: number): boolean {
+    if (grantWrittenAt > this.#deadRestartGrantWrittenAt) this.#deadRestartGapMs = DEAD_INPUT_RESTART_GAP_MS;
+    const last = this.#lastInputRestartAt;
+    if (last !== null && this.#now() - last < this.#deadRestartGapMs) return true;
+    this.#deadRestartGrantWrittenAt = grantWrittenAt;
+    this.#deadRestartGapMs = Math.min(this.#deadRestartGapMs * 2, DEAD_INPUT_RESTART_MAX_GAP_MS);
+    return false;
+  }
+
+  #scheduleInputRestart(kind: "lost" | "dead"): void {
+    const child = this.#child;
+    if (!child || this.#inputRestartTimer || this.#options.quitting?.()) return;
+    const grantSince = kind === "lost" ? this.#spawnedAt : 0;
+    this.#options.onDiagnostic?.("OpenBot: Wayland input of the Computer Use driver stopped.\n");
+    this.#inputRestartTimer = setTimeout(() => {
+      this.#inputRestartTimer = null;
+      Effect.runFork(this.#restartAfterInputLoss(child, kind, grantSince));
+    }, INPUT_LOSS_RESTART_DELAY_MS);
+    this.#inputRestartTimer.unref?.();
+  }
+
+  #restartAfterInputLoss(child: ChildProcess, kind: "lost" | "dead", grantSince: number): Effect.Effect<void> {
+    return this.#checks
+      .withPermit(
+        Effect.gen({ self: this }, function* () {
+          if (this.#child !== child || this.#options.quitting?.()) return;
+          const grantWrittenAt = yield* portalInputGrantWrittenAt();
+          if (grantWrittenAt === null || grantWrittenAt < grantSince) {
+            this.#options.onDiagnostic?.(
+              "OpenBot: the Computer Use driver has no current Remote Desktop grant, so it keeps running.\n",
+            );
+            return;
+          }
+          if (kind === "dead" && this.#deadRestartWaits(grantWrittenAt)) {
+            this.#options.onDiagnostic?.(
+              "OpenBot: the Computer Use driver restarted recently with no new Remote Desktop grant, so it waits.\n",
+            );
+            return;
+          }
+          this.#lastInputRestartAt = this.#now();
+          this.#options.onDiagnostic?.(
+            "OpenBot: restarting the Computer Use driver to open a new Remote Desktop session.\n",
+          );
+          yield* this.stop();
+          const state = yield* this.#check();
+          if (state.status === "error") this.#scheduleRecheck();
+        }),
+      )
+      .pipe(Effect.catch(() => Effect.void));
+  }
+
+  #cancelInputRestart(): void {
+    if (this.#inputRestartTimer) clearTimeout(this.#inputRestartTimer);
+    this.#inputRestartTimer = null;
+  }
+
   #cancelRecheck(): void {
     if (this.#recheckTimer) clearTimeout(this.#recheckTimer);
     this.#recheckTimer = null;
   }
 
   #announceMcpServer(): void {
-    const config = this.mcpServerForProviders();
-    const announced = config ? [config.command, ...config.args].join(" ") : "";
+    const announced = this.mcpServerForProviders() ? this.#child : null;
     if (announced === this.#announcedMcpServer) return;
     this.#announcedMcpServer = announced;
     if (this.#quiet || this.#options.quitting?.()) return;
     for (const listener of this.#mcpListeners) listener();
   }
 
-  #initialState(): ComputerUseState {
+  #initialState(): DriverState {
     return initialState(this.#options.platform, this.#options.supported, this.#executable);
   }
 
-  #publish(state: ComputerUseState): ComputerUseState {
+  #publish(driver: DriverState): ComputerUseState {
+    const state = { ...driver, browserProfileAccess: this.#browserProfileAccess === true };
     if (sameState(this.#state, state)) return this.#state;
     this.#state = state;
     if (state.status === "ready") this.#readySince = Date.now();
@@ -601,9 +731,12 @@ export class CuaDriverRuntime {
   }
 }
 
+type DriverState = Omit<ComputerUseState, "browserProfileAccess">;
+
 function sameState(left: ComputerUseState, right: ComputerUseState): boolean {
   return (
     left.status === right.status &&
+    left.browserProfileAccess === right.browserProfileAccess &&
     left.message === right.message &&
     left.permissions.length === right.permissions.length &&
     left.permissions.every((permission, index) => {
@@ -613,7 +746,7 @@ function sameState(left: ComputerUseState, right: ComputerUseState): boolean {
   );
 }
 
-function initialState(platform: NodeJS.Platform, supported: boolean, executable: string | null): ComputerUseState {
+function initialState(platform: NodeJS.Platform, supported: boolean, executable: string | null): DriverState {
   if (!supported) {
     return {
       status: "unsupported",
@@ -631,7 +764,7 @@ function initialState(platform: NodeJS.Platform, supported: boolean, executable:
   return { status: "permissions-required", permissions: ungranted(platform), message: null };
 }
 
-function restartRequiredState(permissions: readonly ComputerUsePermission[]): ComputerUseState {
+function restartRequiredState(permissions: readonly ComputerUsePermission[]): DriverState {
   return { status: "restart-required", permissions, message: null };
 }
 
@@ -659,6 +792,20 @@ function waylandEnvironment(platform: NodeJS.Platform): NodeJS.ProcessEnv {
   if (platform !== "linux" || process.env[WAYLAND_ENV] !== undefined) return {};
   return process.env.XDG_SESSION_TYPE === "wayland" ? { [WAYLAND_ENV]: "1" } : {};
 }
+
+function portalInputGrantPath(): string {
+  const configHome = process.env.XDG_CONFIG_HOME;
+  const base = configHome && isAbsolute(configHome) ? configHome : join(process.env.HOME ?? homedir(), ".config");
+  return join(base, ...PORTAL_INPUT_GRANT);
+}
+
+const portalInputGrantWrittenAt = Effect.fn("CuaDriver.portalInputGrant")(function* () {
+  const path = portalInputGrantPath();
+  return yield* cuaIO(async () => {
+    const [token, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+    return token.trim().length > 0 ? info.mtimeMs : null;
+  }).pipe(Effect.catch(() => Effect.succeed(null)));
+});
 
 export function cuaDriverDrivesWayland(platform: NodeJS.Platform): boolean {
   if (platform !== "linux" || !process.env.WAYLAND_DISPLAY) return false;

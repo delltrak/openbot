@@ -267,6 +267,8 @@ export const messages = {
     "Le point de terminaison « {provider} » a refusé sa clé d’API ou ses en-têtes. Saisissez-les de nouveau dans Réglages du serveur → Fournisseurs, puis réessayez.",
   "error.provider.customEndpointAccessRefused":
     "Le point de terminaison « {provider} » a refusé la requête. Sa clé d’API ou ses en-têtes sont peut-être incorrects, ou son compte ne peut pas utiliser ce modèle. Vérifiez-les dans Réglages du serveur → Fournisseurs, ou choisissez un autre modèle. Puis réessayez.",
+  "error.provider.customEndpointRefusalReason":
+    "Le point de terminaison « {provider} » a refusé la requête. Réessayez plus tard, vérifiez-le dans Réglages du serveur → Fournisseurs ou choisissez un autre modèle. Raison :\n{detail}",
   "error.provider.customEndpointKeyMissing":
     "Le point de terminaison « {provider} » a besoin d’une clé d’API. Ajoutez la clé dans Réglages du serveur → Fournisseurs, puis réessayez.",
   "error.provider.customEndpointEffortRefused":
@@ -294,6 +296,8 @@ export const messages = {
   "error.provider.opencodeEventTooLarge":
     "OpenCode s’est arrêté, car un agent a ouvert un fichier trop volumineux pour lui. Cela a arrêté le travail de tous les agents OpenCode en même temps. Renvoyez votre message. Demandez à vos agents de ne pas ouvrir de fichiers de plus de 7 Mo environ.",
   "error.provider.opencodeStillStarting": "OpenCode n’a pas fini de se charger à temps. OpenBot va réessayer.",
+  "error.provider.opencodeLocalServiceBlocked":
+    "OpenCode ne parvient pas à joindre son propre service local sur l’ordinateur où il s’exécute. Un pare-feu, une application de sécurité ou une application de proxy ou de VPN peut le bloquer. Autorisez OpenCode dans cette application, puis réessayez.",
   "error.provider.opencodeRateLimited":
     "Le fournisseur du modèle a refusé la requête à cause de sa limite de débit. Attendez quelques minutes ou choisissez un autre modèle, puis réessayez.\n{detail}",
   "error.provider.opencodeBilling":
@@ -366,6 +370,8 @@ export const messages = {
   "error.provider.channelNoAnswer":
     "{provider} a terminé le tour sans réponse. Dans le canal, cliquez sur Continuer pour relancer la tâche, ou sur Réattribuer pour la confier à un autre membre.",
   "error.provider.acpProcessStopped": "{provider} s’est arrêté avant de répondre. Renvoyez le message.",
+  "error.provider.acpProcessStoppedWithOutput":
+    "{provider} s’est arrêté avant de répondre. Renvoyez le message. Il a écrit : {detail}",
   "error.provider.lowMemoryStopped":
     "{provider} s’est arrêté pendant que ce serveur manquait de mémoire. Faites travailler moins d’agents en même temps, puis renvoyez le message.",
   "error.provider.lowMemoryStoppedHosted":
@@ -407,7 +413,7 @@ export const messages = {
     "Gemini a refusé cette requête. Choisissez un autre modèle, puis renvoyez votre message. Si l’erreur revient, commencez une nouvelle discussion.\n{detail}",
   "error.provider.antigravityNetwork": "Gemini a perdu la connexion à Google. Renvoyez votre message. ({cause})",
   "error.provider.antigravitySessionRejected":
-    "Gemini a refusé cette requête sans en donner la cause. Un élément de l’historique de la conversation peut en être la cause, comme une image que l’agent a ouverte. OpenBot a démarré une nouvelle session Gemini avec l’historique de la conversation. Réessayez. Si l’erreur continue, choisissez un autre modèle.",
+    "Gemini a refusé cette requête sans en donner la cause. OpenBot a démarré une nouvelle session Gemini avec l’historique de la conversation. Réessayez. Si l’erreur continue, choisissez un autre modèle.",
   "error.provider.antigravityHistoryUnreadable":
     "Gemini n’a pas pu lire l’historique enregistré de cette conversation. OpenBot a démarré une nouvelle session Gemini avec l’historique de la conversation. Renvoyez votre message.",
   "error.provider.acpTurnStuck":
@@ -463,6 +469,10 @@ export const messages = {
   "error.provider.kimiNotStarted": "Kimi n’a pas pu démarrer. Exécutez `kimi --version` dans un terminal.",
   "error.provider.kimiVersionUnreadable": "Impossible de lire la version de la CLI Kimi.",
   "error.provider.kimiSignIn": "Connectez-vous avec Kimi Code pour utiliser Kimi.",
+  "error.provider.kimiAccessDenied":
+    "Kimi a refusé l’accès (HTTP 403). Vérifiez si votre forfait inclut Kimi Code et le modèle sélectionné.",
+  "error.provider.kimiRejectedRequest":
+    "Kimi a refusé la demande (HTTP {status}). Vérifiez le modèle, les fichiers et les applications connectées avant de réessayer.",
   "error.provider.devinSignIn": "Connectez-vous avec Devin pour utiliser Devin.",
   "error.provider.copilotSignIn":
     "Connectez-vous avec GitHub ou définissez COPILOT_GITHUB_TOKEN pour utiliser GitHub Copilot.",
@@ -472,8 +482,12 @@ export const messages = {
   "error.provider.hermesVersionUnreadable": "Impossible de lire la version de Hermes Agent.",
   "error.provider.hermesSignIn":
     "Connectez-vous avec Nous Portal ou exécutez `hermes setup` dans un terminal pour utiliser Hermes.",
+  "error.provider.hermesImageRejected":
+    "Le modèle n’a pas pu utiliser une image de cette discussion. Envoyez une image plus petite ou utilisez un autre fichier.",
+  "error.provider.hermesRequestInvalid":
+    "Le modèle a refusé le format de la demande d’Hermes. Démarrez une nouvelle discussion ou sélectionnez un autre modèle.",
   "error.provider.hermesTurnFailed":
-    "Hermes n’a pas pu terminer ce tour. Si sa réponse donne une raison, suivez-la. Sinon, un serveur MCP de cet agent est peut-être indisponible : vérifiez-le dans Marketplace, Apps, puis renvoyez votre message.",
+    "Hermes n’a pas pu terminer ce tour. Si sa réponse ci-dessus donne une raison, suivez-la. Sinon, renvoyez votre message ou choisissez un autre modèle pour cet agent.",
   "error.provider.hermesProviderFailed":
     "Hermes n’a pas pu terminer ce tour, car son fournisseur de modèle a renvoyé une erreur. Suivez le message du fournisseur ci-dessous, ou choisissez un autre modèle pour cet agent, puis renvoyez votre message.\n{detail}",
   "error.provider.hermesRefused":
@@ -507,6 +521,8 @@ export const messages = {
     "{provider} n’a pas accepté le raisonnement précédent de cette conversation, car un autre compte ou une autre clé API l’a reçu. OpenBot a ouvert une nouvelle session {provider} avec l’historique de la conversation. Réessayez.",
   "error.provider.blankHistoryText":
     "Le modèle n’a pas accepté cette conversation, car son historique enregistré contient un message vide. OpenBot a ouvert une nouvelle session {provider} avec l’historique de la conversation. Réessayez.",
+  "error.provider.duplicateToolResult":
+    "Le modèle n’a pas accepté cette conversation, car son historique enregistré contient deux résultats pour un seul appel d’outil. OpenBot a ouvert une nouvelle session {provider} avec l’historique de la conversation. Réessayez.",
   "error.provider.codexHistoryItemMissing":
     "Codex n’a pas pu continuer cette conversation, car un élément manque dans son historique enregistré. OpenBot a ouvert une nouvelle session Codex avec l’historique de la conversation. Réessayez.",
   "error.provider.codexRequestRefused":

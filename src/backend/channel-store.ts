@@ -700,6 +700,17 @@ export class ChannelStore {
     );
   }
 
+  channelIdsWithTaskInState(states: readonly ChannelTask["state"][]): string[] {
+    if (!states.length) return [];
+    const placeholders = states.map(() => "?").join(", ");
+    return this.database.connection
+      .prepare(
+        `SELECT DISTINCT channel_id FROM projection_channel_tasks WHERE json_extract(task_json, '$.state') IN (${placeholders})`,
+      )
+      .all(...states)
+      .map((row) => requiredStringColumn(row, "channel_id"));
+  }
+
   hasAssignmentInState(states: readonly ChannelAssignment["state"][]): boolean {
     if (!states.length) return false;
     const placeholders = states.map(() => "?").join(", ");
@@ -1570,8 +1581,6 @@ function channelRoutineIds(db: DatabaseSync, channelId: string): string[] {
   return [...ids];
 }
 
-const CHANNEL_PREVIEW_SOURCE_LIMIT = CHANNEL_PREVIEW_LIMIT * 16;
-
 function channelPreview(entry: ChannelMessage): ChannelPreview {
   return {
     authorName: entry.author.name,
@@ -1582,12 +1591,12 @@ function channelPreview(entry: ChannelMessage): ChannelPreview {
   };
 }
 
-function previewText(entry: ChannelMessage): string {
-  const text = markdownPreviewText(entry.message.text.slice(0, CHANNEL_PREVIEW_SOURCE_LIMIT));
-  if (text.length > 0) return text.slice(0, CHANNEL_PREVIEW_LIMIT);
-  if (entry.message.questionPrompt) return "Asked a question";
-  if (entry.message.attachments?.length) return "Sent an attachment";
-  return "Sent a message";
+function previewText({ message }: ChannelMessage): string {
+  const source = message.text.substring(0, 16 * CHANNEL_PREVIEW_LIMIT);
+  const summary = markdownPreviewText(source).slice(0, CHANNEL_PREVIEW_LIMIT);
+  if (summary) return summary;
+  if (message.questionPrompt) return "Asked a question";
+  return message.attachments?.length ? "Sent an attachment" : "Sent a message";
 }
 
 function decodeAssignment(value: unknown): ChannelAssignment {
@@ -1622,7 +1631,7 @@ function decodeAssignment(value: unknown): ChannelAssignment {
     taskId: value.taskId,
     agentId: value.agentId,
     taskRevision: value.taskRevision,
-    requestMessageId: isString(value.requestMessageId) ? value.requestMessageId : null,
+    requestMessageId: typeof value.requestMessageId === "string" ? value.requestMessageId : null,
     resources: Array.isArray(value.resources) && value.resources.every(isString) ? value.resources : ["host"],
     awaitedTaskIds: value.awaitedTaskIds,
     pendingRevision: value.pendingRevision,

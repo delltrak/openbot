@@ -258,6 +258,8 @@ export const messages = {
     "El endpoint «{provider}» rechazó su clave de API o sus encabezados. Vuelve a introducirlos en Ajustes del servidor → Proveedores y luego inténtalo de nuevo.",
   "error.provider.customEndpointAccessRefused":
     "El endpoint «{provider}» rechazó la solicitud. Puede que su clave de API o sus encabezados sean incorrectos, o que su cuenta no pueda usar este modelo. Revísalos en Ajustes del servidor → Proveedores o elige otro modelo. Luego inténtalo de nuevo.",
+  "error.provider.customEndpointRefusalReason":
+    "El endpoint «{provider}» rechazó la solicitud. Inténtalo más tarde, revísalo en Ajustes del servidor → Proveedores o elige otro modelo. Motivo:\n{detail}",
   "error.provider.customEndpointKeyMissing":
     "El endpoint «{provider}» necesita una clave de API. Añade la clave en Ajustes del servidor → Proveedores y luego inténtalo de nuevo.",
   "error.provider.customEndpointEffortRefused":
@@ -285,6 +287,8 @@ export const messages = {
   "error.provider.opencodeEventTooLarge":
     "OpenCode se detuvo porque un agente abrió un archivo demasiado grande para él. Esto detuvo el trabajo de todos los agentes de OpenCode a la vez. Envía tu mensaje de nuevo. Pide a tus agentes que no abran archivos de más de unos 7 MB.",
   "error.provider.opencodeStillStarting": "OpenCode no terminó de cargarse a tiempo. OpenBot lo intentará de nuevo.",
+  "error.provider.opencodeLocalServiceBlocked":
+    "OpenCode no puede conectar con su propio servicio local en el equipo donde se ejecuta. Un cortafuegos, una aplicación de seguridad o una aplicación de proxy o VPN pueden bloquearlo. Permite OpenCode en esa aplicación y vuelve a intentarlo.",
   "error.provider.opencodeRateLimited":
     "El proveedor del modelo rechazó la solicitud por su límite de frecuencia. Espera unos minutos o elige otro modelo e inténtalo de nuevo.\n{detail}",
   "error.provider.opencodeBilling":
@@ -356,6 +360,8 @@ export const messages = {
   "error.provider.channelNoAnswer":
     "{provider} terminó el turno sin respuesta. En el canal, haz clic en Continuar para ejecutar la tarea de nuevo, o en Reasignar para dársela a otro miembro.",
   "error.provider.acpProcessStopped": "{provider} se detuvo antes de responder. Envía el mensaje de nuevo.",
+  "error.provider.acpProcessStoppedWithOutput":
+    "{provider} se detuvo antes de responder. Envía el mensaje de nuevo. Escribió: {detail}",
   "error.provider.lowMemoryStopped":
     "{provider} se detuvo mientras este servidor tenía poca memoria disponible. Haz que trabajen menos agentes a la vez y luego envía el mensaje de nuevo.",
   "error.provider.lowMemoryStoppedHosted":
@@ -397,7 +403,7 @@ export const messages = {
     "Gemini rechazó esta solicitud. Elige otro modelo y vuelve a enviar tu mensaje. Si vuelve a fallar, inicia un nuevo chat.\n{detail}",
   "error.provider.antigravityNetwork": "Gemini perdió la conexión con Google. Vuelve a enviar tu mensaje. ({cause})",
   "error.provider.antigravitySessionRejected":
-    "Gemini rechazó esta solicitud y no indicó la causa. Un elemento del historial del chat puede causarlo, como una imagen que abrió el agente. OpenBot inició una nueva sesión de Gemini con el historial del chat. Inténtalo de nuevo. Si el error continúa, elige otro modelo.",
+    "Gemini rechazó esta solicitud y no indicó la causa. OpenBot inició una nueva sesión de Gemini con el historial del chat. Inténtalo de nuevo. Si el error continúa, elige otro modelo.",
   "error.provider.antigravityHistoryUnreadable":
     "Gemini no pudo leer el historial guardado de este chat. OpenBot inició una nueva sesión de Gemini con el historial del chat. Vuelve a enviar tu mensaje.",
   "error.provider.acpTurnStuck":
@@ -450,6 +456,10 @@ export const messages = {
   "error.provider.kimiNotStarted": "Kimi no pudo iniciarse. Ejecuta `kimi --version` en una terminal.",
   "error.provider.kimiVersionUnreadable": "No se pudo leer la versión de Kimi CLI.",
   "error.provider.kimiSignIn": "Inicia sesión con Kimi Code para usar Kimi.",
+  "error.provider.kimiAccessDenied":
+    "Kimi denegó el acceso (HTTP 403). Comprueba si tu plan incluye Kimi Code y el modelo seleccionado.",
+  "error.provider.kimiRejectedRequest":
+    "Kimi rechazó la solicitud (HTTP {status}). Revisa el modelo, los archivos y las aplicaciones conectadas antes de volver a intentarlo.",
   "error.provider.devinSignIn": "Inicia sesión con Devin para usar Devin.",
   "error.provider.copilotSignIn": "Inicia sesión con GitHub o define COPILOT_GITHUB_TOKEN para usar GitHub Copilot.",
   "error.provider.mistralSignIn": "Inicia sesión con Mistral o define MISTRAL_API_KEY para usar Mistral.",
@@ -458,8 +468,12 @@ export const messages = {
   "error.provider.hermesVersionUnreadable": "No se puede leer la versión de Hermes Agent.",
   "error.provider.hermesSignIn":
     "Inicia sesión con Nous Portal o ejecuta `hermes setup` en una terminal para usar Hermes.",
+  "error.provider.hermesImageRejected":
+    "El modelo no pudo usar una imagen de este chat. Envía una imagen más pequeña o usa otro archivo.",
+  "error.provider.hermesRequestInvalid":
+    "El modelo rechazó el formato de la solicitud de Hermes. Inicia un chat nuevo o elige otro modelo.",
   "error.provider.hermesTurnFailed":
-    "Hermes no pudo terminar este turno. Si su respuesta da un motivo, haz lo que indica. Si no, puede que un servidor MCP de este agente no esté disponible: revísalo en Marketplace, Apps, y vuelve a enviar tu mensaje.",
+    "Hermes no pudo terminar este turno. Si su respuesta de arriba da un motivo, haz lo que indica. Si no, vuelve a enviar tu mensaje o elige otro modelo para este agente.",
   "error.provider.hermesProviderFailed":
     "Hermes no pudo terminar este turno porque su proveedor del modelo devolvió un error. Haz lo que indica el mensaje del proveedor de abajo, o elige otro modelo para este agente, y vuelve a enviar tu mensaje.\n{detail}",
   "error.provider.hermesRefused":
@@ -493,6 +507,8 @@ export const messages = {
     "{provider} no aceptó el razonamiento anterior de este chat porque lo recibió otra cuenta o clave de API. OpenBot inició una nueva sesión de {provider} con el historial del chat. Inténtalo de nuevo.",
   "error.provider.blankHistoryText":
     "El modelo no aceptó este chat porque su historial guardado tiene un mensaje vacío. OpenBot inició una nueva sesión de {provider} con el historial del chat. Inténtalo de nuevo.",
+  "error.provider.duplicateToolResult":
+    "El modelo no aceptó este chat porque su historial guardado tiene dos resultados para una sola llamada a una herramienta. OpenBot inició una nueva sesión de {provider} con el historial del chat. Inténtalo de nuevo.",
   "error.provider.codexHistoryItemMissing":
     "Codex no pudo continuar este chat porque falta un elemento en su historial guardado. OpenBot inició una nueva sesión de Codex con el historial del chat. Inténtalo de nuevo.",
   "error.provider.codexRequestRefused":

@@ -32,29 +32,43 @@ import type { AgentRoutinesApi, RoutineResultsCalls } from "./routines-port";
 import type { CodexLivePort } from "./stores/codex-live-conversation-store";
 import type { GeminiLivePort } from "./stores/gemini-live-conversation-store";
 
+type DraftImportApi = Pick<
+  OpenBotDesktopApi["agent"],
+  "discardDraftAttachment" | "importAttachmentData" | "onAttachmentImport"
+>;
+
 export interface ConversationRuntime {
-  agent: Pick<
-    OpenBotDesktopApi["agent"],
-    | "discardDraftAttachment"
-    | "importAttachmentData"
-    | "downloadAttachments"
-    | "editQueuedMessage"
-    | "listInstalledSkills"
-    | "listMcpServers"
-    | "listWorkspaceDirectory"
-    | "onAttachmentImport"
-    | "openAttachment"
-    | "openSharedFile"
-    | "openWorkspaceFile"
-    | "previewSharedFile"
-    | "previewWorkspaceFile"
-    | "respondToBrowserSecret"
-    | "setMessageReaction"
-  > &
+  agent: DraftImportApi &
+    Pick<
+      OpenBotDesktopApi["agent"],
+      | "downloadAttachments"
+      | "editQueuedMessage"
+      | "listInstalledSkills"
+      | "listMcpServers"
+      | "listWorkspaceDirectory"
+      | "openAttachment"
+      | "openSharedFile"
+      | "openWorkspaceFile"
+      | "previewSharedFile"
+      | "previewWorkspaceFile"
+      | "respondToBrowserSecret"
+      | "setMessageReaction"
+    > &
     Partial<Pick<OpenBotDesktopApi["agent"], "openMessageLink" | "pasteMessageLink" | "cancelMessageLink">> &
     Partial<Pick<OpenBotDesktopApi["agent"], "stopAttachmentDownload" | "onAttachmentDownload">> &
     Partial<Pick<OpenBotDesktopApi["agent"], "retryAttachmentImport" | "discardAttachmentImport">> &
-    Partial<Pick<OpenBotDesktopApi["agent"], "testMcpServer">>;
+    Partial<Pick<OpenBotDesktopApi["agent"], "testMcpServer">> &
+    Partial<Pick<OpenBotDesktopApi["agent"], "readSpreadsheetCell" | "editSpreadsheetCell">> &
+    Partial<
+      Pick<
+        OpenBotDesktopApi["agent"],
+        | "openSpreadsheetPreview"
+        | "renderSpreadsheetViewport"
+        | "readSpreadsheetMedia"
+        | "readSpreadsheetPreviewCell"
+        | "closeSpreadsheetPreview"
+      >
+    >;
   browser: Pick<
     OpenBotDesktopApi["browser"],
     | "capturePreview"
@@ -86,6 +100,7 @@ export interface ConversationRuntime {
     | "setSettings"
     | "getServer"
     | "onModelStatus"
+    | "getModelStatus"
     | "prepareModel"
     | "downloadModel"
     | "transcribe"

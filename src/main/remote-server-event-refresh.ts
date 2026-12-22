@@ -33,6 +33,7 @@ import type { RemoteWorkflowError } from "./remote-service-effects";
 interface ConversationRefresh {
   revision: number;
   sequence: number;
+  wake?: Deferred.Deferred<void> | undefined;
 }
 
 interface QueueRefresh {
@@ -44,6 +45,7 @@ const MODEL_SOURCE_READ_INTERVAL_MS = 1_000;
 const USAGE_LIMIT_READ_INTERVAL_MS = 1_000;
 const WAITS_READ_INTERVAL_MS = 500;
 const INVALIDATED_CONVERSATION_LIMIT = 50;
+const INVALIDATED_CONVERSATION_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 const AGENT_STATE_REFRESH_CONCURRENCY = 4;
 
 export interface RemoteEventRefreshOptions {
@@ -496,28 +498,43 @@ export class RemoteEventRefresh {
     if (pending) {
       if (pending.revision === revision) pending.sequence += 1;
       pending.revision = Math.max(pending.revision, revision);
+      if (pending.wake) yield* Deferred.succeed(pending.wake, undefined);
       return;
     }
-    const request = { revision, sequence: 0 };
+    const request: ConversationRefresh = { revision, sequence: 0 };
     this.#conversations.set(key, request);
+    const current = () =>
+      this.#hasServer(serverId) &&
+      this.#conversations.get(key) === request &&
+      !this.#hasSyncedConversation(serverId, agentId);
     yield* Effect.gen({ self: this }, function* () {
-      while (this.#hasServer(serverId)) {
+      let retries = 0;
+      while (current()) {
         const requestedRevision = request.revision;
         const requestedSequence = request.sequence;
         const result = yield* this.#conversationPageEffect(serverId, agentId, INVALIDATED_CONVERSATION_LIMIT).pipe(
           Effect.result,
         );
-        if (Result.isFailure(result)) {
-          if (request.sequence !== requestedSequence || request.revision !== requestedRevision) continue;
+        if (
+          Result.isSuccess(result) &&
+          request.sequence === requestedSequence &&
+          result.success.revision >= request.revision
+        ) {
+          if (current()) this.#emit(serverId, { type: "conversation-page", page: result.success });
           return;
         }
-        const page = result.success;
-        if (request.sequence !== requestedSequence) continue;
-        if (page.revision >= request.revision) {
-          this.#emit(serverId, { type: "conversation-page", page });
-          return;
+        if (request.sequence !== requestedSequence || request.revision !== requestedRevision) {
+          retries = 0;
+          continue;
         }
-        if (request.revision === requestedRevision) return;
+        const delay = INVALIDATED_CONVERSATION_RETRY_DELAYS_MS[retries];
+        if (delay === undefined) return;
+        retries += 1;
+        const wake = Deferred.makeUnsafe<void>();
+        request.wake = wake;
+        yield* Effect.race(Effect.sleep(Duration.millis(delay)), Deferred.await(wake));
+        request.wake = undefined;
+        if (request.sequence !== requestedSequence || request.revision !== requestedRevision) retries = 0;
       }
     }).pipe(
       Effect.ensuring(

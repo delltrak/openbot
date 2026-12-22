@@ -55,6 +55,8 @@ export interface BrowserFullViewProps {
   liveViewTabId: string | null;
   liveViewRuntime: BrowserViewRuntime;
   liveViewClipboard: boolean;
+  liveViewFocus?: boolean;
+  onLiveViewFocused?: () => void;
   pageShownElsewhere?: BrowserPageShownElsewhere | undefined;
   canCloseTabs?: boolean;
   canEnterPip?: boolean;
@@ -69,7 +71,7 @@ export interface BrowserFullViewProps {
   macWindowControls?: boolean;
   shortcuts?: BrowserShortcutPlatform | undefined;
   teach?: BrowserTeachBarProps | undefined;
-  dock?: JSX.Element;
+  dock?: (() => JSX.Element) | undefined;
   dialogs?: JSX.Element;
 }
 

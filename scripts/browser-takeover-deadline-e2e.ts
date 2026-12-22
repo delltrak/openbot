@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AgentEvent, BrowserTab, ConversationSnapshot } from "@openbot/contracts/ipc";
 import { type UiBlockSpec, uiBlockAnswersFromResponse } from "@openbot/contracts/ui-blocks";
-import { Effect, Schema } from "effect";
+import { Deferred, Effect, Schema } from "effect";
 import { AttentionRegistry, type AttentionRegistryOptions } from "../src/backend/agent/attention-registry";
 import { ownerCardWaitingResult, vaultRequestFormSpec } from "../src/backend/agent/prompts";
 import { DIRECT_BROWSER_TOOL_DEFINITIONS, discoverTools } from "../src/backend/agent/tool-catalog";
 import { CodexAppServerClient } from "../src/backend/app-server-client";
 import { browserFailure } from "../src/backend/browser-effects";
-import type { AgentScriptTab, PreparedBrowserSecret } from "../src/backend/browser-host";
+import type { AgentScriptTab, BrowserSecretOutcome, PreparedBrowserSecret } from "../src/backend/browser-host";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import type { PasswordVault } from "../src/backend/password-vault";
 import { passwordVaultRouter } from "../src/backend/password-vault-router";
@@ -28,6 +28,7 @@ const THREAD = "thread-1";
 const TAB = "tab-1";
 const SECRET = "e2e-password-7c41";
 const VAULT_SECRET = "e2e-vault-password-93be";
+const SMS_CODE = "604917";
 const DEADLINE_MS = 50;
 const USER_ANSWER_LIMIT_MS = 200;
 
@@ -36,6 +37,7 @@ interface AgentAnswer {
   next?: string;
   secureInput?: string;
   page?: string;
+  code?: string;
 }
 
 class RecordingClient extends CodexAppServerClient {
@@ -86,6 +88,10 @@ const takenTabs = new Set<string>();
 let takeoverStart: Promise<boolean> | undefined;
 const submitted: string[] = [];
 let fillFailure: Error | undefined;
+let submitOutcome: BrowserSecretOutcome = "submitted";
+let pageRecovery: Deferred.Deferred<boolean> | undefined;
+const recoveryLateAnswers: string[] = [];
+const RECOVERY_LIMIT_MS = 1_000;
 
 function preparedSecret(): PreparedBrowserSecret {
   return {
@@ -99,7 +105,7 @@ function preparedSecret(): PreparedBrowserSecret {
         ? Effect.fail(browserFailure(fillFailure))
         : Effect.sync(() => {
             submitted.push(secret);
-            return "submitted" as const;
+            return submitOutcome;
           }),
     cancel: () => {
       browserLog.push("secret-cancelled");
@@ -137,6 +143,7 @@ const registryOptions: AttentionRegistryOptions = {
       browserLog.push(`end:${tabId}`);
       takenTabs.delete(tabId);
     },
+    takeoverRecovery: () => (pageRecovery ? Deferred.await(pageRecovery) : undefined),
   },
   hostedSites: { prepareApproval: () => Effect.succeed(null), resolveApproval: () => Effect.void },
   routines: { markNeedsAttention: () => {}, markRunningForTurn: () => {}, runsTurn: () => false },
@@ -144,6 +151,8 @@ const registryOptions: AttentionRegistryOptions = {
   emitError: () => {},
   emitRuntimeSnapshot: () => {},
   lateAnswerTarget: () => ({}),
+  sendLateAnswer: (_agentId, _target, text) => recoveryLateAnswers.push(text),
+  takeoverRecoveryLimitMs: RECOVERY_LIMIT_MS,
 };
 const registry = new AttentionRegistry(registryOptions);
 
@@ -243,6 +252,36 @@ function ownerCardCall(
   return { id, stop, decision: finished, handedOver: () => registry.takeOwnerCardHandOver(id) };
 }
 
+function feedbackCardCall(turnId: string, title: string, answerBeforeMs: number) {
+  const id = nextRequest++;
+  const request: AppServerRequest = {
+    id,
+    method: "item/tool/call",
+    params: {
+      threadId: THREAD,
+      turnId,
+      callId: `call-${id}`,
+      namespace: "openbot",
+      tool: "send_feedback",
+      arguments: { title },
+    },
+    answerBeforeMs,
+  };
+  const approval = {
+    requestId: id,
+    agentId: AGENT,
+    threadId: THREAD,
+    turnId,
+    kind: "permissions" as const,
+    command: title,
+    cwd: null,
+    reason: "Send a report",
+    grantRoot: null,
+    permissions: null,
+  };
+  return { id, answer: runCauseEffect(registry.awaitFeedbackApproval(client, request, approval, false)) };
+}
+
 const ownerCardOpen = (requestId: RequestId) => registry.pendingApproval(requestId) !== undefined;
 
 const answerOwnerCard = (requestId: RequestId, decision: "accept" | "decline") =>
@@ -302,6 +341,243 @@ try {
     assert.equal(openCards().length, 0);
     assert(!JSON.stringify(answer).includes(SECRET), "the agent got the secret");
     return answer;
+  });
+
+  await step("a code on a page that stayed tells the agent that OpenBot entered and removed it", async () => {
+    submitOutcome = "page-stayed";
+    try {
+      const shown = count("browser-takeover-requested");
+      const id = nextRequest++;
+      const pending = runCauseEffect(
+        registry.surfaceBrowserTakeover(client, {
+          id,
+          method: "item/tool/call",
+          params: {
+            threadId: THREAD,
+            turnId: "turn-code-stayed",
+            callId: `call-${id}`,
+            namespace: "openbot_browser",
+            tool: "submit_secret",
+            arguments: { tabId: TAB, method: "otp", digits: 6, submission: "click" },
+          },
+        }),
+      );
+      await cardShown(shown);
+      const requestId = openCards()[0]?.requestId;
+      assert(requestId !== undefined);
+      await runCauseEffect(
+        registry.respondToBrowserSecret({ requestId, agentId: AGENT, decision: "submit", secret: SMS_CODE }),
+      );
+      const answer = answerOf(await pending);
+      assert.equal(answer.status, "completed");
+      assert.match(answer.code ?? "", /entered the code and clicked the button/);
+      assert.match(answer.code ?? "", /removed the code from its field/);
+      assert.match(answer.next ?? "", /so that the user enters a new code/);
+      assert.match(answer.next ?? "", /Never ask the user to type the code in the chat/);
+      assert(!JSON.stringify(answer).includes(SMS_CODE), "the agent got the code");
+      assert.equal(openCards().length, 0);
+      return answer;
+    } finally {
+      submitOutcome = "submitted";
+    }
+  });
+  for (const cleared of [false, true]) {
+    await step(`I'm done waits for the protected page to recover (cleared: ${cleared})`, async () => {
+      const recovery = Deferred.makeUnsafe<boolean>();
+      pageRecovery = recovery;
+      try {
+        const shown = count("browser-takeover-requested");
+        const answer = call("request_takeover", `turn-recovery-${cleared}`);
+        await cardShown(shown);
+        const requestId = openCards()[0]?.requestId;
+        assert(requestId !== undefined);
+        await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision: "complete" }));
+        assert.equal(openCards().length, 0, "the card closed at once");
+        const early = await Promise.race([
+          answer.then(() => "answered"),
+          new Promise((done) => setTimeout(() => done("waiting"), DEADLINE_MS * 2)),
+        ]);
+        assert.equal(early, "waiting", "the agent got the result before the page recovered");
+        Effect.runSync(Deferred.succeed(recovery, cleared));
+        const result = answerOf(await answer);
+        assert.equal(result.status, "completed");
+        if (cleared) {
+          assert(result.page?.includes("blank page"), "the result does not say that the page was cleared");
+          assert(result.next?.includes("repeat the step"), "the result does not ask to repeat the step");
+        } else {
+          assert.equal(result.page, undefined);
+          assert.equal(result.next, "Take a fresh snapshot and continue the task.");
+        }
+        return result;
+      } finally {
+        pageRecovery = undefined;
+      }
+    });
+  }
+
+  await step("a call deadline during the page recovery holds the result for the next call", async () => {
+    const recovery = Deferred.makeUnsafe<boolean>();
+    pageRecovery = recovery;
+    try {
+      const shown = count("browser-takeover-requested");
+      const first = call("request_takeover", "turn-recovery-deadline", DEADLINE_MS * 4);
+      await cardShown(shown);
+      const requestId = openCards()[0]?.requestId;
+      assert(requestId !== undefined);
+      await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision: "complete" }));
+      assert.equal(answerOf(await first).status, "waiting", "the deadline did not answer during the recovery");
+      Effect.runSync(Deferred.succeed(recovery, false));
+      const next = answerOf(await call("request_takeover", "turn-recovery-deadline", 60_000));
+      assert.equal(next.status, "completed");
+      assert.equal(count("browser-takeover-requested"), shown + 1, "the next call showed a new card");
+      return next;
+    } finally {
+      pageRecovery = undefined;
+    }
+  });
+
+  await step("a call during the page recovery waits for it and shows no new card", async () => {
+    const recovery = Deferred.makeUnsafe<boolean>();
+    pageRecovery = recovery;
+    try {
+      const shown = count("browser-takeover-requested");
+      const first = answerOf(await call("request_takeover", "turn-recovery-again", DEADLINE_MS));
+      assert.equal(first.status, "waiting");
+      const requestId = openCards()[0]?.requestId;
+      assert(requestId !== undefined);
+      await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision: "complete" }));
+      const again = call("request_takeover", "turn-recovery-again", 60_000);
+      const early = await Promise.race([
+        again.then(() => "answered"),
+        new Promise((done) => setTimeout(() => done("waiting"), DEADLINE_MS * 2)),
+      ]);
+      assert.equal(early, "waiting", "the call did not wait for the page recovery");
+      assert.equal(count("browser-takeover-requested"), shown + 1, "the call showed a new card");
+      Effect.runSync(Deferred.succeed(recovery, true));
+      const result = answerOf(await again);
+      assert.equal(result.status, "completed");
+      assert(result.page?.includes("blank page"), "the result does not say that the page was cleared");
+      assert.equal(openCards().length, 0);
+      return result;
+    } finally {
+      pageRecovery = undefined;
+    }
+  });
+
+  await step("a page recovery past its limit says that the page still loads", async () => {
+    const recovery = Deferred.makeUnsafe<boolean>();
+    pageRecovery = recovery;
+    try {
+      const shown = count("browser-takeover-requested");
+      const answer = call("request_takeover", "turn-recovery-limit");
+      await cardShown(shown);
+      const requestId = openCards()[0]?.requestId;
+      assert(requestId !== undefined);
+      await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision: "complete" }));
+      const result = answerOf(await answer);
+      assert.equal(result.status, "completed");
+      assert(result.page?.includes("still loading"), "the result does not say that the page still loads");
+      assert(result.next?.includes("Wait a few seconds"), "the result asks for a snapshot at once");
+      return result;
+    } finally {
+      Effect.runSync(Deferred.succeed(recovery, false));
+      pageRecovery = undefined;
+    }
+  });
+
+  await step("a provider that stops waiting during the page recovery gets a late answer", async () => {
+    const recovery = Deferred.makeUnsafe<boolean>();
+    pageRecovery = recovery;
+    try {
+      const before = recoveryLateAnswers.length;
+      const shown = count("browser-takeover-requested");
+      void call("request_takeover", "turn-recovery-stop");
+      const providerRequestId = nextRequest - 1;
+      await cardShown(shown);
+      const requestId = openCards()[0]?.requestId;
+      assert(requestId !== undefined);
+      await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision: "complete" }));
+      registry.cancelRequest(client, providerRequestId, true);
+      Effect.runSync(Deferred.succeed(recovery, false));
+      const deadline = Date.now() + 5_000;
+      while (recoveryLateAnswers.length === before && Date.now() < deadline)
+        await new Promise((done) => setTimeout(done, 10));
+      assert.equal(recoveryLateAnswers.length, before + 1, "the agent got no late answer");
+      return recoveryLateAnswers.at(-1);
+    } finally {
+      pageRecovery = undefined;
+    }
+  });
+
+  for (const order of ["cancel-then-stop", "stop-then-cancel"] as const) {
+    await step(`a turn stopped during the page recovery gets no late answer (${order})`, async () => {
+      const recovery = Deferred.makeUnsafe<boolean>();
+      pageRecovery = recovery;
+      try {
+        const before = recoveryLateAnswers.length;
+        const turnId = `turn-recovery-${order}`;
+        const shown = count("browser-takeover-requested");
+        void call("request_takeover", turnId);
+        const providerRequestId = nextRequest - 1;
+        await cardShown(shown);
+        const requestId = openCards()[0]?.requestId;
+        assert(requestId !== undefined);
+        await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision: "complete" }));
+        if (order === "cancel-then-stop") {
+          registry.cancelRequest(client, providerRequestId, true);
+          registry.clearForTurn(THREAD, turnId, false);
+        } else {
+          registry.clearForTurn(THREAD, turnId, false);
+          registry.cancelRequest(client, providerRequestId, true);
+        }
+        Effect.runSync(Deferred.succeed(recovery, false));
+        await new Promise((done) => setTimeout(done, DEADLINE_MS * 2));
+        assert.equal(recoveryLateAnswers.length, before, "a stopped turn got a late answer");
+        return "no late answer";
+      } finally {
+        pageRecovery = undefined;
+      }
+    });
+  }
+
+  await step("a call whose turn stops during the page recovery shows no new card", async () => {
+    const recovery = Deferred.makeUnsafe<boolean>();
+    pageRecovery = recovery;
+    try {
+      const shown = count("browser-takeover-requested");
+      const first = answerOf(await call("request_takeover", "turn-recovery-abort", DEADLINE_MS));
+      assert.equal(first.status, "waiting");
+      const requestId = openCards()[0]?.requestId;
+      assert(requestId !== undefined);
+      await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision: "complete" }));
+      const stop = new AbortController();
+      const id = nextRequest++;
+      const again = runCauseEffect(
+        registry.surfaceBrowserTakeover(client, {
+          id,
+          method: "item/tool/call",
+          params: {
+            threadId: THREAD,
+            turnId: "turn-recovery-abort",
+            callId: `call-${id}`,
+            namespace: "openbot_browser",
+            tool: "request_takeover",
+            arguments: { tabId: TAB },
+          },
+          signal: stop.signal,
+          answerBeforeMs: 60_000,
+        }),
+      );
+      stop.abort();
+      Effect.runSync(Deferred.succeed(recovery, false));
+      const result = answerOf(await again);
+      assert.equal(result.status, "expired");
+      assert.equal(count("browser-takeover-requested"), shown + 1, "the stopped call showed a new card");
+      assert.equal(openCards().length, 0);
+      return result;
+    } finally {
+      pageRecovery = undefined;
+    }
   });
 
   await step("a result between two calls waits for the next call", async () => {
@@ -1611,6 +1887,39 @@ try {
       return { unknown, scripted, failed, cards: cards() };
     },
   );
+
+  await step("a message closes a feedback card that outlived its call, and the next call hears it once", async () => {
+    const turnId = "turn-feedback-1";
+    const first = feedbackCardCall(turnId, "Old title", DEADLINE_MS);
+    assert.equal((await first.answer).decision, "cancel");
+    assert(registry.takeOwnerCardHandOver(first.id));
+    assert(ownerCardOpen(first.id), "the end of the call closed the card");
+    registry.releaseForUserMessage(AGENT, THREAD, turnId, true, false, false);
+    assert(ownerCardOpen(first.id), "a message from another member closed the owner's card");
+    registry.releaseForUserMessage(AGENT, THREAD, turnId, true, false, true);
+    assert.equal(ownerCardOpen(first.id), false, "the owner's message left the card open");
+    const repeated = await feedbackCardCall(turnId, "Old title", 60_000).answer;
+    assert.equal(repeated.decision, "message");
+    const changed = feedbackCardCall(turnId, "New title", 60_000);
+    assert(ownerCardOpen(changed.id), "the changed report showed no card");
+    await answerOwnerCard(changed.id, "decline");
+    assert.equal((await changed.answer).decision, "decline");
+    return { status: repeated.decision };
+  });
+
+  await step("after a changed report, the first version can show its card again", async () => {
+    const turnId = "turn-feedback-2";
+    const first = feedbackCardCall(turnId, "Old title", DEADLINE_MS);
+    assert.equal((await first.answer).decision, "cancel");
+    registry.releaseForUserMessage(AGENT, THREAD, turnId, true, false, true);
+    const changed = feedbackCardCall(turnId, "New title", 60_000);
+    registry.releaseForUserMessage(AGENT, THREAD, turnId, true, false, true);
+    assert.equal((await changed.answer).decision, "message");
+    const again = feedbackCardCall(turnId, "Old title", 60_000);
+    assert(ownerCardOpen(again.id), "the old message closed the new card of the first version");
+    await answerOwnerCard(again.id, "decline");
+    return { decision: (await again.answer).decision };
+  });
 
   let ownerCardId: RequestId | undefined;
   await step("an owner card stays open after its call gets the deadline answer", async () => {

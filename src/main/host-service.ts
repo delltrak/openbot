@@ -704,6 +704,10 @@ export class HostService extends EventEmitter<HostEvents> {
     return this.#webRtcOnline ? (this.#webrtcGateway?.signalHome() ?? null) : null;
   }
 
+  localServerPublished(): boolean {
+    return this.#webRtcOnline;
+  }
+
   followSignalHome(): Effect.Effect<void> {
     return Effect.sync(() => {
       if (this.#webRtcOnline) this.#webrtcGateway?.scheduleSignalHomeFollow();
@@ -2218,6 +2222,12 @@ export class HostService extends EventEmitter<HostEvents> {
       .every(
         (member) => member.disabled || localIds.has(member.id) || this.#api.agentLevel(member, agentId) === "none",
       );
+  }
+
+  personRole(personId: string): TeamRole | null {
+    if (!this.#options.store.configured) return null;
+    const member = this.#options.store.getMember(personId);
+    return member && !member.disabled ? member.role : null;
   }
 
   personCanAdminister(personId: string): boolean {

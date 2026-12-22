@@ -95,6 +95,7 @@ interface AgentSettingsPanelProps
   sessionSettingsEditable?: boolean;
   emailSendEditable?: boolean;
   memorySourceEditable?: boolean;
+  memorySourceSelfHosted?: boolean;
   serverName?: string | undefined;
   memoryLimit?: number | undefined;
   adminCalls?: ConversationRuntime["admin"] | undefined;
@@ -124,9 +125,11 @@ interface AgentSettingsPanelProps
   routineCards?: boolean | undefined;
   routinesOnce?: boolean | undefined;
   routineCheckScripts?: boolean | undefined;
+  routineEndTimes?: boolean | undefined;
   routineRunCommand?: ((input: TestRoutineInput) => Promise<string>) | undefined;
   routineResultsServerId?: string | RoutineResultsCalls | undefined;
   memoriesApi?: AgentMemoriesApi | undefined;
+  memoryArchive?: boolean | undefined;
   onCreateSkill?: (() => void) | undefined;
   onTrySkill?: ((skill: SkillDetail) => void) | undefined;
   previewWorkspaceFile?: ((path: string) => Promise<FilePreview>) | undefined;
@@ -200,7 +203,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
   const memorySource = createMemo((): AgentMemorySourceApi | undefined => {
     if (!props.memorySourceEditable) return undefined;
     if (props.remoteClient) return props.adminCalls?.memorySource;
-    return desktopMemorySourceApi(memorySourcePort(), props.skillsServerId);
+    return desktopMemorySourceApi(memorySourcePort(), props.skillsServerId, props.memorySourceSelfHosted === true);
   });
   const [panelWidth, setPanelWidth] = createSidePanelWidth();
   const [draft, setDraft] = createStore({
@@ -261,7 +264,13 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
     };
   };
   const memoriesPort = createMemo(() =>
-    agentMemoriesPort(props.agent.id, props.agent.name, props.memoryLimit ?? null, props.memoriesApi),
+    agentMemoriesPort(
+      props.agent.id,
+      props.agent.name,
+      props.memoryLimit ?? null,
+      props.memoriesApi,
+      props.memoryArchive === true,
+    ),
   );
   const memoriesShown = () => !props.remoteClient || props.memoriesApi !== undefined;
   const routinesShown = () => !props.remoteClient || props.routines !== undefined;
@@ -280,6 +289,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
       resultsServerId: props.routineResultsServerId,
       onceSchedule: props.routinesOnce,
       checkScripts: props.routineCheckScripts,
+      endTimes: props.routineEndTimes,
       routineCards: props.routineCards,
     }),
   );
@@ -356,12 +366,11 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
   createEffect(
     () => ({
       agentId: currentAgentId(),
-      remoteClient: untrack(() => props.remoteClient === true),
       tablesVisible: untrack(() => props.tablesVisible !== false),
       memories: untrack(memoriesShown),
       routines: untrack(routinesShown),
     }),
-    ({ agentId, remoteClient, tablesVisible, memories, routines }) => {
+    ({ agentId, tablesVisible, memories, routines }) => {
       setDraft((state) => {
         state.tables.open = false;
         state.memories.open = false;
@@ -373,7 +382,7 @@ export default function AgentSettingsPanel(props: AgentSettingsPanelProps) {
         state.skills.open = false;
         state.skills.reopenAfterMarketplace = false;
       });
-      if (!remoteClient || tablesVisible) {
+      if (tablesVisible) {
         void tableCalls()
           .listTables()
           .catch(() => [])

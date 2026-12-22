@@ -8,7 +8,6 @@ import {
 } from "@openbot/contracts/ipc";
 import { speechTextFromMarkdown } from "@openbot/contracts/speech-text";
 import { FEEDBACK_WITHDRAW_CAPABILITY } from "@openbot/contracts/team-protocol/feedback-withdraw-v1";
-import type { ConversationUiBlock } from "@openbot/contracts/ui-blocks";
 import { feedbackApproval } from "@openbot/team-client/feedback-approval";
 import { Button } from "@openbot/ui";
 import type { AgentMessage, ChatActionMarkerModel, MessageKind } from "@openbot/ui/data";
@@ -120,11 +119,6 @@ function markerOnlyMessage(message: AgentMessage): boolean {
   return Boolean(message.actionMarker);
 }
 
-function frozenUiBlock(message: AgentMessage | undefined): ConversationUiBlock | undefined {
-  const block = message?.uiBlock;
-  return block && block.state.status !== "pending" ? block : undefined;
-}
-
 function linkedFileName(path: string): string {
   const name = decodedPath(path.replace(/#.*$/u, "")).split(/[/\\]/u).pop() ?? "";
   return name.replace(/:\d+(?::\d+)?$/u, "");
@@ -196,6 +190,7 @@ export function ConversationTimeline() {
     timelineMessages,
     openMeetTranscript,
     toggleRoutineRun,
+    toggleActivityGroup,
     toggleAgentMessage,
     updateAnswers,
     timelineIndexById,
@@ -226,7 +221,6 @@ export function ConversationTimeline() {
     renderedAgentActivity,
     activeStepActivity,
     thinkingAfterStep,
-    activeTurnOutputShown,
     providerOffline,
     providerSilentMinutes,
     agentProviderName,
@@ -261,6 +255,46 @@ export function ConversationTimeline() {
     messagePins,
   } = useConversationViewScope();
   const ChannelMessageStatus = channel?.MessageStatus;
+  function promptHistory(
+    message: () => AgentMessage | undefined,
+    question: NonNullable<AgentMessage["questionPrompt"]>,
+  ) {
+    const complete = () => {
+      const block = message()?.uiBlock;
+      return block?.state.status === "pending" ? undefined : block;
+    };
+    const open = (url: string) => void openExternalMessageUrl(url);
+    return (
+      <Show when={complete() || question.resolution}>
+        <article class="question-prompt-history-entry" data-chat-search-message={message()?.id}>
+          <Show
+            when={complete()}
+            fallback={
+              <Show when={question.resolution} keyed>
+                {(value) => (
+                  <QuestionPromptBubble
+                    onOpenLink={open}
+                    resolution={value}
+                    questions={question.questions}
+                    onSubmit={async () => false}
+                  />
+                )}
+              </Show>
+            }
+          >
+            {(saved) => (
+              <UiBlockPrompt
+                onOpenLink={open}
+                agents={props.agents}
+                block={saved()}
+                onSelectAgent={props.onSelectAgent}
+              />
+            )}
+          </Show>
+        </article>
+      </Show>
+    );
+  }
   const { t, format } = useText();
   const controller = useConversationController();
   const remoteChatContent = useRemoteChatContent();
@@ -767,14 +801,26 @@ export function ConversationTimeline() {
     answerShown: (messageId) => timelineIndexById().has(messageId),
   });
   const showAgentSteps = useShowAgentSteps();
+  const historyLine = createMemo<{ chat: string; kept: boolean }>((previous) => {
+    const chat = `${props.server?.id ?? "local"}:${props.agent?.id ?? ""}:${props.agent?.threadId ?? ""}`;
+    const kept =
+      Boolean(props.hasOlder || props.olderError) ||
+      (previous?.chat === chat && previous.kept && props.messages.length > 0);
+    return { chat, kept };
+  });
   const compactActions = useCompactMessageActions();
   const rowDayMarker = (current: AgentMessage, previous: AgentMessage | undefined) => {
-    if (current.createdAt)
-      return dayMarkerLabel(previous?.createdAt, current.createdAt, {
+    if (current.createdAt) {
+      const previousAt =
+        previous?.actionMarker?.kind === "activity-group" && !previous.actionMarker.expanded
+          ? previous.actionMarker.timestamp
+          : previous?.createdAt;
+      return dayMarkerLabel(previousAt, current.createdAt, {
         t,
         format,
         ...(channel || !compactActions() ? {} : { gapMs: CHAT_TIME_GAP_MS }),
       });
+    }
     return previous === undefined ? (current.time ?? t("chat.day.now")) : null;
   };
   const rowContinuesRun = (current: AgentMessage, previous: AgentMessage | undefined, startsDay: boolean) => {
@@ -938,15 +984,22 @@ export function ConversationTimeline() {
         >
           <ReplyReturnButton onBack={() => void replyJump.returnToReply()} onStay={replyJump.stayHere} />
         </Show>
-        <Show when={!props.loaded && channel?.loading?.()}>
-          <div class="conversation-history-status" role="status">
-            {t("conversation.direct.loading")}
-          </div>
-        </Show>
-        <Show when={props.loaded}>
-          <Show when={props.loadingOlder || props.olderError}>
-            <div class="conversation-history-status" role={props.olderError ? "alert" : "status"}>
-              <Show when={props.olderError} fallback={t("chat.history.loadingOlder")}>
+        <Show
+          when={props.loaded}
+          fallback={
+            <Show when={channel?.loading?.()}>
+              <div role="status" class="conversation-history-status">
+                {t("conversation.direct.loading")}
+              </div>
+            </Show>
+          }
+        >
+          <Show when={!channel && historyLine().kept}>
+            <div
+              class="conversation-history-status"
+              role={props.olderError ? "alert" : props.loadingOlder ? "status" : undefined}
+            >
+              <Show when={props.olderError} fallback={props.loadingOlder ? t("chat.history.loadingOlder") : undefined}>
                 <span>{props.olderError}</span>
                 <Button type="button" variant="ghost" size="xs" onClick={() => props.onLoadOlder?.()}>
                   {t("common.retry")}
@@ -1221,6 +1274,7 @@ export function ConversationTimeline() {
                                                                     onWithdrawFeedback={withdrawFeedback()}
                                                                     onRequestFeedbackChange={requestFeedbackChange()}
                                                                     onToggleRoutineRun={toggleRoutineRun}
+                                                                    onToggleActivityGroup={toggleActivityGroup}
                                                                     onToggleAgentMessage={toggleAgentMessage}
                                                                     agentMessageText={agentMessageText}
                                                                     instructions={changeMarkerActions.instructions}
@@ -1899,39 +1953,7 @@ export function ConversationTimeline() {
                           </ChatMessageRow>
                         }
                       >
-                        {(questionPrompt) => (
-                          <Show
-                            when={frozenUiBlock(message())}
-                            fallback={
-                              <Show when={questionPrompt.resolution} keyed>
-                                {(resolution) => (
-                                  <article
-                                    data-chat-search-message={message()?.id}
-                                    class="question-prompt-history-entry"
-                                  >
-                                    <QuestionPromptBubble
-                                      questions={questionPrompt.questions}
-                                      resolution={resolution}
-                                      onSubmit={async () => false}
-                                      onOpenLink={(url) => void openExternalMessageUrl(url)}
-                                    />
-                                  </article>
-                                )}
-                              </Show>
-                            }
-                          >
-                            {(block) => (
-                              <article data-chat-search-message={message()?.id} class="question-prompt-history-entry">
-                                <UiBlockPrompt
-                                  block={block()}
-                                  agents={props.agents}
-                                  onSelectAgent={props.onSelectAgent}
-                                  onOpenLink={(url) => void openExternalMessageUrl(url)}
-                                />
-                              </article>
-                            )}
-                          </Show>
-                        )}
+                        {(question) => promptHistory(message, question)}
                       </Show>
                     </ChatRowBoundary>
                   </div>
@@ -2037,7 +2059,6 @@ export function ConversationTimeline() {
                       stepsOpenByDefault={showAgentSteps()}
                       waitingFor={waitingProviderName()}
                       plain={plainActivity()}
-                      outputShown={activeTurnOutputShown()}
                       activity={activeStepActivity()}
                       thinkingAfterStep={thinkingAfterStep()}
                       retry={props.activityRetry}

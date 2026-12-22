@@ -31,6 +31,8 @@ interface BrowserLiveViewProps {
   tabId: string;
   active: boolean;
   clipboard: boolean;
+  focus?: boolean;
+  onFocused?: (() => void) | undefined;
   site?: string | undefined;
   onFrameSize?: (size: { width: number; height: number }) => void;
 }
@@ -53,6 +55,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
     reference: null,
   });
   const [canvas, setCanvas] = createSignal<HTMLCanvasElement>();
+  const [liveTabId, setLiveTabId] = createSignal<string>();
   const [frame, setFrame] = createSignal<{ sequence: number; width: number; height: number }>();
   const [dialog, setDialog] = createSignal<BrowserLiveViewDialog | null>(null);
   let pendingFrame: Promise<void> | undefined;
@@ -128,6 +131,7 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
       return;
     }
     if (!state.live) setState(() => ({ live: true, message: "", reference: null }));
+    if (liveTabId() !== event.tabId) setLiveTabId(event.tabId);
     if (pendingFrame) {
       queuedFrame = event;
       return;
@@ -277,6 +281,18 @@ export default function BrowserLiveView(props: BrowserLiveViewProps) {
     if (props.clipboard) copy(cut);
     else toast.error(t("browser.liveView.clipboardUnsupported"), { id: CLIPBOARD_UNSUPPORTED_TOAST });
   };
+
+  createEffect(
+    () =>
+      props.focus === true && state.live && liveTabId() === props.tabId
+        ? { element: canvas(), onFocused: props.onFocused }
+        : undefined,
+    (request) => {
+      if (!request?.element) return;
+      request.element.focus({ preventScroll: true });
+      request.onFocused?.();
+    },
+  );
 
   createEffect(
     () => canvas(),

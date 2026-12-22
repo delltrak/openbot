@@ -9,6 +9,12 @@ import {
   WEB_APP_MARKETPLACE_AGENT_PARAM,
   WEB_APP_MARKETPLACE_SKILL_PARAM,
 } from "@openbot/contracts/marketplace-links";
+import {
+  type McpInstallRequest,
+  mcpInstallFromWebAppSearch,
+  WEB_APP_MCP_INSTALL_CONFIG_PARAM,
+  WEB_APP_MCP_INSTALL_NAME_PARAM,
+} from "@openbot/contracts/mcp-install-links";
 import { pluginSlugFromWebAppSearch, WEB_APP_PLUGIN_PARAM } from "@openbot/contracts/plugin-links";
 import { isBoolean, isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { formatLocale, resolveLocale } from "@openbot/i18n";
@@ -31,6 +37,7 @@ import { clearStoredComposerDrafts } from "../conversation/composer-draft-storag
 import { clearStorageUsageCache } from "../files/storage-usage";
 import { keepLoadedSchedules } from "../schedule/schedule-cache";
 import { deleteRemoteWorkspaceFrames } from "../servers/remote-workspace-frame";
+import { keepUsageReports } from "../usage/usage-report-cache";
 import { WindowBackdropBubbles } from "../window/backdrop-bubbles";
 import { keepCachedWorkflows } from "../workflows/workflow-cache";
 import { pageUsesOpenBotCloud, requestTargetsOpenBotCloud } from "./cloud-page";
@@ -127,6 +134,16 @@ function takeMarketplaceLink(): MarketplaceListingLink | null {
   return link;
 }
 
+function takeMcpInstallLink(): McpInstallRequest | null {
+  const url = new URL(window.location.href);
+  const request = mcpInstallFromWebAppSearch(url.search);
+  if (!request) return null;
+  url.searchParams.delete(WEB_APP_MCP_INSTALL_NAME_PARAM);
+  url.searchParams.delete(WEB_APP_MCP_INSTALL_CONFIG_PARAM);
+  window.history.replaceState(window.history.state, "", url);
+  return request;
+}
+
 function takeEmailLink(): EmailLink | null {
   const url = new URL(window.location.href);
   const link = emailLinkFromWebAppSearch(url.search);
@@ -190,6 +207,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   const [inviteUrl, setInviteUrl] = createSignal(takeInviteLink());
   const [pluginSlug, setPluginSlug] = createSignal(takePluginLink());
   const [marketplaceListing, setMarketplaceListing] = createSignal(takeMarketplaceLink());
+  const [mcpInstallRequest, setMcpInstallRequest] = createSignal(takeMcpInstallLink());
   const [emailLink, setEmailLink] = createSignal(takeEmailLink());
   const [startLink, setStartLink] = createSignal(takeStartLink());
   const extensionConnect = takeExtensionConnect();
@@ -226,6 +244,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       void deleteSavedAgentPictures(null);
       keepCachedWorkflows(null);
       keepLoadedSchedules(null);
+      keepUsageReports(null);
       deleteCachedWebHosts(null);
       clearStorageUsageCache();
     }
@@ -379,6 +398,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
     inviteUrl() ||
     pluginSlug() ||
     marketplaceListing() ||
+    mcpInstallRequest() ||
     emailLink() ||
     startLink() ||
     extensionConnect ||
@@ -430,6 +450,8 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
                         onPluginSlugConsumed={() => setPluginSlug(null)}
                         marketplaceListing={marketplaceListing()}
                         onMarketplaceListingConsumed={() => setMarketplaceListing(null)}
+                        mcpInstallRequest={mcpInstallRequest()}
+                        onMcpInstallRequestConsumed={() => setMcpInstallRequest(null)}
                         emailLink={emailLink()}
                         onEmailLinkConsumed={() => setEmailLink(null)}
                         start={startLink()}

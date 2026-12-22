@@ -249,6 +249,8 @@ export const messages = {
     '엔드포인트 "{provider}"이(가) API 키 또는 헤더를 거부했어요. 서버 설정 → 제공자에서 다시 입력한 다음 다시 시도해 주세요.',
   "error.provider.customEndpointAccessRefused":
     '엔드포인트 "{provider}"이(가) 요청을 거부했어요. API 키 또는 헤더가 잘못되었거나, 계정이 이 모델을 사용할 수 없을 수 있어요. 서버 설정 → 제공자에서 확인하거나 다른 모델을 선택한 다음 다시 시도해 주세요.',
+  "error.provider.customEndpointRefusalReason":
+    '엔드포인트 "{provider}"이(가) 요청을 거부했어요. 나중에 다시 시도하거나, 서버 설정 → 제공자에서 확인하거나, 다른 모델을 선택해 주세요. 이유:\n{detail}',
   "error.provider.customEndpointKeyMissing":
     '엔드포인트 "{provider}"에는 API 키가 필요해요. 서버 설정 → 제공자에서 키를 추가한 다음 다시 시도해 주세요.',
   "error.provider.customEndpointEffortRefused":
@@ -276,6 +278,8 @@ export const messages = {
   "error.provider.opencodeEventTooLarge":
     "에이전트가 OpenCode에서 처리하기에 너무 큰 파일을 열어서 OpenCode가 멈췄어요. 이 때문에 모든 OpenCode 에이전트의 작업이 동시에 멈췄어요. 메시지를 다시 보내 주세요. 에이전트에게 약 7MB보다 큰 파일은 열지 말라고 알려 주세요.",
   "error.provider.opencodeStillStarting": "OpenCode가 제시간에 로드를 마치지 못했습니다. OpenBot이 다시 시도합니다.",
+  "error.provider.opencodeLocalServiceBlocked":
+    "OpenCode가 실행 중인 컴퓨터에서 자체 로컬 서비스에 연결하지 못해요. 방화벽, 보안 앱, 프록시 또는 VPN 앱이 막고 있을 수 있어요. 해당 앱에서 OpenCode를 허용한 뒤 다시 시도해 주세요.",
   "error.provider.opencodeRateLimited":
     "모델 제공자가 속도 제한 때문에 요청을 거부했어요. 몇 분 기다리거나 다른 모델을 선택한 후 다시 시도해 주세요.\n{detail}",
   "error.provider.opencodeBilling":
@@ -347,6 +351,8 @@ export const messages = {
   "error.provider.channelNoAnswer":
     "{provider}이(가) 답변 없이 턴을 끝냈어요. 채널에서 '계속'을 눌러 작업을 다시 실행하거나, '다시 배정'을 눌러 다른 멤버에게 넘겨 주세요.",
   "error.provider.acpProcessStopped": "{provider}이(가) 답변하기 전에 멈췄어요. 메시지를 다시 보내 주세요.",
+  "error.provider.acpProcessStoppedWithOutput":
+    "{provider}이(가) 답변하기 전에 멈췄어요. 메시지를 다시 보내 주세요. 출력: {detail}",
   "error.provider.lowMemoryStopped":
     "이 서버의 메모리가 부족한 동안 {provider}이(가) 멈췄어요. 동시에 작업하는 에이전트 수를 줄인 다음 메시지를 다시 보내 주세요.",
   "error.provider.lowMemoryStoppedHosted":
@@ -386,7 +392,7 @@ export const messages = {
     "Gemini가 이 요청을 거부했어요. 다른 모델을 선택한 후 메시지를 다시 보내 주세요. 다시 실패하면 새 채팅을 시작해 주세요.\n{detail}",
   "error.provider.antigravityNetwork": "Gemini와 Google의 연결이 끊겼어요. 메시지를 다시 보내 주세요. ({cause})",
   "error.provider.antigravitySessionRejected":
-    "Gemini가 원인을 알리지 않고 이 요청을 거부했어요. 에이전트가 연 이미지처럼 채팅 기록의 항목 때문일 수 있어요. OpenBot이 채팅 기록으로 새 Gemini 세션을 시작했어요. 다시 시도해 주세요. 오류가 계속되면 다른 모델을 선택하세요.",
+    "Gemini가 원인을 알리지 않고 이 요청을 거부했어요. OpenBot이 채팅 기록으로 새 Gemini 세션을 시작했어요. 다시 시도해 주세요. 오류가 계속되면 다른 모델을 선택하세요.",
   "error.provider.antigravityHistoryUnreadable":
     "Gemini가 이 채팅의 저장된 기록을 읽지 못했습니다. OpenBot이 채팅 기록으로 새 Gemini 세션을 시작했습니다. 메시지를 다시 보내세요.",
   "error.provider.acpTurnStuck":
@@ -439,6 +445,10 @@ export const messages = {
   "error.provider.kimiNotStarted": "Kimi를 시작할 수 없었어요. 터미널에서 `kimi --version`을 실행해 보세요.",
   "error.provider.kimiVersionUnreadable": "Kimi CLI 버전을 읽을 수 없어요.",
   "error.provider.kimiSignIn": "Kimi를 사용하려면 Kimi Code로 로그인하세요.",
+  "error.provider.kimiAccessDenied":
+    "Kimi가 액세스를 거부했습니다(HTTP 403). 요금제에 Kimi Code와 선택한 모델이 포함되어 있는지 확인하세요.",
+  "error.provider.kimiRejectedRequest":
+    "Kimi가 요청을 거부했습니다(HTTP {status}). 모델, 파일 및 연결된 앱을 확인한 후 다시 시도하세요.",
   "error.provider.devinSignIn": "Devin을 사용하려면 Devin으로 로그인하세요.",
   "error.provider.copilotSignIn":
     "GitHub Copilot을 사용하려면 GitHub로 로그인하거나 COPILOT_GITHUB_TOKEN을 설정하세요.",
@@ -448,8 +458,12 @@ export const messages = {
   "error.provider.hermesVersionUnreadable": "Hermes Agent 버전을 읽을 수 없습니다.",
   "error.provider.hermesSignIn":
     "Hermes를 사용하려면 Nous Portal로 로그인하거나 터미널에서 `hermes setup`을 실행하세요.",
+  "error.provider.hermesImageRejected":
+    "모델이 이 채팅의 이미지를 사용할 수 없습니다. 더 작은 이미지를 보내거나 다른 파일을 사용하세요.",
+  "error.provider.hermesRequestInvalid":
+    "모델이 Hermes의 요청 형식을 거부했습니다. 새 채팅을 시작하거나 다른 모델을 선택하세요.",
   "error.provider.hermesTurnFailed":
-    "Hermes가 이번 턴을 완료하지 못했습니다. 응답에 이유가 있으면 그 안내를 따르세요. 없으면 이 에이전트의 MCP 서버를 사용할 수 없는 상태일 수 있습니다. 마켓플레이스, 앱에서 확인한 다음 메시지를 다시 보내세요.",
+    "Hermes가 이번 턴을 완료하지 못했습니다. 위의 응답에 이유가 있으면 그 안내를 따르세요. 없으면 메시지를 다시 보내거나 이 에이전트에 다른 모델을 선택하세요.",
   "error.provider.hermesProviderFailed":
     "모델 제공자가 오류를 반환해서 Hermes가 이번 턴을 완료하지 못했습니다. 아래 제공자 메시지의 안내를 따르거나 이 에이전트에 다른 모델을 선택한 다음 메시지를 다시 보내세요.\n{detail}",
   "error.provider.hermesRefused":
@@ -483,6 +497,8 @@ export const messages = {
     "다른 계정이나 API 키가 받은 추론이라서 {provider}이(가) 이 채팅의 이전 추론을 수락하지 않았어요. OpenBot이 채팅 기록으로 새 {provider} 세션을 시작했어요. 다시 시도해 주세요.",
   "error.provider.blankHistoryText":
     "저장된 기록에 빈 메시지가 있어서 모델이 이 채팅을 수락하지 않았어요. OpenBot이 채팅 기록으로 새 {provider} 세션을 시작했어요. 다시 시도해 주세요.",
+  "error.provider.duplicateToolResult":
+    "저장된 기록에 한 도구 호출의 결과가 두 개 있어서 모델이 이 채팅을 수락하지 않았어요. OpenBot이 채팅 기록으로 새 {provider} 세션을 시작했어요. 다시 시도해 주세요.",
   "error.provider.codexHistoryItemMissing":
     "저장된 기록의 항목이 없어서 Codex가 이 채팅을 계속할 수 없었어요. OpenBot이 채팅 기록으로 새 Codex 세션을 시작했어요. 다시 시도해 주세요.",
   "error.provider.codexRequestRefused":

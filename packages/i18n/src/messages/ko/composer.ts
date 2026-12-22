@@ -7,10 +7,6 @@ export const messages = {
   "composer.feedbackFix.body":
     "보고서 #{number}을(를) 수정하는 중입니다. 요청을 보내거나, 취소해서 보고서를 그대로 두세요.",
   "composer.feedbackFix.cancel": "취소",
-  "composer.browserTab.opened": "{name}이(가) 브라우저에서 {title} 페이지를 열었어요.",
-  "composer.browserTab.openedMany": { other: "{name}이(가) 브라우저에서 페이지 {count}개를 열었어요." },
-  "composer.browserTab.open": "페이지 열기",
-  "composer.browserTab.hide": "숨기기",
   "composer.providerWait.offlineTitle": "인터넷에 연결되어 있지 않아요",
   "composer.providerWait.offline": "이 컴퓨터가 다시 온라인이 될 때까지 {provider}이(가) 답할 수 없어요.",
   "composer.providerWait.silent": "{provider}에서 {duration} 동안 업데이트가 없어요.",
@@ -73,6 +69,7 @@ export const messages = {
   "composer.token.unavailableMcp": "사용할 수 없는 MCP 서버 {name}",
   "composer.voice.stop": "음성 녹음 중지",
   "composer.voice.cancel": "음성 녹음 취소",
+  "composer.voice.cancelStart": "음성 입력 취소",
   "composer.voice.preparing": "음성 모델 다운로드 중",
   "composer.voice.starting": "음성 녹음 시작 중",
   "composer.voice.requesting": "마이크 접근 권한 요청 중",

@@ -33,6 +33,7 @@ import {
 } from "@openbot/contracts/ipc";
 import { sourceText as englishSourceText } from "@openbot/i18n/source";
 import { cleanAgentMessageText } from "@openbot/team-client/agent-message-text";
+import { isNextStepContinuationNotice } from "@openbot/team-client/conversation-visibility";
 import { meetWorkNote } from "@openbot/team-client/meet-transcript";
 
 export { toAgentProfile } from "@openbot/ui/features/agents/agent-profile";
@@ -49,6 +50,7 @@ import type {
 import { formatChatTimestamp } from "@openbot/ui/features/conversation/chat-timestamp";
 import type { TaskListItem } from "@openbot/ui/features/conversation/TaskList";
 import { currentText } from "@openbot/ui/text";
+import { messagePromptRequestKey, promptRequestKey } from "./features/conversation/conversation-keys";
 import { isRoutineEventItem } from "./features/conversation/conversation-read-state";
 
 function feedbackSentTitle(text: string): string {
@@ -76,7 +78,7 @@ export async function collectThreadMessageMatches(
   for (let page = 0; page < THREAD_MESSAGE_SEARCH_PAGES; page += 1) {
     const result = await readPage(cursor);
     for (const { taskId, message } of result.results) {
-      if (!taskId) continue;
+      if (!taskId || isNextStepContinuationNotice(message)) continue;
       threads.add(taskId);
       matches.push({ threadId: taskId, body: conversationMessageBody(message) });
     }
@@ -84,6 +86,14 @@ export async function collectThreadMessageMatches(
     cursor = result.nextCursor;
   }
   return matches;
+}
+
+export function findPromptMessage(
+  messages: readonly (ConversationMessage | AgentMessage)[] | undefined,
+  prompt: { turnId: string; requestId: string | number },
+) {
+  const key = promptRequestKey(prompt.turnId, prompt.requestId);
+  return messages?.findLast((item) => messagePromptRequestKey(item) === key);
 }
 
 export function toAgentMessage(message: ConversationMessage, ownerAgentId?: string): AgentMessage {
@@ -142,7 +152,7 @@ export function toAgentMessage(message: ConversationMessage, ownerAgentId?: stri
     ...(message.imageGeneration === undefined ? {} : { imageGeneration: message.imageGeneration }),
     ...(message.videoGeneration === undefined ? {} : { videoGeneration: message.videoGeneration }),
     ...(message.questionPrompt === undefined ? {} : { questionPrompt: message.questionPrompt }),
-    ...(message.uiBlock ? { uiBlock: message.uiBlock } : {}),
+    ...(message.uiBlock === undefined ? {} : { uiBlock: message.uiBlock }),
     ...(message.nearPayment ? { nearPayment: message.nearPayment } : {}),
     ...(message.exchange === undefined ? {} : { exchange: message.exchange }),
     ...(message.reaction === undefined ? {} : { reaction: message.reaction }),
@@ -211,6 +221,7 @@ export function toAgentMessages(
       continue;
     }
     if (message.itemType === AGENT_WELCOME_ITEM_TYPE || message.itemType === CHANNEL_RESUME_ITEM_TYPE) continue;
+    if (isNextStepContinuationNotice(message)) continue;
     if (message.author !== "assistant" || message.itemType !== "commentary") {
       result.push(convert(message, index));
       continue;
@@ -267,7 +278,7 @@ export function agentProfilesEqual(left: AgentProfile, right: AgentProfile): boo
     (left.additionalFolders ?? []).join("\n") === (right.additionalFolders ?? []).join("\n") &&
     (left.excludedFolders ?? []).join("\n") === (right.excludedFolders ?? []).join("\n") &&
     JSON.stringify(left.usageLimitReturn) === JSON.stringify(right.usageLimitReturn) &&
-    JSON.stringify(left.pendingRuntime) === JSON.stringify(right.pendingRuntime) &&
+    sameJson(left.pendingRuntime, right.pendingRuntime) &&
     left.access === right.access &&
     left.computerUse === right.computerUse &&
     left.allowAutomation === right.allowAutomation &&

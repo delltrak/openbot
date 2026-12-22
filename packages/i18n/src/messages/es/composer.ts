@@ -7,13 +7,6 @@ export const messages = {
   "composer.feedbackFix.body":
     "Corrigiendo el informe #{number}. Envía la solicitud o cancela para dejar el informe como está.",
   "composer.feedbackFix.cancel": "Cancelar",
-  "composer.browserTab.opened": "{name} abrió {title} en el navegador.",
-  "composer.browserTab.openedMany": {
-    one: "{name} abrió {count} página en el navegador.",
-    other: "{name} abrió {count} páginas en el navegador.",
-  },
-  "composer.browserTab.open": "Abrir página",
-  "composer.browserTab.hide": "Ocultar",
   "composer.providerWait.offlineTitle": "Sin conexión a internet",
   "composer.providerWait.offline": "{provider} no puede responder hasta que este equipo vuelva a estar en línea.",
   "composer.providerWait.silent": "{provider} no ha enviado nada en {duration}.",
@@ -76,6 +69,7 @@ export const messages = {
   "composer.token.unavailableMcp": "Servidor MCP no disponible {name}",
   "composer.voice.stop": "Detener grabación de voz",
   "composer.voice.cancel": "Cancelar grabación de voz",
+  "composer.voice.cancelStart": "Cancelar entrada de voz",
   "composer.voice.preparing": "Descargando modelo de voz",
   "composer.voice.starting": "Iniciando la grabación de voz",
   "composer.voice.requesting": "Solicitando acceso al micrófono",

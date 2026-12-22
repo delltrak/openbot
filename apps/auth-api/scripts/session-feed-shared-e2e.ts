@@ -21,7 +21,11 @@ const HERD = 8;
 type Mode = "off" | "on";
 type Isolate = "a" | "b";
 
-const LookupAnswerSchema = Schema.Struct({ cached: Schema.Boolean, mark: Schema.NullOr(Schema.Number) });
+const LookupAnswerSchema = Schema.Struct({
+  cached: Schema.Boolean,
+  mark: Schema.NullOr(Schema.Number),
+  miss: Schema.NullOr(Schema.String),
+});
 type LookupAnswer = typeof LookupAnswerSchema.Type;
 const ProbeAnswerSchema = Schema.Struct({
   value: Schema.Union([Schema.Array(LookupAnswerSchema), Schema.Boolean, Schema.Null]),
@@ -318,6 +322,21 @@ async function scenario(mode: Mode) {
     await probe.step("second isolate caches three", "b", { op: "lookup", key: k3, now: at(531) });
     await probe.sql("UPDATE users SET email = ? WHERE id = ?", ["moved@example.test", "u3"]);
     await probe.step("user change at bound in second isolate", "b", { op: "lookup", key: k3, now: at(652) });
+
+    const k4 = tokenKey("four");
+    await seed(probe, "u4", "s4", start);
+    const load4 = await probe.step("load for four", "a", { op: "lookup", key: k4, now: at(700) });
+    await probe.step("store four", "a", {
+      op: "store",
+      key: k4,
+      session: cachedSession("s4", "u4"),
+      mark: load4.answers?.[0]?.mark ?? 0,
+      now: at(700),
+    });
+    await probe.step("four before the cache time ends", "b", { op: "lookup", key: k4, now: at(1299) });
+    await probe.step("four after 10 minutes", "a", { op: "lookup", key: k4, now: at(1301) });
+    await probe.step("four after 10 minutes in second isolate", "b", { op: "lookup", key: k4, now: at(1302) });
+    await probe.step("four after 35 minutes", "b", { op: "lookup", key: k4, now: at(2800) });
     return probe.steps;
   } finally {
     await stack.stop();
@@ -413,6 +432,28 @@ for (const mode of ["off", "on"] as const) {
       refused(get(steps, "remote revoke at bound in first isolate")),
   );
   check(`mode ${mode}: the second isolate caches session three`, cached(get(steps, "second isolate caches three")));
+  check(
+    `mode ${mode}: a session with no cached copy is counted as absent`,
+    get(steps, "load for four").answers?.[0]?.miss === "absent",
+    get(steps, "load for four"),
+  );
+  check(
+    `mode ${mode}: a kept copy answers for 10 minutes and not longer`,
+    cached(get(steps, "four before the cache time ends")) &&
+      refused(get(steps, "four after 10 minutes")) &&
+      refused(get(steps, "four after 10 minutes in second isolate")) &&
+      refused(get(steps, "four after 35 minutes")),
+  );
+  check(
+    `mode ${mode}: a refused old copy tells its age, and a changed one tells the change`,
+    get(steps, "four after 10 minutes").answers?.[0]?.miss === "under20m" &&
+      get(steps, "four after 10 minutes in second isolate").answers?.[0]?.miss === "under20m" &&
+      get(steps, "four after 35 minutes").answers?.[0]?.miss === "under45m" &&
+      get(steps, "user change at bound in second isolate").answers?.[0]?.miss === "changed",
+    ["four after 10 minutes", "four after 10 minutes in second isolate", "four after 35 minutes"].map((name) =>
+      get(steps, name),
+    ),
+  );
   check(
     `mode ${mode}: a user change is refused in 120 s`,
     refused(get(steps, "user change at bound in second isolate")),

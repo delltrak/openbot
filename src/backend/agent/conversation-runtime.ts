@@ -73,17 +73,28 @@ export function withDatabaseTransaction<T>(
     return result;
   }
   openTransactions.delete(database);
-  const failures: unknown[] = [];
-  for (const effect of [...scope.commit, onCommit]) {
-    try {
-      effect?.();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, sourceText("error.agent.commitEffectsFailed"));
+  if (onCommit) scope.commit.push(onCommit);
+  runCommitCallbacks(scope.commit);
   return result;
+}
+
+function runCommitCallbacks(callbacks: readonly (() => void)[]): void {
+  const errors = callbacks.flatMap((callback): unknown[] => {
+    try {
+      callback();
+      return [];
+    } catch (reason) {
+      return [reason];
+    }
+  });
+  switch (errors.length) {
+    case 0:
+      return;
+    case 1:
+      throw errors[0];
+    default:
+      throw new AggregateError(errors, sourceText("error.agent.commitEffectsFailed"));
+  }
 }
 
 const CONVERSATION_SNAPSHOT_IDLE_MS = 10 * 60_000;

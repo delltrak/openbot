@@ -5,6 +5,12 @@ export const messages = {
   "status.agent.followUpsFailedTitle": "{pull} kontrollerini düzelt",
   "status.agent.followUpsFailedReason": "Son işlemede bir GitHub kontrolü başarısız oldu.",
   "status.agent.mcpToolApproval": "{app} uygulamasını kullan: {tool}",
+  "status.agent.mcpConsentAllowOnce": "Bir kez izin ver",
+  "status.agent.mcpConsentAllowOnceDetail": "{name} için bu isteğe izin ver.",
+  "status.agent.mcpConsentAllowAlways": "Her zaman izin ver",
+  "status.agent.mcpConsentAllowAlwaysDetail": "Gelecekteki {name} istekleri için bu erişimi hatırla.",
+  "status.agent.mcpConsentDecline": "İzin verme",
+  "status.agent.mcpConsentDeclineDetail": "Erişim engelli kalır.",
   "status.agent.claudeWriteOutside":
     "Ajanın çalışma alanı, paylaşılan klasör ve geçici klasörler dışındaki {path} yoluna yaz.",
   "status.agent.contextCleared": "Bağlam temizlendi. Burada yeni bir sohbet başlıyor.",
@@ -184,9 +190,13 @@ export const messages = {
   "status.agent.gmailSend.attachments": "Ekler",
   "status.agent.gmailSend.noSubject": "(konu yok)",
   "status.agent.gmailSend.bodyCut": "E-posta daha uzun. Tamamını okumak için taslağı Gmail'de aç.",
+  "status.agent.outlookSend.bodyCut": "E-posta daha uzun. Tamamını okumak için taslağı Outlook'ta aç.",
+  "status.agent.gmailSend.redirectedLinks":
+    "Gmail aşağıdaki bağlantıları Google yönlendirme bağlantılarına çevirdi. Alıcı yönlendirme bağlantılarını alır. Özgün bağlantıları göndermek için bu e-postayı gönderme ve taslağı Gmail'de düzelt.",
   "status.agent.gmailSend.textVersion": "Yalnızca düz metin gösteren e-posta uygulamaları bu sürümü gösterir:",
   "status.agent.gmailSend.send": "E-postayı gönder",
   "status.agent.gmailSend.cancel": "Gönderme",
   "status.agent.gmailSend.sendAlways": "Gönder, bir daha sorma",
   "status.agent.gmailSend.automaticTitle": "Bu e-posta gönderiliyor",
+  "status.agent.questionLateSkipped": "Bu soruyu geçtim.",
 } as const satisfies PartialTranslation<typeof source>;

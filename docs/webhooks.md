@@ -31,7 +31,9 @@ secret stops working immediately. Nobody copies the secret, and it does not show
 agent reads it from the key file (`openbot.list_api_keys` gives the path). When you regenerate the
 secret or use the sender's secret later, the host also updates the key. When you delete the
 routine or change its trigger to a schedule, the host deletes the key. A channel routine has no single agent, so it does not show the
-button.
+button. While a new secret shows, the button is hidden until you press **Done**, because giving makes
+another secret and the shown one stops working. When both the agent and you need the same secret,
+give it to the agent first, then regenerate it and copy the new secret.
 
 To change the event type or the filters from the chat, ask the agent: it calls
 `openbot.update_webhook_routine`. You can also change them on the card and press **Save**. The URL

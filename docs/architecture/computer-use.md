@@ -209,12 +209,11 @@ with no error. Codex staleness needs no separate signal, because
 `toolFingerprint` already folds the MCP entries and a changed fingerprint forces a replacement
 session. `onMcpServerChanged` is what refreshes the agent runtimes, which deactivates every
 stored provider session: the next turn starts a new one, which keeps the public thread and loses
-what the provider held privately. So it reports two moments only — the entry appearing on a start a
-user asked for, and the daemon dying under OpenBot. It is quiet for a grant given while the daemon
-serves, which changes the state and not the tool set; for the startup warm-up, which settles the
-entry the stored sessions already had; and for the stop at teardown, which happens at order 55,
-before the agent service at 110, and would otherwise deactivate on every quit the sessions the next
-run is meant to resume.
+what the provider held privately. OpenBot sends the event when the user starts or restarts the driver or
+when the daemon stops unexpectedly. If the driver is available, the refresh waits for background
+work to finish. If the driver is gone, the refresh takes effect at once. A permission change that
+keeps the driver running does not change the tool set. Startup and shutdown do not send the event,
+so OpenBot can resume stored sessions on the next start.
 
 `capabilities.computerUse` is pushed by main from the daemon's own permission answer. It is no
 longer probed from Codex `plugin/list`, which is why the capability now reports the same state for
@@ -281,6 +280,35 @@ tools, which name only a tab, the rim stays on the window that it marked before,
 session is live. When the agent has named no window yet, no rim shows. OpenBot never marks the
 front window as a guess: on a shared desktop that is often the user's own window, also on another
 display (#17288).
+
+### Signed-in Chrome profiles
+
+Open the Chrome window for the account and tell the agent which window or account to use.
+The OpenBot browser stays the default for other sites. The Chrome extension keeps its own
+tab sharing and approval rules.
+
+**Use signed-in browser profiles** in Settings > Computer Use is on by default. Only the main
+window on the computer that runs Chrome can change it. The main process saves the choice in
+`cua-driver-home/openbot-browser-profile-access.json`. A missing file uses the default.
+An unreadable or invalid file gives no access. Each change restarts the driver. Only a new
+daemon can receive the `--grant existing-profile` option. The driver stays in standard mode.
+A restart closes active Computer Use connections. The provider receives the usual tool refresh
+to reconnect its MCP proxy.
+
+The grant applies to all agents with Computer Use on this computer, including an agent that
+the user lets operate this computer through `user_computer`. A joined server cannot change the
+switch. The agent uses `get_browser_state` and follows the driver's setup request for
+`browser_prepare` with the same process, window and session and the `existing_profile` strategy.
+On a shared computer, this call can use up to 60 seconds of unused approval time in addition
+to the usual 90 seconds. The host deadline stays the same.
+The driver can enable remote debugging in Chrome. It checks which process owns the connection.
+The agent must stop on refusal. Turning the switch off closes the connection and prevents a new
+attachment. It does not sign the user out.
+
+On macOS, run `bun run prepare:cua-driver` and `bun scripts/computer-use-chrome-e2e.ts`.
+The check opens a temporary Chrome profile with a local test sign-in. It checks refusal, access,
+persistence and revocation. Add `--allow-mutations` to let the driver enable remote debugging
+in the test window. The report is `.openbot-build/computer-use-chrome/report.json`.
 
 ### One session for each agent
 
@@ -359,8 +387,8 @@ proxy's sockets open: when the tap closes them, the proxy stops and the provider
 (`error.computerUse.stoppedByUser`) in answer order, and does not reach the driver. The agent
 reads the refusal and continues without Computer Use. The tap follows the agent's running threads
 from the `turn-started` and `turn-completed` events. A stop applies to the threads that run at the
-time of the stop, and ends when the last of them completes without a continuation. Another thread
-of the same agent that ends does not end the stop. When the agent runs no turn, a stop does nothing,
+time of the stop, and ends when the last of them completes without a continuation. A driver restart keeps the stop in effect.
+Another thread of the same agent that ends does not end the stop. When the agent runs no turn, a stop does nothing,
 so a late menu click cannot refuse the next turn. When the stop ends, at the
 agent's next tool call, the tap first sends `start_session` with the old session ID on the proxy's
 connection, which revives the session, and drops that answer. A `session_begin` from another
@@ -404,6 +432,38 @@ say that the app comes to the front for each action. `scripts/cua-driver-foregro
 runs the real driver behind the tap on Xvfb and checks that typed text reaches an Electron window
 and that no extra master device appears. When a driver release fixes trycua/cua#7930, the rewrite
 can go.
+
+On a Linux desktop where the driver uses its Wayland routes (`cuaDriverDrivesWayland`), drivers
+0.41.3 to 0.82.1 start one libei worker for each process and hold its Remote Desktop portal session
+for the life of the process. When the compositor closes that session, the worker drops the EIS
+connection and does not open a new one, so each later click, key or scroll times out with
+`foreground_timeout` until the process ends (#10082). When the portal refuses a new session, for
+example while GNOME locks the screen, the worker exits and each later input fails with
+`libei worker channel closed` or `libei worker reply channel closed`. The tap marks each input call,
+also a `run_steps` call with an input step, and reports its answer to the runtime as worked, failed,
+lost (`foreground_timeout`, or a libei or EIS error) or dead (a closed worker channel).
+
+The runtime restarts the driver 1 s after the answer goes to the agent, in two cases:
+
+- A lost input after an input worked in this process, when the driver's portal restore token
+  (`cua-driver/libei-persistent.token` in the config folder) was written after this process
+  started. The driver writes a new token after each start that the user or a saved grant allows,
+  so this process has a live session and no consent dialog can be open. A token from before the
+  process can be revoked, and then a click can time out while the dialog is open: a restart would
+  close it. After a restart, the runtime waits for a working input before it restarts again.
+- A dead worker, when a token exists. The portal request has ended, so no dialog is open. A
+  dead-worker restart can come 60 s after the last restart, and each one doubles that gap, up to
+  30 min. Only a token that the driver wrote again after the last dead-worker restart, which proves
+  that a new portal session started, sets the gap back to 60 s. A working input does not: an
+  element click works through accessibility also while the worker is dead. Thus a locked screen
+  does not restart the driver on each click, and input comes back after the unlock. When the user
+  cancels the dialog of a revoked grant, the dialog comes back less and less often.
+
+The new process reads the saved token, so no consent dialog shows while that grant is valid. The
+restart closes active Computer Use connections, as above, so the agent gets Computer Use back after
+the tool refresh, usually in its next turn. The driver does not resend the failed action.
+`scripts/computer-use-wayland-input-restart-e2e.ts` checks these rules with a fake driver. When a
+driver release opens a new portal session after a lost one, the restart can go.
 
 iPhone Mirroring (`com.apple.ScreenContinuity`) drops the window routes of drivers 0.52.9 to 0.73.7 on macOS 26,
 and the driver answers `unverifiable` (#14837). A background click stamps the screen point, which

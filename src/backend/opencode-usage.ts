@@ -258,10 +258,14 @@ export const hasOpenCodeMediaSignIn = Effect.fn("OpenCode.hasMediaSignIn")(funct
 });
 
 const RefusedTurn = Schema.Struct({
-  error: Schema.Struct({ type: Schema.Literal("provider.auth"), status: Schema.Finite }),
+  error: Schema.Struct({
+    type: Schema.Literal("provider.auth"),
+    status: Schema.optional(Schema.NullOr(Schema.Finite)),
+    message: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
 });
 
-export const readOpenCodeRefusalStatus = Effect.fn("OpenCode.readRefusalStatus")(function* (
+export const readOpenCodeRefusal = Effect.fn("OpenCode.readRefusal")(function* (
   sessionId: string,
   env: NodeJS.ProcessEnv,
 ) {
@@ -277,7 +281,9 @@ export const readOpenCodeRefusalStatus = Effect.fn("OpenCode.readRefusalStatus")
     catch: (cause) => new OpenCodeUsageFailed({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
   const refused = Schema.decodeUnknownOption(Schema.fromJsonString(RefusedTurn))(row?.data);
-  return Option.isSome(refused) ? refused.value.error.status : null;
+  if (Option.isNone(refused)) return null;
+  const { status, message } = refused.value.error;
+  return { status: status ?? null, reason: message ?? null };
 });
 
 interface AuthFileApiKey {
@@ -390,6 +396,10 @@ const readGoUsage = Effect.fn("OpenCode.readGoUsageWithKey")(function* (credenti
       }),
     (controller) => Effect.sync(() => controller.abort()),
   );
+});
+
+export const checkOpenCodeGoKey = Effect.fn("OpenCode.checkGoKey")(function* (key: string) {
+  return (yield* readGoUsage({ token: key })) !== null;
 });
 
 const UsageWindow = Schema.Struct({ percent: Schema.Finite, resetsAt: Schema.NullOr(Schema.String) });

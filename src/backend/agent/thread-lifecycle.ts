@@ -28,6 +28,7 @@ import { Deferred, Effect, Result, Schema, Semaphore } from "effect";
 import { type AgentClient, type AgentProvider, ProviderStoppedError } from "../agent-client";
 import type { AgentStore } from "../agent-store";
 import { codexCompactsInBackground, codexTakesDynamicSubagentTools, codexTakesMcpToolListChanged } from "../cli";
+import { codexSupportsNativeWait } from "../codex-command-waits";
 import type { ProviderSession } from "../database/provider-sessions";
 import { providerCheckTimeoutMs } from "../disk-restore";
 import { causeHelpers } from "../effect-boundary";
@@ -153,7 +154,15 @@ export const CODEX_FEATURES_CONFIG = {
   "features.async_compaction": true,
 } as const;
 
+const CODEX_NATIVE_WAIT_MS = 2_147_483_647;
+
 function codexFeaturesConfig(cliVersion: string | undefined) {
+  if (codexSupportsNativeWait(cliVersion))
+    return {
+      ...CODEX_FEATURES_CONFIG,
+      background_terminal_max_timeout: CODEX_NATIVE_WAIT_MS,
+      "features.code_mode.default_exec_yield_time_ms": CODEX_NATIVE_WAIT_MS,
+    };
   if (cliVersion === undefined || codexCompactsInBackground(cliVersion)) return CODEX_FEATURES_CONFIG;
   const { "features.async_compaction": _untestedBeforeCodex174, ...featuresBeforeCodex174 } = CODEX_FEATURES_CONFIG;
   if (codexTakesMcpToolListChanged(cliVersion)) return featuresBeforeCodex174;
@@ -1263,7 +1272,7 @@ export class ThreadLifecycle {
     agent: AgentSummary,
     client: AgentClient,
   ) {
-    const file = this.#claudeTurnContext(client) ? (yield* this.#instructionsFile(agent, client)).file : null;
+    const file = this.#instructionsFileInTurns(client) ? (yield* this.#instructionsFile(agent, client)).file : null;
     return JSON.stringify([
       this.#sectionTeammates(agent.id),
       this.#passwordVaultConnected(),
@@ -1273,6 +1282,13 @@ export class ThreadLifecycle {
 
   #claudeTurnContext(client: AgentClient): boolean {
     return client.provider === "claude" && client.turnContext === true;
+  }
+
+  #instructionsFileInTurns(client: AgentClient): boolean {
+    if (client.turnContext !== true) return false;
+    return (
+      client.provider === "claude" || agentProviderDescriptor(client.provider).workspaceInstructionFiles.length === 0
+    );
   }
 
   #rememberTurnContext(client: AgentClient, externalThreadId: string, key: string): void {
@@ -1467,7 +1483,7 @@ export class ThreadLifecycle {
       memoriesInTurns: memoryEnabled && client.turnContext === true,
       teammatesInTurns: client.turnContext === true,
       savedLoginsInTurns: client.turnContext === true,
-      instructionsFileInTurns: this.#claudeTurnContext(client),
+      instructionsFileInTurns: this.#instructionsFileInTurns(client),
       agentContextInTurns: this.#claudeTurnContext(client),
       sectionTeammates: section,
       homeSkills,

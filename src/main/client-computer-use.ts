@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type DynamicRecord, isDynamicRecord, isString, isValueArray } from "@openbot/contracts/runtime-values";
 import { CLIENT_COMPUTER_LIMITS, type ClientComputerResult } from "@openbot/contracts/team-protocol/client-computer-v1";
 import { Effect, Semaphore } from "effect";
@@ -9,6 +9,7 @@ import { type CuaDriverAnswer, CuaDriverDaemonClient } from "./cua-driver-daemon
 const REMOTE_TURN_ID = "shared-computer";
 const REMOTE_SESSION_IDLE_MS = 300_000;
 const CALL_TIMEOUT_MS = 90_000;
+const BROWSER_PREPARE_TIMEOUT_MS = 150_000;
 const LIST_TIMEOUT_MS = 10_000;
 const MAX_ANSWER_BYTES = 48 * 1024 * 1024;
 const SCREENSHOT_SIDE = 1568;
@@ -65,6 +66,7 @@ interface RemoteSession {
   client: CuaDriverDaemonClient;
   idle: ReturnType<typeof setTimeout> | undefined;
   turn: Semaphore.Semaphore;
+  started: boolean;
 }
 
 export function remoteComputerUseId(serverId: string, agentId: string): string {
@@ -72,7 +74,7 @@ export function remoteComputerUseId(serverId: string, agentId: string): string {
 }
 
 function driverSessionId(tapId: string): string {
-  return `openbot-remote-${createHash("sha256").update(tapId).digest("hex").slice(0, 12)}`;
+  return `openbot-remote-${createHash("sha256").update(tapId).digest("hex").slice(0, 12)}-${randomUUID().slice(0, 8)}`;
 }
 
 function failed(message: string): ClientComputerFailed {
@@ -234,6 +236,7 @@ export class RemoteComputerUse {
     agent: RemoteComputerUseAgent,
     tool: string,
     args: DynamicRecord,
+    approvalDeadline: number,
   ): Effect.Effect<ClientComputerResult, ClientComputerFailed> {
     const tapId = remoteComputerUseId(agent.serverId, agent.agentId);
     const refused = this.refusal(agent, tool);
@@ -243,9 +246,12 @@ export class RemoteComputerUse {
       if (this.#sessions.get(tapId) !== session)
         return Effect.fail(failed("The person stopped Computer Use for this agent."));
       this.#touch(tapId, session);
-      return session.client.call(tool, withScreenshotSize(tool, args)).pipe(
-        Effect.mapError((error) => failed(error.message)),
-        Effect.flatMap((answer) => this.#result(answer)),
+      const timeoutMs =
+        tool === "browser_prepare"
+          ? Math.min(BROWSER_PREPARE_TIMEOUT_MS, CALL_TIMEOUT_MS + Math.max(0, approvalDeadline - Date.now()))
+          : CALL_TIMEOUT_MS;
+      return this.#started(session).pipe(
+        Effect.andThen(this.#call(session, tool, withScreenshotSize(tool, args), timeoutMs)),
       );
     });
     return session.turn
@@ -266,11 +272,35 @@ export class RemoteComputerUse {
       maxResponseBytes: MAX_ANSWER_BYTES,
     });
     this.#driver.turnStarted(tapId, REMOTE_TURN_ID);
-    const created: RemoteSession = { agent, client, idle: undefined, turn: Semaphore.makeUnsafe(1) };
+    const created: RemoteSession = { agent, client, idle: undefined, turn: Semaphore.makeUnsafe(1), started: false };
     this.#sessions.set(tapId, created);
     this.#touch(tapId, created);
     this.#changed();
     return created;
+  }
+
+  #call(
+    session: RemoteSession,
+    tool: string,
+    args: DynamicRecord,
+    timeoutMs: number,
+  ): Effect.Effect<ClientComputerResult, ClientComputerFailed> {
+    return session.client.call(tool, args, timeoutMs).pipe(
+      Effect.mapError((error) => failed(error.message)),
+      Effect.flatMap((answer) => this.#result(answer)),
+    );
+  }
+
+  #started(session: RemoteSession): Effect.Effect<void, ClientComputerFailed> {
+    if (session.started) return Effect.void;
+    return this.#call(session, "start_session", {}, CALL_TIMEOUT_MS).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          session.started = true;
+        }),
+      ),
+      Effect.asVoid,
+    );
   }
 
   #result(answer: CuaDriverAnswer): Effect.Effect<ClientComputerResult, ClientComputerFailed> {
@@ -307,7 +337,7 @@ export class RemoteComputerUse {
     clearTimeout(session.idle);
     this.#sessions.delete(tapId);
     this.#driver.turnEnded(tapId, REMOTE_TURN_ID);
-    Effect.runFork(Effect.ignore(session.client.close()));
+    Effect.runFork(Effect.ignore(session.client.close(true)));
     this.#changed();
   }
 

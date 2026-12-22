@@ -130,6 +130,7 @@ export const messages = defineMessages("routine", {
   "routine.card.ran": { one: "Ran {count} routine", other: "Ran {count} routines" },
   "routine.card.settings": "Routine settings",
   "routine.card.stopped": { one: "{count} stopped", other: "{count} stopped" },
+  "routine.card.showEarlier": { one: "Show {count} earlier run", other: "Show {count} earlier runs" },
   "routine.card.progressLabel": "Routines finished",
   "routine.card.actions": "More actions for {name}",
   "routine.runStatus.queued": "Queued",
@@ -403,5 +404,15 @@ export const messages = defineMessages("routine", {
   "routine.webhook.domainHint":
     "A proxy on this domain must send each request unchanged to hooks.openbot.run. All webhook endpoints on this server use it. Leave empty to use the default.",
   "routine.webhook.domainChecking": "Checking the domain…",
+  "routine.end.cutoffNotice": 'Routine "{name}" reached its end time and stopped. No more checks will run.',
+  "routine.settings.endTime.label": "End time",
+  "routine.settings.endTime.help":
+    "At this time, OpenBot stops the routine and posts one update in the chat. The agent can end it earlier when the task is done.",
+  "routine.settings.endTime.add": "Add end time",
+  "routine.settings.endTime.remove": "Remove end time",
+  "routine.settings.endsAt": "Ends {time}",
+  "routine.settings.endedDone": "Finished · {time}",
+  "routine.settings.endedCutoff": "Stopped at its end time · {time}",
+  "routine.settings.endTime.resumeHint": "To resume this routine, set a later end time or remove it.",
   "routine.webhook.domainFailed": "Could not save the domain.",
 });

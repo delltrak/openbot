@@ -18,6 +18,7 @@ import {
   type NotificationRules,
   type ServerNotificationLevel,
   type SpeechModelStatus,
+  type UpdateStatus,
   type VoiceLiveEvent,
   type VoiceModelStatus,
   type VoiceServerSettings,
@@ -445,17 +446,22 @@ export function createRendererForwarders({
 
   async function notifyAgentEvent(serverId: string, received: AgentEvent): Promise<void> {
     if (received.type === "follow-ups-changed") {
-      if (!received.alert || !Notification.isSupported() || !replyLevel(serverId)) return;
+      if (!received.alert || !replyLevel(serverId)) return;
       const rules = await savedNotificationRules(serverId);
       const level = replyLevel(serverId);
       const current = getMainWindow();
-      if (!level || !current || current.isDestroyed() || appFocused(current)) return;
+      if (!level || !current || current.isDestroyed()) return;
       if (
         rules
           ? !notificationRulesAllow(rules, { kind: "workflow", agentId: null, channelId: null }, "computer", Date.now())
           : level !== "all"
       )
         return;
+      if (current.isFocused()) {
+        sendToRenderer(current, IPC_ENDPOINTS.notifications.followUpsNotice, { serverId });
+        return;
+      }
+      if (!Notification.isSupported() || appFocused(current)) return;
       const translate = getTranslate();
       const notification = new Notification({
         title: translate("followUps.title"),
@@ -709,8 +715,26 @@ export function createRendererForwarders({
     }
   }
 
-  function forwardUpdateStatus(status: import("@openbot/contracts/ipc").UpdateStatus): void {
-    for (const window of appWindows()) sendToRenderer(window, IPC_ENDPOINTS.update.event, status);
+  const missedUpdateStatuses = new WeakMap<BrowserWindow, UpdateStatus>();
+
+  function sendUpdateStatus(window: BrowserWindow, status: UpdateStatus): void {
+    if (sendToRenderer(window, IPC_ENDPOINTS.update.event, status)) {
+      missedUpdateStatuses.delete(window);
+      return;
+    }
+    if (window.isDestroyed() || window.webContents.isDestroyed() || !window.webContents.isLoadingMainFrame()) return;
+    const waiting = missedUpdateStatuses.has(window);
+    missedUpdateStatuses.set(window, status);
+    if (waiting) return;
+    window.webContents.once("did-stop-loading", () => {
+      const missed = missedUpdateStatuses.get(window);
+      missedUpdateStatuses.delete(window);
+      if (missed) sendUpdateStatus(window, missed);
+    });
+  }
+
+  function forwardUpdateStatus(status: UpdateStatus): void {
+    for (const window of appWindows()) sendUpdateStatus(window, status);
   }
 
   function forwardUpdatePreference(preference: import("@openbot/contracts/ipc").UpdatePreference): void {

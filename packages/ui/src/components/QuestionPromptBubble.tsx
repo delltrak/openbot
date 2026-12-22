@@ -13,7 +13,7 @@ import {
   MarkdownMessageText,
   markdownPlainText,
 } from "../features/conversation/MarkdownMessageText";
-import { isSendShortcutKey, type SendShortcut, sendShortcutAriaKey } from "../features/conversation/send-shortcut";
+import { type SendShortcut, sendShortcutAriaKey, submitsOnEnter } from "../features/conversation/send-shortcut";
 
 export interface QuestionPromptComposerAnswer {
   available: () => boolean;
@@ -117,7 +117,9 @@ interface PromptState {
 }
 
 export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
-  const { t } = useText();
+  const { t, sourceText } = useText();
+  const optionText = (question: AgentPromptQuestion, text: string) =>
+    question.id === MCP_ELICITATION_DECISION_QUESTION_ID ? sourceText(text) : text;
   const total = () => props.questions.length;
   const [state, setState] = createStore<PromptState>({
     step: untrack(() => (props.resolution ? props.questions.length : 0)),
@@ -371,10 +373,7 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
 
   function handleCustomKey(event: KeyboardEvent, question: AgentPromptQuestion, page: number): void {
     if (event.isComposing || event.keyCode === 229) return;
-    const sendShortcut = props.sendShortcut ?? "enter";
-    if (sendShortcut === "enter") {
-      if (event.key !== "Enter") return;
-    } else if (!isSendShortcutKey(event, sendShortcut)) return;
+    if (!submitsOnEnter(event, props.sendShortcut, "single")) return;
     event.preventDefault();
     if (answerOf(question).length > 0) goOn(page);
   }
@@ -454,9 +453,9 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
                   {optionLetter(optionIndex())}
                 </Kbd>
                 <span class="question-prompt-option-text">
-                  <span class="question-prompt-option-label">{option.label}</span>
+                  <span class="question-prompt-option-label">{optionText(question(), option.label)}</span>
                   <Show when={option.description}>
-                    <span class="question-prompt-option-description">{option.description}</span>
+                    <span class="question-prompt-option-description">{optionText(question(), option.description)}</span>
                   </Show>
                 </span>
               </Questionnaire.Choice>
@@ -497,7 +496,10 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
     const custom = hasOptions(question) ? optionLetter(question.options?.length ?? 0) : null;
     if (question.isSecret || !response.answers) return [{ letter: custom, text: t("prompt.question.privateAnswer") }];
     if (response.answers.length === 0) return null;
-    return response.answers.map((answer) => ({ letter: answerLetter(question, answer), text: answer }));
+    return response.answers.map((answer) => ({
+      letter: answerLetter(question, answer),
+      text: optionText(question, answer),
+    }));
   }
 
   const statusTitle = () => {
@@ -517,7 +519,7 @@ export function QuestionPromptBubble(props: QuestionPromptBubbleProps) {
                 <Kbd class="question-prompt-letter" aria-hidden="true">
                   {optionLetter(optionIndex())}
                 </Kbd>
-                {option.label}
+                {optionText(optionsProps.question, option.label)}
               </li>
             )}
           </For>

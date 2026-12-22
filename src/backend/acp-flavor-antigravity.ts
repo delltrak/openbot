@@ -6,17 +6,22 @@ import type { DynamicRecord } from "@openbot/contracts/runtime-values";
 import { type SourceMessages, sourceText } from "@openbot/i18n/source";
 import type { CauseCode } from "@openbot/telemetry";
 import { type AcpFlavor, shownFailureDetail } from "./acp-flavor";
+import { stepListPlan } from "./agent/plan-updates";
 import {
   GEMINI_INVALID_ARGUMENT,
   GEMINI_INVALID_CREDENTIALS,
   GEMINI_LICENSE_REFUSED,
+  GEMINI_MEDIA_BUDGET_EXCEEDED,
   GEMINI_UNREADABLE_HISTORY,
   GOOGLE_RESET_FIELDS,
   GOOGLE_TIMED_QUOTA,
 } from "./agent/provider-diagnostics";
+import { readAntigravitySubagentUsage } from "./antigravity-subagent-usage";
 import { getRecord, getString, isRecord } from "./protocol";
 
 const GEMINI_QUOTA_CHUNK = /^\s*(?:\u26A0 )?Usage Limit Reached\n\n([\s\S]*)$/u;
+const GEMINI_BARE_QUOTA_CHUNK =
+  /^\n\u26A0 (?:Agent execution error: (?:agent executor error: [^\n]*?RESOURCE_EXHAUSTED \(code 429\): )?)?((?:Individual|Third-party) quota reached\b[\s\S]*)$/u;
 const GEMINI_SDK_FAILURE = /\bAntigravity SDK error processing prompt for session (\S+)/u;
 const GEMINI_EXECUTION_ERROR_ANSWER = /^\s*Agent execution error: /u;
 const GEMINI_CONNECTION_LOST_ANSWER = /^\s*Agent connection was lost and could not be re-established: /u;
@@ -40,10 +45,21 @@ const GEMINI_VERIFICATION_REQUIRED = new RegExp(
 );
 const GEMINI_WARNING_ANSWER = /^\n\u26A0 /u;
 const GEMINI_RETRY_NOTICE = /^\n?⚠ API error \(attempt (\d+)\): /u;
-const GEMINI_FAILURE_ANSWER = new RegExp(
-  `${GEMINI_EXECUTION_ERROR_ANSWER.source}|${GEMINI_CONNECTION_LOST_ANSWER.source}|${GEMINI_VERIFICATION_ANSWER.source}|${GEMINI_WARNING_ANSWER.source}|${GEMINI_VERIFICATION_PROMPT_ANSWER.source}`,
-  "u",
-);
+const geminiFailurePatterns = [
+  GEMINI_EXECUTION_ERROR_ANSWER,
+  GEMINI_CONNECTION_LOST_ANSWER,
+  GEMINI_VERIFICATION_ANSWER,
+  GEMINI_WARNING_ANSWER,
+  GEMINI_VERIFICATION_PROMPT_ANSWER,
+];
+const GEMINI_FAILURE_ANSWER = new RegExp(geminiFailurePatterns.map(({ source }) => source).join("|"), "u");
+
+function geminiQuotaDetail(text: string): string | undefined {
+  const headed = GEMINI_QUOTA_CHUNK.exec(text)?.[1]?.trim();
+  if (headed !== undefined) return headed;
+  const bare = GEMINI_BARE_QUOTA_CHUNK.exec(text)?.[1]?.trim();
+  return bare !== undefined && GOOGLE_TIMED_QUOTA.test(bare) ? bare : undefined;
+}
 
 function geminiAccountLink(text: string): string | null {
   return GEMINI_ACCOUNT_LINK.exec(text)?.[0].replace(/[.,;:]+$/u, "") ?? null;
@@ -147,6 +163,7 @@ function geminiAnswerFailure(answer: string): { message: string; key: GeminiRequ
       logged && key !== "error.provider.antigravityNetwork" ? (GEMINI_API_ERROR_MESSAGE.exec(text)?.[1] ?? text) : text;
     return { message: geminiRequestFailureText(key, shown, text), key };
   }
+  if (GEMINI_MEDIA_BUDGET_EXCEEDED.test(text)) return { message: text, key: null };
   if (logged || GEMINI_TERMINATED_ANSWER.test(text))
     return { message: sourceText("error.provider.antigravityTurnStopped"), key: null };
   return { message: shownFailureDetail(text), key };
@@ -440,11 +457,20 @@ function antigravitySessionFiles(argv: readonly string[], sessionId: string): st
   ];
 }
 
+function antigravitySubagentUsage(argv: readonly string[], sessionId: string): DynamicRecord[] {
+  const home = flagValue(argv, GEMINI_DIR_FLAG);
+  const appData = flagValue(argv, APP_DATA_DIR_FLAG);
+  if (!home || !appData) return [];
+  return readAntigravitySubagentUsage(join(home, appData), sessionId).map((usage) => ({ ...usage }));
+}
+
 export const ANTIGRAVITY_ACP_FLAVOR: AcpFlavor = {
   ownMcpServerNames: antigravityOwnMcpServerNames,
   sessionFiles: antigravitySessionFiles,
+  subagentUsage: antigravitySubagentUsage,
   relayStdioMcpServers: "unconfined",
   mcpToolCallLimitMs: 180_000,
+  ignoresMcpProgress: true,
   mcpListLimit: { ms: 5_000, since: "1.5.11" },
   sessionMeta: { antigravity: { disabledTools: ["schedule", "run_workflow"] } },
   approvedEditSweep: /^\s*Tool call was approved but never executed\.?\s*$/u,
@@ -475,7 +501,7 @@ export const ANTIGRAVITY_ACP_FLAVOR: AcpFlavor = {
     accountLink: antigravityAccountLink,
     accountVerification: GEMINI_VERIFICATION_REQUIRED,
     quota: (text) => {
-      const detail = GEMINI_QUOTA_CHUNK.exec(text)?.[1]?.trim();
+      const detail = geminiQuotaDetail(text);
       if (detail === undefined) return null;
       const key = GOOGLE_TIMED_QUOTA.test(detail)
         ? "error.provider.antigravityQuotaLocked"
@@ -502,6 +528,8 @@ export const ANTIGRAVITY_ACP_FLAVOR: AcpFlavor = {
   wakesAfterPromptEnds: true,
   restartNoticeOnReload: true,
   selfWakeTools: /\b(?:start|invoke)_subagent\b|^(?:Run(?:ning)? )?schedule\??$/u,
+  toolPlan: (name, update, input) =>
+    /^(?:Run(?:ning)? )?update_steps$/u.test(name) && update.status === "completed" ? stepListPlan(input) : null,
   contextCompaction: "handoff",
   closeKeepsSession: true,
   reopenKeepsPrompts: true,

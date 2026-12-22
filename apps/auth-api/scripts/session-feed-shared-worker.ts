@@ -4,6 +4,7 @@ import {
   SessionCache,
   type SessionCacheKey,
   type SessionCacheSubject,
+  type SessionMiss,
 } from "../src/server/session-cache";
 import { countedDatabase, type D1Call } from "./host-state-object-worker";
 
@@ -16,6 +17,7 @@ interface ProbeEnv {
 interface LookupAnswer {
   cached: boolean;
   mark: number | null;
+  miss: SessionMiss | null;
 }
 
 type ProbeValue = LookupAnswer[] | boolean | null;
@@ -73,7 +75,13 @@ async function run(request: ProbeRequest, env: ProbeEnv, calls: D1Call[]): Promi
       const answers = await withBrokenCache(request.failCache === true, () =>
         Effect.runPromise(Effect.all(lookups, { concurrency: "unbounded" })),
       );
-      return answers.map((answer): LookupAnswer => ({ cached: answer.cached !== null, mark: answer.mark }));
+      return answers.map(
+        (answer): LookupAnswer => ({
+          cached: answer.cached !== null,
+          mark: answer.mark,
+          miss: answer.miss ?? null,
+        }),
+      );
     }
     case "store":
       await Effect.runPromise(cache.store(request.key, request.session, request.mark, request.now));

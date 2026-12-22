@@ -3,13 +3,16 @@ import { isFreeOpencodeModel } from "@openbot/contracts/ipc";
 import { type SourceMessages, sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger } from "@openbot/logging";
 import type { CauseCode } from "@openbot/telemetry";
+import { userErrorMessage } from "@openbot/user-errors";
 import {
   type AcpConnectionFailure,
   type AcpCustomEndpoint,
   type AcpFlavor,
+  type AcpProviderRefusal,
   type AcpRetryCause,
   shownFailureDetail,
 } from "./acp-flavor";
+import { acpToolPlanSteps } from "./agent/plan-updates";
 import {
   isContextTooSmallFailure,
   isImageCountDiagnostic,
@@ -30,6 +33,19 @@ function isOpenCodeTimeoutRetry(update: SessionUpdate): boolean {
   const retry = update._meta["opencode/retry"];
   if (retry === null) return true;
   return isRecord(retry) && isRecord(retry.error) && /\btimed out\b/iu.test(String(retry.error.message ?? ""));
+}
+
+const OPENCODE_HEADER_WAIT_MS = 300_000;
+
+const OPENCODE_LONG_HEADER_WAIT_MS = 600_000;
+
+const OPENCODE_LONG_HEADER_MODELS = ["gemini", "deepseek"];
+
+function openCodeHeaderWaitFactor(modelId: string | null): number {
+  const parts = modelId?.toLowerCase().split("/") ?? [];
+  return parts.some((part) => OPENCODE_LONG_HEADER_MODELS.some((prefix) => part.startsWith(prefix)))
+    ? OPENCODE_LONG_HEADER_WAIT_MS / OPENCODE_HEADER_WAIT_MS
+    : 1;
 }
 
 function openCodeFinishedCompaction(update: SessionUpdate): string | null {
@@ -57,6 +73,33 @@ const TEXT_TOOL_CALL_ENDING = new RegExp(
   String.raw`(?:^|\n)[ \t]*(?:<${TEXT_TOOL_CALL_TAG}\b[^>]*>[\s\S]*</${TEXT_TOOL_CALL_TAG}>|<｜tool▁calls▁begin｜>[\s\S]*<｜tool▁calls▁end｜>|\[Assistant tool call\]:[ \t]*[\w.-]+\([\s\S]*\))\s*$`,
   "u",
 );
+
+const JSON_TOOL_CALL_OPENINGS = ["", "```", "```json"].flatMap((fence) =>
+  ['{"function":', '{"name":', '{"arguments":'].map((key) => `${fence}${key}`),
+);
+const JSON_FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/u;
+
+function mayStartJsonToolCall(prefix: string): boolean {
+  const compact = prefix.replace(/\s+/gu, "");
+  return JSON_TOOL_CALL_OPENINGS.some((opening) => opening.startsWith(compact) || compact.startsWith(opening));
+}
+
+function isJsonToolCall(answer: string): boolean {
+  const trimmed = answer.trim();
+  const body = JSON_FENCE.exec(trimmed)?.[1] ?? trimmed;
+  if (!body.startsWith("{")) return false;
+  let call: unknown;
+  try {
+    call = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  if (!isRecord(call) || Object.keys(call).length !== 2) return false;
+  const name = "function" in call ? call.function : call.name;
+  return (
+    typeof name === "string" && name.trim() !== "" && (isRecord(call.arguments) || typeof call.arguments === "string")
+  );
+}
 
 const OPENCODE_OUT_OF_MEMORY = /\bout of memory\b|\binsufficient memory\b|\bmemory limit exceeded\b/iu;
 
@@ -107,6 +150,8 @@ function isOpenCodeServiceFailure(error: unknown): boolean {
 
 const OPENCODE_PROMPT_MEDIA_BASE64_BYTES = 8 * 1024 * 1024;
 
+const OPENCODE_LOADING_REFUSAL_MS = 4_000;
+
 export const OPENCODE_INTERNAL_FAILURE = "Internal error: Internal service failure";
 
 export function isOpenCodeInternalFailure(error: unknown): boolean {
@@ -141,11 +186,32 @@ function isOpenCodeServerLost(error: unknown): boolean {
   );
 }
 
+const SIGN_IN_REQUIRED =
+  /\b(?:authentication|authorization|(?<!\bno )api[ _-]?key)(?: is)? required\b|\brequires an api[ _-]?key\b|\bmissing (?:api[ _-]?key|authentication|authorization)\b|\bno api[ _-]?key (?:found|passed|provided|supplied)\b|\bunauth(?:ori[sz]ed|enticated)\b/iu;
+
 function isKeylessEndpointRefusal(error: unknown, endpoint: AcpCustomEndpoint | null): boolean {
   if (!endpoint || endpoint.hasCredentials) return false;
   if (!(error instanceof RequestError) || error.code !== -32603 || !isRecord(error.data)) return false;
   const { errorName, status } = error.data;
-  return errorName === "provider.auth" || (errorName === "provider.quota" && status === 402);
+  if (errorName === "provider.auth") return true;
+  return errorName === "provider.quota" && status === 402 && SIGN_IN_REQUIRED.test(error.message);
+}
+
+const ENDPOINT_REFUSAL_ROOM = 125;
+
+const OPENCODE_STATUS_PREFIX = /^Provider request failed with HTTP \d{3}: /u;
+
+const NO_REFUSAL_REASON = /^(?:$|<|[{[]|Provider request failed with HTTP \d{3}\b)/u;
+
+function endpointRefusal(provider: string, savedReason: string): string {
+  const withoutReason = sourceText("error.provider.customEndpointAccessRefused", { provider });
+  const reason = savedReason.replace(/\s+/gu, " ").trim().replace(OPENCODE_STATUS_PREFIX, "");
+  if (NO_REFUSAL_REASON.test(reason)) return withoutReason;
+  const withReason = sourceText("error.provider.customEndpointRefusalReason", {
+    provider,
+    detail: shownFailureDetail(reason, ENDPOINT_REFUSAL_ROOM - provider.length),
+  });
+  return userErrorMessage(withReason, withoutReason) === withReason ? withReason : withoutReason;
 }
 
 function openCodeAuthRequired(
@@ -154,22 +220,20 @@ function openCodeAuthRequired(
   endpoint: AcpCustomEndpoint | null,
   savedKey: boolean,
   providerKeyStored: (provider: string) => boolean,
-  refusalStatus: () => number | null,
+  refusal: () => AcpProviderRefusal | null,
   savedKeyShadowed: () => boolean,
+  redact: (text: string) => string,
 ): string | null {
   if (!(error instanceof RequestError)) return null;
   if (error.code !== -32000 && !isKeylessEndpointRefusal(error, endpoint)) return null;
   if (endpoint)
-    return sourceText(
-      endpoint.hasCredentials
-        ? "error.provider.customEndpointAccessRefused"
-        : "error.provider.customEndpointKeyMissing",
-      { provider: endpoint.name },
-    );
+    return endpoint.hasCredentials
+      ? endpointRefusal(endpoint.name, redact(refusal()?.reason ?? ""))
+      : sourceText("error.provider.customEndpointKeyMissing", { provider: endpoint.name });
   if (model?.toLowerCase().startsWith("opencode/") && isFreeOpencodeModel(model, model))
     return sourceText("error.provider.opencodeFreeModelRefused");
   if (savedKey) {
-    if (refusalStatus() === 403) return sourceText("error.provider.opencodeGoRequestRefused");
+    if (refusal()?.status === 403) return sourceText("error.provider.opencodeGoRequestRefused");
     return sourceText(
       savedKeyShadowed() ? "error.provider.opencodeOwnGoKeyRefused" : "error.provider.opencodeKeyRefused",
     );
@@ -178,7 +242,7 @@ function openCodeAuthRequired(
   if (!provider) return sourceText("error.provider.opencodeAuthRequiredUnknown");
   if (provider.toLowerCase() === "opencode-go" || !providerKeyStored(provider))
     return sourceText("error.provider.opencodeAuthRequired", { provider });
-  if (refusalStatus() === 401) return sourceText("error.provider.opencodeProviderKeyRefused", { provider });
+  if (refusal()?.status === 401) return sourceText("error.provider.opencodeProviderKeyRefused", { provider });
   return sourceText("error.provider.opencodeProviderRefused", { provider });
 }
 
@@ -294,7 +358,7 @@ function openCodeRequestFailure(
       : errorName === "provider.no-route"
         ? "error.provider.opencodeModelUnavailable"
         : undefined);
-  if (!key) return detail;
+  if (!key) return errorName === "provider.quota" ? redact(reason) : detail;
   return sourceText(key, { detail: shownFailureDetail(redact(reason)) });
 }
 
@@ -334,7 +398,8 @@ function openCodeFailureCause(error: unknown, endpoint: AcpCustomEndpoint | null
 }
 
 export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
-  planTool: "todowrite",
+  toolPlan: (name, update) =>
+    name === "todowrite" && update.status === "completed" ? acpToolPlanSteps(update.rawOutput) : null,
   sessionNotFound: (error, sessionId) =>
     error.code === -32602
       ? isRecord(error.data) &&
@@ -353,7 +418,7 @@ export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
     savedKey,
     providerKeyStored,
     _label,
-    refusalStatus,
+    refusal,
     savedKeyShadowed,
   ) => {
     const authRequired = openCodeAuthRequired(
@@ -362,8 +427,9 @@ export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
       endpoint,
       savedKey,
       providerKeyStored,
-      refusalStatus,
+      refusal,
       savedKeyShadowed,
+      redact,
     );
     if (authRequired) return authRequired;
     if (/invalid api key|api key not valid|unauthori[sz]ed|token refresh failed|authentication failed/i.test(detail))
@@ -385,10 +451,15 @@ export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
   },
   failureCause: (error, _answer, endpoint) => openCodeFailureCause(error, endpoint),
   serverLost: isOpenCodeServerLost,
+  startUnreachable: (error) =>
+    isOpenCodeServerLost(error) ? sourceText("error.provider.opencodeLocalServiceBlocked") : null,
   emptyAnswerFailure: ({ reasoned }) =>
     sourceText(reasoned ? "error.provider.opencodeReasoningWithoutAnswer" : "error.provider.opencodeNoAnswer"),
   textToolCallFailure: (answer) =>
-    TEXT_TOOL_CALL_ENDING.test(answer) ? sourceText("error.provider.opencodeToolCallsAsText") : null,
+    TEXT_TOOL_CALL_ENDING.test(answer) || isJsonToolCall(answer)
+      ? sourceText("error.provider.opencodeToolCallsAsText")
+      : null,
+  answerToolCall: { mayStart: mayStartJsonToolCall, whole: isJsonToolCall },
   stillStarting: isOpenCodeStarting,
   restoreFailure: (error, method) => {
     if (method === "resume" && isOpenCodeStarting(error)) return "wait-for-start";
@@ -396,6 +467,7 @@ export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
   },
   keepModelsOnRefreshFailure: true,
   partialModelsAtStart: true,
+  loadingRefusalMs: OPENCODE_LOADING_REFUSAL_MS,
   modelNotOffered: (error) => error.code === -32602 && isRecord(error.data) && typeof error.data.modelId === "string",
   streamAnswerBeforePromptReturns: true,
   thoughtsInsideAnswer: true,
@@ -407,6 +479,7 @@ export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
   reopenKeepsPrompts: true,
   keepsFailedPrompts: true,
   modelRetryUpdate: isOpenCodeTimeoutRetry,
+  modelStallFactor: openCodeHeaderWaitFactor,
   retryUpdate: openCodeRetryUpdate,
   attemptRetry: isOpenCodeAttemptRetry,
   finishedCompaction: openCodeFinishedCompaction,

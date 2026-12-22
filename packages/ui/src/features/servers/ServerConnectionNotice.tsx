@@ -81,6 +81,7 @@ export interface ServerConnectionNoticeProps {
   onWaitedLong?: ((waited: boolean) => void) | undefined;
   onManage?: () => void;
   upsell?: { onSeePlans: () => void } | null | undefined;
+  otherServer?: { name: string; onOpen: () => void } | null | undefined;
 }
 
 const FIRST_LOAD_TOAST_DELAY_MS = 10_000;
@@ -202,11 +203,21 @@ export function ServerConnectionNotice(props: ServerConnectionNoticeProps) {
       </Button>
     </Show>
   );
+  const otherServerButton = (size: "default" | "sm") => (
+    <Show when={props.otherServer}>
+      {(other) => (
+        <Button class="server-connection-open-other" variant="outline" size={size} onClick={() => other().onOpen()}>
+          <span>{t("server.paywall.open", { name: other().name })}</span>
+        </Button>
+      )}
+    </Show>
+  );
   const actions = () => (
     <>
       <Button variant="outline" disabled={props.busy} onClick={retry}>
         {t("server.connection.retry")}
       </Button>
+      {otherServerButton("default")}
       {manageButton("default")}
       {detailsButton("default")}
     </>
@@ -261,6 +272,7 @@ export function ServerConnectionNotice(props: ServerConnectionNoticeProps) {
         <div class="server-connection-toast-actions ui-toast-card-actions">
           {detailsButton("sm")}
           {manageButton("sm")}
+          {otherServerButton("sm")}
           <Button variant="default" size="sm" onClick={retry}>
             {t("server.connection.retry")}
           </Button>
@@ -304,7 +316,11 @@ export function ServerConnectionNotice(props: ServerConnectionNoticeProps) {
       <Show
         when={props.initial}
         fallback={
-          <section class="server-connection-notice" role="status" aria-live="polite">
+          <section
+            class={["server-connection-notice", { "server-connection-notice-other": Boolean(props.otherServer) }]}
+            role="status"
+            aria-live="polite"
+          >
             <div>
               <p>{title()}</p>
               <p class="server-connection-detail">{detail()}</p>

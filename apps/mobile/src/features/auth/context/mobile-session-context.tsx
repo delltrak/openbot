@@ -106,14 +106,17 @@ function workspaceCacheReady(session: MobileSession): Promise<void> {
 
 function deletePhoneCopy() {
   void deleteWorkspaceCaches();
-  clearPushNotificationInbox();
-  deleteAgentBackdrops();
-  deleteAgentAvatars();
-  deleteChatMedia();
-  deleteLocationAlwaysAllowed();
-  deleteHealthAlwaysAllowed();
-  deleteSignalHomes();
-  deleteMcpSignInReturns();
+  for (const clear of [
+    clearPushNotificationInbox,
+    deleteAgentBackdrops,
+    deleteAgentAvatars,
+    deleteChatMedia,
+    deleteLocationAlwaysAllowed,
+    deleteHealthAlwaysAllowed,
+    deleteSignalHomes,
+    deleteMcpSignInReturns,
+  ])
+    clear();
   clearStateLayer();
   deleteSavedComposerDrafts();
 }
@@ -302,8 +305,8 @@ export function MobileSessionProvider({ children }: PropsWithChildren) {
     const current = sessionRef.current;
     if (!current) return;
     await mobileAnalytics.operation("account_sign_out", {}, () => logoutMobileSession(current));
-    deleteAgentAvatars();
     if (sessionRef.current && sameCredential(sessionRef.current, current)) setCurrentSession(null);
+    else deleteAgentAvatars();
   }, [setCurrentSession]);
 
   const updateProfile = useCallback(
