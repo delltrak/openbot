@@ -1791,6 +1791,9 @@ export const messages = {
   "mobile.server.providers.codexKeyInUse":
     "يستخدم ChatGPT هذا المفتاح، لا خطة ChatGPT. تحتسب OpenAI كل طلب على المفتاح. لا يُعرض استخدام الخطة.",
   "mobile.server.providers.codexKeyAlternative": "أو سجّل الدخول بمفتاح OpenAI API. تحتسب OpenAI كل طلب على المفتاح.",
+  "mobile.server.providers.claudeKeyAlternative":
+    "أو استخدم مفتاح Anthropic API. يعمل بدون خطة Claude، وتحتسب Anthropic كل طلب على المفتاح.",
+  "mobile.server.providers.claudePlanHint": "يحتاج تسجيل الدخول إلى Claude إلى خطة Claude تتضمن Claude Code.",
   "mobile.server.providers.museKeyInUse":
     "يستخدم Muse هذا المفتاح، لا تسجيل دخولك. لاستخدام تسجيل الدخول، أزل المفتاح.",
   "mobile.server.providers.sectionUse": "الاستخدام",

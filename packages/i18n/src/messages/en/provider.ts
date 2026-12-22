@@ -360,6 +360,9 @@ export const messages = defineMessages("provider", {
   "provider.settings.codexKeyInUse":
     "ChatGPT uses this key, not your ChatGPT plan. OpenAI bills each request to the key. The plan's usage is not shown.",
   "provider.settings.codexKeyAlternative": "Or log in with an OpenAI API key. OpenAI bills each request to the key.",
+  "provider.settings.claudeKeyAlternative":
+    "Or use an Anthropic API key. It works without a Claude plan. Anthropic bills each request to the key.",
+  "provider.settings.claudePlanHint": "A Claude sign-in needs a Claude plan that includes Claude Code.",
   "provider.settings.museKeyInUse": "Muse uses this key, not your sign-in. To use your sign-in, remove the key.",
   "provider.settings.addKey": "Add key",
   "provider.settings.changeKey": "Change key",

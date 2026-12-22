@@ -322,6 +322,9 @@ export const messages = {
   "provider.settings.disconnectHost": "OpenBot meldet {provider} auf dem Server ab.",
   "provider.settings.geminiKeyReplacesAccount":
     "Ein gespeicherter Gemini-API-Schlüssel wird statt einer Google-Anmeldung verwendet. Entferne den Schlüssel, um einen Google-Plan und seine Modelle zu nutzen.",
+  "provider.settings.claudeKeyAlternative":
+    "Oder nutzen Sie einen Anthropic-API-Schlüssel. Er funktioniert ohne Claude-Tarif. Anthropic rechnet jede Anfrage über den Schlüssel ab.",
+  "provider.settings.claudePlanHint": "Die Claude-Anmeldung braucht einen Claude-Tarif mit Claude Code.",
   "provider.settings.museKeyInUse":
     "Muse nutzt diesen Schlüssel, nicht deine Anmeldung. Entferne den Schlüssel, um deine Anmeldung zu nutzen.",
   "provider.settings.versionInstalledByUser": "{version} · von dir installiert",

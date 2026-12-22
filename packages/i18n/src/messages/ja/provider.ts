@@ -316,6 +316,9 @@ export const messages = {
   "provider.settings.disconnectHost": "OpenBot はサーバーで {provider} からサインアウトします。",
   "provider.settings.geminiKeyReplacesAccount":
     "保存された Gemini API キーが Google のサインインの代わりに使われます。Google のプランとそのモデルを使うには、キーを削除してください。",
+  "provider.settings.claudeKeyAlternative":
+    "または Anthropic API キーを使います。Claude プランがなくても使えます。各リクエストはキーに請求されます。",
+  "provider.settings.claudePlanHint": "Claude へのサインインには、Claude Code を含む Claude プランが必要です。",
   "provider.settings.museKeyInUse":
     "Muse はサインインではなく、このキーを使います。サインインを使うには、キーを削除してください。",
   "provider.settings.versionInstalledByUser": "{version} · 自分でインストール",

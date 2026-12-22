@@ -1414,6 +1414,9 @@ export const messages = {
     "ChatGPT는 ChatGPT 요금제가 아니라 이 키를 사용해요. OpenAI는 요청마다 키에 요금을 청구해요. 요금제 사용량은 표시되지 않아요.",
   "mobile.server.providers.codexKeyAlternative":
     "또는 OpenAI API 키로 로그인하세요. OpenAI는 요청마다 키에 요금을 청구해요.",
+  "mobile.server.providers.claudeKeyAlternative":
+    "또는 Anthropic API 키를 사용하세요. Claude 요금제 없이도 작동하며, Anthropic이 각 요청을 키에 청구합니다.",
+  "mobile.server.providers.claudePlanHint": "Claude 로그인에는 Claude Code가 포함된 Claude 요금제가 필요합니다.",
   "mobile.server.providers.museKeyInUse": "Muse는 로그인이 아닌 이 키를 사용해요. 로그인을 사용하려면 키를 제거하세요.",
   "mobile.server.providers.sectionUse": "사용",
   "mobile.server.providers.useProvider": "{name} 사용",

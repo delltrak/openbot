@@ -1594,6 +1594,9 @@ export const messages = {
     "ChatGPT używa tego klucza, a nie Twojego planu ChatGPT. OpenAI nalicza opłatę za każde żądanie na klucz. Użycie planu nie jest pokazywane.",
   "mobile.server.providers.codexKeyAlternative":
     "Lub zaloguj się kluczem API OpenAI. OpenAI nalicza opłatę za każde żądanie na klucz.",
+  "mobile.server.providers.claudeKeyAlternative":
+    "Albo użyj klucza API Anthropic. Działa bez planu Claude. Anthropic nalicza opłatę za każde żądanie na klucz.",
+  "mobile.server.providers.claudePlanHint": "Logowanie do Claude wymaga planu Claude, który obejmuje Claude Code.",
   "mobile.server.providers.museKeyInUse":
     "Muse używa tego klucza, a nie Twojego logowania. Aby używać logowania, usuń klucz.",
   "mobile.server.providers.sectionUse": "Użycie",

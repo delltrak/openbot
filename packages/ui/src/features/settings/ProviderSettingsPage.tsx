@@ -1550,6 +1550,9 @@ function SignInSection(props: SectionProps & { keyShown: boolean; runtimeMissing
       props.option.checkError ? sourceText(props.option.checkError) : null,
       row().hostSignInHint() ? t("provider.gemini.hostSignIn") : null,
       row().signingIn() ? t("provider.connecting.browserHint") : null,
+      props.option.id === "claude" && row().state() === "sign-in-required" && props.option.keyStatus !== "saved"
+        ? t("provider.settings.claudePlanHint")
+        : null,
     ].filter((text): text is string => Boolean(text));
   const error = () =>
     row().connectError() ??
@@ -1745,8 +1748,10 @@ function ApiKeySection(props: SectionProps) {
                 ? t("provider.settings.keyOptional")
                 : props.option.id === "antigravity" && saved()
                   ? t("provider.settings.geminiKeyInUse")
-                  : props.option.id === "claude" && saved()
-                    ? t("provider.settings.claudeKeyInUse")
+                  : props.option.id === "claude"
+                    ? saved()
+                      ? t("provider.settings.claudeKeyInUse")
+                      : t("provider.settings.claudeKeyAlternative")
                     : props.option.id === "codex"
                       ? saved()
                         ? t("provider.settings.codexKeyInUse")

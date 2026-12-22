@@ -353,6 +353,9 @@ export const messages = {
     "ChatGPT menggunakan kunci ini, bukan paket ChatGPT Anda. OpenAI membebankan biaya setiap permintaan ke kunci tersebut. Penggunaan paket tidak ditampilkan.",
   "provider.settings.codexKeyAlternative":
     "Atau masuk dengan kunci API OpenAI. OpenAI membebankan biaya setiap permintaan ke kunci tersebut.",
+  "provider.settings.claudeKeyAlternative":
+    "Atau gunakan kunci API Anthropic. Kunci ini berfungsi tanpa paket Claude. Anthropic membebankan biaya setiap permintaan ke kunci tersebut.",
+  "provider.settings.claudePlanHint": "Masuk ke Claude memerlukan paket Claude yang mencakup Claude Code.",
   "provider.settings.museKeyInUse":
     "Muse menggunakan kunci ini, bukan data masuk Anda. Untuk menggunakan data masuk Anda, hapus kunci.",
   "provider.settings.addKey": "Tambahkan kunci",

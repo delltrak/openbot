@@ -345,6 +345,9 @@ export const messages = {
   "provider.settings.codexKeyInUse":
     "ChatGPT ใช้คีย์นี้ ไม่ใช่แพ็กเกจ ChatGPT ของคุณ OpenAI จะเรียกเก็บค่าคำขอแต่ละครั้งจากคีย์ จึงไม่แสดงการใช้งานของแพ็กเกจ",
   "provider.settings.codexKeyAlternative": "หรือเข้าสู่ระบบด้วยคีย์ API ของ OpenAI OpenAI จะเรียกเก็บค่าคำขอแต่ละครั้งจากคีย์",
+  "provider.settings.claudeKeyAlternative":
+    "หรือใช้คีย์ API ของ Anthropic ซึ่งใช้ได้โดยไม่ต้องมีแพ็กเกจ Claude และ Anthropic เรียกเก็บเงินแต่ละคำขอกับคีย์",
+  "provider.settings.claudePlanHint": "การลงชื่อเข้าใช้ Claude ต้องมีแพ็กเกจ Claude ที่รวม Claude Code",
   "provider.settings.museKeyInUse": "Muse ใช้คีย์นี้ ไม่ใช่การลงชื่อเข้าใช้ของคุณ หากต้องการใช้การลงชื่อเข้าใช้ ให้ลบคีย์",
   "provider.settings.addKey": "เพิ่มคีย์",
   "provider.settings.changeKey": "เปลี่ยนคีย์",

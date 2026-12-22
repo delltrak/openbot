@@ -11,6 +11,7 @@ import {
   DEFAULT_CUSTOM_PROVIDER_HARNESS,
   isCustomProviderHarness,
   isLocalOnlyProvider,
+  type ProviderApiKeyStatus,
   type ProviderRuntimeStatus,
   type SaveCustomProviderInput,
   savedCustomModelId,
@@ -143,6 +144,20 @@ export function createSetupProviders(
   const [providerSelectedByUser, setProviderSelectedByUser] = createSignal(Boolean(initial?.provider));
   let choiceChanged = false;
   const [keyProvider, setKeyProvider] = createSignal<KeyDialogProvider | null>(null);
+  const [claudeKeyStatus, setClaudeKeyStatus] = createSignal<ProviderApiKeyStatus | undefined>(undefined);
+  createEffect(
+    () => (props.providerKeys?.readsClaudeKey ? props.providerKeys : undefined),
+    (keys) => {
+      setClaudeKeyStatus(undefined);
+      if (!keys) return;
+      void keys.getProviderApiKeyState("claude").then(
+        (state) => {
+          if (keys === untrack(() => props.providerKeys)) setClaudeKeyStatus(state.status);
+        },
+        () => undefined,
+      );
+    },
+  );
   const [error, setErrorText] = createSignal("");
   const [errorCode, setErrorCode] = createSignal<UserErrorDetails | null>(null);
   const setError = (message: string, cause?: unknown) => {
@@ -182,6 +197,7 @@ export function createSetupProviders(
         message: status?.message,
         email: status?.email,
         connectionState: status?.connectionState,
+        keyStatus: provider.id === "claude" ? claudeKeyStatus() : undefined,
         signInPending: status?.signInPending,
         checkError: status?.checkError,
         availableVersion: props.providerAvailableVersions?.[provider.id] ?? null,
@@ -447,7 +463,8 @@ export function createSetupProviders(
   }
 
   function signInProvider(provider: AgentProviderId): void {
-    if (isKeyDialogProvider(provider) && provider !== "claude" && provider !== "codex" && props.providerKeys) {
+    const keyDialog = provider === "claude" ? claudeKeyStatus() !== undefined : provider !== "codex";
+    if (isKeyDialogProvider(provider) && keyDialog && props.providerKeys) {
       setKeyProvider(provider);
       return;
     }
