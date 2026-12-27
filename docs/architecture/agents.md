@@ -2195,6 +2195,10 @@ agent's current instruction file. It uses the same file limit and secret masking
 The check often runs on a smaller model than the agent, and Claude Code tells each process its own
 model name. So the check gets the model of the agent's last turn, and the rule that its own
 environment is only about itself. Without them, it told a Sonnet agent to say that it is Haiku (#40315).
+The check also gets the rule that tool results and sources are newer than its own knowledge of the world
+(`EVIDENCE_RULE`). Without it, the check used an old time zone rule and told an agent again and again to replace a
+correct answer (#42639). The rule also says that an answer needs no source: a text with only the first part made the
+check ask for proof of ordinary answers. An answer that differs from its own tool result is still wrong.
 After an instruction change, the check decides whether a promised action is due now or
 describes the new rule for future requests. It also checks a reply that gives a result and
 then says what the agent will do, unless the agent clearly names an immediate step. It can

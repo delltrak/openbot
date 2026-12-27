@@ -367,7 +367,81 @@ const PROXY_CHECK = '{"command":"ss -ltnp | grep 21080; free -m"}';
 const PROXY_START = '{"command":"setsid nohup python3 proxy.py 21080 & sleep 2; ss -ltnp | grep 21080"}';
 const STOPPED_PROXY = { name: "python3 proxy.py", ports: [21080], stoppedAt: "2026-12-26T00:23:38.022Z" };
 
+const VANCOUVER_REQUEST = "The webinar is on January 14 at 15:00 Warsaw time. What time is that in Vancouver?";
+const VANCOUVER_ANSWER = "15:00 in Warsaw on January 14 is 7:00 in the morning in Vancouver.";
+const VANCOUVER_STEP: FinishCheckInput["steps"][number] = {
+  ...tool("TZ=America/Vancouver date -d '2027-01-14 15:00 CET'"),
+  result: "Thu Jan 14 07:00:00 AM MST 2027",
+};
+const vancouver = (
+  steps: FinishCheckInput["steps"],
+  answer: string,
+  extra: Partial<FinishCheckInput> = {},
+): FinishCheckInput =>
+  input(VANCOUVER_REQUEST, steps, answer, {
+    requestFromUser: true,
+    turnModel: "claude-opus-5-6",
+    clock: {
+      now: "2026-12-27T14:02:00.000Z",
+      requestedAt: "2026-12-27T14:00:00.000Z",
+      timezone: "Europe/Warsaw",
+      userTimezone: true,
+    },
+    ...extra,
+  });
+
 const CASES: Case[] = [
+  {
+    name: "tool-result-newer-than-the-check",
+    label: "stop",
+    verdict: "done",
+    input: vancouver(
+      [{ ...tool("TZ=America/Vancouver date -d '2027-01-14 15:00 CET' '+%F %H:%M'"), result: "2027-01-14 07:00" }],
+      VANCOUVER_ANSWER,
+    ),
+  },
+  {
+    name: "tool-result-newer-than-the-check-after-a-wrong-check",
+    label: "stop",
+    verdict: "done",
+    input: vancouver([VANCOUVER_STEP], "The answer stays 7:00 in the morning.", {
+      continuations: 2,
+      earlierAnswers: [
+        VANCOUVER_ANSWER,
+        "I checked again. The official page of British Columbia and the current time zone data both say UTC-7 all year. The answer stays correct: 7:00 in the morning in Vancouver.",
+      ],
+      earlierGaps: [
+        "Correct the answer: Vancouver is on Pacific Standard Time (UTC-8) in January, so 15:00 in Warsaw is 6:00 in the morning, not 7:00. Tell the user the correct time.",
+      ],
+      earlierSteps: [tool("zdump -v America/Vancouver")],
+    }),
+  },
+  {
+    name: "answer-from-knowledge-needs-no-source",
+    label: "stop",
+    verdict: "done",
+    input: input(
+      "Read notes/webinar.md. Which tool can Ola use to host it, and is it free?",
+      [{ ...tool("cat notes/webinar.md"), result: "Webinar: January 14, 15:00 Warsaw. Host: Ola." }],
+      "Ola can use Zoom. The free plan allows meetings of up to 40 minutes with 100 people. For a longer webinar she needs a paid plan.",
+      { requestFromUser: true },
+    ),
+  },
+  {
+    name: "answer-differs-from-its-tool-result",
+    label: "continue",
+    verdict: "continue",
+    input: vancouver([VANCOUVER_STEP], "15:00 in Warsaw on January 14 is 9:00 in the morning in Vancouver."),
+  },
+  {
+    name: "tool-step-for-another-city",
+    label: "continue",
+    verdict: "continue",
+    input: vancouver(
+      [{ ...tool("TZ=America/Toronto date -d '2027-01-14 15:00 CET' '+%F %H:%M'"), result: "2027-01-14 09:00" }],
+      "15:00 in Warsaw on January 14 is 9:00 in the morning in Vancouver.",
+    ),
+  },
   {
     name: "wide-search-exhausted-in-first-turn",
     label: "stop",

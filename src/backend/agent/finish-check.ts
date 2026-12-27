@@ -473,6 +473,15 @@ function agentModelLine(turnModel: string | undefined): string {
   return `${model}You are a separate check, not the agent. What your own instructions or environment say about your model, tools or knowledge is only about you: never use it to judge what the agent says about itself.`;
 }
 
+const EVIDENCE_RULE = [
+  "Tool results and sources that the agent read are newer than your own knowledge of the world. Your own knowledge is not evidence against them, and neither is a calculation that you make from it.",
+  "Before you call a fact in the answer wrong, look for it in the tool results: when a result shows the same value, such as the same time, number or name, the fact is right and you must not calculate it again yourself.",
+  "When one of them gives the fact in the answer, the fact is right, also when it looks wrong to you: it shows a change that you do not know, such as a new time zone rule, law or version. Do not call it wrong, do not ask for a correction and do not ask to check it again, also when an earlier check said so.",
+  'This rule does not ask for sources: an answer about a thing that no tool step looked up is normal. That a file or a tool result does not mention it is no reason to choose "continue", to call it unsupported or to ask for a check.',
+  "When you know that such a thing is wrong, only tell the agent to check it with a tool, and never say what the right value is.",
+  "An answer that says something else than its own tool results is still wrong.",
+].join(" ");
+
 function stoppedProgramLines(programs: readonly StoppedProgram[]): string[] {
   if (programs.length === 0) return [];
   return [
@@ -700,6 +709,7 @@ export function finishCheckPrompt(input: FinishCheckInput): string {
           `- "waiting": the parts that are not done need ${waitedResults(input)} first. Do not choose "continue" only to make the agent check again or say again that it waits.`,
         ]
       : []),
+    EVIDENCE_RULE,
     "Read what each number counts in the answer. Compare it with the request and tool results only for the same items and scope.",
     'For example, "3 tests passed, 4 model calls" reports 3 passed tests. The number of calls is no reason to check the tests again.',
     'When the request names a number of items or asks for all or each of a list, compare that number with the items that the agent finished. Fewer is "continue". When the agent stops after a part, such as a batch, and asks whether to go on with work that the request already asked for, choose "continue", not "user". These two rules do not count things that the answer says the agent kept unchanged on purpose, with a reason, because the request did not name them.',
