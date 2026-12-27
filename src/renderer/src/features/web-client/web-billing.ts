@@ -15,103 +15,80 @@ import {
   parseLicenseReminderClaim,
   parseLicenseState,
   parsePricingOrder,
+  pricingOrderSearch,
 } from "@openbot/contracts/license";
 import { readPromotionCode } from "@openbot/contracts/promotion-code";
 import { parseReferralState } from "@openbot/contracts/referral";
-import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import type { BillingDetailsCalls } from "@openbot/ui/features/billing/BillingDetailsFields";
 import type { BillingCalls } from "@openbot/ui/features/billing/billing-store";
 import type { CreditsCalls } from "@openbot/ui/features/credits/credits-store";
 import type { ReferralCalls } from "@openbot/ui/features/referral/referral-store";
 import { currentText } from "@openbot/ui/text";
+import { errorMessage } from "./web-request-error";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const DETAILS_SAVE_TIMEOUT_MS = 30_000;
+const NOT_STRIPE_PAGE = { invalid: "error.billing.notStripePage" } as const;
 
-export function createWebBillingCalls(
-  accountFetch: typeof fetch,
-  navigate: (url: string) => void = (url) => window.location.assign(url),
-): BillingCalls & BillingDetailsCalls {
+interface BrowserRequestOptions {
+  method?: "POST" | "PUT";
+  timeoutMs?: number;
+  invalid?: "error.billing.invalidResponse" | "error.billing.notStripePage";
+}
+
+export function createWebBillingCalls(accountFetch: typeof fetch): BillingCalls & BillingDetailsCalls {
   const request = browserRequest(accountFetch);
 
   async function details(body?: string) {
-    const value = await request(
-      "v1/me/billing/details",
-      parseBillingDetails,
-      body,
-      "PUT",
-      body === undefined ? REQUEST_TIMEOUT_MS : DETAILS_SAVE_TIMEOUT_MS,
-    );
-    if (!value) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-    return value;
+    return request("v1/me/billing/details", parseBillingDetails, body, {
+      method: "PUT",
+      timeoutMs: body === undefined ? REQUEST_TIMEOUT_MS : DETAILS_SAVE_TIMEOUT_MS,
+    });
   }
 
   async function openStripe(path: string, body: string): Promise<void> {
-    const url = await request(path, parseBillingSessionUrl, body);
-    if (!url) throw new Error(currentText().sourceText("error.billing.notStripePage"));
-    navigate(url);
+    const url = await request(path, parseBillingSessionUrl, body, NOT_STRIPE_PAGE);
+    window.location.assign(url);
   }
 
   return {
     async getState() {
-      const state = await request("v1/me/billing", parseBillingState);
-      if (!state) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return state;
+      return request("v1/me/billing", parseBillingState);
     },
     openPortal: (portal) => openStripe("v1/me/billing/portal", JSON.stringify(portal)),
     async buyStorage(storage) {
-      const state = await request("v1/me/billing/storage", parseBillingState, JSON.stringify(storage));
-      if (!state) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return state;
+      return request("v1/me/billing/storage", parseBillingState, JSON.stringify(storage));
     },
     async previewPlanChange(change) {
-      const preview = await request(
-        "v1/me/billing/plan/preview",
-        parseBillingPlanChangePreview,
-        JSON.stringify(change),
-      );
-      if (!preview) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return preview;
+      return request("v1/me/billing/plan/preview", parseBillingPlanChangePreview, JSON.stringify(change));
     },
     async changePlan(change) {
-      const state = await request("v1/me/billing/plan", parseBillingState, JSON.stringify(change));
-      if (!state) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return state;
+      return request("v1/me/billing/plan", parseBillingState, JSON.stringify(change));
     },
     async requestPlanMove(move) {
-      const state = await request("v1/me/billing/plan/move", parseBillingState, JSON.stringify(move));
-      if (!state) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return state;
+      return request("v1/me/billing/plan/move", parseBillingState, JSON.stringify(move));
     },
     getDetails: () => details(),
     setDetails: (value) => details(JSON.stringify(value)),
   };
 }
 
-export function createWebLicenseCalls(
-  accountFetch: typeof fetch,
-  navigate: (url: string) => void = (url) => window.location.assign(url),
-): LicenseDesktopApi {
+export function createWebLicenseCalls(accountFetch: typeof fetch): LicenseDesktopApi {
   const request = browserRequest(accountFetch);
 
   async function state(path: string, body?: string) {
-    const license = await request(path, parseLicenseState, body);
-    if (!license) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-    return license;
+    return request(path, parseLicenseState, body);
   }
 
   return {
     getState: () => state("v1/me/license"),
     async claimReminder(accountId) {
-      const claimed = await request("v1/me/license/reminder", parseLicenseReminderClaim, JSON.stringify({ accountId }));
-      if (claimed === null) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return claimed;
+      return request("v1/me/license/reminder", parseLicenseReminderClaim, JSON.stringify({ accountId }));
     },
     async openCheckout(checkout) {
       const body = JSON.stringify({ ...checkout, ...savedPromotionCode() });
-      const url = await request("v1/me/license/checkout", parseLicenseCheckoutUrl, body);
-      if (!url) throw new Error(currentText().sourceText("error.billing.notStripePage"));
-      navigate(url);
+      const url = await request("v1/me/license/checkout", parseLicenseCheckoutUrl, body, NOT_STRIPE_PAGE);
+      window.location.assign(url);
     },
     setUsers: (users) => state("v1/me/license/users", JSON.stringify(users)),
     changePlan: (plan) => state("v1/me/license/plan", JSON.stringify(plan)),
@@ -119,35 +96,30 @@ export function createWebLicenseCalls(
   };
 }
 
-export function createWebCreditsCalls(
-  accountFetch: typeof fetch,
-  navigate: (url: string) => void = (url) => window.location.assign(url),
-): CreditsCalls {
+export function createWebCreditsCalls(accountFetch: typeof fetch): CreditsCalls {
   const request = browserRequest(accountFetch);
 
   async function state(path: string, body?: string) {
-    const credits = await request(path, parseCreditsState, body);
-    if (!credits) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-    return credits;
+    return request(path, parseCreditsState, body);
   }
 
   return {
     getState: () => state("v1/me/credits"),
     async getActivity() {
-      const activity = await request("v1/me/credits/activity", parseCreditActivity);
-      if (!activity) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return activity;
+      return request("v1/me/credits/activity", parseCreditActivity);
     },
     async openCheckout(checkout) {
-      const url = await request("v1/me/credits/checkout", parseCreditCheckoutUrl, JSON.stringify(checkout));
-      if (!url) throw new Error(currentText().sourceText("error.billing.notStripePage"));
-      navigate(url);
+      const url = await request(
+        "v1/me/credits/checkout",
+        parseCreditCheckoutUrl,
+        JSON.stringify(checkout),
+        NOT_STRIPE_PAGE,
+      );
+      window.location.assign(url);
     },
     transfer: (transfer) => state("v1/me/credits/transfer", JSON.stringify(transfer)),
     async redeem(redeem) {
-      const result = await request("v1/me/credits/redeem", parseCreditRedeemResult, JSON.stringify(redeem));
-      if (!result) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return result;
+      return request("v1/me/credits/redeem", parseCreditRedeemResult, JSON.stringify(redeem));
     },
   };
 }
@@ -167,9 +139,7 @@ export function createWebReferralCalls(accountFetch: typeof fetch): ReferralCall
   return {
     async getState(page) {
       const query = new URLSearchParams({ filter: page.filter, page: String(page.page) });
-      const state = await request(`v1/me/referrals?${query.toString()}`, parseReferralState);
-      if (!state) throw new Error(currentText().sourceText("error.billing.invalidResponse"));
-      return state;
+      return request(`v1/me/referrals?${query.toString()}`, parseReferralState);
     },
   };
 }
@@ -184,9 +154,12 @@ function browserRequest(accountFetch: typeof fetch) {
     path: string,
     decode: (value: unknown) => T | null,
     body?: string,
-    method: "POST" | "PUT" = "POST",
-    timeoutMs = REQUEST_TIMEOUT_MS,
-  ): Promise<T | null> => {
+    {
+      method = "POST",
+      timeoutMs = REQUEST_TIMEOUT_MS,
+      invalid = "error.billing.invalidResponse",
+    }: BrowserRequestOptions = {},
+  ): Promise<T> => {
     const post = body !== undefined;
     const response = await accountFetch(`/api/browser/${path}`, {
       method: post ? method : "GET",
@@ -200,14 +173,10 @@ function browserRequest(accountFetch: typeof fetch) {
     });
     const value = await response.json().catch(() => null);
     if (!response.ok) throw new Error(errorMessage(value));
-    return decode(value);
+    const decoded = decode(value);
+    if (decoded === null) throw new Error(currentText().sourceText(invalid));
+    return decoded;
   };
-}
-
-function errorMessage(value: unknown): string {
-  if (isDynamicRecord(value) && isDynamicRecord(value.error) && isString(value.error.message))
-    return value.error.message;
-  return currentText().t("webClient.error.requestFailed");
 }
 
 export const WEB_APP_BILLING_PARAM = "billing";
@@ -216,6 +185,13 @@ const WEB_APP_START_PARAM = "start";
 export interface WebAppStart {
   kind: "server" | "license";
   order: PricingOrder | null;
+}
+
+export function createWebAppStartPath(start: WebAppStart): string {
+  const params = new URLSearchParams({ [WEB_APP_START_PARAM]: start.kind });
+  if (start.order)
+    for (const [name, value] of Object.entries(pricingOrderSearch(start.order))) params.set(name, String(value));
+  return `/app?${params}`;
 }
 
 export function takeWebAppStart(url: URL): WebAppStart | null {

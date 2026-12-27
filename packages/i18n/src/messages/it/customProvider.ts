@@ -32,9 +32,8 @@ export const messages = {
   "customProvider.error.modelIdRequired": "Inserisci un ID modello.",
   "customProvider.error.modelIdDuplicate": "{id} è già presente nell’elenco di questo provider.",
   "customProvider.error.modelIdInvalid":
-    "Questo ID del modello non può essere usato. Rimuovi spazi, virgolette e altri segni di punteggiatura.",
-  "customProvider.error.contextWindowInvalid": "Inserisci un numero intero di token tra {min} e {max}.",
-  "customProvider.error.maxOutputInvalid": "Inserisci un numero intero di token tra {min} e {max}.",
+    "Questo ID del modello non può essere usato. Rimuovi virgolette e altri segni di punteggiatura.",
+  "customProvider.error.tokenCountInvalid": "Inserisci un numero intero di token tra {min} e {max}.",
   "customProvider.error.maxOutputNeedsWindow": "L’output massimo richiede una finestra di contesto.",
   "customProvider.error.maxOutputAboveWindow": "L’output massimo deve essere minore della finestra di contesto.",
   "customProvider.error.headerNameRequired": "Inserisci un nome per l’header.",
@@ -79,10 +78,9 @@ export const messages = {
   "customProvider.model.name": "Nome visualizzato modello {number}",
   "customProvider.model.namePlaceholder": "Nome da mostrare",
   "customProvider.model.contextWindow": "Finestra di contesto del modello {number}",
-  "customProvider.model.contextWindowPlaceholder": "Token",
+  "customProvider.model.tokensPlaceholder": "Token",
   "customProvider.model.contextWindowColumn": "Finestra di contesto",
   "customProvider.model.maxOutput": "Output massimo del modello {number}",
-  "customProvider.model.maxOutputPlaceholder": "Token",
   "customProvider.model.maxOutputColumn": "Output massimo",
   "customProvider.model.efforts": "Impegno del modello {number}",
   "customProvider.model.effortsLabel": "Impegno",
@@ -267,9 +265,25 @@ export const messages = {
   "customProvider.list.label": "I tuoi endpoint personalizzati",
   "customProvider.list.apiKeySaved": "Chiave API già salvata",
   "customProvider.list.runsOn": "Usa {name}",
+  "customProvider.list.tooManyModels":
+    "Un endpoint non può avere più di {max} modelli. Modifica questo e rimuovi i modelli che non ti servono.",
   "customProvider.list.editLabel": "Modifica {name}",
   "customProvider.list.deleteLabel": "Elimina {name}",
   "customProvider.list.confirmTitle": "Vuoi rimuovere {name}?",
   "customProvider.list.confirmDescription":
     "La sua chiave API viene scartata, i suoi modelli scompaiono dal selettore e ogni agente che ne usa uno passa a un modello predefinito.",
+  "customProvider.unreadable.unnamed": "Endpoint senza nome",
+  "customProvider.unreadable.summary": "Impossibile leggere: {names}",
+  "customProvider.unreadable.description":
+    "OpenBot non riesce a leggere questo endpoint salvato, quindi gli agenti non possono usare i suoi modelli. Rimuovilo, poi aggiungilo di nuovo.",
+  "customProvider.unreadable.confirmDescription":
+    "L’indirizzo, i modelli e la chiave API salvati vengono eliminati. Non puoi annullare questa azione.",
+  "customProvider.unreadableList.title": "Impossibile leggere gli endpoint salvati",
+  "customProvider.unreadableList.description":
+    "OpenBot non riesce a leggere il file con i tuoi endpoint salvati, quindi gli agenti non possono usare i loro modelli. Inizia un nuovo elenco, poi aggiungi di nuovo i tuoi endpoint. OpenBot conserva il vecchio file.",
+  "customProvider.unreadableList.start": "Inizia un nuovo elenco",
+  "customProvider.unreadableList.confirmTitle": "Iniziare un nuovo elenco?",
+  "customProvider.unreadableList.confirmDescription":
+    "Il nuovo elenco è vuoto, quindi devi aggiungere di nuovo i tuoi endpoint e le loro chiavi API. OpenBot conserva il vecchio file.",
+  "customProvider.unreadableList.failed": "Impossibile iniziare un nuovo elenco.",
 } as const satisfies PartialTranslation<typeof source>;

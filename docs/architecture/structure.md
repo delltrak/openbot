@@ -85,11 +85,19 @@ SolidJS, provider, Cloudflare, and application code; and the account server to d
   Generated response attachments become visible only after the conversation and mailbox commit
   succeeds. Agent deletion and queue edits record file removals in the mailbox transaction; the
   deletion outbox retries failed removals.
+  Open and Show in folder on the host's desktop never give out a stored chat file. They use one working
+  copy for each file, in `~/OpenBot/Opened`, so a save in another app stays for the next Open. The folder
+  is not hidden, because a Snap app on Linux cannot read a hidden folder, and it is outside `Shared`, so
+  agents do not get the copies. Preview, Download, agents and clients read the stored file, and its size and hash check does
+  not change. The deletion outbox removes the working copy with the stored file. A joined desktop writes
+  its cached copy again on each Open.
 - `src/backend/provider-history.ts` defines the internal fragment reader. Provider adapters own
   pagination and decoding. `provider-history-import.ts` commits normalized message pages without
   deleting messages absent from a page. SQLite stores incomplete turns and import progress.
   ACP replay records without stable OpenBot message IDs remain provider records for handoff and
-  recovery. They do not create a second copy of messages already saved by the live turn.
+  recovery until the session ends. Then OpenBot deletes them when nothing can read them
+  ([large tables](../../src/backend/AGENTS.md#large-tables)). They do not create a second copy of
+  messages already saved by the live turn.
 - `ConversationRuntime` keeps active work and a bounded recent cache. Released full-history APIs
   build their responses from SQLite for each request. They do not set the working cache.
 - `~/.codex`, `~/.claude`, `~/.grok`, `~/.gemini`, `~/.cursor`, `~/.cline`, `~/.kimi`, `~/.pi`, `~/.devin`, `~/.copilot`, `~/.vibe`, and the OpenCode,
@@ -124,6 +132,13 @@ SolidJS, provider, Cloudflare, and application code; and the account server to d
   add a folder to itself. Main refuses a disk root, the home folder, and a folder that holds OpenBot data.
   A folder that is not on the disk stays in the list but is not a root. The list is local, like
   `access`: the Team API does not carry it.
+  Copilot does not know the added folders over ACP, so it asks before each command that reads one.
+  `copilotReadPaths` reads the paths of that request and `confinedReadsAllowed` compares them with the
+  roots of the chat, with links resolved. OpenBot answers without a card only when each path is inside
+  and no excluded folder holds it. An unclear path list, such as one with a wildcard, keeps its card.
+  Copilot lists a name after a bare `cd` as if the shell did not move, so OpenBot also
+  reads the command. Each folder change must be a plain `cd <folder>` step at the start, into a folder
+  of the agent or this chat. Any other folder change keeps the card.
 - `browser-tabs.json` is the embedded browser's own durable state, outside `openbot.db` and outside the
   migration runner. It is versioned in the file (`v1` predates the per-tab `BrowserEnvironment`, `v2`
   carries it) and always rewritten as the current version. A downgrade that finds a newer version keeps
@@ -138,8 +153,12 @@ SolidJS, provider, Cloudflare, and application code; and the account server to d
   for themselves, outside `openbot.db` and outside the migration runner. One file gives the agents
   one namespace and lets them join across each other's tables. Every agent can read and write every
   table; the `openbot_metadata` table records the agent that created each one, and that owner is the
-  only agent allowed to drop or alter it while that agent exists. SQLite's own authorizer refuses the
-  other cases, so the rule does not depend on reading the model's SQL. The agents own these schemas, so nothing copies
+  only agent allowed to drop or alter it, or to add or remove its triggers and indexes, while that agent
+  exists. No agent can create a view, because SQLite does not tell the authorizer which tables a new view
+  reads; any agent can drop a view that an older version let it make. SQLite's own authorizer refuses the
+  other cases, so the rule does not depend on reading the model's SQL. It refuses
+  each `PRAGMA` that an agent writes, but lets SQLite run its own `quick_check` of the table while the owner adds
+  a column with a `CHECK`. The agents own these schemas, so nothing copies
   or migrates them before a release, and a table stays when the agent that made it is deleted. Then
   `list_tables` shows `ownerDeleted`, and any agent can drop or alter the table when the user asks. The
   user can delete any table from agent settings. Two profiles on one computer share this file, but each

@@ -6,8 +6,8 @@ import {
   DEFAULT_CUSTOM_PROVIDER_HARNESS,
   type HostProviderAccounts,
 } from "@openbot/contracts/ipc";
-import { create } from "zustand";
 import { isPlanlessAccount } from "@/features/servers/model/provider-admin";
+import { createPickerStore } from "@/shared/lib/picker-store";
 
 export interface AgentModelPickerRequest {
   serverId: string;
@@ -15,16 +15,11 @@ export interface AgentModelPickerRequest {
   model: string | undefined;
   accountModels: readonly AgentModelOption[];
   shows: (option: AgentModelOption) => boolean;
+  anyProvider?: boolean;
   choose: (option: AgentModelOption) => void;
 }
 
-export const useAgentModelPicker = create<{
-  request: AgentModelPickerRequest | null;
-  open: (request: AgentModelPickerRequest) => void;
-}>((set) => ({
-  request: null,
-  open: (request) => set({ request }),
-}));
+export const useAgentModelPicker = createPickerStore<AgentModelPickerRequest>();
 
 export type CustomEndpointIds = ReadonlyMap<string, CustomProviderHarness>;
 
@@ -52,6 +47,16 @@ export function withAccountModels(
       listed.add(option.id);
       return true;
     }),
+  ];
+}
+
+export function currentProviderFirst(
+  options: readonly AgentModelOption[],
+  provider: AgentProviderId,
+): AgentModelOption[] {
+  return [
+    ...options.filter((option) => option.provider === provider),
+    ...options.filter((option) => option.provider !== provider),
   ];
 }
 

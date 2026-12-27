@@ -22,23 +22,16 @@ import type {
   StatusReaction,
 } from "../messaging-types";
 import { MessagingAdapterError, MessagingConnectionError } from "../messaging-types";
-import { plainText, SLACK_ACTION_IDS, slackMentionIds } from "./slack-events";
+import { plainText, SLACK_ACTION_IDS, slackInboundFile, slackMentionIds } from "./slack-events";
 import { SlackEventsTransport } from "./slack-events-transport";
 import { slackChunks, slackMrkdwn } from "./slack-render";
-import { SlackApiError, SlackWebApi } from "./slack-web-api";
+import { SLACK_LIMIT_CODES, SLACK_SIDE_ERRORS, SlackApiError, SlackWebApi } from "./slack-web-api";
 
 const { io: adapterIo } = causeHelpers(MessagingAdapterError);
 
-const TEMPORARY_SLACK_ERRORS = new Set([
-  "ratelimited",
-  "internal_error",
-  "fatal_error",
-  "service_unavailable",
-  "request_timeout",
-]);
-
 function retryNameLookup({ cause }: MessagingAdapterError): boolean {
-  if (cause instanceof SlackApiError) return TEMPORARY_SLACK_ERRORS.has(cause.code) || cause.code.startsWith("http_");
+  if (cause instanceof SlackApiError)
+    return SLACK_SIDE_ERRORS.has(cause.code) || SLACK_LIMIT_CODES.has(cause.code) || cause.code.startsWith("http_");
   return !(cause instanceof MessagingConnectionError);
 }
 
@@ -71,9 +64,12 @@ const SLACK_USER_ID = /^[UW][A-Z0-9]+$/;
 const HISTORY_LIMIT = 100;
 const RECENT_THREAD_LIMIT = 200;
 const RECENT_THREAD_PAGES = 5;
+const SLACK_THREAD_CUT =
+  "Slack stopped this read before the end of the thread. These messages are from the start of the thread, and newer messages are missing. Do not say that this is the latest state of the thread.";
 const RECENT_SUBTYPES = new Set(["file_share", "bot_message", "thread_broadcast", "me_message"]);
 const CHANNEL_PAGE_LIMIT = 200;
 const PLACES_LIMIT = 500;
+const SLACK_PLACES_CUT = `This list shows only the first ${PLACES_LIMIT} channels, and this workspace has more. When a channel is not in the list, do not say that it does not exist: ask the user for its Slack link or channel ID. messaging_post and messaging_history also take the id of a channel that OpenBot is in and that is not listed: the last part of its link (/archives/<id>). Direct messages are never listed, and messaging_history does not read them.`;
 
 function attachedFilesText(files: unknown): string {
   if (!Array.isArray(files)) return "";
@@ -93,12 +89,6 @@ const REACTIONS: Record<StatusReaction, string> = {
   failed: "x",
   stopped: "black_square_for_stop",
 };
-
-const BUTTON_ACTIONS = {
-  accept: SLACK_ACTION_IDS.accept,
-  decline: SLACK_ACTION_IDS.decline,
-  stop: SLACK_ACTION_IDS.stop,
-} as const;
 
 class SlackAdapter implements MessagingAdapter {
   readonly platform = "slack" as const;
@@ -258,6 +248,10 @@ class SlackAdapter implements MessagingAdapter {
     return firstId;
   });
 
+  fileBytesLimit(): number {
+    return UPLOAD_BYTES;
+  }
+
   readonly upload = Effect.fnUntraced(function* (
     this: SlackAdapter,
     target: MessageTarget,
@@ -315,22 +309,20 @@ class SlackAdapter implements MessagingAdapter {
     afterId: string | null,
     beforeId: string,
   ): Effect.fn.Return<ContextEntry[], MessagingAdapterError> {
-    const response = yield* this.#api.call("conversations.replies", {
-      channel: platformChannelId,
-      ts: threadKey,
-      latest: beforeId,
-      oldest: afterId ?? undefined,
-      inclusive: false,
-      limit: HISTORY_LIMIT,
+    const { messages } = yield* this.#threadReplies(platformChannelId, threadKey, {
+      range: { latest: beforeId, oldest: afterId ?? undefined, inclusive: false },
+      firstPage: {},
     });
-    const messages = Array.isArray(response.messages) ? response.messages.filter(isDynamicRecord) : [];
     const kept = messages.filter((message) => {
       const ts = message.ts;
       const user = message.user;
       if (!isString(ts) || !isString(user) || user === this.#botUserId || message.bot_id !== undefined) return false;
       return Number(ts) < Number(beforeId) && !(afterId && Number(ts) <= Number(afterId));
     });
-    return yield* this.#entries(kept, false);
+    const newest = kept.slice(-HISTORY_LIMIT);
+    const [first] = kept;
+    const shown = first?.ts === threadKey && !newest.includes(first) ? [first, ...newest.slice(1)] : newest;
+    return yield* this.#entries(shown, false);
   });
 
   readonly recent = Effect.fnUntraced(function* (
@@ -339,41 +331,48 @@ class SlackAdapter implements MessagingAdapter {
     threadKey: string | null,
     limit: number,
   ): Effect.fn.Return<RecentMessages, MessagingAdapterError> {
-    const messages = threadKey
-      ? yield* this.#threadReplies(platformChannelId, threadKey)
+    const { messages, cut } = threadKey
+      ? yield* this.#threadReplies(platformChannelId, threadKey, { range: {}, firstPage: { rateLimitRetries: 0 } })
       : yield* this.#api
           .call("conversations.history", { channel: platformChannelId, limit }, { rateLimitRetries: 0 })
-          .pipe(Effect.map(responseMessages));
+          .pipe(Effect.map((response) => ({ messages: responseMessages(response), cut: false })));
     const kept = messages.filter(
       (message) =>
         isString(message.ts) &&
         (message.subtype === undefined || RECENT_SUBTYPES.has(String(message.subtype))) &&
         (isString(message.user) || message.bot_id !== undefined),
     );
-    return { messages: (yield* this.#entries(kept, threadKey === null)).slice(-limit) };
+    const entries = (yield* this.#entries(kept, threadKey === null)).slice(-limit);
+    return cut ? { messages: entries, note: SLACK_THREAD_CUT } : { messages: entries };
   });
 
   readonly #threadReplies = Effect.fnUntraced(function* (
     this: SlackAdapter,
     platformChannelId: string,
     threadKey: string,
-  ): Effect.fn.Return<DynamicRecord[], MessagingAdapterError> {
+    read: { range: DynamicRecord; firstPage: { rateLimitRetries?: number } },
+  ): Effect.fn.Return<{ messages: DynamicRecord[]; cut: boolean }, MessagingAdapterError> {
     const messages: DynamicRecord[] = [];
+    const seen = new Set<unknown>();
     let cursor: string | undefined;
     for (let page = 0; page < RECENT_THREAD_PAGES; page += 1) {
-      const read = this.#api.call(
+      const reply = this.#api.call(
         "conversations.replies",
-        { channel: platformChannelId, ts: threadKey, limit: RECENT_THREAD_LIMIT, cursor },
-        { rateLimitRetries: 0 },
+        { ...read.range, channel: platformChannelId, ts: threadKey, limit: RECENT_THREAD_LIMIT, cursor },
+        page === 0 ? read.firstPage : { rateLimitRetries: 0 },
       );
-      const response = page === 0 ? yield* read : yield* read.pipe(Effect.catch(() => Effect.succeed(null)));
+      const response = page === 0 ? yield* reply : yield* reply.pipe(Effect.catch(() => Effect.succeed(null)));
       if (!response) break;
-      messages.push(...responseMessages(response));
+      for (const message of responseMessages(response)) {
+        if (seen.has(message.ts)) continue;
+        seen.add(message.ts);
+        messages.push(message);
+      }
       const metadata = isDynamicRecord(response.response_metadata) ? response.response_metadata : {};
       cursor = isString(metadata.next_cursor) && metadata.next_cursor ? metadata.next_cursor : undefined;
       if (!cursor) break;
     }
-    return messages;
+    return { messages, cut: cursor !== undefined };
   });
 
   readonly #entries = Effect.fnUntraced(function* (
@@ -418,6 +417,20 @@ class SlackAdapter implements MessagingAdapter {
 
   download(file: InboundFile, destination: string, maxBytes: number): Effect.Effect<void, MessagingAdapterError> {
     return this.#api.download(file.url, destination, maxBytes);
+  }
+
+  completeFiles(files: readonly InboundFile[]): Effect.Effect<InboundFile[]> {
+    return Effect.forEach(files, (file) =>
+      file.url
+        ? Effect.succeed(file)
+        : this.#api.call("files.info", { file: file.id }).pipe(
+            Effect.map((payload) => {
+              const fresh = isDynamicRecord(payload.file) ? slackInboundFile(payload.file) : null;
+              return fresh?.id === file.id && fresh.url ? fresh : file;
+            }),
+            Effect.orElseSucceed(() => file),
+          ),
+    );
   }
 
   authorName(userId: string): Effect.Effect<string> {
@@ -467,9 +480,10 @@ class SlackAdapter implements MessagingAdapter {
         if (isString(channel.id) && isString(channel.name))
           places.push({ id: channel.id, name: `#${channel.name}`, kind: channel.is_private ? "private" : "channel" });
       const next = isDynamicRecord(page.response_metadata) ? page.response_metadata.next_cursor : undefined;
-      cursor = isString(next) && next && places.length < PLACES_LIMIT ? next : undefined;
-    } while (cursor);
-    return { places: places.slice(0, PLACES_LIMIT) };
+      cursor = isString(next) && next ? next : undefined;
+    } while (cursor && places.length < PLACES_LIMIT);
+    const cut = cursor !== undefined || places.length > PLACES_LIMIT;
+    return { places: places.slice(0, PLACES_LIMIT), ...(cut ? { note: SLACK_PLACES_CUT } : {}) };
   });
 
   readonly place = Effect.fnUntraced(function* (
@@ -560,7 +574,7 @@ class SlackAdapter implements MessagingAdapter {
           type: "actions",
           elements: body.buttons.map((button) => ({
             type: "button",
-            action_id: BUTTON_ACTIONS[button.action],
+            action_id: SLACK_ACTION_IDS[button.action],
             text: { type: "plain_text", text: button.label },
             value: button.token,
             ...(button.style ? { style: button.style } : {}),

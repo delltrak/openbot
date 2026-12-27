@@ -5,6 +5,7 @@ import { type AppTextKey, en, TRANSLATED_LOCALES, type TranslatedLocale, transla
 import { createOpenBotLogger } from "@openbot/logging";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { type FitProblem, measureFit } from "./i18n-fit-probe";
+import { argument as option } from "./script-arguments";
 
 const logger = createOpenBotLogger("i18n-fit-e2e");
 
@@ -18,17 +19,13 @@ declare global {
   }
 }
 
-function option(name: string): string | undefined {
-  return process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-}
-
 const outName = option("out") ?? "i18n-fit";
 assert.match(outName, /^\w[\w.-]*$/, "--out takes a folder name, not a path.");
 const OUT = resolve(import.meta.dirname, "../.openbot-build", outName);
 const SHOTS = resolve(OUT, "screenshots");
 
 const storybook = option("storybook")?.replace(/\/$/, "");
-assert.ok(storybook, "Pass --storybook=<url> with the URL that `bun run storybook` reports.");
+assert.ok(storybook, "Pass --storybook=<url> with the URL that `bun run storybook:static` reports.");
 const browserExecutable = option("browser-executable");
 const storyFilters = option("stories")?.split(",") ?? [];
 const workers = Number(option("workers") ?? "1");

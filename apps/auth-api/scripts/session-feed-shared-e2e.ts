@@ -1,19 +1,15 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { Schema } from "effect";
 import type { CachedSession, SessionCacheKey } from "../src/server/session-cache";
 import type { ProbeRequest } from "./session-feed-shared-worker";
+import { emptyDirectory, startWorkerPair, type WorkerPair } from "./worker-pair.ts";
 
-const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, "../../..");
 const APP = join(ROOT, "apps", "auth-api");
 const OUT = join(ROOT, ".openbot-build", "session-feed-shared");
 const MIGRATIONS = join(APP, "migrations");
 const ENTRY = join(APP, "scripts", "session-feed-shared-worker.ts");
-const WRANGLER = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
 const SECOND = 1000;
 const FAR_FUTURE = Date.UTC(2099, 0, 1);
 const HERD = 8;
@@ -51,20 +47,6 @@ function check(name: string, passed: boolean, detail?: unknown) {
   console.log(`${passed ? "ok" : "FAIL"} ${name}${passed ? "" : ` ${JSON.stringify(detail ?? null)}`}`);
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      server.close(() => {
-        if (address && typeof address === "object") resolvePort(address.port);
-        else reject(new Error("No free port."));
-      });
-    });
-  });
-}
-
 function workerConfig(name: string, main: string, mode: Mode, peer: string | null) {
   return {
     name,
@@ -79,93 +61,15 @@ function workerConfig(name: string, main: string, mode: Mode, peer: string | nul
   };
 }
 
-interface Stack {
-  origin: string;
-  stop(): Promise<void>;
-}
-
-function stopChild(child: ChildProcess): Promise<void> {
-  if (child.exitCode !== null) return Promise.resolve();
-  return new Promise((stopped) => {
-    child.once("exit", () => stopped());
-    child.kill("SIGTERM");
-  });
-}
-
-async function startStack(mode: Mode): Promise<Stack> {
+async function startStack(mode: Mode): Promise<WorkerPair> {
   const work = join(OUT, "work", mode);
-  await rm(work, { recursive: true, force: true });
-  await mkdir(work, { recursive: true });
-  const state = join(work, "state");
-  const first = join(work, "a.jsonc");
-  const second = join(work, "b.jsonc");
+  await emptyDirectory(work);
   const secondName = `session-feed-shared-${mode}-b`;
-  await writeFile(first, JSON.stringify(workerConfig(`session-feed-shared-${mode}-a`, ENTRY, mode, secondName)));
-  await writeFile(second, JSON.stringify(workerConfig(secondName, ENTRY, mode, null)));
-  const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", NO_D1_WARNING: "true" };
-  await run(WRANGLER, ["d1", "migrations", "apply", "openbot-auth", "--local", "--persist-to", state, "-c", first], {
-    cwd: work,
-    env,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const port = await freePort();
-  const inspector = await freePort();
-  const child = spawn(
-    WRANGLER,
-    [
-      "dev",
-      "-c",
-      first,
-      "-c",
-      second,
-      "--persist-to",
-      state,
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--inspector-port",
-      String(inspector),
-      "--show-interactive-dev-session=false",
-    ],
-    { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] },
+  return startWorkerPair(
+    work,
+    workerConfig(`session-feed-shared-${mode}-a`, ENTRY, mode, secondName),
+    workerConfig(secondName, ENTRY, mode, null),
   );
-  const log: string[] = [];
-  const started = new Promise<void>((ready, failed) => {
-    const deadline = setTimeout(() => failed(new Error("wrangler dev did not start in 120 s.")), 120 * SECOND);
-    const listen = (chunk: Buffer) => {
-      const text = chunk.toString();
-      log.push(text);
-      if (/Ready on/u.test(text)) {
-        clearTimeout(deadline);
-        ready();
-      }
-      if (/\[ERROR\]/u.test(text)) {
-        clearTimeout(deadline);
-        failed(new Error(`wrangler dev failed: ${text.slice(0, 4000)}`));
-      }
-    };
-    child.stdout?.on("data", listen);
-    child.stderr?.on("data", listen);
-    child.once("exit", (code) => {
-      clearTimeout(deadline);
-      failed(new Error(`wrangler dev stopped with ${code}: ${log.join("").slice(-4000)}`));
-    });
-  });
-  try {
-    await started;
-  } catch (error) {
-    await writeFile(join(work, "wrangler-dev.log"), log.join(""));
-    await stopChild(child);
-    throw error;
-  }
-  return {
-    origin: `http://127.0.0.1:${port}`,
-    stop: async () => {
-      await writeFile(join(work, "wrangler-dev.log"), log.join(""));
-      await stopChild(child);
-    },
-  };
 }
 
 class Probe {
@@ -189,7 +93,7 @@ class Probe {
   async step(
     name: string,
     isolate: Isolate,
-    request: Extract<ProbeRequest, { op: "lookup" | "store" | "forget" }>,
+    request: Extract<ProbeRequest, { op: "lookup" | "linked" | "store" | "forget" }>,
   ): Promise<StepRecord> {
     const answer = await this.send(isolate, request);
     const record: StepRecord = {
@@ -226,6 +130,7 @@ class Probe {
 }
 
 const tokenKey = (name: string): SessionCacheKey => `token:${name}`;
+const sessionKey = (id: string): SessionCacheKey => `session:${id}`;
 
 function cachedSession(sessionId: string, userId: string): CachedSession {
   return {
@@ -320,8 +225,41 @@ async function scenario(mode: Mode) {
       now: at(530),
     });
     await probe.step("second isolate caches three", "b", { op: "lookup", key: k3, now: at(531) });
+    await seed(probe, "u6", "s6", start);
+    const k6 = tokenKey("hash-s6");
+    const link6 = { op: "linked", tokenHash: "hash-s6", sessionId: "s6", userId: "u6" } as const;
+    const load6 = await probe.step("load for six", "a", { op: "lookup", key: sessionKey("s6"), now: at(532) });
+    await probe.step("store six", "a", {
+      op: "store",
+      key: sessionKey("s6"),
+      session: { ...cachedSession("s6", "u6"), tokenHash: "hash-s6" },
+      mark: load6.answers?.[0]?.mark ?? 0,
+      now: at(532),
+    });
+    await probe.step("six linked", "b", { ...link6, now: at(533) });
+    await probe.sql("UPDATE auth_sessions SET revoked_at = ? WHERE id = ?", [Date.now(), "s6"]);
     await probe.sql("UPDATE users SET email = ? WHERE id = ?", ["moved@example.test", "u3"]);
     await probe.step("user change at bound in second isolate", "b", { op: "lookup", key: k3, now: at(652) });
+
+    await probe.step("six token key at revoke bound in second isolate", "b", { op: "lookup", key: k6, now: at(653) });
+    await probe.step("six token key at revoke bound in first isolate", "a", { op: "lookup", key: k6, now: at(653) });
+    await probe.step("six linked at revoke bound", "a", { ...link6, now: at(653) });
+
+    await seed(probe, "u7", "s7", start);
+    const link7 = { op: "linked", tokenHash: "hash-s7", sessionId: "s7", userId: "u7" } as const;
+    const load7 = await probe.step("load for seven", "a", { op: "lookup", key: sessionKey("s7"), now: at(660) });
+    await probe.step("store seven", "a", {
+      op: "store",
+      key: sessionKey("s7"),
+      session: { ...cachedSession("s7", "u7"), tokenHash: "hash-s7" },
+      mark: load7.answers?.[0]?.mark ?? 0,
+      now: at(660),
+    });
+    await probe.step("seven in memory of second isolate", "b", { op: "lookup", key: sessionKey("s7"), now: at(661) });
+    await probe.sql("UPDATE auth_sessions SET revoked_at = ? WHERE id = ?", [Date.now(), "s7"]);
+    await probe.step("forget seven", "a", { op: "forget", keys: [], subjects: ["session:s7"], now: at(662) });
+    await probe.step("seven linked after the revoke in first isolate", "a", { ...link7, now: at(663) });
+    await probe.step("seven linked after the revoke in second isolate", "b", { ...link7, now: at(663) });
 
     const k4 = tokenKey("four");
     await seed(probe, "u4", "s4", start);
@@ -336,6 +274,30 @@ async function scenario(mode: Mode) {
     await probe.step("four before the cache time ends", "b", { op: "lookup", key: k4, now: at(1299) });
     await probe.step("four after 10 minutes", "a", { op: "lookup", key: k4, now: at(1301) });
     await probe.step("four after 10 minutes in second isolate", "b", { op: "lookup", key: k4, now: at(1302) });
+    await seed(probe, "u5", "s5", start);
+    const k5 = tokenKey("hash-s5");
+    const link5 = { op: "linked", tokenHash: "hash-s5", sessionId: "s5", userId: "u5" } as const;
+    const load5 = await probe.step("load for five", "a", { op: "lookup", key: sessionKey("s5"), now: at(1310) });
+    await probe.step("five linked with no session copy", "a", { ...link5, now: at(1310) });
+    await probe.step("store five", "a", {
+      op: "store",
+      key: sessionKey("s5"),
+      session: { ...cachedSession("s5", "u5"), tokenHash: "hash-s5" },
+      mark: load5.answers?.[0]?.mark ?? 0,
+      now: at(1310),
+    });
+    await probe.step("five linked with another token", "a", { ...link5, tokenHash: "hash-other", now: at(1311) });
+    await probe.step("five linked with another user", "a", { ...link5, userId: "u4", now: at(1311) });
+    await probe.step("five token key before the link", "b", { op: "lookup", key: k5, now: at(1312) });
+    await probe.step("five linked in second isolate", "b", { ...link5, now: at(1800) });
+    await probe.step("five token key after the link", "a", { op: "lookup", key: k5, now: at(1801) });
+    await probe.step("five token key after 10 minutes", "a", { op: "lookup", key: k5, now: at(1911) });
+    await probe.step("five token key after 10 minutes in second isolate", "b", {
+      op: "lookup",
+      key: k5,
+      now: at(1911),
+    });
+    await probe.step("five linked after 10 minutes", "b", { ...link5, now: at(1911) });
     await probe.step("four after 35 minutes", "b", { op: "lookup", key: k4, now: at(2800) });
     return probe.steps;
   } finally {
@@ -351,8 +313,7 @@ function total(steps: StepRecord[]): number {
   return steps.reduce((sum, step) => sum + step.feedCalls, 0);
 }
 
-await rm(OUT, { recursive: true, force: true });
-await mkdir(OUT, { recursive: true });
+await emptyDirectory(OUT);
 const runs: Record<Mode, StepRecord[]> = { off: [], on: [] };
 for (const mode of ["off", "on"] as const) runs[mode] = await scenario(mode);
 
@@ -453,6 +414,36 @@ for (const mode of ["off", "on"] as const) {
     ["four after 10 minutes", "four after 10 minutes in second isolate", "four after 35 minutes"].map((name) =>
       get(steps, name),
     ),
+  );
+  check(
+    `mode ${mode}: a session copy answers for its own token in both isolates`,
+    cached(get(steps, "five linked in second isolate")) && cached(get(steps, "five token key after the link")),
+  );
+  check(
+    `mode ${mode}: a session copy does not answer when it is absent, for another token or for another user`,
+    refused(get(steps, "five linked with no session copy")) &&
+      refused(get(steps, "five linked with another token")) &&
+      refused(get(steps, "five linked with another user")) &&
+      refused(get(steps, "five token key before the link")),
+  );
+  check(
+    `mode ${mode}: a link does not make the 10 minutes of a session copy longer`,
+    refused(get(steps, "five token key after 10 minutes")) &&
+      refused(get(steps, "five token key after 10 minutes in second isolate")) &&
+      refused(get(steps, "five linked after 10 minutes")),
+  );
+  check(
+    `mode ${mode}: a revoke of a linked session is refused in 120 s in both isolates`,
+    cached(get(steps, "six linked")) &&
+      refused(get(steps, "six token key at revoke bound in second isolate")) &&
+      refused(get(steps, "six token key at revoke bound in first isolate")) &&
+      refused(get(steps, "six linked at revoke bound")),
+  );
+  check(
+    `mode ${mode}: a revoke deletes the session copy, so it answers for no token at once in both isolates`,
+    cached(get(steps, "seven in memory of second isolate")) &&
+      refused(get(steps, "seven linked after the revoke in first isolate")) &&
+      refused(get(steps, "seven linked after the revoke in second isolate")),
   );
   check(
     `mode ${mode}: a user change is refused in 120 s`,

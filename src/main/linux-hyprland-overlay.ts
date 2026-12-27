@@ -8,9 +8,9 @@ import type { BrowserWindow, Display, Rectangle, Screen } from "electron";
 const logger = createOpenBotLogger("linux-hyprland-overlay");
 
 const REQUEST_TIMEOUT = "2 seconds";
-const SIZE_TOLERANCE = 2;
 const OPEN_WINDOW_EVENT = "openwindow>>";
 const HYPRLAND_ADDRESS = /^0x[0-9a-f]+$/;
+const TEXT_DIRECTION_MARKS = /\p{Bidi_Control}/gu;
 const CLASSIC_CONFIG_ANSWER = "Invalid dispatcher";
 const RESERVED_AREA_EVENTS = ["openlayer>>", "closelayer>>", "monitoradded", "monitorremoved", "configreloaded>>"];
 const ASPECT_RATIO_TOLERANCE = 0.02;
@@ -25,7 +25,7 @@ const HyprlandClient = Schema.Struct({
   pid: Schema.Number,
   xwayland: Schema.Boolean,
   pinned: Schema.Boolean,
-  size: Schema.Tuple([Schema.Number, Schema.Number]),
+  title: Schema.String,
 });
 type HyprlandClient = typeof HyprlandClient.Type;
 
@@ -43,6 +43,15 @@ const HyprlandMonitor = Schema.Struct({
 type HyprlandMonitor = typeof HyprlandMonitor.Type;
 
 const decodeMonitors = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(HyprlandMonitor)));
+
+const HyprlandMonitorScale = Schema.Struct({ scale: Schema.Finite.check(Schema.isGreaterThan(0)) });
+const decodeMonitorScales = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(HyprlandMonitorScale)));
+
+const HyprlandSwitchOption = Schema.Union([
+  Schema.Struct({ bool: Schema.Boolean }),
+  Schema.Struct({ int: Schema.Number }),
+]);
+const decodeSwitchOption = Schema.decodeUnknownOption(Schema.fromJsonString(HyprlandSwitchOption));
 
 type OverlayScreen = Pick<
   Screen,
@@ -81,12 +90,32 @@ function request(directory: string, command: string): Effect.Effect<string, Hypr
   );
 }
 
-function sameSize(client: HyprlandClient, window: BrowserWindow): boolean {
-  const bounds = window.getBounds();
-  return (
-    Math.abs(client.size[0] - bounds.width) <= SIZE_TOLERANCE &&
-    Math.abs(client.size[1] - bounds.height) <= SIZE_TOLERANCE
+export const readLargestHyprlandXWaylandScale = Effect.fn("readLargestHyprlandXWaylandScale")(function* (
+  environment: NodeJS.ProcessEnv,
+) {
+  const directory = hyprlandDirectory(environment);
+  if (!directory) return null;
+  const answers = yield* Effect.all(
+    [request(directory, "j/monitors"), request(directory, "j/getoption xwayland:force_zero_scaling")],
+    { concurrency: 2 },
+  ).pipe(
+    Effect.catch((error) =>
+      Effect.sync(() => {
+        logger.warn("Could not read the Hyprland monitor scale:", toLogValue(error.cause));
+        return null;
+      }),
+    ),
   );
+  if (!answers) return null;
+  const monitors = decodeMonitorScales(answers[0]);
+  const option = decodeSwitchOption(answers[1]);
+  if (Option.isNone(monitors) || Option.isNone(option) || monitors.value.length === 0) return null;
+  const appsScaleThemselves = "bool" in option.value ? option.value.bool : option.value.int !== 0;
+  return appsScaleThemselves ? Math.max(...monitors.value.map((monitor) => monitor.scale)) : 1;
+});
+
+function sameTitle(first: string, second: string): boolean {
+  return first.replace(TEXT_DIRECTION_MARKS, "") === second.replace(TEXT_DIRECTION_MARKS, "");
 }
 
 function luaPropCommand(target: string, prop: string): string {
@@ -113,13 +142,13 @@ const keepOverlayClient = Effect.fn("keepOverlayClient")(function* (
   const clients = decodeClients(yield* request(directory, "j/clients"));
   if (Option.isNone(clients) || window.isDestroyed()) return;
   const client = clients.value.find(
-    (candidate) =>
-      candidate.address === address &&
-      candidate.pid === process.pid &&
-      candidate.xwayland &&
-      sameSize(candidate, window),
+    (candidate) => candidate.address === address && candidate.pid === process.pid && candidate.xwayland,
   );
   if (!client || !HYPRLAND_ADDRESS.test(client.address)) return;
+  if (!sameTitle(client.title, window.getTitle())) {
+    logger.debug("Skipped an OpenBot window with a different title on Hyprland.");
+    return;
+  }
   const target = `address:${client.address}`;
   const luaPin = `dispatch hl.dsp.window.pin({ action = "on", window = "${target}" })`;
   const luaPinAnswer = (yield* request(directory, luaPin)).trim();
@@ -146,9 +175,15 @@ function listenToHyprlandEvents(directory: string, onEvent: (line: string) => vo
   return events;
 }
 
-export function keepOverlayOnAllHyprlandWorkspaces(window: BrowserWindow, environment: NodeJS.ProcessEnv): void {
+export function keepOverlayOnAllHyprlandWorkspaces(
+  window: BrowserWindow,
+  environment: NodeJS.ProcessEnv,
+  title: string,
+): void {
   const directory = hyprlandDirectory(environment);
   if (process.platform !== "linux" || !directory) return;
+  window.setTitle(title);
+  window.on("page-title-updated", (event) => event.preventDefault());
   const events = listenToHyprlandEvents(directory, (line) => {
     if (!line.startsWith(OPEN_WINDOW_EVENT)) return;
     const address = `0x${line.slice(OPEN_WINDOW_EVENT.length).split(",", 1)[0]}`;

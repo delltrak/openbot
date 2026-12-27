@@ -20,7 +20,7 @@ export interface TooltipPosition {
   placement: "top" | "bottom";
 }
 
-export function anchoredTooltipPosition(
+function anchoredTooltipPosition(
   anchor: TooltipRect,
   tooltip: Pick<TooltipRect, "width" | "height">,
   viewport: { width: number; height: number },

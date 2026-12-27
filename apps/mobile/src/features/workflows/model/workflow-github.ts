@@ -1,9 +1,9 @@
 import {
+  isWorkflowGitHubPullRequestAction,
   WORKFLOW_GITHUB_ACTIONS,
   WORKFLOW_GITHUB_CLOSE_REASONS,
   WORKFLOW_GITHUB_EVENTS,
   WORKFLOW_GITHUB_FILTERS,
-  WORKFLOW_GITHUB_PULL_REQUEST_ACTIONS,
   type WorkflowGitHubAction,
   type WorkflowGitHubCatalog,
   type WorkflowGitHubCloseReason,
@@ -141,7 +141,6 @@ export interface GitHubOutputSettings {
   reason: WorkflowGitHubCloseReason;
   title: string;
   fromEvent: boolean;
-  triggerEvent: WorkflowGitHubEvent;
   creates: boolean;
   noEvent: boolean;
   issuesOnly: boolean;
@@ -149,10 +148,6 @@ export interface GitHubOutputSettings {
   usesLabels: boolean;
   usesPerson: boolean;
   hasReason: boolean;
-}
-
-export function isPullRequestAction(action: WorkflowGitHubAction): boolean {
-  return WORKFLOW_GITHUB_PULL_REQUEST_ACTIONS.some((value) => value === action);
 }
 
 export function githubOutput(node: WorkflowNode, graph: WorkflowGraph): GitHubOutputSettings {
@@ -178,11 +173,10 @@ export function githubOutput(node: WorkflowNode, graph: WorkflowGraph): GitHubOu
     reason,
     title: fieldText(node, "title"),
     fromEvent,
-    triggerEvent: triggerSettings.event,
     creates,
     noEvent: !fromEvent && (repository === SAME_REPOSITORY || (!creates && item === "event")),
     issuesOnly,
-    pullRequestOnly: isPullRequestAction(action) && issuesOnly,
+    pullRequestOnly: isWorkflowGitHubPullRequestAction(action) && issuesOnly,
     usesLabels: action === "label.add" || action === "label.remove" || creates,
     usesPerson: action === "assign" || action === "review.request",
     hasReason:
@@ -191,7 +185,7 @@ export function githubOutput(node: WorkflowNode, graph: WorkflowGraph): GitHubOu
   };
 }
 
-export type GitHubAccessProblem = "missing" | "readOnly" | "eventsOff";
+export type GitHubAccessProblem = "missing" | "readOnly" | "eventsOff" | "notReceiving";
 
 export function githubAccessProblem(
   catalog: WorkflowGitHubCatalog | undefined,
@@ -204,6 +198,7 @@ export function githubAccessProblem(
   if (!entry) return "missing";
   if (need.write && !entry.canWrite) return "readOnly";
   if (need.events && !entry.events) return "eventsOff";
+  if (need.events && entry.receiving === false) return "notReceiving";
   return null;
 }
 
@@ -211,18 +206,11 @@ export const GITHUB_ACCESS_LABEL = {
   missing: "mobile.workflow.github.alert.missing",
   readOnly: "mobile.workflow.github.alert.readOnly",
   eventsOff: "mobile.workflow.github.alert.eventsOff",
+  notReceiving: "mobile.workflow.github.alert.notReceiving",
 } as const satisfies Record<GitHubAccessProblem, string>;
-
-export function githubItemUrl(item: WorkflowGitHubItem): string {
-  return `https://github.com/${item.repository}/${item.pullRequest ? "pull" : "issues"}/${item.number}`;
-}
 
 export function githubItemLabel(item: WorkflowGitHubItem): string {
   return `#${item.number} ${item.title}`;
-}
-
-export function sameGitHubItem(left: WorkflowGitHubItem, right: WorkflowGitHubItem): boolean {
-  return left.number === right.number && left.repository.toLowerCase() === right.repository.toLowerCase();
 }
 
 export function triggerDeliveries(deliveries: readonly WorkflowGitHubDelivery[], nodeId: string) {

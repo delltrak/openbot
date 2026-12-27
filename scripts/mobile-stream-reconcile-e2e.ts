@@ -2,10 +2,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { AgentEvent, ConversationMessage, ConversationPage } from "@openbot/contracts/ipc";
 import { createOpenBotLogger } from "@openbot/logging";
+import { projectChatMessages } from "../apps/mobile/src/features/chat/model/chat-messages";
 import { replyCatchUpStep } from "../apps/mobile/src/features/chat/model/reply-catch-up";
+import { savedChatWorks } from "../apps/mobile/src/features/chat/model/reply-reveal";
 import { createStreamRevealPool } from "../apps/mobile/src/features/chat/model/stream-reveal-pool";
+import { runningTurnProof } from "../apps/mobile/src/features/chat/model/turn-thinking";
 import { decodeConversationPage } from "../apps/mobile/src/features/workspace/model/conversation";
 import { MobileConversationStore } from "../apps/mobile/src/features/workspace/model/conversation-store";
+import { type E2eCheck, makeRecord } from "./e2e-report";
 
 type Delta = Extract<AgentEvent, { type: "conversation-delta" }>;
 
@@ -21,18 +25,8 @@ const REVEAL_STEP_MS = 32;
 const REVEAL_BURST_LIMIT_MS = 900;
 const CATCH_UP_LIMIT_MS = 450;
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
-
-function deferred<T>() {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
+const checks: E2eCheck[] = [];
+const check = makeRecord(checks);
 
 function createFrames() {
   let pending: (() => void) | null = null;
@@ -133,7 +127,7 @@ async function streamWithInvalidation() {
     store.enqueue(delta(word.revision, word.text));
     frames.run();
   }
-  const fetched = deferred<ConversationPage>();
+  const fetched = Promise.withResolvers<ConversationPage>();
   let fetches = 0;
   let load: Promise<ConversationPage> | undefined;
   invalidationLoads(store, 16, () => {
@@ -200,7 +194,7 @@ async function newerPageDropsOldDeltas() {
   const store = new MobileConversationStore(frames.schedule);
   store.applyPage(page(10, [userMessage]));
   const unsubscribe = store.subscribe(AGENT, () => {});
-  const fetched = deferred<ConversationPage>();
+  const fetched = Promise.withResolvers<ConversationPage>();
   const load = store.loadLatest(
     AGENT,
     () => fetched.promise,
@@ -230,7 +224,7 @@ async function threadSwitchDuringLoad() {
   const store = new MobileConversationStore(frames.schedule);
   store.applyPage(page(10, [userMessage]));
   const unsubscribe = store.subscribe(AGENT, () => {});
-  const fetched = deferred<ConversationPage>();
+  const fetched = Promise.withResolvers<ConversationPage>();
   const load = store.loadLatest(
     AGENT,
     () => fetched.promise,
@@ -287,7 +281,7 @@ async function revealBurst() {
   const pool = createStreamRevealPool();
   const started: number[] = [];
   let skipped = 0;
-  const done = deferred<void>();
+  const done = Promise.withResolvers<void>();
   const total = 40;
   const begin = performance.now();
   for (let index = 0; index < total; index += 1) {
@@ -315,7 +309,7 @@ async function revealBurst() {
   });
   const slow = createStreamRevealPool();
   const slowStarts: number[] = [];
-  const slowDone = deferred<void>();
+  const slowDone = Promise.withResolvers<void>();
   const slowBegin = performance.now();
   for (let index = 0; index < 3; index += 1) {
     slow.add({
@@ -362,7 +356,7 @@ async function commentaryDeltaDuringLoad() {
   const store = new MobileConversationStore(frames.schedule);
   store.applyPage(page(1, [userMessage]));
   const unsubscribe = store.subscribe(AGENT, () => {});
-  const fetchPage = deferred<ConversationPage>();
+  const fetchPage = Promise.withResolvers<ConversationPage>();
   const load = store.loadLatest(
     AGENT,
     () => fetchPage.promise,
@@ -478,11 +472,384 @@ async function refreshSavedHistory() {
     "a shorter refresh cannot restore a deleted row from a cache without counts",
     previous.cachedPage(AGENT)?.messages[0]?.id === "77",
   );
+  const long = new MobileConversationStore(createFrames().schedule);
+  const closeLong = long.subscribe(AGENT, () => {});
+  const recent = Array.from({ length: 40 }, (_, index) => ({ ...userMessage, id: `recent-${index}` }));
+  const past = Array.from({ length: 40 }, (_, index) => ({ ...userMessage, id: `past-${index}` }));
+  const [quoted, oldQuoted] = ["quoted", "old-quoted"].map((id) => ({ ...userMessage, id }));
+  if (!quoted || !oldQuoted) throw new Error("The replied messages are missing.");
+  long.applyPage(
+    decodeConversationPage({
+      ...page(1, [{ ...userMessage, id: "reply", replyToMessageId: quoted.id }, ...recent]),
+      references: { quoted },
+      pageInfo: { hasOlder: true, olderCount: 41, olderCursor: "older" },
+    }),
+  );
+  await long.loadOlder(
+    AGENT,
+    async () => ({
+      ...page(1, [{ ...userMessage, id: "old-reply", replyToMessageId: oldQuoted.id }, ...past]),
+      references: { "old-quoted": oldQuoted },
+    }),
+    () => true,
+  );
+  const openReferences = Object.keys(long.get(AGENT)?.references ?? {}).sort();
+  closeLong();
+  const closedReferences = Object.keys(long.get(AGENT)?.references ?? {});
+  check(
+    "a closed long chat keeps only the replied messages that its kept rows show",
+    openReferences.join(",") === "old-quoted,quoted" &&
+      closedReferences.join(",") === "quoted" &&
+      long.get(AGENT)?.messages.length === 41,
+    { openReferences, closedReferences },
+  );
+}
+
+async function failedLoads() {
+  const seen: { saved: boolean; live: string; shown: string | null; reads: number }[] = [];
+  const newest = (store: MobileConversationStore) => store.get(AGENT)?.messages.at(-1)?.id ?? null;
+  const row = (id: string): ConversationMessage => ({ ...userMessage, id });
+  for (const saved of [true, false]) {
+    for (const live of ["during", "after", "never"]) {
+      const store = new MobileConversationStore(createFrames().schedule);
+      if (saved) store.restore(page(10, [row("old")]));
+      const unsubscribe = store.subscribe(AGENT, () => {});
+      const http = Promise.withResolvers<ConversationPage>();
+      let livePage: ConversationPage | null = null;
+      let reads = 0;
+      const readLive = async () => livePage;
+      const load = () =>
+        store
+          .loadLatest(
+            AGENT,
+            async () => {
+              if (livePage) return livePage;
+              reads += 1;
+              await http.promise;
+              throw new Error("The desktop request timed out.");
+            },
+            () => true,
+            true,
+            false,
+            readLive,
+          )
+          .then(
+            () => true,
+            () => false,
+          );
+      const liveChange = async (next: ConversationPage) => {
+        livePage = next;
+        return store.acceptsLiveChange(AGENT) ? load() : false;
+      };
+      const first = load();
+      await Promise.resolve();
+      const during = live === "during" ? liveChange(page(20, [row("old"), row("new")])) : null;
+      http.resolve(page(0, []));
+      const loaded = await first;
+      await during;
+      if (live === "after") await liveChange(page(20, [row("old"), row("new")]));
+      const shown = newest(store);
+      seen.push({ saved, live, shown, reads });
+      const expected = live === "never" ? (saved ? "old" : null) : "new";
+      check(
+        `failed load: saved copy ${saved}, live update ${live}`,
+        shown === expected && reads === 1 && loaded === (live === "during"),
+        { shown, expected, reads, loaded },
+      );
+      unsubscribe();
+    }
+  }
+  return seen;
+}
+
+async function failedLoadReadsLiveAfterAJoin() {
+  const store = new MobileConversationStore(createFrames().schedule);
+  store.restore(page(10, [userMessage]));
+  const unsubscribe = store.subscribe(AGENT, () => {});
+  const firstLive = Promise.withResolvers<ConversationPage>();
+  let httpReads = 0;
+  let liveReads = 0;
+  const load = store.loadLatest(
+    AGENT,
+    async () => {
+      httpReads += 1;
+      throw new Error("The desktop request timed out.");
+    },
+    () => true,
+    true,
+    false,
+    async () => {
+      liveReads += 1;
+      return liveReads === 1 ? firstLive.promise : page(30, [userMessage, replyMessage("newer")]);
+    },
+  );
+  while (liveReads === 0) await Promise.resolve();
+  const joined = store.loadLatest(
+    AGENT,
+    async () => page(30, []),
+    () => true,
+    true,
+  );
+  firstLive.resolve(page(20, [userMessage, replyMessage("new")]));
+  await Promise.allSettled([load, joined]);
+  const text = replyText(store);
+  check(
+    "failed load: a live change that joins after the failure reads the live log, not the desktop",
+    text === "newer" && httpReads === 1 && liveReads === 2,
+    { text, httpReads, liveReads },
+  );
+  unsubscribe();
+}
+
+async function failedLoadKeepsDeltas() {
+  const frames = createFrames();
+  const store = new MobileConversationStore(frames.schedule);
+  const unsubscribe = store.subscribe(AGENT, () => {});
+  const http = Promise.withResolvers<ConversationPage>();
+  const load = store.loadLatest(
+    AGENT,
+    async () => {
+      await http.promise;
+      throw new Error("The desktop request timed out.");
+    },
+    () => true,
+    true,
+    false,
+    async () => page(12, [userMessage, replyMessage("w11 w12 ")]),
+  );
+  await Promise.resolve();
+  for (const word of words(11, 14)) store.enqueue(delta(word.revision, word.text));
+  http.resolve(page(0, []));
+  await load;
+  frames.run();
+  const text = replyText(store);
+  check("failed load: the live page keeps the deltas that are newer than it", text === "w11 w12 w13 w14 ", { text });
+  unsubscribe();
+}
+
+async function failedLoadOfAnEndedConnection() {
+  const store = new MobileConversationStore(createFrames().schedule);
+  store.restore(page(10, [userMessage]));
+  const unsubscribe = store.subscribe(AGENT, () => {});
+  let current = true;
+  let liveReads = 0;
+  const failed = await store
+    .loadLatest(
+      AGENT,
+      async () => {
+        current = false;
+        throw new Error("The server disconnected.");
+      },
+      () => current,
+      true,
+      false,
+      async () => {
+        liveReads += 1;
+        return page(20, [userMessage, replyMessage("new")]);
+      },
+    )
+    .then(
+      () => false,
+      () => true,
+    );
+  check("failed load: an ended connection applies no live page", failed && liveReads === 0 && !replyText(store), {
+    failed,
+    liveReads,
+  });
+  const closed = new MobileConversationStore(createFrames().schedule);
+  check("live change: a closed chat with no saved copy starts no load", !closed.acceptsLiveChange(AGENT));
+  unsubscribe();
+}
+
+function notificationCopies() {
+  const reply: ConversationMessage = {
+    ...replyMessage("Once upon a time there was a fox."),
+    status: "completed",
+  };
+  const saved = (activeTurnId: string | null, messages: ConversationMessage[]) => {
+    const store = new MobileConversationStore(createFrames().schedule);
+    store.restore(decodeConversationPage({ ...page(1, messages), activeTurnId }));
+    return store;
+  };
+  const notify = (store: MobileConversationStore, truncated: boolean) =>
+    store.applyPushPreview({
+      agentId: AGENT,
+      threadId: THREAD,
+      messageId: REPLY,
+      text: "Once upon a time…",
+      createdAt: CREATED_AT,
+      ...(truncated ? { truncated } : {}),
+    });
+  const shown = (store: MobileConversationStore) => {
+    const conversation = store.get(AGENT);
+    const rows = projectChatMessages(conversation?.messages ?? []);
+    const last = rows.at(-1);
+    return {
+      works: savedChatWorks(rows, conversation?.activeTurnId ?? null),
+      body: last?.kind === "message" ? last.body : null,
+      streaming: last?.kind === "message" && last.streaming,
+    };
+  };
+
+  for (const activeTurnId of [null, TURN]) {
+    const store = saved(activeTurnId, [userMessage]);
+    notify(store, true);
+    const copy = shown(store);
+    const name = activeTurnId ? "a chat saved during the turn" : "a saved chat";
+    check(`notification copy: a shortened reply in ${name} shows no work`, !copy.works, copy);
+    check(`notification copy: a shortened reply in ${name} stays incomplete`, copy.streaming, copy);
+    check(
+      `notification copy: the saved page of ${name} does not keep the copy`,
+      store.cachedPage(AGENT)?.messages.length === 1,
+    );
+    store.applyPage({ ...page(2, [userMessage, reply]), activeTurnId: null });
+    const loaded = shown(store);
+    check(
+      `notification copy: the full reply replaces the copy in ${name}`,
+      loaded.body === reply.text && !loaded.streaming && !loaded.works,
+      loaded,
+    );
+  }
+  const whole = saved(null, [userMessage]);
+  notify(whole, false);
+  check("notification copy: a whole reply is complete", !shown(whole).works && !shown(whole).streaming);
+  check(
+    "a chat saved during a reply still shows work",
+    shown(saved(TURN, [userMessage, { ...reply, status: "streaming" }])).works,
+  );
+  check("a chat saved before the first word still shows work", shown(saved(TURN, [userMessage])).works);
+}
+
+async function oldCopyIsNotLive() {
+  const store = new MobileConversationStore(createFrames().schedule);
+  store.restore(page(10, [userMessage]));
+  const proof = (connected: boolean, liveTurnId: string | null = null) =>
+    runningTurnProof({
+      connected,
+      latestPage: store.latestPageState(AGENT),
+      turnId: store.get(AGENT)?.activeTurnId ?? null,
+      liveTurnId,
+    });
+  let shown = proof(true);
+  const unsubscribe = store.subscribe(AGENT, () => {
+    shown = proof(true);
+  });
+  check("old copy: not live while the phone is offline", proof(false, TURN) === "offline");
+  check("old copy: not live before the first load", proof(true) === "unconfirmed");
+  const failing = Promise.withResolvers<void>();
+  const failed = store.loadLatest(
+    AGENT,
+    async () => {
+      await failing.promise;
+      throw new Error("The desktop request timed out.");
+    },
+    () => true,
+  );
+  check("old copy: the panel hears that a load started", shown === "checking", shown);
+  check("old copy: a saved live turn does not confirm it during a load", proof(true, TURN) === "checking");
+  failing.resolve();
+  await failed.catch(() => undefined);
+  check("old copy: a failed load says so and is not live", shown === "failed", shown);
+  check("old copy: live when the host says that the turn runs", proof(true, TURN) === "confirmed");
+  const same = page(10, [userMessage]);
+  await store.loadLatest(
+    AGENT,
+    async () => same,
+    () => true,
+  );
+  check("old copy: the panel hears that an unchanged page is current", shown === "confirmed", shown);
+  const refresh = Promise.withResolvers<ConversationPage>();
+  const refreshed = store.loadLatest(
+    AGENT,
+    () => refresh.promise,
+    () => true,
+    true,
+  );
+  check("a refresh of a current chat keeps it live", shown === "confirmed", shown);
+  refresh.resolve(same);
+  await refreshed;
+  store.cancelRequests();
+  check("old copy: the panel hears that the app left the screen", shown === "unconfirmed", shown);
+  await store.loadLatest(
+    AGENT,
+    async () => ({ ...page(20, [userMessage, replyMessage("Done.")]), activeTurnId: null }),
+    () => true,
+  );
+  check("old copy: an ended turn is not active after a load", store.get(AGENT)?.activeTurnId === null);
+  store.applyAround({ ...page(5, [{ ...userMessage, id: "older" }]), pageInfo: { hasOlder: true, olderCursor: "c" } });
+  await store.loadLatest(
+    AGENT,
+    async () => ({
+      ...page(30, [{ ...userMessage, id: "newer" }]),
+      activeTurnId: null,
+      pageInfo: { hasOlder: true, olderCursor: "d" },
+    }),
+    () => true,
+  );
+  check(
+    "a chat open at an older message does not call its old turn live",
+    store.get(AGENT)?.activeTurnId === TURN && shown === "unconfirmed",
+    shown,
+  );
+  unsubscribe();
+}
+
+function answeredRequestAtAnOlderMessage() {
+  const store = new MobileConversationStore(createFrames().schedule);
+  const unsubscribe = store.subscribe(AGENT, () => {});
+  const request = (status: "running" | "completed"): ConversationMessage => ({
+    id: "outbox-request-1",
+    author: "system",
+    source: "system",
+    text: "Check the report.",
+    createdAt: CREATED_AT,
+    status: "completed",
+    exchange: {
+      direction: "outgoing",
+      messageId: "request-1",
+      senderAgentId: AGENT,
+      recipientAgentIds: ["teammate-1"],
+      replyToMessageId: null,
+      deliveries: [{ id: "delivery-1", recipientAgentId: "teammate-1", status, position: null, error: null }],
+    },
+  });
+  const older = { ...userMessage, id: "older" };
+  const newest = (revision: number, id: string): ConversationPage => ({
+    ...page(revision, [{ ...userMessage, id }]),
+    pageInfo: { hasOlder: true, olderCursor: id },
+  });
+  const status = () =>
+    store
+      .get(AGENT)
+      ?.messages.flatMap((message) => message.exchange?.deliveries ?? [])
+      .map((delivery) => delivery.status)
+      .join();
+  store.applyPage(newest(10, "newest"));
+  store.applyAround(page(10, [older, request("running")]));
+  check("older message: an open teammate request shows as working", status() === "running", status());
+  store.applyPage(newest(11, "answer"));
+  const reads = store.unsettledRowsBeforeLatest(AGENT);
+  check("older message: a new recent page asks for the open request again", reads.join() === "outbox-request-1", reads);
+  for (const id of reads) store.replaceMessage(page(11, [request("completed")]), id);
+  check("older message: an answered teammate request shows as finished", status() === "completed", status());
+  check(
+    "older message: the reader stays at the older message",
+    store.get(AGENT)?.detached === true && store.get(AGENT)?.messages[0]?.id === older.id,
+  );
+  check("older message: a finished request is not read again", store.unsettledRowsBeforeLatest(AGENT).length === 0);
+  unsubscribe();
 }
 
 async function run() {
   await mkdir(OUT, { recursive: true });
+  notificationCopies();
   await refreshSavedHistory();
+  answeredRequestAtAnOlderMessage();
+  const failed = await failedLoads();
+  await failedLoadReadsLiveAfterAJoin();
+  await failedLoadKeepsDeltas();
+  await failedLoadOfAnEndedConnection();
+  await oldCopyIsNotLive();
   const stream = await streamWithInvalidation();
   const commentary = await commentaryDeltaDuringLoad();
   const newerPage = await newerPageDropsOldDeltas();
@@ -493,6 +860,7 @@ async function run() {
   const passed = checks.every((item) => item.passed);
   const report = {
     status: passed ? "passed" : "failed",
+    failed,
     stream,
     commentary,
     newerPage,

@@ -4,7 +4,7 @@ import type { messages as source } from "../en/connector";
 export const messages = {
   "connector.github.title": "GitHub",
   "connector.github.description":
-    "Semua agen di komputer ini dapat menggunakan repositori, isu, dan pull request GitHub Anda, serta gh dan git.",
+    "Agen di komputer ini dapat menggunakan repositori, isu, dan pull request GitHub Anda, serta gh dan git.",
   "connector.github.connect": "Hubungkan GitHub",
   "connector.github.pendingTitle": "Ketik kode ini di GitHub",
   "connector.github.pendingDescription": "GitHub terbuka di browser Anda. Ketik kode di sana untuk menghubungkan.",
@@ -17,6 +17,8 @@ export const messages = {
   "connector.github.repositoriesTitle": "Repositori",
   "connector.github.repositoriesDescription":
     "Agen hanya dapat menggunakan repositori yang sudah dipasangi aplikasi GitHub OpenBot.",
+  "connector.github.agentsNote":
+    "Mencakup alat GitHub, gh, dan git. Agen masih dapat menemukan info masuk GitHub yang tersimpan di komputer tempatnya berjalan.",
   "connector.github.chooseRepositories": "Pilih repositori",
   "connector.github.repositoriesLoading": "Membaca repositori dari GitHub",
   "connector.github.repositoriesFailed": "OpenBot tidak dapat membaca repositori dari GitHub.",
@@ -43,7 +45,7 @@ export const messages = {
   "connector.github.codeLabel": "Kode {code}",
   "connector.github.failedTitle": "GitHub gagal terhubung",
   "connector.github.cancelConnecting": "Batalkan koneksi ke GitHub",
-  "connector.github.connectedSummary": { other: "{count} repositori · semua agen di komputer ini" },
+  "connector.github.connectedSummary": { other: "{count} repositori" },
   "connector.github.done": "Selesai",
   "connector.github.later": "Nanti",
   "connector.github.disconnectConfirmTitle": "Putuskan koneksi GitHub?",
@@ -53,8 +55,7 @@ export const messages = {
   "connector.github.disconnectEffectRevoke": "Setelah itu, GitHub terbuka agar Anda dapat mencabut akses OpenBot.",
   "connector.github.disconnectEffectKept": "Obrolan, file, dan memori agen tetap ada di komputer ini.",
   "connector.github.descriptionHost":
-    "Semua agen di {host} dapat menggunakan repositori, isu, dan pull request GitHub Anda, serta gh dan git.",
-  "connector.github.connectedSummaryHost": { other: "{count} repositori · semua agen di {host}" },
+    "Agen di {host} dapat menggunakan repositori, isu, dan pull request GitHub Anda, serta gh dan git.",
   "connector.github.disconnectConfirmDescriptionHost": "Jika koneksi diputus, data masuk @{login} dihapus dari {host}.",
   "connector.github.disconnectEffectKeptHost": "Obrolan, file, dan memori agen tetap ada di {host}.",
   "connector.github.keepConnected": "Tetap terhubung",
@@ -75,6 +76,10 @@ export const messages = {
   "connector.dangerZone": "Zona bahaya",
   "connector.statusUnknown": "Tidak diketahui",
   "connector.readFailed": "OpenBot tidak dapat membaca status koneksi ini.",
+  "connector.statusReconnecting": "Menghubungkan kembali",
+  "connector.summaryReconnecting": "OpenBot menghubungkan kembali ke {app}",
+  "connector.helpReconnecting":
+    "OpenBot menghubungkan kembali ke {app} secara otomatis. Sampai tersambung, OpenBot tidak membalas pesan di sana.",
   "connector.slack.title": "Slack",
   "connector.slack.description":
     "Pengguna menyebut @OpenBot di Slack atau mengiriminya pesan langsung. Slack Orchestrator bertanya kepada agen yang sesuai lalu membalas.",
@@ -84,6 +89,7 @@ export const messages = {
   "connector.slack.summaryNoAgent": "{workspace} · Belum ada agen yang membalas",
   "connector.slack.attentionTitle": { other: "{count} ruang kerja perlu perhatian" },
   "connector.slack.attentionDescription": "Status di bawah menunjukkan tindakan yang perlu dilakukan.",
+  "connector.slack.noAgentTitle": { other: "{count} ruang kerja tanpa agen" },
   "connector.slack.connect": "Hubungkan Slack",
   "connector.slack.addAgent": "Tambah agen",
   "connector.slack.actionFailed": "Slack menolak perubahan",
@@ -119,6 +125,7 @@ export const messages = {
   "connector.slack.connectStepReturn": "Dialog ini berlanjut setelah proses di Slack selesai",
   "connector.slack.connectInSlack": "Hubungkan di Slack",
   "connector.slack.connectWaiting": "Menunggu Slack. Selesaikan instalasi di browser Anda.",
+  "connector.slack.connectFailed": "Koneksi ke Slack tidak selesai. Pilih tombol di bawah untuk mencoba lagi.",
   "connector.slack.agentStepTitle": "Tambah Slack Orchestrator",
   "connector.slack.agentStepDescription":
     "Agen baru ini menjawab semua pesan yang dikirim pengguna ke @OpenBot di {workspace}.",
@@ -154,6 +161,7 @@ export const messages = {
   "connector.discord.summaryNoAgent": "{workspace} · Belum ada agen yang membalas",
   "connector.discord.attentionTitle": { other: "{count} server Discord perlu perhatian" },
   "connector.discord.attentionDescription": "Status di bawah menunjukkan tindakan yang perlu dilakukan.",
+  "connector.discord.noAgentTitle": { other: "{count} server Discord tanpa agen" },
   "connector.discord.connect": "Hubungkan Discord",
   "connector.discord.addAgent": "Tambah agen",
   "connector.discord.actionFailed": "Discord menolak perubahan",
@@ -187,6 +195,13 @@ export const messages = {
   "connector.discord.connectStepReturn": "Dialog ini berlanjut setelah proses di Discord selesai",
   "connector.discord.connectInDiscord": "Hubungkan di Discord",
   "connector.discord.connectWaiting": "Menunggu Discord. Selesaikan otorisasi di browser Anda.",
+  "connector.discord.connectFailed": "Koneksi ke Discord tidak selesai. Pilih tombol di bawah untuk mencoba lagi.",
+  "connector.messaging.pasteLinkLabel": "Tautan dari halaman browser",
+  "connector.messaging.pasteLinkHint":
+    "OpenBot tidak terbuka dari browser? Di halaman itu, pilih Buka OpenBot, lalu Salin tautan, dan tempel tautannya di sini.",
+  "connector.messaging.pasteLinkFinish": "Selesaikan koneksi",
+  "connector.messaging.pasteLinkFailed":
+    "Tautan ini tidak berfungsi. Salin lagi tautan dari halaman browser, atau tutup jendela ini dan hubungkan lagi.",
   "connector.discord.agentStepTitle": "Tambah Discord Orchestrator",
   "connector.discord.agentStepDescription":
     "Agen baru ini menjawab semua pesan yang dikirim pengguna ke @OpenBot di {workspace}.",
@@ -237,6 +252,7 @@ export const messages = {
   "connector.telegram.summaryNoAgent": { other: "{count} obrolan · Belum ada agen yang membalas" },
   "connector.telegram.attentionTitle": { other: "{count} obrolan perlu perhatian" },
   "connector.telegram.attentionDescription": "Status di bawah menunjukkan tindakan yang perlu dilakukan.",
+  "connector.telegram.noAgentTitle": { other: "{count} obrolan tanpa agen" },
   "connector.telegram.connect": "Hubungkan Telegram",
   "connector.telegram.addAgent": "Tambah agen",
   "connector.telegram.actionFailed": "Telegram menolak perubahan",
@@ -279,10 +295,15 @@ export const messages = {
   "connector.telegram.connectTitle": "Tautkan obrolan Telegram",
   "connector.telegram.connectDescription":
     "Tambahkan bot OpenBot ke grup atau mulai obrolan langsung dengannya. Satu bot melayani semua obrolan Anda.",
-  "connector.telegram.connectStepBrowser": "Telegram terbuka di browser Anda",
+  "connector.telegram.connectStepBrowser": "Browser Anda membuka tautan Telegram",
   "connector.telegram.connectStepPick": "Pilih grup atau tekan Mulai di obrolan langsung",
   "connector.telegram.connectStepReturn": "Dialog ini berlanjut setelah obrolan tertaut",
   "connector.telegram.connectWaiting": "Menunggu Telegram. Pilih obrolan di Telegram.",
+  "connector.telegram.qrLabel": "Kode QR tautan Telegram",
+  "connector.telegram.linkScan": "Telegram tidak terbuka? Pindai kode ini dengan aplikasi Telegram di ponsel Anda.",
+  "connector.telegram.copyLink": "Salin tautan",
+  "connector.telegram.openAgain": "Buka lagi",
+  "connector.telegram.linkExpired": "Tautan kedaluwarsa. Pilih tombol di bawah untuk mendapatkan tautan baru.",
   "connector.telegram.agentStepTitle": "Tambah Telegram Orchestrator",
   "connector.telegram.agentStepDescription":
     "Agen baru ini menjawab pesan untuk OpenBot di {chat} dan di tiap obrolan yang Anda tautkan nanti.",
@@ -314,6 +335,7 @@ export const messages = {
   "connector.whatsapp.summaryNoAgent": { other: "{count} nomor · Belum ada agen yang membalas" },
   "connector.whatsapp.attentionTitle": { other: "{count} nomor perlu perhatian" },
   "connector.whatsapp.attentionDescription": "Status di bawah menunjukkan tindakan yang perlu dilakukan.",
+  "connector.whatsapp.noAgentTitle": { other: "{count} nomor tanpa agen" },
   "connector.whatsapp.connect": "Tautkan WhatsApp",
   "connector.whatsapp.addAgent": "Tambah agen",
   "connector.whatsapp.actionFailed": "WhatsApp menolak perubahan",
@@ -329,6 +351,8 @@ export const messages = {
     "WhatsApp menghapus server ini dari perangkat tertaut. Tautkan kembali nomornya.",
   "connector.whatsapp.helpError":
     "OpenBot tidak dapat mengakses WhatsApp di nomor ini. Hubungkan kembali atau putuskan koneksi nomor.",
+  "connector.whatsapp.helpReconnecting":
+    "OpenBot kehilangan koneksi ke WhatsApp dan menghubungkan kembali secara otomatis. Postingan agen menunggu beberapa menit.",
   "connector.whatsapp.helpKeysUnreadable":
     "OpenBot tidak dapat membaca kunci tersimpan untuk nomor ini. Tautkan kembali nomornya.",
   "connector.whatsapp.retryAt": "WhatsApp meminta OpenBot menunggu. OpenBot mencoba lagi pukul {time}.",
@@ -342,13 +366,15 @@ export const messages = {
     "Koneksi ke semua nomor diputus. Pengguna tidak dapat lagi menghubungi agen Anda melalui WhatsApp.",
   "connector.whatsapp.disconnectAllSummaryOrchestrator":
     "Koneksi ke semua nomor diputus. WhatsApp Orchestrator dan percakapannya dihapus dari OpenBot.",
+  "connector.whatsapp.disconnectAllSummaryKept":
+    "Koneksi ke semua nomor diputus. Percakapan dan WhatsApp Orchestrator tetap ada di OpenBot. Anda dapat menghapus agen jika tidak lagi membutuhkannya.",
   "connector.whatsapp.rowAction": "{action}: {name}",
   "connector.whatsapp.ownNumber": "Nomor pribadi",
   "connector.whatsapp.ownNumberDescription":
     "Hanya Anda melalui obrolan “Kirim pesan ke diri sendiri” dan orang yang Anda izinkan yang dapat mengirim pesan. Orang lain tidak mendapat balasan. Jika opsi ini nonaktif, OpenBot membalas orang yang tidak dikenal dengan kode.",
   "connector.whatsapp.workingMessage": "Pesan “Sedang dikerjakan…”",
   "connector.whatsapp.workingMessageDescription":
-    "OpenBot mengirimnya saat agen bekerja, lalu menggantinya dengan jawaban. Permintaan yang menunggu permintaan sebelumnya juga mendapat pesan tunggu. Pesan ini hanya dikirim ke obrolan “Kirim pesan ke diri sendiri”, tidak ke obrolan lain atau grup. Nonaktifkan untuk mengirim jawaban saja.",
+    "OpenBot mengirimnya saat agen bekerja, lalu menggantinya dengan jawaban. Permintaan yang menunggu permintaan sebelumnya juga mendapat pesan tunggu. Pesan ini hanya dikirim ke obrolan “Kirim pesan ke diri sendiri”, tidak ke obrolan lain atau grup. Jika “Nomor pribadi” nonaktif, obrolan langsung tetap mendapat teks Anda sendiri untuk “Ditugaskan ke rekan tim”, dan pesan singkat saat permintaan dihentikan atau berakhir tanpa jawaban. Nonaktifkan untuk mengirim jawaban saja.",
   "connector.whatsapp.statusReactions": "Reaksi status",
   "connector.whatsapp.statusReactionsDescription":
     "OpenBot memberi reaksi 👀 saat pesan masuk dan ✅ saat jawaban siap. Nonaktifkan agar tidak ada reaksi yang dikirim.",
@@ -400,6 +426,8 @@ export const messages = {
   "connector.whatsapp.failedRefused": "WhatsApp menolak penautan. Tunggu beberapa menit, lalu coba lagi.",
   "connector.whatsapp.failedBusy": "Penautan lain sedang berlangsung. Tunggu hingga selesai, lalu coba lagi.",
   "connector.whatsapp.failedUnavailable": "OpenBot tidak dapat menghubungi WhatsApp. Periksa koneksi internet.",
+  "connector.whatsapp.failedDeclined":
+    "WhatsApp tidak menerima koneksi dari OpenBot. Tunggu beberapa menit, lalu coba lagi.",
   "connector.whatsapp.tryAgain": "Coba lagi",
   "connector.whatsapp.agentStepTitle": "Tambah WhatsApp Orchestrator",
   "connector.whatsapp.agentStepDescription":
@@ -417,6 +445,8 @@ export const messages = {
     "OpenBot keluar dari WhatsApp di {number}. Jika OpenBot sedang tidak aktif, hapus juga perangkat di WhatsApp > Perangkat tertaut.",
   "connector.whatsapp.disconnectEffect": "Pengguna tidak dapat lagi menghubungi agen Anda melalui {number}.",
   "connector.whatsapp.removeEffectKept": "Percakapan dan WhatsApp Orchestrator tetap ada di OpenBot.",
+  "connector.whatsapp.removeEffectKeptLast":
+    "Percakapan dan WhatsApp Orchestrator tetap ada di OpenBot. Anda dapat menghapus agen jika tidak lagi membutuhkannya.",
   "connector.whatsapp.removeEffectDeleted":
     "Ini nomor terakhir, jadi WhatsApp Orchestrator dan percakapannya dihapus dari OpenBot.",
   "connector.whatsapp.keep": "Tetap tertaut",

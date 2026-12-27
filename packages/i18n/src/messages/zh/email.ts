@@ -20,6 +20,7 @@ export const messages = {
   "email.list.label": "会话",
   "email.list.empty": "没有邮件",
   "email.list.noMatch": "没有匹配的邮件",
+  "email.list.unsearchable": "{mailboxes} 的邮件服务器无法搜索邮件。请在邮件服务商的网页邮箱中搜索。",
   "email.list.clear": "清除搜索和筛选",
   "email.list.loading": "正在加载邮件",
 
@@ -216,6 +217,9 @@ export const messages = {
   "email.compose.send": "发送",
   "email.compose.sent": "已发送",
   "email.compose.saveFailed": "草稿未保存",
+  "email.compose.senderReplaced": "已从 {address} 发送",
+  "email.compose.senderReplacedHint":
+    "Gmail 没有使用 {alias}。请在 Gmail 的“设置 > 账号 > 用这个地址发送邮件”中检查它是否已添加并通过验证。",
   "email.compose.failed": "无法发送邮件。",
   "email.compose.tooManyRecipients": "收件人、抄送和密送中最多使用 {limit} 个地址。",
   "email.compose.invalidRecipients": "请更正标为红色的地址。",

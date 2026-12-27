@@ -13,12 +13,13 @@ import {
   IPC_ENDPOINTS,
 } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
-import { createOpenBotLogger, type Logger, toLogValue } from "@openbot/logging";
+import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { Deferred, Effect, Schema, Semaphore } from "effect";
 import type { BrowserWindow, Display, Rectangle } from "electron";
 import { causeHelpers } from "../backend/effect-boundary";
 import type { CriticalAction } from "./dynamic-island-actions";
 import { readDynamicIslandPreference, writeDynamicIslandPreference } from "./dynamic-island-preference-store";
+import { showOverlaysOnAllKwinDesktops } from "./linux-kwin-overlay";
 import { forceActivateX11Window } from "./linux-x11-activation";
 import { setX11InputShape } from "./linux-x11-input-shape";
 import { keepPanelStationary } from "./mac-panel-activation";
@@ -32,6 +33,7 @@ const DYNAMIC_ISLAND_WINDOW_SIZE = { width: 614, height: 380 } as const;
 const DYNAMIC_ISLAND_COMPACT_WINDOW_HEIGHT = 50;
 const DYNAMIC_ISLAND_COMPACT_WINDOW_HOVER_ROOM = 18;
 const DYNAMIC_ISLAND_COLLAPSE_SETTLE_MS = 700;
+const NOTHING_DRAWN_X11_SHAPE: Rectangle[] = [{ x: 0, y: 0, width: 1, height: 1 }];
 
 const MACBOOK_NOTCH_REFERENCE = {
   displayWidth: 1512,
@@ -53,7 +55,7 @@ export interface DynamicIslandWindowControllerOptions {
   windowKind: DynamicIslandWindowKind | null;
   preferencePath: string;
   defaultPreference?: DynamicIslandPreference;
-  createWindow: (bounds: Rectangle, display: Display) => BrowserWindow;
+  createWindow: (bounds: Rectangle) => BrowserWindow;
   loadWindow: (window: BrowserWindow, display: Display) => Promise<void>;
   getDisplays: () => Display[];
   getPrimaryDisplay: () => Display;
@@ -66,7 +68,6 @@ export interface DynamicIslandWindowControllerOptions {
   showContextMenu?: (window: BrowserWindow) => void;
   pointerForwarding?: PointerForwardingGate | null;
   topmost?: WindowsTopmostKeeper | null;
-  logger?: Logger;
 }
 
 export class DynamicIslandWindowController {
@@ -253,9 +254,10 @@ export class DynamicIslandWindowController {
   }
 
   #setShape(window: BrowserWindow, shape: Rectangle[], scaleFactor: number | undefined): void {
-    const key = `${scaleFactor ?? ""}:${JSON.stringify(shape)}`;
+    const drawnShape = shape.length > 0 ? shape : NOTHING_DRAWN_X11_SHAPE;
+    const key = `${scaleFactor ?? ""}:${JSON.stringify(drawnShape)}`;
     if (this.#appliedShapes.get(window) === key) return;
-    window.setShape(shape);
+    window.setShape(drawnShape);
     this.#appliedShapes.set(window, key);
   }
 
@@ -400,10 +402,7 @@ export class DynamicIslandWindowController {
       yield* this.#createDisplayWindow(display, bounds).pipe(
         Effect.catch((error) =>
           Effect.sync(() =>
-            (this.#options.logger ?? logger).error(
-              `Unable to load Dynamic Island on display ${display.id}:`,
-              toLogValue(error.cause),
-            ),
+            logger.error(`Unable to load Dynamic Island on display ${display.id}:`, toLogValue(error.cause)),
           ),
         ),
       );
@@ -412,7 +411,9 @@ export class DynamicIslandWindowController {
 
   #show(window: BrowserWindow): void {
     window.showInactive();
-    if (this.#options.windowKind === "x11") window.setVisibleOnAllWorkspaces(true);
+    if (this.#options.windowKind !== "x11") return;
+    window.setVisibleOnAllWorkspaces(true);
+    showOverlaysOnAllKwinDesktops();
   }
 
   #createDisplayWindow(display: Display, bounds: Rectangle): Effect.Effect<void, DynamicIslandFailed> {
@@ -423,7 +424,7 @@ export class DynamicIslandWindowController {
   }
 
   #openDisplayWindow(display: Display, bounds: Rectangle): Effect.Effect<void, DynamicIslandFailed> {
-    const window = this.#options.createWindow(this.#windowBounds(display, bounds, false), display);
+    const window = this.#options.createWindow(this.#windowBounds(display, bounds, false));
     this.#windows.set(display.id, window);
     window.setHasShadow(false);
     window.setAlwaysOnTop(true, this.#options.windowKind === "panel" ? "status" : "normal");

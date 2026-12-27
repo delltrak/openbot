@@ -10,13 +10,13 @@ export async function smallerPhoto(uri: string, name: string): Promise<{ uri: st
   const original = { uri, name };
   if (!/\.(jpe?g|heic|heif)$/iu.test(name)) return original;
   await loadPhotoQualityPreference().catch(() => undefined);
-  if (usePhotoQualityPreference.getState().fullQuality) return original;
+  if (usePhotoQualityPreference.getState().enabled) return original;
   const natives = new Set<{ release(): void }>();
   try {
     const file = new File(uri);
     const size = file.exists ? file.size : null;
     if (size !== null && size <= SMALL_PHOTO_BYTES) return original;
-    const decode = ImageManipulator.manipulate(uri);
+    const decode = ImageManipulator.manipulate(uri, { maxWidth: PHOTO_LONG_EDGE, maxHeight: PHOTO_LONG_EDGE });
     natives.add(decode);
     const source = await decode.renderAsync();
     natives.add(source);

@@ -23,13 +23,13 @@ import {
   SelectValue,
   SettingsSection,
   ShieldCheck,
+  Text,
   UsersRound,
   X,
 } from "@openbot/ui";
-import { AgentAvatar } from "@openbot/ui/features/agents/AgentAvatar";
 import { useText } from "@openbot/ui/text";
 import { createSignal, createStore, For, Show } from "solid-js";
-import { AgentSearchList } from "./MarketplaceAgentsDialog";
+import { AgentSearchList, AgentStack } from "./MarketplaceAgentsDialog";
 import type { MarketplaceAgent, MarketplaceMcpAccess } from "./marketplace-model";
 
 export interface AppAccessRow {
@@ -162,15 +162,7 @@ function AccessAgentsButton(props: {
         disabled={props.access.busy()}
         onClick={() => setOpen(true)}
       >
-        <span class="marketplace-skill-stack" aria-hidden="true">
-          <For each={have().slice(0, 3)} keyed={(agent) => agent.id}>
-            {(agent) => (
-              <span class="marketplace-avatar" data-size="xs">
-                <AgentAvatar agent={agent()} motion="idle" />
-              </span>
-            )}
-          </For>
-        </span>
+        <AgentStack agents={have()} />
         {summary()}
       </Button>
       <Show when={open()}>
@@ -230,6 +222,40 @@ function AccessLevelSelect(props: {
   );
 }
 
+export function AppAgentsSection(props: {
+  access: MarketplaceMcpAccess;
+  agents: readonly MarketplaceAgent[];
+  rows: readonly AppAccessRow[];
+  note?: string | undefined;
+}) {
+  const { t } = useText();
+  return (
+    <SettingsSection title={t("server.roles.agents")}>
+      <ItemGroup class="settings-modal-card">
+        <For each={props.rows} keyed={(row) => row.id}>
+          {(row) => (
+            <Item class="settings-modal-row">
+              <ItemContent>
+                <ItemTitle>{t("marketplace.app.access.agentsOf", { name: row().name })}</ItemTitle>
+              </ItemContent>
+              <ItemActions>
+                <AccessAgentsButton access={props.access} agents={props.agents} row={row()} />
+              </ItemActions>
+            </Item>
+          )}
+        </For>
+      </ItemGroup>
+      <Show when={props.note}>
+        {(note) => (
+          <Text class="marketplace-app-agents-note" variant="caption" tone="muted">
+            {note()}
+          </Text>
+        )}
+      </Show>
+    </SettingsSection>
+  );
+}
+
 export function AppAccessSections(props: {
   access: MarketplaceMcpAccess;
   agents: readonly MarketplaceAgent[];
@@ -265,22 +291,7 @@ export function AppAccessSections(props: {
     });
   return (
     <>
-      <SettingsSection title={t("server.roles.agents")}>
-        <ItemGroup class="settings-modal-card">
-          <For each={props.rows} keyed={(row) => row.id}>
-            {(row) => (
-              <Item class="settings-modal-row">
-                <ItemContent>
-                  <ItemTitle>{t("marketplace.app.access.agentsOf", { name: row().name })}</ItemTitle>
-                </ItemContent>
-                <ItemActions>
-                  <AccessAgentsButton access={props.access} agents={props.agents} row={row()} />
-                </ItemActions>
-              </Item>
-            )}
-          </For>
-        </ItemGroup>
-      </SettingsSection>
+      <AppAgentsSection access={props.access} agents={props.agents} rows={props.rows} />
       <SettingsSection title={t("server.members.roles")}>
         <ItemGroup class="settings-modal-card">
           <Item class="settings-modal-row">

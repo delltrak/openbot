@@ -49,6 +49,7 @@ import {
   type BillingCopySync,
 } from "./billing-copy-store";
 import { D1AuthRepository } from "./d1-auth-repository";
+import { earliest } from "./earliest";
 import { runApiEffect } from "./effect-runtime";
 import { hostCopySinkName } from "./host-copy-sink-shard";
 import { hostD1WriteTruth, withHostD1Truth } from "./host-d1";
@@ -58,7 +59,7 @@ import { outboxRetriesSpent, outboxRetryAt } from "./host-truth-outbox";
 import { countObjectCall } from "./object-call-counts";
 import { OBJECT_RESTORE_RESTART, type ObjectRestorePoint, objectRestorePoint } from "./object-restore-point";
 import { observedD1 } from "./observed-d1";
-import { RemoteControlPlane, RemoteControlPlaneError, type SignedInAccount } from "./remote-control-plane";
+import { RemoteControlPlane, RemoteControlPlaneError, signedInAccountOf } from "./remote-control-plane";
 import { sessionActivity } from "./session-truth";
 import {
   type SessionTruthAuthRow,
@@ -79,6 +80,7 @@ const ACCOUNT_LIVE_SOCKET_MAX_AGE_MS = 24 * 60 * 60_000;
 const ACCOUNT_LIVE_TICKETS_IN_FLIGHT = 8;
 const SESSION_TRUTH_PRUNE_EVERY_MS = 24 * 60 * 60_000;
 const ACCOUNT_LIVE_HOSTS_IN_FLIGHT = 4;
+const ACTIVITY_COPY_SINK_CALL_LIMIT = "15 seconds";
 const SIGN_IN_LIST_FRESH_MS = 60_000;
 const SIGN_IN_LIST_STORED_MS = 24 * 60 * 60_000;
 
@@ -138,12 +140,6 @@ function wantsPresence(request: Request): boolean {
   return accountLiveCaps(new URL(request.url).searchParams.get(ACCOUNT_LIVE_CAPS_PARAM)).has(ACCOUNT_LIVE_PRESENCE_CAP);
 }
 
-function signedInAccount(account: AccountLiveAccount): SignedInAccount {
-  return "authSessionHash" in account
-    ? { authSessionHash: account.authSessionHash }
-    : { authSessionId: account.authSessionId, userId: account.userId };
-}
-
 function endedSessions(snapshot: SessionTruthSnapshot, now: number): readonly SessionTruthAuthRow[] {
   return snapshot.auth.filter((row) => row.revokedAt !== null || row.expiresAt <= now);
 }
@@ -157,11 +153,6 @@ function accountEnded(
   return "authSessionHash" in account
     ? ended.some((row) => row.tokenHash === account.authSessionHash)
     : ended.some((row) => row.id === account.authSessionId);
-}
-
-function earliest(left: number | null, right: number | null): number | null {
-  if (left === null) return right;
-  return right === null ? left : Math.min(left, right);
 }
 
 function ticketError(id: string, status: number, code: string): AccountLiveTicketReply {
@@ -222,16 +213,19 @@ export class AccountLive extends DurableObject<WorkerBindings> {
   #copyFailures = 0;
   #copyRetryAt: number | null = null;
   #copiedAt: number | null = null;
-  #copying: Promise<void> | null = null;
   readonly #madeAt = Date.now();
-  readonly #hostListReads = new HostListReads();
+  readonly #hostListReads = new HostListReads(this.ctx.storage.sql);
   readonly #hostListCopy = new HostListCopy({
-    read: (user, bookmark) =>
+    read: (user, client) =>
       withHostD1Truth(this.env, () =>
-        this.#hostListReads.read(this.env.DB, newerAccountBookmark(this.#bookmark, bookmark), this.env.HOST_DB, () =>
-          runApiEffect(this.#remoteControlPlane().listHostsWithTransfers(user)),
+        this.#hostListReads.read(
+          this.env.DB,
+          newerAccountBookmark(this.#bookmark, client.main),
+          this.env.HOST_DB,
+          client,
+          () => runApiEffect(this.#remoteControlPlane().listHostsWithTransfers(user)),
         ),
-      ).then((listed) => ({ body: listed.value, bookmark: listed.bookmark })),
+      ).then((listed) => ({ body: listed.value, bookmark: listed.bookmark, hostBookmark: listed.hostBookmark })),
   });
 
   #countCall(method: string): void {
@@ -311,7 +305,7 @@ export class AccountLive extends DurableObject<WorkerBindings> {
     const remote = this.#remoteControlPlane();
     return Effect.gen(function* () {
       const signedIn = yield* remote.findSignedInSession({
-        ...signedInAccount(account),
+        ...signedInAccountOf(account),
         sessionId: request.sessionId,
         boundToAuthSession: "browser" in account && account.browser,
       });
@@ -337,6 +331,7 @@ export class AccountLive extends DurableObject<WorkerBindings> {
           this.env.DB,
           newerAccountBookmark(this.#bookmark, request.bookmark),
           this.env.HOST_DB,
+          null,
           () => runApiEffect(this.#listHosts(account)),
         ),
       );
@@ -411,9 +406,9 @@ export class AccountLive extends DurableObject<WorkerBindings> {
     closeSocket(socket, 1011, "");
   }
 
-  hostList(user: AuthUser, bookmark: string | null): Promise<HostListCopyReply> {
+  hostList(user: AuthUser, bookmark: string | null, hostBookmark: string | null = null): Promise<HostListCopyReply> {
     this.#countCall("hostList");
-    return this.#hostListCopy.list(user, bookmark, Date.now());
+    return this.#hostListCopy.list(user, { main: bookmark, host: hostBookmark }, Date.now());
   }
 
   changed(topics: readonly AccountLiveTopic[], bookmark: string | null): number {
@@ -607,7 +602,7 @@ export class AccountLive extends DurableObject<WorkerBindings> {
   override async alarm(): Promise<void> {
     const copyAt = this.#activityCopyAt();
     const copyDue = copyAt !== null && copyAt <= Date.now();
-    if (copyDue) await this.#copyActivity();
+    if (copyDue) await this.#runActivityCopy();
     const now = Date.now();
     if (!copyDue || this.#pruneAt === undefined || (this.#pruneAt !== null && this.#pruneAt <= now)) {
       this.#pruneArmed = this.#sessionTruth().prune(now);
@@ -631,15 +626,6 @@ export class AccountLive extends DurableObject<WorkerBindings> {
     if (current === null || current > due) await this.ctx.storage.setAlarm(due);
   }
 
-  #copyActivity(): Promise<void> {
-    if (this.#copying) return this.#copying;
-    const copying = this.#runActivityCopy().finally(() => {
-      this.#copying = null;
-    });
-    this.#copying = copying;
-    return copying;
-  }
-
   async #runActivityCopy(): Promise<void> {
     const rows = this.#sessionTruth().activityRows(ACTIVITY_COPY_ROWS);
     if (rows.length === 0) return;
@@ -661,7 +647,10 @@ export class AccountLive extends DurableObject<WorkerBindings> {
     const shardKey = rows[0]?.id;
     if (sinks && shardKey && truthAddBackCuts(this.env).has("activity")) {
       try {
-        return await sinks.get(sinks.idFromName(hostCopySinkName(shardKey))).activity(rows);
+        const sink = sinks.get(sinks.idFromName(hostCopySinkName(shardKey)));
+        return await runApiEffect(
+          Effect.tryPromise(() => sink.activity(rows)).pipe(Effect.timeout(ACTIVITY_COPY_SINK_CALL_LIMIT)),
+        );
       } catch {
         console.error("Activity copy sink call failed.");
       }

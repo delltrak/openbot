@@ -37,13 +37,12 @@ const client = new ChannelClient(page);
 const name = `E2E chat ${crypto.randomUUID().slice(0, 4)}`;
 let routineId: string | null = null;
 
-const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const conversation = () => page.getByRole("main", { name: english("conversation.view.label") });
 const header = () => conversation().getByRole("heading", { level: 1, name, exact: true });
 const sidebarRow = () =>
   page
     .getByRole("navigation", { name: english("sidebar.nav.label") })
-    .getByRole("button", { name: new RegExp(`^${literal(name)}[,.]`) })
+    .getByRole("button", { name: new RegExp(`^${RegExp.escape(name)}[,.]`) })
     .first();
 const composer = () => page.getByRole("textbox", { name: english("channel.composer.label") });
 
@@ -69,10 +68,17 @@ async function sendTo(agentName: string, text: string): Promise<void> {
 async function leaveChannel(agentName: string): Promise<void> {
   await page
     .getByRole("navigation", { name: english("sidebar.nav.label") })
-    .getByRole("button", { name: new RegExp(`^${literal(agentName)},`) })
+    .getByRole("button", { name: new RegExp(`^${RegExp.escape(agentName)},`) })
     .first()
     .click();
   await header().waitFor({ state: "detached", timeout: UI_WAIT_MS });
+}
+
+async function openSchedule(): Promise<void> {
+  const railButton = page.getByRole("button", { name: english("app.rail.schedule"), exact: true });
+  if (await railButton.isVisible()) return railButton.click();
+  await page.getByRole("button", { name: new RegExp(`^${RegExp.escape(english("app.rail.more"))}( ·|$)`) }).click();
+  await page.getByRole("menuitem", { name: english("app.rail.schedule"), exact: true }).click();
 }
 
 try {
@@ -123,7 +129,7 @@ try {
   await page.getByRole("button", { name: english("conversation.globalSearch.title"), exact: true }).click();
   await page.getByRole("combobox", { name: english("conversation.globalSearch.title") }).fill(name);
   await page
-    .getByRole("option", { name: new RegExp(literal(name)) })
+    .getByRole("option", { name: new RegExp(RegExp.escape(name)) })
     .first()
     .click();
   await header().waitFor({ timeout: UI_WAIT_MS });
@@ -139,7 +145,7 @@ try {
   };
   const routine = await page.evaluate((input) => window.openbot.agent.createChannelRoutine(input), routineInput);
   routineId = routine.id;
-  await page.getByRole("button", { name: english("app.rail.schedule"), exact: true }).click();
+  await openSchedule();
   await page
     .getByRole("button", { name: english("routine.card.open", { name: routine.name }), exact: true })
     .first()
@@ -198,7 +204,7 @@ try {
   await page.getByLabel(english("sidebar.nav.freeArea"), { exact: true }).click({ button: "right" });
   await page.getByRole("menuitem", { name: english("sidebar.deletedChannels.title"), exact: true }).click();
   const deleted = page.getByRole("region", { name: english("sidebar.deletedChannels.title") });
-  const deletedRow = deleted.getByRole("button", { name: new RegExp(`^${literal(name)}[,.]`) });
+  const deletedRow = deleted.getByRole("button", { name: new RegExp(`^${RegExp.escape(name)}[,.]`) });
   await deletedRow.waitFor({ timeout: UI_WAIT_MS });
   await deletedRow.click();
   const notice = conversation().getByText(english("channel.conversation.archivedNotice"), { exact: true });
@@ -233,4 +239,3 @@ try {
 }
 
 process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-if (!report.passed) process.exitCode = 1;

@@ -16,6 +16,7 @@ export class BrowserDiagnostics {
   #deliveredDiagnostics = 0;
   #deliveredActions = 0;
   #statusDiagnostics = 0;
+  #clears = 0;
 
   add(entry: Omit<BrowserDiagnosticEntry, "timestamp">): void {
     pushRing(
@@ -46,10 +47,10 @@ export class BrowserDiagnostics {
     cursor: BrowserHistoryCursor;
   } {
     return {
-      diagnostics: newest(this.#diagnostics, this.#addedDiagnostics - this.#deliveredDiagnostics, DIAGNOSTIC_LIMIT)
+      diagnostics: newest(this.#diagnostics, this.#addedDiagnostics - this.#deliveredDiagnostics)
         .filter((entry) => entry.kind !== "network" || entry.level !== "info")
         .slice(-SNAPSHOT_DIAGNOSTICS),
-      actions: newest(this.#actions, this.#addedActions - this.#deliveredActions, ACTION_LIMIT)
+      actions: newest(this.#actions, this.#addedActions - this.#deliveredActions)
         .filter((entry) => entry.outcome !== "success" || entry.detail)
         .slice(-SNAPSHOT_ACTIONS),
       cursor: { diagnostics: this.#addedDiagnostics, actions: this.#addedActions },
@@ -59,7 +60,7 @@ export class BrowserDiagnostics {
   takeStatusErrors(): BrowserDiagnosticEntry[] {
     const undelivered = this.#addedDiagnostics - Math.max(this.#deliveredDiagnostics, this.#statusDiagnostics);
     this.#statusDiagnostics = this.#addedDiagnostics;
-    return newest(this.#diagnostics, undelivered, DIAGNOSTIC_LIMIT)
+    return newest(this.#diagnostics, undelivered)
       .filter((entry) => entry.level === "error")
       .slice(-STATUS_ERRORS);
   }
@@ -71,6 +72,11 @@ export class BrowserDiagnostics {
 
   clearDiagnostics(): void {
     this.#diagnostics.length = 0;
+    this.#clears += 1;
+  }
+
+  get clears(): number {
+    return this.#clears;
   }
 
   get errorCount(): number {
@@ -83,8 +89,8 @@ export interface BrowserHistoryCursor {
   readonly actions: number;
 }
 
-function newest<T>(entries: T[], undelivered: number, limit: number): T[] {
-  return undelivered > 0 ? entries.slice(-Math.min(undelivered, limit)) : [];
+function newest<T>(entries: T[], undelivered: number): T[] {
+  return undelivered > 0 ? entries.slice(-undelivered) : [];
 }
 
 function boundedText(value: string): string {

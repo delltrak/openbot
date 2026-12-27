@@ -1,6 +1,6 @@
 import { AGENT_REASONING_EFFORTS, type AgentModelId, type AgentReasoningEffort } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
-import { Button, Play, Sparkles } from "@openbot/ui";
+import { Sparkles } from "@openbot/ui";
 import { untrack } from "solid-js";
 import { useText } from "../../text";
 import { AnswerAction, AnswerProblems } from "./workflow-answer-parts";
@@ -12,11 +12,11 @@ import {
   asProvider,
   asString,
   Field,
+  NodeRunButton,
   NodeShell,
   NodeToolbar,
   oneOf,
   ResultField,
-  RunReason,
   useField,
   useLocked,
   useStepRun,
@@ -25,7 +25,7 @@ import {
 } from "./workflow-node-parts";
 import { StepSettingsAction } from "./workflow-step-settings";
 
-export function LlmNode(props: { id: string; prompt?: string; system?: string }) {
+export function LlmNode(props: { id: string }) {
   const board = useBoard();
   const { t } = useText();
   const models = () => board.catalogs().models;
@@ -38,16 +38,8 @@ export function LlmNode(props: { id: string; prompt?: string; system?: string })
     first?.defaultReasoningEffort ?? "medium",
     oneOf(AGENT_REASONING_EFFORTS),
   );
-  const [prompt, setPrompt] = useTextField(
-    () => props.id,
-    "prompt",
-    untrack(() => props.prompt ?? ""),
-  );
-  const [system, setSystem] = useTextField(
-    () => props.id,
-    "system",
-    untrack(() => props.system ?? ""),
-  );
+  const [prompt, setPrompt] = useTextField(() => props.id, "prompt", "");
+  const [system, setSystem] = useTextField(() => props.id, "system", "");
   const [locked, setLocked] = useLocked(() => props.id);
   const run = useStepRun(untrack(() => props.id));
   const runReason = (): AppTextKey | undefined => {
@@ -57,21 +49,7 @@ export function LlmNode(props: { id: string; prompt?: string; system?: string })
   };
   return (
     <NodeShell
-      action={
-        <RunReason reason={runReason()}>
-          <Button
-            class="wfn-run"
-            fullWidth
-            loading={run.running()}
-            loadingLabel={t("workflow.node.running")}
-            disabled={runReason() !== undefined}
-            onClick={run.start}
-          >
-            {t("workflow.node.run")}
-            <Play aria-hidden="true" />
-          </Button>
-        </RunReason>
-      }
+      action={<NodeRunButton run={run} reason={runReason()} />}
       id={props.id}
       label={t("workflow.llm.title")}
       icon={<Sparkles aria-hidden="true" />}

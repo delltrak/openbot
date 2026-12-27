@@ -15,8 +15,8 @@ import {
   decodeDiscordName,
   decodeDiscordPermissions,
   decodeDiscordRoles,
+  isDiscordCdnUrl,
 } from "@openbot/contracts/signal-protocol/discord-api";
-import { sourceText } from "@openbot/i18n/source";
 import { Deferred, Effect, Result } from "effect";
 import { causeHelpers } from "../../effect-boundary";
 import { chunkMarkdown } from "../messaging-chunks";
@@ -62,8 +62,7 @@ const RATE_LIMIT_NOTICE_MS = 5_000;
 const RATE_LIMIT_RETRIES = 3;
 const RATE_LIMIT_WAIT_LIMIT_MS = 60_000;
 const REDIRECT_LIMIT = 3;
-const CDN_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
-const POSSIBLY_POSTED_CODES = new Set(["unreachable", "invalid_answer", "discord_failed"]);
+const POSSIBLY_POSTED_CODES = new Set(["unauthorized", "unreachable", "invalid_answer", "discord_failed"]);
 
 const { io: adapterIo } = causeHelpers(MessagingAdapterError);
 
@@ -73,8 +72,6 @@ const REACTIONS: Record<StatusReaction, string> = {
   failed: "❌",
   stopped: "⏹️",
 };
-
-const BUTTON_STYLES = { primary: "primary", danger: "danger" } as const;
 
 class DiscordAdapter implements MessagingAdapter {
   readonly platform = "discord" as const;
@@ -232,6 +229,10 @@ class DiscordAdapter implements MessagingAdapter {
     return firstId;
   });
 
+  fileBytesLimit(): number {
+    return DISCORD_UPLOAD_BYTES_LIMIT;
+  }
+
   readonly upload = Effect.fnUntraced(function* (
     this: DiscordAdapter,
     target: MessageTarget,
@@ -317,7 +318,7 @@ class DiscordAdapter implements MessagingAdapter {
     const now = Date.now();
     if (threadKey) {
       const chain = yield* this.#chain(platformChannelId, threadKey, snowflakeAt(now + CLOCK_MARGIN_MS));
-      return { messages: (yield* this.#entries(chain.filter(hasContent))).slice(-limit) };
+      return { messages: (yield* this.#entries(chain.filter(readable))).slice(-limit) };
     }
     let calls = 0;
     let visible: DiscordHistoryMessage[] | null = null;
@@ -336,7 +337,7 @@ class DiscordAdapter implements MessagingAdapter {
         if (last) cursor = last.id;
       }
       if (!complete && visible) break;
-      visible = read.filter(hasContent);
+      visible = read.filter(readable);
       leftOut = read.length - visible.length;
       none = complete && read.length === 0 && window === RECENT_WINDOWS_MS.at(-1);
       if (!complete || visible.length >= limit || calls >= RECENT_CALLS) break;
@@ -436,6 +437,7 @@ class DiscordAdapter implements MessagingAdapter {
         ),
         sentAt: message.sentAt,
         ...(message.attachments.length ? { files: message.attachments.map(inboundFile) } : {}),
+        ...(message.mentionsOpenBot === undefined ? {} : { mentionsOpenBot: message.mentionsOpenBot }),
       }),
     );
   });
@@ -566,16 +568,14 @@ class DiscordAdapter implements MessagingAdapter {
   }
 }
 
-export function discordDriver(options: { ingress?: MessagingIngress } = {}): MessagingDriver {
+export function discordDriver(options: { ingress: MessagingIngress }): MessagingDriver {
   return {
     platform: "discord",
     requiredCredential: "guildId",
     createAdapter(credentials, driverOptions) {
-      if (!options.ingress) throw new Error(sourceText("error.messaging.discordUnsupported"));
       return new DiscordAdapter(options.ingress, credentials, driverOptions);
     },
     createTransport(_credentials, identity) {
-      if (!options.ingress) throw new Error(sourceText("error.messaging.discordUnsupported"));
       return new DiscordTransport(options.ingress, identity.workspaceId);
     },
   };
@@ -603,7 +603,7 @@ function buttons(body: MessageBody): DiscordButton[] {
   return (body.buttons ?? []).map((button) => ({
     customId: discordCustomId(button.action, button.token),
     label: button.label,
-    style: button.style ? BUTTON_STYLES[button.style] : "secondary",
+    style: button.style ?? "secondary",
   }));
 }
 
@@ -632,6 +632,10 @@ function hasContent(message: DiscordHistoryMessage): boolean {
   );
 }
 
+function readable(message: DiscordHistoryMessage): boolean {
+  return hasContent(message) || message.mentionsOpenBot === true;
+}
+
 function leftOutNote(count: number): string {
   const messages =
     count === 1
@@ -649,15 +653,6 @@ function ignoreAnswer(): void {}
 
 function refusedBeforePost(cause: unknown): boolean {
   return cause instanceof DiscordApiError && !POSSIBLY_POSTED_CODES.has(cause.code) && !cause.code.startsWith("http_5");
-}
-
-function trustedCdnUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && CDN_HOSTS.has(url.hostname);
-  } catch {
-    return false;
-  }
 }
 
 const readAtMost = Effect.fnUntraced(function* (path: string, limit: number) {
@@ -690,7 +685,7 @@ const withCdnBody = Effect.fnUntraced(function* <A>(
 ) {
   let current = url;
   for (let redirects = 0; ; redirects += 1) {
-    if (!trustedCdnUrl(current))
+    if (!isDiscordCdnUrl(current))
       return yield* new MessagingAdapterError({ cause: new DiscordApiError("download", "untrusted_file_url") });
     const next: CdnStep<A> = yield* Effect.acquireUseRelease(
       Effect.sync(() => new AbortController()),

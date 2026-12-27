@@ -13,9 +13,10 @@ import type { AgentProfile } from "@openbot/ui/data";
 import { AgentAvatar } from "@openbot/ui/features/agents/AgentAvatar";
 import { AgentSearchSelect, agentOf } from "@openbot/ui/features/agents/AgentSearchSelect";
 import { AgentTaskMark, type AgentTaskWait, agentTaskStatus } from "@openbot/ui/features/conversation/AgentTasks";
+import { ComposerAddMenu } from "@openbot/ui/features/conversation/ComposerAddMenu";
 import {
   ComposerAttachmentRow,
-  type ComposerPendingImage,
+  type ComposerPendingFile,
 } from "@openbot/ui/features/conversation/ComposerAttachmentRow";
 import {
   ComposerEditor,
@@ -48,6 +49,8 @@ export interface TasksVoice {
   onCancel: () => void;
   onFinish: () => void;
   blocked?: boolean | undefined;
+  stopNotice?: string | null | undefined;
+  onDismissStopNotice?: (() => void) | undefined;
 }
 
 interface TasksTook {
@@ -68,11 +71,13 @@ interface TasksPageProps {
   onDraftChange: (text: string) => void;
   files?: readonly DraftAttachment[] | undefined;
   rowFiles?: readonly DraftAttachment[] | undefined;
-  pendingImages?: readonly ComposerPendingImage[] | undefined;
+  pendingImages?: readonly ComposerPendingFile[] | undefined;
   onRemoveFile?: ((attachment: DraftAttachment) => void) | undefined;
   onPasteFiles?:
     | ((files: File[], selection: ComposerSelection, text?: string) => Promise<ComposerPasteResult | undefined>)
     | undefined;
+  onAttachFiles?: (() => void) | undefined;
+  onDropFiles?: ((transfer: DataTransfer | null) => void) | undefined;
   focusRequest: number;
   startError: string | null;
   onDismissStartError: () => void;
@@ -130,6 +135,9 @@ function TasksComposer(props: TasksPageProps) {
             />
           )}
         </ComposerStackCard>
+        <ComposerStackCard when={props.voice?.stopNotice}>
+          {(body) => <ComposerNotice body={body()} onDismiss={() => props.voice?.onDismissStopNotice?.()} />}
+        </ComposerStackCard>
       </div>
       <form
         ref={draftRows.form}
@@ -139,6 +147,14 @@ function TasksComposer(props: TasksPageProps) {
         onSubmit={(event) => {
           event.preventDefault();
           start();
+        }}
+        onDragOver={(event) => {
+          if (props.onDropFiles && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          if (!props.onDropFiles || !event.dataTransfer?.types.includes("Files")) return;
+          event.preventDefault();
+          if (phase() !== "transcribing") props.onDropFiles(event.dataTransfer);
         }}
       >
         <ComposerAttachmentRow
@@ -175,6 +191,9 @@ function TasksComposer(props: TasksPageProps) {
               })}
               onChange={props.onAgentChange}
             />
+            <Show when={props.onAttachFiles}>
+              {(attach) => <ComposerAddMenu disabled={phase() === "transcribing"} onAttach={() => attach()()} />}
+            </Show>
           </div>
           <div class="composer-primary-actions">
             <Show when={props.voice} fallback={send()}>
@@ -302,8 +321,6 @@ const SECTION_TITLE = {
   needsYou: "conversation.tasks.section.needsYou",
   working: "conversation.tasks.section.working",
   waiting: "conversation.tasks.section.waiting",
-  unread: "conversation.tasks.section.unread",
-  read: "conversation.tasks.section.read",
   closed: "conversation.threads.archived",
 } as const satisfies Record<TasksSectionId, AppTextKey>;
 
@@ -312,7 +329,7 @@ function TasksList(props: TasksPageProps) {
   const ids = createUniqueId();
   const [view, setView] = createStore({ showAllClosed: false });
   const waitOf = (task: AgentTask) => props.waitOf?.(task);
-  const sections = () => taskSections(props.tasks, view.showAllClosed, undefined, (task) => waitOf(task) !== undefined);
+  const sections = () => taskSections(props.tasks, view.showAllClosed, (task) => waitOf(task) !== undefined);
   return (
     <For each={sections()} keyed={(section) => section.id}>
       {(section) => (

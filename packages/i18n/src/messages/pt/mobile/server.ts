@@ -2,6 +2,7 @@ import type { PartialTranslation } from "../../../message";
 import type { messages as source } from "../../en/mobile/server";
 
 export const messages = {
+  "mobile.server.incomingMcp.relayHint": "As solicitações e respostas passam pelo OpenBot. O OpenBot não as armazena.",
   "mobile.server.drawer.local": "Local",
   "mobile.server.remoteDesktop.title": "Controlar computador",
   "mobile.server.remoteDesktop.unlockPrompt": "Desbloqueie para controlar o computador",
@@ -305,6 +306,7 @@ export const messages = {
   "mobile.server.routines.status.paused": "Pausada",
   "mobile.server.routines.status.failed": "Falhou",
   "mobile.server.routines.status.completed": "Concluída",
+  "mobile.server.routines.zoneTime": "Hora de {city}",
   "mobile.server.threads.unsupported": "Este host não oferece suporte a tópicos. Atualize o OpenBot no host.",
   "mobile.server.threads.agentLabel": "Iniciar o tópico com {name}",
   "mobile.server.threads.section.needsYou": "Precisa de você",
@@ -334,7 +336,8 @@ export const messages = {
     one: "Aguardando um tópico livre. {count} tópico está em execução.",
     other: "Aguardando um tópico livre. {count} tópicos estão em execução.",
   },
-  "mobile.server.threads.hold.agentRestarting": "Aguardando o agente reiniciar.",
+  "mobile.server.threads.hold.agentRestarting":
+    "Aguardando. O agente reinicia sozinho quando as tarefas em execução terminarem.",
   "mobile.server.threads.hold.usageLimit": "Aguardando a redefinição do limite de uso do provedor.",
   "mobile.server.threads.hold.serverBusy": "Em espera. O host executa tantos turnos quanto a memória permite.",
   "mobile.server.threads.hold.agentBusy": "Aguardando outro trabalho deste agente terminar.",
@@ -348,13 +351,23 @@ export const messages = {
   "mobile.server.threads.actions": "Ações do tópico",
   "mobile.server.threads.stop": "Parar tópico",
   "mobile.server.threads.close": "Arquivar",
+  "mobile.server.threads.archiveFinished.title": "Arquivar tópicos concluídos",
+  "mobile.server.threads.archiveFinished.day": "Mais de 1 dia",
+  "mobile.server.threads.archiveFinished.threeDays": "Mais de 3 dias",
+  "mobile.server.threads.archiveFinished.week": "Mais de 1 semana",
+  "mobile.server.threads.archiveFinished.all": "Todos os concluídos",
+  "mobile.server.threads.archiveFinished.done": {
+    one: "{count} tópico arquivado",
+    other: "{count} tópicos arquivados",
+  },
+  "mobile.server.threads.archiveFinished.undo": "Desfazer",
   "mobile.server.threads.reopen": "Restaurar",
-  "mobile.server.threads.closedNote": "Este tópico está arquivado. Restaure-o para enviar uma mensagem.",
   "mobile.server.threads.queued": "Mensagens em espera neste tópico",
   "mobile.server.threads.failedTitle": "O tópico falhou",
   "mobile.server.threads.failedBody": "O provedor não deu um motivo. Envie uma mensagem para tentar de novo.",
   "mobile.server.threads.messagePlaceholder": "Mensagem para o tópico",
   "mobile.server.threads.continuePlaceholder": "Continuar o tópico",
+  "mobile.server.threads.restorePlaceholder": "Envie uma mensagem para restaurar este tópico",
   "mobile.server.threads.notFound": "Este tópico não está mais no servidor.",
   "mobile.server.threads.error.start": "Não foi possível iniciar o tópico.",
   "mobile.server.threads.error.send": "Não foi possível enviar a mensagem ao tópico.",
@@ -380,7 +393,7 @@ export const messages = {
   "mobile.server.settings.leave": "Deixar servidor",
   "mobile.server.settings.removeTitle": "Remover {name}?",
   "mobile.server.settings.removeBody":
-    "Isto remove o servidor do serviço de contas para todos os membros. Os arquivos e chats no computador dele continuam. Para usá-lo de novo, registre-o naquele computador.",
+    "Isto remove o servidor da sua conta em todos os seus dispositivos e para todos os membros. Os arquivos e chats no computador dele continuam. Para usá-lo de novo, ative “Tornar este servidor público” em Configurações de servidor > Membros no app OpenBot naquele computador. Se aquele computador não tiver uma janela do OpenBot, execute openbot mobile-connect nele. Os outros membros precisam de um novo convite.",
   "mobile.server.settings.remove": "Remover servidor",
   "mobile.server.settings.hide": "Ocultar servidor",
   "mobile.server.settings.show": "Mostrar servidor",
@@ -424,6 +437,16 @@ export const messages = {
   "mobile.server.members.permanentLimit": "Antes de criar outro link de convite permanente, revogue o atual.",
   "mobile.server.members.full":
     "Este servidor tem o máximo de {limit} membros. Remova um membro para convidar uma nova pessoa.",
+  "mobile.server.members.planFull": {
+    one: "O plano deste servidor permite {count} membro, incluindo o dono. Para convidar mais pessoas, altere o plano no OpenBot no computador.",
+    other:
+      "O plano deste servidor permite {count} membros, incluindo o dono. Para convidar mais pessoas, altere o plano no OpenBot no computador.",
+  },
+  "mobile.server.members.planFullAskOwner": {
+    one: "O plano deste servidor permite {count} membro, incluindo o dono. Para convidar mais pessoas, peça ao dono para alterar o plano.",
+    other:
+      "O plano deste servidor permite {count} membros, incluindo o dono. Para convidar mais pessoas, peça ao dono para alterar o plano.",
+  },
   "mobile.server.members.inviteUsed": "Convite aceito. O membro já está neste servidor.",
   "mobile.server.members.inviteSent": "Convite enviado a {email}.",
   "mobile.server.members.permanentCreated":
@@ -454,15 +477,13 @@ export const messages = {
   "mobile.server.route.settings": "Configurações do servidor",
   "mobile.server.route.invite": "Convidar pessoas",
   "mobile.server.route.member": "Membro",
-  "mobile.server.route.timezone": "Fuso horário",
   "mobile.server.route.signalHome": "Servidor do Signal",
   "mobile.server.route.personality": "Personalidade do agente",
   "mobile.server.route.agents": "Agentes",
   "mobile.server.route.voiceModel": "Reconhecimento de fala",
   "mobile.server.settings.storage": "Armazenamento",
-  "mobile.server.route.storage": "Armazenamento",
-  "mobile.server.route.storageFiles": "Todos os arquivos",
   "mobile.server.storage.group.workspaces": "Espaços de trabalho dos agentes",
+  "mobile.server.storage.group.shared": "Pasta compartilhada",
   "mobile.server.storage.group.files": "Arquivos dos chats",
   "mobile.server.storage.group.chats": "Histórico de chats",
   "mobile.server.storage.group.downloads": "Downloads",
@@ -538,9 +559,7 @@ export const messages = {
   "mobile.server.library.folders.fileGone": "Este arquivo não está mais no servidor, ou você não pode movê-lo.",
   "mobile.server.library.folders.unsupported":
     "Este servidor não tem pastas na Biblioteca. Atualize o servidor para usá-las.",
-  "mobile.server.route.providers": "Provedores",
   "mobile.server.route.provider": "Provedor",
-  "mobile.server.route.providerModels": "Modelos",
   "mobile.server.route.mcpServer": "Servidor MCP",
   "mobile.server.members.rowLabel": "{name}, {role}",
   "mobile.server.members.you": "{name} (você)",
@@ -609,6 +628,9 @@ export const messages = {
   "mobile.server.settings.signalHomePlaceSaoPaulo": "São Paulo",
   "mobile.server.settings.voiceModelDescription":
     "Os agentes deste servidor usam este modelo para transcrever o som de vídeos que não têm legendas.",
+  "mobile.server.settings.voiceLanguageModelOnly":
+    "O idioma que você fala. Este modelo conhece só estes idiomas e não detecta o idioma sozinho.",
+  "mobile.server.settings.voiceLanguageAutomatic": "O idioma que você fala. Automático o detecta a partir da gravação.",
   "mobile.server.settings.voiceModelLoading": "Carregando o reconhecimento de fala…",
   "mobile.server.settings.voiceModelLoadFailed":
     "Não foi possível carregar o modelo de reconhecimento de fala do servidor.",
@@ -690,6 +712,12 @@ export const messages = {
   "mobile.server.settings.memoryReviewOff": "Desativada",
   "mobile.server.settings.memoryReviewTurns": { one: "A cada {count} turno", other: "A cada {count} turnos" },
   "mobile.server.settings.memoryReviewLoadFailed": "Não foi possível carregar a configuração de revisão de memórias.",
+  "mobile.server.settings.skillLimit": "Habilidades por agente",
+  "mobile.server.settings.skillLimitDescription": "Quantas habilidades cada agente neste servidor pode ter.",
+  "mobile.server.settings.skillLimitLoadFailed": "Não foi possível carregar o limite de habilidades deste servidor.",
+  "mobile.server.settings.skillLimitSaveFailed": "Não foi possível salvar o limite de habilidades. Tente de novo.",
+  "mobile.server.settings.skillLimitUnsupported":
+    "Atualize o OpenBot neste servidor para alterar o limite de habilidades aqui.",
   "mobile.server.settings.skillLearning": "Aprendizado de habilidades",
   "mobile.server.settings.skillLearningDescription":
     "Se os agentes deste servidor salvam o que aprendem como habilidades.",
@@ -826,6 +854,15 @@ export const messages = {
   "mobile.server.browserProxies.shareHint":
     "Para usar seu computador, compartilhe-o no app do OpenBot para computador.",
   "mobile.server.vault.importFailedTitle": "Não foi possível importar as senhas",
+  "mobile.server.vault.payWithoutAsking": "Pagar sem perguntar",
+  "mobile.server.vault.cardLimitPayment": "Limite por pagamento (USD)",
+  "mobile.server.vault.cardLimitDay": "Limite por dia (USD)",
+  "mobile.server.vault.cardLimitInvalid": "Digite um valor maior que 0, como 50 ou 12.50.",
+  "mobile.server.vault.cardLimitOverDay": "É mais que o limite diário.",
+  "mobile.server.vault.cardSpent": "{spent} de {limit} hoje",
+  "mobile.server.vault.cardAsks": "Os agentes perguntam antes de cada pagamento",
+  "mobile.server.vault.fillSitesFooter":
+    "Os agentes perguntam ao proprietário antes de usar este cartão em outro site.",
   "mobile.server.route.connectors": "Conectores",
   "mobile.server.connectors.unavailable":
     "Conecte-se a este servidor como proprietário ou administrador para gerenciar os conectores dele.",
@@ -840,6 +877,8 @@ export const messages = {
   "mobile.server.connectors.statusExpired": "Expirado",
   "mobile.server.connectors.statusPaused": "Pausada",
   "mobile.server.connectors.readFailed": "Não foi possível ler o estado desta conexão.",
+  "mobile.server.connectors.helpReconnecting":
+    "O OpenBot se reconecta sozinho ao {app}. Até lá, ele não responde às mensagens de lá.",
   "mobile.server.connectors.loadFailedTitle": "Não foi possível carregar este conector",
   "mobile.server.connectors.actionFailed": "Não foi possível alterar a conexão com {name}. Tente novamente.",
   "mobile.server.connectors.openFailed": "Não foi possível abrir a página indicada pelo servidor.",
@@ -878,7 +917,7 @@ export const messages = {
     "{host} remove a chave de API e a senha mestra. Os agentes em {host} não podem mais preencher logins do Bitwarden.",
   "mobile.server.connectors.github.title": "GitHub",
   "mobile.server.connectors.github.description":
-    "Todos os agentes em {host} podem usar seus repositórios, issues e pull requests do GitHub, além de gh e git.",
+    "Os agentes em {host} podem usar seus repositórios, issues e pull requests do GitHub, além de gh e git.",
   "mobile.server.connectors.github.unavailable": "O OpenBot neste servidor não consegue conectar o GitHub.",
   "mobile.server.connectors.github.connect": "Conectar GitHub",
   "mobile.server.connectors.github.codeTitle": "Digite este código no GitHub",
@@ -887,6 +926,8 @@ export const messages = {
   "mobile.server.connectors.github.copyAndOpen": "Copiar código e abrir o GitHub",
   "mobile.server.connectors.github.accountTitle": "Conta",
   "mobile.server.connectors.github.connectedAs": "Conectado como @{login}",
+  "mobile.server.connectors.github.agentsFooter":
+    "Vale para as ferramentas do GitHub, gh e git. Um agente ainda pode encontrar um login do GitHub salvo no computador em que ele roda.",
   "mobile.server.connectors.github.chooseRepositories": "Escolher repositórios",
   "mobile.server.connectors.github.repositoriesFooter":
     "Os agentes só podem usar os repositórios em que o aplicativo OpenBot para GitHub está instalado.",
@@ -1139,6 +1180,8 @@ export const messages = {
     "O WhatsApp removeu este servidor dos dispositivos conectados. Vincule o número novamente.",
   "mobile.server.connectors.whatsapp.helpError":
     "O OpenBot não consegue acessar o WhatsApp neste número. Reconecte ou desconecte o número.",
+  "mobile.server.connectors.whatsapp.helpReconnecting":
+    "O OpenBot perdeu a conexão com o WhatsApp e se reconecta sozinho. As publicações dos agentes aguardam alguns minutos.",
   "mobile.server.connectors.whatsapp.helpKeysUnreadable":
     "O OpenBot não consegue ler as chaves salvas deste número. Vincule o número novamente.",
   "mobile.server.connectors.whatsapp.retryAt":
@@ -1149,7 +1192,7 @@ export const messages = {
     "Só o seu chat “Mensagem para você mesmo” e as pessoas que você permitir podem escrever. Outras pessoas não recebem resposta. Quando desativado, o OpenBot responde a pessoas desconhecidas com um código.",
   "mobile.server.connectors.whatsapp.workingMessage": "Mensagem “Trabalhando nisso…”",
   "mobile.server.connectors.whatsapp.workingMessageDescription":
-    "O OpenBot a envia enquanto o agente trabalha e depois a substitui pela resposta. Uma solicitação que espera outra anterior também recebe uma mensagem de espera. Só o seu chat “Mensagem para você mesmo” recebe essas mensagens, não os outros chats e grupos. Desative para enviar só a resposta.",
+    "O OpenBot a envia enquanto o agente trabalha e depois a substitui pela resposta. Uma solicitação que espera outra anterior também recebe uma mensagem de espera. Só o seu chat “Mensagem para você mesmo” recebe essas mensagens, não os outros chats e grupos. Com “Número pessoal” desativado, um chat direto ainda recebe o seu próprio texto de “Atribuída a um colega” e uma mensagem curta quando uma solicitação é interrompida ou termina sem resposta. Desative para enviar só a resposta.",
   "mobile.server.connectors.whatsapp.statusReactions": "Reações de status",
   "mobile.server.connectors.whatsapp.statusReactionsDescription":
     "O OpenBot reage com 👀 quando uma mensagem chega e com ✅ quando a resposta está pronta. Desative para não enviar reações.",
@@ -1197,6 +1240,8 @@ export const messages = {
     "Outra vinculação está em andamento. Aguarde até que ela termine e tente novamente.",
   "mobile.server.connectors.whatsapp.failedUnavailable":
     "O OpenBot não consegue acessar o WhatsApp. Verifique a conexão com a internet.",
+  "mobile.server.connectors.whatsapp.failedDeclined":
+    "O WhatsApp não aceitou a conexão do OpenBot. Aguarde alguns minutos e tente novamente.",
   "mobile.server.connectors.whatsapp.tryAgain": "Tentar de novo",
   "mobile.server.connectors.whatsapp.agentStepDescription":
     "Este novo agente responde às mensagens para o OpenBot em {number} e em cada número que você vincular depois.",
@@ -1209,6 +1254,8 @@ export const messages = {
     "Ninguém poderá mais acessar seus agentes por meio de {number}.",
   "mobile.server.connectors.whatsapp.removeEffectKept":
     "As conversas e o Orquestrador do WhatsApp continuam no OpenBot.",
+  "mobile.server.connectors.whatsapp.removeEffectKeptLast":
+    "As conversas e o Orquestrador do WhatsApp continuam no OpenBot. Você pode excluir o agente se não precisar mais dele.",
   "mobile.server.connectors.whatsapp.removeEffectDeleted":
     "Este é o último número, então o Orquestrador do WhatsApp e as conversas dele são excluídos do OpenBot.",
   "mobile.server.connectors.whatsapp.keep": "Manter vinculado",
@@ -1360,6 +1407,7 @@ export const messages = {
   "mobile.server.providers.addAccountWithCode": "Adicionar conta com código",
   "mobile.server.providers.addAccountWithKey": "Adicionar conta com chave de API",
   "mobile.server.providers.accountFailedTitle": "Não foi possível alterar a conta",
+  "mobile.server.providers.accountSignInAgain": "Entrar novamente",
   "mobile.server.providers.accountSignInWithCode": "Entrar com código",
   "mobile.server.providers.accountsKeyHint":
     "Cada agente usa uma conta. Escolha-a nas configurações do agente. Uma conta nova precisa de uma chave de API dessa conta.",
@@ -1457,9 +1505,14 @@ export const messages = {
   "mobile.server.environment.loadFailed": "Não foi possível carregar as variáveis do {name}.",
   "mobile.server.environment.invalid": "Corrija os nomes primeiro.",
   "mobile.server.providers.disconnect": "Desconectar",
+  "mobile.server.providers.deleteTitle": "Excluir {name}",
+  "mobile.server.providers.deleteBody":
+    "Exclui a CLI que o OpenBot baixou para {name} ({size}). Contas, logins e agentes continuam.",
   "mobile.server.providers.disconnectTitle": "Desconectar {name}?",
   "mobile.server.providers.disconnectBody":
     "O OpenBot encerra a sessão de {provider} no servidor. Os agentes aguardam até você conectar {provider} novamente.",
+  "mobile.server.providers.disconnectUsesKeyBody":
+    "O OpenBot encerra a sessão de {provider} no servidor. Depois, os agentes usam a chave de API salva e a Anthropic cobra o crédito de API da chave.",
   "mobile.server.providers.resetUsage": "Redefinir uso",
   "mobile.server.providers.resettingUsage": "Redefinindo…",
   "mobile.server.providers.resetUsageTitle": "Redefinir o uso de {name}?",
@@ -1484,7 +1537,7 @@ export const messages = {
   "mobile.server.providers.geminiKeyInUse":
     "O Gemini usa esta chave, não o seu plano do Google AI. O uso do plano não é exibido.",
   "mobile.server.providers.claudeKeyInUse":
-    "A Anthropic cobra o crédito de API da chave, não o seu plano do Claude. Selecione a conta da chave de API no menu de modelos de um agente. Quando o Claude não está conectado, todos os agentes usam a chave.",
+    "A Anthropic cobra o crédito de API da chave, não o seu plano do Claude. Selecione a conta da chave de API no menu de modelos de um agente. Se você nunca entrou no Claude, ou se o desconectar, todos os agentes usam a chave. Se o seu login no Claude expirar, os agentes dessa conta param até você entrar novamente.",
   "mobile.server.providers.codexKeyInUse":
     "O ChatGPT usa esta chave, não o seu plano do ChatGPT. A OpenAI cobra cada solicitação na chave. O uso do plano não é exibido.",
   "mobile.server.providers.codexKeyAlternative":
@@ -1493,7 +1546,7 @@ export const messages = {
     "Ou use uma chave de API da Anthropic. Ela funciona sem um plano Claude. A Anthropic cobra cada solicitação na chave.",
   "mobile.server.providers.claudePlanHint": "O login no Claude precisa de um plano Claude que inclua o Claude Code.",
   "mobile.server.providers.museKeyInUse":
-    "O Muse usa esta chave, não o seu login. Para usar o seu login, remova a chave.",
+    "O Muse Code usa esta chave, não o seu login. Para usar o seu login, remova a chave.",
   "mobile.server.providers.sectionUse": "Uso",
   "mobile.server.providers.useProvider": "Usar {name}",
   "mobile.server.providers.turnOnToUse": "Ative {name} para usá-lo.",
@@ -1507,7 +1560,21 @@ export const messages = {
   "mobile.server.acpRegistry.updateFailedTitle": "Não foi possível atualizar o agente",
   "mobile.server.acpRegistry.removeFailedTitle": "Não foi possível remover o runtime",
   "mobile.server.acpRegistry.cancelFailedTitle": "Não foi possível cancelar a instalação",
+  "mobile.server.customProviders.tooManyModels":
+    "Um endpoint pode ter no máximo {max} modelos. Edite este e remova os modelos de que você não precisa.",
   "mobile.server.customProviders.removeFailedTitle": "Não foi possível remover o endpoint",
+  "mobile.server.customProviders.unreadableUnnamed": "Endpoint sem nome",
+  "mobile.server.customProviders.unreadable":
+    "O OpenBot não consegue ler este endpoint salvo, então os agentes não podem usar os modelos dele. Remova-o e adicione-o de novo.",
+  "mobile.server.customProviders.unreadableRemoveBody":
+    "O endereço, os modelos e a chave de API salvos são excluídos. Você não pode desfazer isso.",
+  "mobile.server.customProviders.unreadableList":
+    "O OpenBot não consegue ler o arquivo com seus endpoints salvos, então os agentes não podem usar os modelos deles. Comece uma nova lista e adicione seus endpoints de novo. O OpenBot mantém o arquivo antigo.",
+  "mobile.server.customProviders.newList": "Começar uma nova lista",
+  "mobile.server.customProviders.newListTitle": "Começar uma nova lista?",
+  "mobile.server.customProviders.newListBody":
+    "A nova lista fica vazia, então você precisa adicionar de novo seus endpoints e as chaves de API deles. O OpenBot mantém o arquivo antigo.",
+  "mobile.server.customProviders.newListFailed": "Não foi possível começar uma nova lista.",
   "mobile.server.mcp.unsupported": "Atualize o OpenBot neste servidor para gerenciar os servidores MCP dele aqui.",
   "mobile.server.mcp.accessUnsupported":
     "Atualize o OpenBot neste servidor para escolher quem recebe os servidores MCP dele.",
@@ -1527,7 +1594,7 @@ export const messages = {
   "mobile.server.mcp.stdioDescription": "O servidor inicia este comando no computador do servidor.",
   "mobile.server.mcp.httpDescription": "Todo provedor pode usar um servidor MCP HTTP.",
   "mobile.server.mcp.providerLimit":
-    "Somente Claude e Codex: os outros provedores não recebem um servidor que tem um diretório de trabalho.",
+    "Alguns provedores não recebem este servidor, porque não conseguem iniciá-lo em um diretório de trabalho.",
   "mobile.server.mcp.command": "Comando",
   "mobile.server.mcp.commandHint": "Somente o programa. Coloque cada palavra seguinte em Argumentos.",
   "mobile.server.mcp.arguments": "Argumentos",
@@ -1575,6 +1642,33 @@ export const messages = {
   "mobile.server.mcp.signInHere": "Este servidor MCP pede que você entre. Toque em Entrar e teste de novo.",
   "mobile.server.mcp.signInNotOffered":
     "Este servidor não permite que o OpenBot entre. Um servidor que aceita uma chave no endereço ou nos cabeçalhos não precisa de login: toque em Testar conexão para ver se ele encontra as ferramentas. Se ele não encontrar nenhuma, conecte de outra forma, como com um servidor MCP local.",
+  "mobile.server.mcp.signInApp.needed":
+    "O servidor de login não consegue registrar o OpenBot como aplicativo. Sua conta não é a causa. Abra App de login nesta página, adicione seu próprio app e toque em Entrar.",
+  "mobile.server.mcp.signInApp.neededSaveFirst":
+    "O servidor de login não consegue registrar o OpenBot como aplicativo. Sua conta não é a causa. Primeiro salve este servidor. Depois abra-o de novo, toque em Testar conexão e adicione um app de login.",
+  "mobile.server.mcp.signInApp.neededOnComputer":
+    "O servidor de login não consegue registrar o OpenBot como aplicativo. Sua conta não é a causa. No OpenBot em um computador, abra este servidor na Loja, Apps, clique em Testar conexão e adicione um app de login. Depois, entre por aqui.",
+  "mobile.server.mcp.signInApp.title": "App de login",
+  "mobile.server.mcp.signInApp.description":
+    "Use um app OAuth que você registrou no provedor do servidor. O OpenBot usa esse app quando o servidor não consegue registrar o OpenBot sozinho. Deixe em branco para o OpenBot se registrar.",
+  "mobile.server.mcp.signInApp.loadFailed": "Não foi possível ler o app de login.",
+  "mobile.server.mcp.signInApp.callbackUrl": "URL de retorno",
+  "mobile.server.mcp.signInApp.callbackUrlHint":
+    "Adicione exatamente esta URL às URLs de redirecionamento permitidas do app.",
+  "mobile.server.mcp.signInApp.callbackUrlUnavailable": "Nenhuma URL de retorno disponível.",
+  "mobile.server.mcp.signInApp.copyCallbackUrl": "Copiar URL de retorno",
+  "mobile.server.mcp.signInApp.clientId": "ID do cliente",
+  "mobile.server.mcp.signInApp.clientSecret": "Segredo do cliente",
+  "mobile.server.mcp.signInApp.clientSecretHint": "Opcional. Apenas para um app que tem segredo.",
+  "mobile.server.mcp.signInApp.clientSecretSaved": "Segredo salvo. Digite um novo segredo para substituí-lo.",
+  "mobile.server.mcp.signInApp.clientSecretRemoved": "O segredo é removido quando você salva o app.",
+  "mobile.server.mcp.signInApp.removeClientSecret": "Remover segredo",
+  "mobile.server.mcp.signInApp.scopes": "Escopos",
+  "mobile.server.mcp.signInApp.scopesHint": "Opcional. Separe os escopos com espaços.",
+  "mobile.server.mcp.signInApp.save": "Salvar app",
+  "mobile.server.mcp.signInApp.remove": "Remover app",
+  "mobile.server.mcp.signInApp.removeTitle": "Remover o app de login?",
+  "mobile.server.mcp.signInApp.removeBody": "Isso também desconecta o OpenBot deste servidor MCP.",
   "mobile.server.mcp.signedInDescription": "{server} está conectado a este servidor MCP.",
   "mobile.server.mcp.signOut": "Sair",
   "mobile.server.mcp.saveFailed": "Não foi possível salvar a alteração. Tente de novo.",
@@ -1621,6 +1715,7 @@ export const messages = {
   "mobile.server.planLimits.empty": "Nenhum provedor informou seus limites ainda.",
   "mobile.server.planLimits.notReported": "Sem dados de uso",
   "mobile.server.planLimits.readFailed": "Não foi possível ler o uso",
+  "mobile.server.planLimits.sameAccount": "Mesma conta que {name}",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "Limite",
   "mobile.server.planLimits.window.weekly": "Semanal",
@@ -1633,9 +1728,10 @@ export const messages = {
   "mobile.server.planLimits.window.total": "Total",
   "mobile.server.planLimits.window.cursorModels": "Modelos do Cursor",
   "mobile.server.planLimits.window.otherModels": "Outros modelos",
+  "mobile.server.planLimits.money.balance": "Saldo",
+  "mobile.server.planLimits.money.spentThisMonth": "Gasto neste mês",
   "mobile.server.settings.updates": "Atualizações",
   "mobile.server.settings.updateAvailable": "Atualização disponível",
-  "mobile.server.route.updates": "Atualizações",
   "mobile.server.update.hostTitle": "OpenBot em {name}",
   "mobile.server.update.version": "OpenBot {version}",
   "mobile.server.update.status.idle": "Busque atualizações para encontrar a versão mais recente.",
@@ -1673,6 +1769,7 @@ export const messages = {
   "mobile.server.update.cancel": "Cancelar atualização",
   "mobile.server.update.scheduledTitle": "{name} reinicia quando seus agentes estão ociosos",
   "mobile.server.update.scheduledNowTitle": "{name} reinicia quando a atualização termina de baixar",
+  "mobile.server.update.waitingTitle": "Atualização de {name}",
   "mobile.server.update.requestedBy": "{member} solicitou esta atualização.",
   "mobile.server.update.automatic": "{name} instala atualizações automaticamente.",
   "mobile.server.update.autoDownloadTitle": "Baixar atualizações automaticamente",
@@ -1715,13 +1812,13 @@ export const messages = {
   "mobile.server.update.reason.fileTransfer": "uma transferência de arquivo",
   "mobile.server.update.reason.browserControl": "controle do navegador por um agente",
   "mobile.server.update.reason.updateOperation": "outra etapa da atualização",
+  "mobile.server.update.reason.temporarySpace": "espaço livre para arquivos temporários no servidor",
   "mobile.server.update.reason.initialization": "a inicialização do OpenBot",
   "mobile.server.update.reason.other": "outros trabalhos",
   "mobile.server.update.actionFailed": "A ação do servidor falhou.",
   "mobile.server.update.actionFailedTitle": "Não foi possível concluir a ação de atualização",
   "mobile.server.update.unavailable": "Conecte-se a este servidor para ver as atualizações do OpenBot.",
   "mobile.server.update.loading": "Carregando atualizações…",
-  "mobile.server.route.sites": "Sites",
   "mobile.server.settings.sites": "Sites",
   "mobile.server.settings.siteCount": { one: "{count} de {limit}", other: "{count} de {limit}" },
   "mobile.server.sites.usage": { one: "{used} de {count} site", other: "{used} de {count} sites" },
@@ -1826,7 +1923,6 @@ export const messages = {
   "mobile.server.audit.roleMemberRemoved": "Removeu {member} de {role}",
   "mobile.server.audit.agentLevel": "{agent} para {role}: {change}",
   "mobile.server.settings.importAgents": "Importar agentes",
-  "mobile.server.route.import": "Importar agentes",
   "mobile.server.import.unsupported": "Atualize o OpenBot neste servidor para importar agentes aqui.",
   "mobile.server.import.unavailable": "Conecte-se a este servidor para importar agentes.",
   "mobile.server.import.count.agent": { one: "{count} agente", other: "{count} agentes" },
@@ -1884,6 +1980,8 @@ export const messages = {
   "mobile.server.import.importAgents": "Importar {agents}",
   "mobile.server.import.importBoth": "Importar {agents} e {channels}",
   "mobile.server.import.importing": "Importando…",
+  "mobile.server.import.waitForResult":
+    "Os agentes podem aparecer antes que o OpenBot termine de importar arquivos, habilidades, memórias e canais. Aguarde o resultado. Não inicie a importação novamente.",
   "mobile.server.import.applyFailed": "A importação não foi concluída.",
   "mobile.server.import.duplicatesTitle": "Importar agentes duplicados?",
   "mobile.server.import.duplicatesBody":
@@ -1899,10 +1997,8 @@ export const messages = {
   "mobile.server.import.notImportedTitle": "Não importado",
   "mobile.server.import.resultWarnings": "Alguns itens não foram transferidos",
   "mobile.server.settings.transfer": "Transferência",
-  "mobile.server.route.transfer": "Transferência",
   "mobile.server.route.transferExport": "Exportar",
   "mobile.server.route.transferImport": "Importar",
-  "mobile.server.route.transferCopy": "Copiar para outro servidor",
   "mobile.server.transfer.unsupported": "Atualize o OpenBot neste servidor para transferi-lo aqui.",
   "mobile.server.transfer.unavailable":
     "Conecte-se a este servidor como proprietário ou administrador para transferi-lo.",
@@ -1918,7 +2014,7 @@ export const messages = {
   "mobile.server.transfer.loading": "Lendo os agentes…",
   "mobile.server.transfer.loadFailed": "Não foi possível ler os agentes deste servidor.",
   "mobile.server.transfer.contains": "O que o arquivo contém",
-  "mobile.server.transfer.filesSize": "{size} de arquivos",
+  "mobile.server.transfer.filesSize": "{size} de arquivos do espaço de trabalho",
   "mobile.server.transfer.noFiles": "Nenhum arquivo",
   "mobile.server.transfer.settings": "Configurações do servidor",
   "mobile.server.transfer.noSettings": "Sem configurações do servidor",
@@ -2032,19 +2128,8 @@ export const messages = {
   "mobile.server.dashboard.reconnect": "Reconecte-se para carregar o Painel.",
   "mobile.server.dashboard.loading": "Carregando o Painel…",
   "mobile.server.dashboard.loadFailed": "Não foi possível carregar o Painel.",
-  "mobile.server.dashboard.empty": "Peça a um agente para adicionar um gráfico, um número ou uma nota ao painel.",
-  "mobile.server.dashboard.options": "Opções de {title}",
-  "mobile.server.dashboard.askUpdate": "Pedir a {agent} para atualizar",
-  "mobile.server.dashboard.remove": "Remover",
   "mobile.server.dashboard.moveUp": "Mover para cima",
   "mobile.server.dashboard.moveDown": "Mover para baixo",
-  "mobile.server.dashboard.chartUnavailable": "Não é possível mostrar o gráfico.",
-  "mobile.server.dashboard.up": "Alta",
-  "mobile.server.dashboard.down": "Queda",
-  "mobile.server.dashboard.flat": "Sem mudança",
-  "mobile.server.dashboard.trend": "Tendência",
-  "mobile.server.dashboard.autoUpdate": "Atualiza automaticamente",
-  "mobile.server.dashboard.autoUpdateFailed": "A última atualização automática falhou",
   "mobile.server.dashboard.source": "{agent} · “{request}”",
   "mobile.server.dashboard.updatedNow": "Atualizado agora",
   "mobile.server.dashboard.updatedMinutes": {
@@ -2054,9 +2139,10 @@ export const messages = {
   "mobile.server.dashboard.updatedHours": { one: "Atualizado há {count} hora", other: "Atualizado há {count} horas" },
   "mobile.server.dashboard.updatedDays": { one: "Atualizado há {count} dia", other: "Atualizado há {count} dias" },
   "mobile.server.dashboard.updatedOn": "Atualizado em {date}",
-  "mobile.server.dashboard.askUpdatePrompt": "Atualize o cartão do painel “{title}” (ID {id}) com dados atuais.",
-  "mobile.server.dashboard.changeFailed": "A alteração no painel não foi guardada.",
-  "mobile.server.dashboard.tryAgain": "Tente novamente.",
+  "mobile.server.dashboard.dataTable": "Tabela de dados",
+  "mobile.server.dashboard.pageStatic":
+    "Exibida sem scripts e conteúdo remoto porque o conteúdo remoto está desativado neste servidor.",
+  "mobile.server.dashboard.quote": "Citar",
   "mobile.server.providers.updateAllFailedTitle": "Algumas atualizações não começaram",
   "mobile.server.route.googleApps": "Apps do Google",
   "mobile.server.googleApps.unsupported":
@@ -2085,6 +2171,7 @@ export const messages = {
   "mobile.server.googleApps.balance": "Saldo",
   "mobile.server.googleApps.addCredits": "Adicionar créditos",
   "mobile.server.googleApps.addCreditsHint": "Mova créditos da sua conta para este servidor.",
+  "mobile.server.googleApps.noBuyInApp": "Você não pode comprar créditos no app.",
   "mobile.server.googleApps.limitSection": "Limite mensal de créditos",
   "mobile.server.googleApps.limit": "Limite mensal de créditos",
   "mobile.server.googleApps.limitAmount": "Limite",

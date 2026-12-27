@@ -1,10 +1,10 @@
 {
-  "version": "0.94.0",
+  "version": "0.96.8",
   "highlights": [
-    "Update your joined server to 0.94.0 to use the new server features and fixes.",
-    "OpenBot starts again when it has a very large message history, and starts faster on a slow disk.",
-    "Use OpenBot in Bahasa Indonesia.",
-    "Let an agent start a new chat for another agent. You turn this on in the settings of the other agent.",
-    "Chats no longer stay on \"Thinking it through…\" after the agent finished its work."
+    "Update your joined server to 0.96.8 to use the server fixes.",
+    "OpenBot no longer stops when an agent closes a browser tab that crashed.",
+    "A Gemini agent moves to its backup model when a usage limit comes after a background command.",
+    "\"Delete history\" also deletes the copy of the chat that OpenCode, Claude Code or Pi keeps.",
+    "Long agent replies use less CPU while they arrive."
   ]
 }

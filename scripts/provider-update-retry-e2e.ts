@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { appendFile, chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { ProviderRuntimeSnapshot } from "@openbot/contracts/ipc";
+import { sourceText } from "@openbot/i18n/source";
 import { Effect } from "effect";
-import lockValue from "../native-runtime.lock.json";
+import { noteManagedStartFailure } from "../src/backend/cli";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { ProviderRuntimeFailure } from "../src/main/provider-runtime-effects";
 import { ProviderRuntimeManager, type ProviderRuntimeManagerOptions } from "../src/main/provider-runtime-manager";
-import { parseAgentRuntimeLock } from "./agent-runtime-lock";
+import { fakeCodexRelease, nextRuntimeStatus } from "./provider-fakes/managed-runtime";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/provider-update-retry-e2e");
 const WAIT_MS = 30_000;
@@ -34,51 +32,29 @@ interface Retry {
   starts: number;
 }
 
+interface BlockedTries {
+  keepsWorkingCopy: boolean[];
+  messages: (string | null)[];
+  blockedCopyKept: boolean;
+}
+
 interface Report {
   passed: boolean;
   withOlderCopy?: { failedTry: FailedTry; retry: Retry };
   damagedOlderCopy?: { failedTry: FailedTry; retry: Retry };
   onlyCopy?: { failedTry: FailedTry; retry: Retry };
   cancelledWait?: { phase: string; version: string | null; installKept: boolean };
+  blockedByWindows?: Record<
+    "older" | "olderStoppedOnce" | "damaged" | "none" | "installedCli" | "failingInstalledCli",
+    BlockedTries
+  >;
   movedPin?: { fallback: string | null; afterDownloadFailure: string | null; afterChange: string | null };
   error?: string;
 }
 
 const report: Report = { passed: false };
 
-const packageRoot = join(root, "package");
-mkdirSync(join(packageRoot, "bin"), { recursive: true });
-mkdirSync(join(packageRoot, "codex-path"), { recursive: true });
-writeFileSync(join(packageRoot, "codex-package.json"), JSON.stringify({ version: VERSION }));
-writeFileSync(join(packageRoot, "bin", "codex"), `#!/bin/sh\necho "codex-cli ${VERSION}"\n`);
-await chmod(join(packageRoot, "bin", "codex"), 0o755);
-writeFileSync(join(packageRoot, "bin", "codex-code-mode-host"), "");
-writeFileSync(join(packageRoot, "codex-path", "rg"), "");
-const archivePath = join(root, "codex.tar.gz");
-execFileSync("tar", ["-czf", archivePath, "-C", packageRoot, "bin", "codex-path", "codex-package.json"]);
-const archive = readFileSync(archivePath);
-const license = Buffer.from("Apache License 2.0 (test copy)\n");
-const sha256 = (value: Buffer) => createHash("sha256").update(value).digest("hex");
-
-const pinned = parseAgentRuntimeLock(lockValue);
-const lock = {
-  ...pinned,
-  codex: {
-    ...pinned.codex,
-    version: VERSION,
-    tag: `rust-v${VERSION}`,
-    licenseSha256: sha256(license),
-    artifacts: {
-      ...pinned.codex.artifacts,
-      "linux-x64": {
-        ...pinned.codex.artifacts["linux-x64"],
-        assetSha256: sha256(archive),
-        downloadBytes: archive.length,
-        installedBytes: 1_000_000,
-      },
-    },
-  },
-};
+const { archive, license, lock } = fakeCodexRelease(root, VERSION, { host: "", rg: "" });
 
 let archiveRequests = 0;
 const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
@@ -91,7 +67,7 @@ const fetchImpl = async (input: string | URL | Request): Promise<Response> => {
   return new Response("not found", { status: 404 });
 };
 
-async function runScenario(name: string, olderCopy: "usable" | "damaged" | null) {
+async function writeStore(name: string, olderCopy: "usable" | "damaged" | null) {
   const store = join(root, name, "store");
   const downloads = join(root, name, "downloads");
   mkdirSync(store, { recursive: true });
@@ -105,6 +81,54 @@ async function runScenario(name: string, olderCopy: "usable" | "damaged" | null)
     if (olderCopy === "damaged")
       writeFileSync(join(store, "codex", "linux-x64", `.${olderVersion}.verified.json`), "{}");
   }
+  return { store, downloads };
+}
+
+async function runBlockedByWindows(
+  name: string,
+  olderCopy: "usable" | "damaged" | null,
+  installedCli: "works" | "fails" | null = null,
+  stoppedOnce = false,
+) {
+  const { store, downloads } = await writeStore(name, olderCopy);
+  const tries: BlockedTries = { keepsWorkingCopy: [], messages: [], blockedCopyKept: false };
+  const manager = new ProviderRuntimeManager({
+    root: store,
+    downloadRoot: downloads,
+    platform: "linux",
+    architecture: "x64",
+    lock,
+    fetchImpl,
+    availableDiskBytes: async () => Number.MAX_SAFE_INTEGER,
+    providerFails: () => installedCli === "fails",
+    updateRuntime: (_runtime, install, _signal, _onWait, keepsWorkingCopy) =>
+      install().pipe(
+        Effect.flatMap(() => {
+          tries.keepsWorkingCopy.push(keepsWorkingCopy);
+          return Effect.fail(
+            new ProviderRuntimeFailure({ cause: new Error(sourceText("error.provider.windowsBlocked")) }),
+          );
+        }),
+      ),
+  });
+  try {
+    await runCauseEffect(manager.initialize());
+    if (installedCli) manager.setSystemVersion("codex", "0.2.0");
+    const older = manager.executablePath("codex");
+    if (stoppedOnce && older) noteManagedStartFailure(older);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await assert.rejects(runCauseEffect(manager.downloadAndWait("codex")));
+      tries.messages.push(manager.getStatus().providers.codex.message);
+    }
+    tries.blockedCopyKept = existsSync(join(store, "codex", "linux-x64", VERSION));
+    return tries;
+  } finally {
+    await runCauseEffect(manager.stop()).catch(() => undefined);
+  }
+}
+
+async function runScenario(name: string, olderCopy: "usable" | "damaged" | null) {
+  const { store, downloads } = await writeStore(name, olderCopy);
   archiveRequests = 0;
   let starts = 0;
   const manager = new ProviderRuntimeManager({
@@ -126,17 +150,8 @@ async function runScenario(name: string, olderCopy: "usable" | "damaged" | null)
       ),
   });
 
-  const codexPhase = (phase: string): Promise<ProviderRuntimeSnapshot> =>
-    new Promise((resolveWait, reject) => {
-      const timer = setTimeout(() => reject(new Error(`Timed out waiting for Codex to be ${phase}.`)), WAIT_MS);
-      const listener = (snapshot: ProviderRuntimeSnapshot) => {
-        if (snapshot.providers.codex.phase !== phase) return;
-        clearTimeout(timer);
-        manager.off("status", listener);
-        resolveWait(snapshot);
-      };
-      manager.on("status", listener);
-    });
+  const codexPhase = (phase: string) =>
+    nextRuntimeStatus(manager, `Codex to be ${phase}`, (snapshot) => snapshot.providers.codex.phase === phase, WAIT_MS);
   const archiveKept = () =>
     readdirSync(downloads).some((entry) => entry.startsWith("codex-") && entry.includes(".partial"));
   const installRoot = join(store, "codex", "linux-x64", VERSION);
@@ -172,10 +187,7 @@ async function runScenario(name: string, olderCopy: "usable" | "damaged" | null)
 }
 
 async function runCancelledWait() {
-  const store = join(root, "cancelled-wait", "store");
-  const downloads = join(root, "cancelled-wait", "downloads");
-  mkdirSync(store, { recursive: true });
-  mkdirSync(downloads, { recursive: true });
+  const { store, downloads } = await writeStore("cancelled-wait", null);
   const manager = new ProviderRuntimeManager({
     root: store,
     downloadRoot: downloads,
@@ -192,16 +204,12 @@ async function runCancelledWait() {
         );
       }),
   });
-  const waiting = new Promise<void>((resolveWait, reject) => {
-    const timer = setTimeout(() => reject(new Error("Timed out waiting for the update wait.")), WAIT_MS);
-    const listener = (snapshot: ProviderRuntimeSnapshot) => {
-      if (snapshot.providers.codex.progress !== 100) return;
-      clearTimeout(timer);
-      manager.off("status", listener);
-      resolveWait();
-    };
-    manager.on("status", listener);
-  });
+  const waiting = nextRuntimeStatus(
+    manager,
+    "the update wait",
+    (snapshot) => snapshot.providers.codex.progress === 100,
+    WAIT_MS,
+  );
   try {
     await runCauseEffect(manager.download("codex"));
     await waiting;
@@ -287,6 +295,34 @@ try {
   const cancelledWait = await runCancelledWait();
   report.cancelledWait = cancelledWait;
   report.movedPin = await runMovedPin();
+  report.blockedByWindows = {
+    older: await runBlockedByWindows("blocked-older-copy", "usable"),
+    olderStoppedOnce: await runBlockedByWindows("blocked-older-copy-stopped-once", "usable", null, true),
+    damaged: await runBlockedByWindows("blocked-damaged-copy", "damaged"),
+    none: await runBlockedByWindows("blocked-first-install", null),
+    installedCli: await runBlockedByWindows("blocked-installed-cli", null, "works"),
+    failingInstalledCli: await runBlockedByWindows("blocked-failing-installed-cli", null, "fails"),
+  };
+  const blocked = sourceText("error.provider.windowsBlocked");
+  const blockedUpdate = sourceText("error.provider.windowsBlockedUpdate", { provider: "ChatGPT" });
+  const kept: BlockedTries = {
+    keepsWorkingCopy: [true, true],
+    messages: [blockedUpdate, blockedUpdate],
+    blockedCopyKept: false,
+  };
+  const notKept: BlockedTries = {
+    keepsWorkingCopy: [false, false],
+    messages: [blocked, blocked],
+    blockedCopyKept: true,
+  };
+  assert.deepEqual(report.blockedByWindows, {
+    older: kept,
+    olderStoppedOnce: kept,
+    damaged: notKept,
+    none: notKept,
+    installedCli: kept,
+    failingInstalledCli: { ...kept, messages: [blocked, blocked] },
+  });
 
   report.passed =
     withOlderCopy.failedTry.version === "0.1.0" &&

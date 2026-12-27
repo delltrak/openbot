@@ -10,6 +10,7 @@ import {
   type DiscordInboundInteraction,
   type DiscordInboundMessage,
   type DiscordInboundQuote,
+  isDiscordCdnUrl,
 } from "@openbot/contracts/signal-protocol/discord-api";
 import {
   GatewayDispatchEvents,
@@ -24,7 +25,6 @@ const INTERACTION_TOKEN_TTL_MILLISECONDS = 15 * 60_000;
 const MAXIMUM_INTERACTIONS = 10_000;
 const DIRECT_REPLY_INTERVAL_MILLISECONDS = 60 * 60_000;
 const MAXIMUM_DIRECT_REPLIES = 10_000;
-const ATTACHMENT_HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 
 type DiscordAttachmentData = {
   id: string;
@@ -103,12 +103,23 @@ export function discordAuthorName(message: {
   return message.member?.nick ?? message.author.global_name ?? message.author.username;
 }
 
-function stripBotMention(content: string, botUserId: string | null, botRoleId: string | null = null): string {
+function stripBotMention(content: string, botUserId: string | null, botRoleId: string | null): string {
   const mentions = [
     ...(botUserId ? [`<@${botUserId}>`, `<@!${botUserId}>`] : []),
     ...(botRoleId ? [`<@&${botRoleId}>`] : []),
   ];
   return mentions.reduce((text, mention) => text.split(mention).join(""), content).trim();
+}
+
+export function mentionsOpenBot(
+  message: { mentions?: { id: string }[] | undefined; mention_roles?: string[] | undefined },
+  botUserId: string | null,
+  botRoleId: string | null,
+): boolean {
+  return (
+    (botUserId !== null && (message.mentions ?? []).some((user) => user.id === botUserId)) ||
+    (botRoleId !== null && (message.mention_roles ?? []).includes(botRoleId))
+  );
 }
 
 function normalizeGuildMessage(
@@ -117,10 +128,7 @@ function normalizeGuildMessage(
   botRoleId: string | null,
 ): DiscordInboundMessage | null {
   if (!message.guild_id || message.author.bot === true || message.webhook_id) return null;
-  const mentioned =
-    message.mentions.some((user) => user.id === botUserId) ||
-    (botRoleId !== null && (message.mention_roles ?? []).includes(botRoleId));
-  if (!mentioned) return null;
+  if (!mentionsOpenBot(message, botUserId, botRoleId)) return null;
   const reference = message.message_reference;
   let replyTo: DiscordInboundMessage["replyTo"] = null;
   const repliedId = message.referenced_message?.id ?? reference?.message_id;
@@ -203,7 +211,7 @@ function labelled(label: string, value: string | undefined): string {
 export function messageBody(
   message: DiscordBodyData,
   botUserId: string | null,
-  botRoleId: string | null = null,
+  botRoleId: string | null,
 ): { content: string; attachments: DiscordInboundAttachment[]; embeds: string[]; forwarded: boolean } {
   const forwarded = message.message_reference?.type === MessageReferenceType.Forward;
   const body = forwarded ? (message.message_snapshots?.[0]?.message ?? {}) : message;
@@ -231,15 +239,6 @@ function quoteOf(
     embeds,
     forwarded,
   };
-}
-
-function isDiscordCdnUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" && ATTACHMENT_HOSTS.has(url.hostname);
-  } catch {
-    return false;
-  }
 }
 
 export interface DiscordStateExport {

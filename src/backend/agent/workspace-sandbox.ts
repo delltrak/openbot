@@ -1,11 +1,12 @@
-import { access, constants, lstat, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, readlink, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { type AgentProviderId, type AgentSummary, workspaceAccessEnforced } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
 import { Effect, Schema } from "effect";
+import { addedFolderAccess, addedFolderRealPath, onStalledFolder } from "../added-folder-state";
 import { isMissingFileError } from "../file-errors";
-import { isPathInside } from "../path-containment";
+import { folderRealPaths, insideFoldersOnDisk, isPathInside, resolveExisting } from "../path-containment";
 
 type SandboxedAgent = Pick<AgentSummary, "id" | "access" | "additionalFolders" | "provider" | "workspacePath">;
 
@@ -21,49 +22,53 @@ export function codexApprovalPolicy(agent: Pick<AgentSummary, "access">, asksFir
 
 const foundFolders = new Map<string, boolean>();
 const unwritableFolders = new Set<string>();
+const refusedFolders = new Set<string>();
+const addedWriteAreas = new Set<string>();
 
-type FolderAgent = Pick<AgentSummary, "id" | "additionalFolders">;
+type FolderAgent = Pick<AgentSummary, "id" | "additionalFolders"> & { channelFolders?: readonly string[] };
 
-let channelFoldersOf: (agentId: string) => readonly string[] = () => [];
+type ChannelFolderSource = (agentId: string, channelId?: string) => readonly string[];
 
-export function setChannelFolderSource(source: (agentId: string) => readonly string[]): void {
+let channelFoldersOf: ChannelFolderSource = () => [];
+
+export function setChannelFolderSource(source: ChannelFolderSource): void {
   channelFoldersOf = source;
+}
+
+export function withFoldersOfChannel<Agent extends FolderAgent>(agent: Agent, channelId: string | null): Agent {
+  return { ...agent, channelFolders: channelId === null ? [] : channelFoldersOf(agent.id, channelId) };
 }
 
 export function effectiveAgentFolders(agent: FolderAgent): string[] {
   const own = agent.additionalFolders ?? [];
-  return [...own, ...channelFoldersOf(agent.id).filter((folder) => !own.includes(folder))];
+  const shared = agent.channelFolders ?? channelFoldersOf(agent.id);
+  return [...own, ...shared.filter((folder) => !own.includes(folder))];
 }
 
 export const checkAgentFolders = Effect.fn("checkAgentFolders")(function* (agent: FolderAgent) {
   const folders = effectiveAgentFolders(agent);
-  const found = yield* Effect.promise(() =>
-    Promise.all(
-      folders.map((folder) =>
-        stat(folder).then(
-          (stats) => stats.isDirectory(),
-          () => false,
-        ),
-      ),
-    ),
-  );
-  for (const [index, folder] of folders.entries()) foundFolders.set(folder, found[index] === true);
-  if (process.platform !== "linux") return;
-  const writable = yield* Effect.promise(() => Promise.all(folders.map(isWritableFolder)));
+  const states = yield* Effect.forEach(folders, addedFolderAccess, { concurrency: "unbounded" });
   for (const [index, folder] of folders.entries()) {
-    if (writable[index]) unwritableFolders.delete(folder);
+    const state = states[index];
+    foundFolders.set(folder, state?.directory === true);
+    if (process.platform !== "linux") continue;
+    if (state?.writable) unwritableFolders.delete(folder);
     else unwritableFolders.add(folder);
   }
 });
 
-const isWritableFolder = (folder: string) =>
-  access(folder, constants.W_OK).then(
-    () => true,
-    () => false,
-  );
-
 export function unwritableAgentFolders(agent: FolderAgent): string[] {
   return existingAgentFolders(agent).filter((folder) => unwritableFolders.has(folder));
+}
+
+export function leaveOutRefusedFolders(folders: readonly string[]): void {
+  for (const folder of folders) refusedFolders.add(folder);
+}
+
+export function refusedAgentFolders(agent: FolderAgent & Pick<AgentSummary, "access">): string[] {
+  return workspaceAccessEnforced(agent)
+    ? existingAgentFolders(agent).filter((folder) => refusedFolders.has(folder))
+    : [];
 }
 
 export function existingAgentFolders(agent: FolderAgent): string[] {
@@ -97,6 +102,19 @@ export function confinedWritesAllowed(
   );
 }
 
+export function confinedReadsAllowed(
+  agent: Parameters<typeof confinedWritesAllowed>[0],
+  sharedRoot: string,
+  paths: readonly string[],
+): boolean {
+  if (!confinedWritesAllowed(agent, sharedRoot, paths)) return false;
+  const roots = workspaceWritableRoots(agent, sharedRoot).map(resolveExisting);
+  const excluded = workspaceExcludedFolders(agent).flatMap(folderRealPaths);
+  return paths.every(
+    (path) => roots.some((root) => isPathInside(root, resolveExisting(path))) && !insideFoldersOnDisk(path, excluded),
+  );
+}
+
 export type CodexSandboxPolicy =
   | { type: "dangerFullAccess" }
   | {
@@ -115,13 +133,15 @@ export function agentWriteAreas(
   agents: readonly Pick<AgentSummary, "id" | "access" | "additionalFolders" | "workspacePath">[],
   sharedRoot: string,
 ): string[] {
+  const confined = agents.filter(workspaceAccessEnforced);
+  const added = confined.flatMap(effectiveAgentFolders);
+  for (const folder of added) addedWriteAreas.add(folder);
   return [
     ...new Set([
       sharedRoot,
       ...workspaceTemporaryPaths(),
-      ...agents
-        .filter(workspaceAccessEnforced)
-        .flatMap((agent) => [agent.workspacePath, ...effectiveAgentFolders(agent)]),
+      ...confined.map(({ workspacePath }) => workspacePath),
+      ...added,
     ]),
   ];
 }
@@ -154,7 +174,21 @@ export const linkSafeRealPaths = Effect.fn("linkSafeRealPaths")(function* (
 });
 
 const realWriteAreas = (paths: readonly string[], writeAreas: readonly string[]) =>
-  Effect.forEach([...new Set([...writeAreas, ...paths])], realOrResolved, { concurrency: "unbounded" });
+  Effect.forEach(
+    [...new Set([...writeAreas, ...paths])],
+    (path) => realWriteArea(path).pipe(Effect.map((real) => [path, real] as const)),
+    { concurrency: "unbounded" },
+  ).pipe(Effect.map((areas): WriteAreas => new Map(areas)));
+
+const UNREAD_AREA = null;
+type WriteAreas = ReadonlyMap<string, string | typeof UNREAD_AREA>;
+
+const realWriteArea = Effect.fn("realWriteArea")(function* (path: string) {
+  if (!addedWriteAreas.has(path)) return yield* realOrResolved(path);
+  const real = yield* addedFolderRealPath(path);
+  if (real.read) return real.path ?? resolve(path);
+  return onStalledFolder(path) ? resolve(path) : UNREAD_AREA;
+});
 
 export class WorkspaceLinkRefused extends Schema.TaggedError<WorkspaceLinkRefused>()("WorkspaceLinkRefused", {
   cause: Schema.Defect(),
@@ -165,10 +199,11 @@ const linkFreePaths = Effect.fn("linkFreePaths")(function* (paths: readonly stri
   return yield* Effect.forEach(paths, (path) => linkFreePath(path, areas), { concurrency: "unbounded" });
 });
 
-const linkFreePath = Effect.fn("linkFreePath")(function* (path: string, areas: readonly string[]) {
+const linkFreePath = Effect.fn("linkFreePath")(function* (path: string, areas: WriteAreas) {
   const real = yield* fixedRealPath(path, areas);
   if (real !== null) return real;
-  if ((yield* realOrResolved(path)) === resolve(path)) return path;
+  if (onStalledFolder(path)) return path;
+  if (areas.get(path) !== UNREAD_AREA && (yield* realOrResolved(path)) === resolve(path)) return path;
   return yield* Effect.fail(
     new WorkspaceLinkRefused({ cause: new Error(sourceText("error.agent.codexSandboxLinkRefused")) }),
   );
@@ -193,8 +228,8 @@ export const providerWorkspace = Effect.fn("providerWorkspace")(function* (
 
 const MAX_LINKS = 40;
 
-const fixedRealPath = Effect.fn("fixedRealPath")(function* (path: string, areas: readonly string[]) {
-  if (!isAbsolute(path)) return null;
+const fixedRealPath = Effect.fn("fixedRealPath")(function* (path: string, areas: WriteAreas) {
+  if (!isAbsolute(path) || onStalledFolder(path) || areas.get(path) === UNREAD_AREA) return null;
   let real = parse(path).root;
   const pending = pathNames(path.slice(real.length));
   let links = 0;
@@ -234,9 +269,11 @@ const pathEntry = Effect.fn("pathEntry")(function* (path: string) {
   return target === null ? ({ kind: "unknown" } satisfies PathEntry) : ({ kind: "link", target } satisfies PathEntry);
 });
 
-const insideWriteArea = Effect.fn("insideWriteArea")(function* (path: string, areas: readonly string[]) {
+const insideWriteArea = Effect.fn("insideWriteArea")(function* (path: string, areas: WriteAreas) {
   const real = yield* realOrResolved(path);
-  return areas.some((area) => isPathInside(area, path) || isPathInside(area, real));
+  return [...areas.values()].some(
+    (area) => area === UNREAD_AREA || isPathInside(area, path) || isPathInside(area, real),
+  );
 });
 
 const realOrResolved = (path: string) =>
@@ -266,10 +303,11 @@ const sandboxWritableRoots = (
       );
 
 function codexWritableRoots(agent: WorkspaceAgent, sharedRoot: string): string[] {
+  const refused = refusedAgentFolders(agent);
   return [
     agent.workspacePath,
     sharedRoot,
-    ...existingAgentFolders(agent).filter((folder) => !unwritableFolders.has(folder)),
+    ...existingAgentFolders(agent).filter((folder) => !unwritableFolders.has(folder) && !refused.includes(folder)),
   ];
 }
 
@@ -279,12 +317,13 @@ export const codexSandboxPolicy = Effect.fn("codexSandboxPolicy")(function* (
   sharedRoot: string,
   writeAreas: readonly string[],
   workspaceRoots?: readonly string[],
+  networkAccess = true,
 ): Effect.fn.Return<CodexSandboxPolicy, WorkspaceLinkRefused> {
   if (!workspaceAccessEnforced(agent)) return { type: "dangerFullAccess" };
   return {
     type: "workspaceWrite",
     writableRoots: yield* sandboxWritableRoots(agent, provider, sharedRoot, writeAreas, workspaceRoots),
-    networkAccess: true,
+    networkAccess,
     excludeTmpdirEnvVar: false,
     excludeSlashTmp: false,
   };
@@ -297,12 +336,13 @@ export const codexSandboxConfig = Effect.fn("codexSandboxConfig")(function* (
   sharedRoot: string,
   writeAreas: readonly string[],
   workspaceRoots?: readonly string[],
+  networkAccess = true,
 ): Effect.fn.Return<CodexSandboxConfig, WorkspaceLinkRefused> {
   if (!workspaceAccessEnforced(agent)) return {};
   return {
     sandbox_workspace_write: {
       writable_roots: yield* sandboxWritableRoots(agent, "codex", sharedRoot, writeAreas, workspaceRoots),
-      network_access: true,
+      network_access: networkAccess,
     },
   };
 });

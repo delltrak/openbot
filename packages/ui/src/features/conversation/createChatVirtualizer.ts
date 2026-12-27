@@ -113,11 +113,7 @@ export function createChatVirtualizer<TScrollElement extends Element, TItemEleme
         writeScroll(offset, scroll, instance);
         return;
       }
-      if (options.followLatest) options.followLatest(element);
-      else {
-        const bottom = element.scrollHeight - element.clientHeight;
-        writeScroll(bottom, { ...scroll, adjustments: 0 }, instance);
-      }
+      options.followLatest?.(element);
     },
     overscan: 5,
     anchorTo: "end",
@@ -155,11 +151,11 @@ export function createChatVirtualizer<TScrollElement extends Element, TItemEleme
     const distanceFromEnd = element ? element.scrollHeight - element.scrollTop : undefined;
     drawFrom = index;
     flush(refresh);
-    const drawnRows = [...unmeasuredRows];
+    const drawnHeights = [...unmeasuredRows]
+      .filter((row) => row.isConnected)
+      .map((row) => [row, Math.round(row.getBoundingClientRect().height)] as const);
     measureNewRows();
-    for (const row of drawnRows)
-      if (row.isConnected)
-        virtualizer.resizeItem(virtualizer.indexFromElement(row), Math.round(row.getBoundingClientRect().height));
+    for (const [row, height] of drawnHeights) virtualizer.resizeItem(virtualizer.indexFromElement(row), height);
     if (element && distanceFromEnd !== undefined) {
       element.scrollTop = element.scrollHeight - distanceFromEnd;
       reportLiveScrollOffset(element);
@@ -370,9 +366,7 @@ export function createChatVirtualizer<TScrollElement extends Element, TItemEleme
   });
 
   return {
-    getVirtualItems: () => {
-      return virtualItems();
-    },
+    getVirtualItems: virtualItems,
     getTotalSize: totalSize,
     isVirtualized: virtualized,
     measureElement: (element) => {

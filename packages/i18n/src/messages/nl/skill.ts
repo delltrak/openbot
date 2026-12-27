@@ -7,6 +7,7 @@ export const messages = {
   "skill.detailsDescription": "Details van {name}",
   "skill.assignedDescription": "Toegewezen vaardigheden voor {name}",
   "skill.addFromMarketplace": "Toevoegen uit marktplaats",
+  "skill.showLocal": "Lokale vaardigheden tonen",
   "skill.limitReached":
     "Deze agent heeft de limiet van {limit} vaardigheden bereikt. Verwijder een vaardigheid voordat je een nieuwe toevoegt.",
   "skill.managedOnHost": "De vaardigheden van deze agent worden op de host beheerd.",
@@ -58,8 +59,10 @@ export const messages = {
   "skill.local.add": "Vaardigheid toevoegen",
   "skill.local.loading": "Lokale vaardigheden laden…",
   "skill.local.empty": "Nog geen lokale vaardigheden.",
+  "skill.local.deleteDescription":
+    "De vaardigheid wordt uit de vaardighedenbibliotheek en van elke agent die haar heeft verwijderd, met haar lokale wijzigingen. Dit kun je niet ongedaan maken.",
+  "skill.local.deleteFailed": "Kan de vaardigheid niet verwijderen. Probeer het opnieuw.",
   "skill.preview.label": "Voorvertoning van {name}",
-  "skill.preview.creator": "Door {name}",
   "skill.preview.examplePrompt": "Help me deze vaardigheid te gebruiken.",
   "skill.preview.try": "Vaardigheid proberen",
   "skill.preview.linkFailed": "Kan de link niet openen.",

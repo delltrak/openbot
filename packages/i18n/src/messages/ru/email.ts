@@ -20,6 +20,8 @@ export const messages = {
   "email.list.label": "Цепочки",
   "email.list.empty": "Нет писем",
   "email.list.noMatch": "Нет подходящих писем",
+  "email.list.unsearchable":
+    "Почтовый сервер {mailboxes} не поддерживает поиск писем. Ищите в веб-почте вашего почтового сервиса.",
   "email.list.clear": "Сбросить поиск и фильтры",
   "email.list.loading": "Загрузка почты",
 
@@ -229,6 +231,9 @@ export const messages = {
   "email.compose.send": "Отправить",
   "email.compose.sent": "Отправлено",
   "email.compose.saveFailed": "Черновик не сохранён",
+  "email.compose.senderReplaced": "Отправлено с адреса {address}",
+  "email.compose.senderReplacedHint":
+    "Gmail не использовал {alias}. Проверьте в Gmail, что адрес добавлен и подтверждён: Настройки > Аккаунты > Отправлять письма как.",
   "email.compose.failed": "Не удалось отправить письмо.",
   "email.compose.tooManyRecipients": "Укажите не более {limit} адресов в полях «Кому», «Копия» и «Скрытая».",
   "email.compose.invalidRecipients": "Исправьте адреса, выделенные красным.",

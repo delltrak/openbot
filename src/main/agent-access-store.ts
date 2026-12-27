@@ -75,15 +75,7 @@ export function agentAccessSnapshot(
   }
   const stored = state === "closed" ? EMPTY : state;
   if (member.role === "member") return { revision: stored.revision, mine };
-  const visible = new Set(shown);
-  const only = (levels: AgentAccessLevels) =>
-    Object.fromEntries(Object.entries(levels).filter(([agentId]) => visible.has(agentId)));
-  return {
-    revision: stored.revision,
-    mine,
-    everyone: only(stored.everyone),
-    roles: stored.roles.map((role) => ({ ...role, agents: only(role.agents), memberIds: [...role.memberIds] })),
-  };
+  return { mine, ...onlyAgents(stored, new Set(shown)) };
 }
 
 function mergeShown(
@@ -228,6 +220,18 @@ export class AgentAccessStore {
       const changed =
         everyone !== state.everyone || roles.some((role, index) => role.agents !== state.roles[index]?.agents);
       return changed ? { everyone, roles } : "unchanged";
+    });
+  }).bind(this);
+
+  readonly copyServer = Effect.fn("AgentAccessStore.copyServer")(function* (
+    this: AgentAccessStore,
+    sourceServerId: string,
+    serverId: string,
+  ) {
+    yield* this.#replace(serverId, () => {
+      const source = this.#servers.get(sourceServerId);
+      if (this.#closed || !source) return "unchanged";
+      return { everyone: source.everyone, roles: source.roles.map((role) => ({ ...role, memberIds: [] })) };
     });
   }).bind(this);
 

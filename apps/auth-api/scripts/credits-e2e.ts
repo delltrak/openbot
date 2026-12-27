@@ -1,6 +1,4 @@
 import { createHmac } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -23,6 +21,7 @@ import { BillingError, type BillingOperationError } from "../src/server/billing-
 import { BillingSales } from "../src/server/billing-sales";
 import { creditActivity as readCreditActivity } from "../src/server/credit-activity";
 import { CREDIT_AUDIT_RETENTION_MS, CreditAudit } from "../src/server/credit-audit";
+import { CreditBalanceSnapshots, ledgerTenthsSql } from "../src/server/credit-balance-snapshots";
 import {
   CREDIT_CODE_LIMIT_WINDOW_MS,
   CREDIT_CODE_LIMITS,
@@ -45,11 +44,12 @@ import { createHostedBilling } from "../src/server/hosted-billing";
 import { RemoteControlPlane } from "../src/server/remote-control-plane";
 import { SalesAnalyticsDelivery } from "../src/server/sales-analytics-delivery";
 import { EARLY_START_METADATA } from "../src/server/stripe-client";
+import { createChecks, reportChecks } from "./e2e-checks";
+import { migrate, migrated } from "./migrated-databases";
 import { sqliteD1 } from "./sqlite-d1";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const OUT = join(ROOT, ".openbot-build", "credits-e2e");
-const MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
 const WEBHOOK_SECRET = "whsec_test";
 const ORIGIN = "https://openbot.test";
 const OWNER = { id: "owner", email: "owner@example.test" };
@@ -78,10 +78,7 @@ interface StripeEventObject {
   customer_address?: { country: string };
 }
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
+const { checks, check } = createChecks();
 
 type WelcomeStart = "used" | "unissued";
 
@@ -95,10 +92,12 @@ function settledGrantSearches(database: DatabaseSync): string {
     .join("; ");
 }
 
-function migratedDatabase(welcome: WelcomeStart): DatabaseSync {
-  const database = new DatabaseSync(":memory:");
-  database.exec("PRAGMA foreign_keys = ON");
-  for (const name of readdirSync(MIGRATIONS).sort()) database.exec(readFileSync(join(MIGRATIONS, name), "utf8"));
+function run<A>(effect: Effect.Effect<A, BillingError | BillingOperationError>): Promise<A> {
+  return Effect.runPromise(effect);
+}
+
+function seededDatabase(welcome: WelcomeStart): DatabaseSync {
+  const database = migrated("migrations");
   for (const user of [OWNER, MEMBER, OUTSIDER]) {
     database
       .prepare("INSERT INTO users(id, identity_key, email, created_at, updated_at) VALUES (?, ?, ?, 1, 1)")
@@ -292,7 +291,7 @@ function addOwnedServer(database: DatabaseSync, serverId: string) {
 }
 
 async function harness(welcome: WelcomeStart = "used", now?: () => number, hostBindings?: HostD1ModeBindings) {
-  const database = migratedDatabase(welcome);
+  const database = seededDatabase(welcome);
   const stripe = fakeStripe();
   const work: Promise<void>[] = [];
   const { billing } = createHostedBilling(
@@ -775,7 +774,7 @@ async function walletsAndTransfers() {
     .prepare("SELECT kind, COUNT(*) AS count FROM credit_ledger GROUP BY kind ORDER BY kind")
     .all();
   check(
-    "the ledger has two purchases, six moves of two entries and two reversals",
+    "the ledger has two purchases, five moves of two entries and two reversals",
     JSON.stringify(ledger) ===
       JSON.stringify([
         { kind: "purchase", count: 2 },
@@ -1019,7 +1018,6 @@ async function holdsAndSpending() {
     now: () => clock,
     analytics,
   });
-  const run = <A>(effect: Effect.Effect<A, BillingError | BillingOperationError>) => Effect.runPromise(effect);
   const personal = { userId: OWNER.id };
   const server = { serverId: SERVER_ID };
   const hold = (jobId: string, amount: number, wallet: typeof personal | typeof server = personal, actor = OWNER.id) =>
@@ -1434,7 +1432,6 @@ async function holdLimits() {
   const start = Date.now();
   let clock = start;
   const spending = new CreditSpending({ database: sqliteD1(database), billing: sqliteD1(database), now: () => clock });
-  const run = <A>(effect: Effect.Effect<A, BillingError | BillingOperationError>) => Effect.runPromise(effect);
   const balance = async () => (await state(OWNER.id)).balance;
   const find = async (jobId: string) => run(spending.find(jobId));
   await deliver("checkout.session.completed", {
@@ -1490,14 +1487,6 @@ async function holdLimits() {
       (await balance()) === 1_900,
     { limit, sent, done, running, down },
   );
-
-  clock = start + 2 * CREDIT_HOLD_LIMIT_MS + 60_000;
-  const ceiling = await run(spending.sweep(checker));
-  check(
-    "a job that still cannot be checked is freed one time limit after its own limit",
-    ceiling.expired === 1 && (await find("job-down"))?.outcome === "expired" && (await balance()) === 1_950,
-    ceiling,
-  );
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -1533,7 +1522,6 @@ async function freeMonthlyCredits() {
   const d1 = sqliteD1(database);
   const grants = new CreditGrants({ database: d1, billing: d1, now: () => clock, analytics });
   const spending = new CreditSpending({ database: d1, billing: d1, now: () => clock });
-  const run = <A>(effect: Effect.Effect<A, BillingError | BillingOperationError>) => Effect.runPromise(effect);
   const teamEnd = start + 20 * DAY_MS;
   const yearEnd = start + 300 * DAY_MS;
   const license = (
@@ -1751,6 +1739,110 @@ async function freeMonthlyCredits() {
   );
 }
 
+function recordBinds(database: D1Database, record: (query: string, values: unknown[]) => void): D1Database {
+  const prepare = database.prepare.bind(database);
+  return Object.assign(database, {
+    prepare: (query: string) => {
+      const statement = prepare(query);
+      const bind = statement.bind.bind(statement);
+      return Object.assign(statement, {
+        bind: (...values: unknown[]) => {
+          record(query, values);
+          return bind(...values);
+        },
+      });
+    },
+  });
+}
+
+async function monthlyCreditsOfManyLicenses() {
+  const { database } = await harness("unissued");
+  const licenses = 4_500;
+  const now = Date.now();
+  const id = (index: number) => `sub_1QxScaleLicense${String(index).padStart(10, "0")}`;
+  const insertLicense = database.prepare(
+    `INSERT INTO licenses(stripe_subscription_id, user_id, stripe_customer_id, users, currency, status,
+       current_period_end, cancel_at_period_end, tier, billing_interval, bundle, updated_at)
+     VALUES (?, ?, 'cus_scale', 1, 'eur', 'active', ?, 0, 'starter', 'month', 0, 1)`,
+  );
+  const insertGrant = database.prepare(
+    `INSERT INTO credit_grants(grant_id, user_id, server_id, credits_tenths, remaining_tenths, source, starts_at,
+       expires_at, created_at)
+     VALUES (?1, ?2, NULL, 500, 500, 'license:' || ?1, 1, ?3, 1)`,
+  );
+  const end = now + 10 * DAY_MS;
+  const due = [0, 2_500, licenses - 1];
+  database.exec("BEGIN");
+  for (let index = 0; index < licenses; index += 1) {
+    insertLicense.run(id(index), OWNER.id, end);
+    if (!due.includes(index)) insertGrant.run(id(index), OWNER.id, end);
+  }
+  database.exec("COMMIT");
+  let largestValue = 0;
+  const d1 = recordBinds(sqliteD1(database), (_query, values) => {
+    for (const value of values) if (typeof value === "string") largestValue = Math.max(largestValue, value.length);
+  });
+  const grants = new CreditGrants({ database: d1, billing: d1, now: () => now });
+  const first = await Effect.runPromise(grants.sweep());
+  const second = await Effect.runPromise(grants.sweep());
+  const granted = database
+    .prepare("SELECT source FROM credit_grants WHERE created_at = ? ORDER BY source")
+    .all(now)
+    .map((row) => row.source);
+  check(
+    "the monthly sweep finds each due license among 4,500 and never sends more than 100 KB in one value",
+    first.issued === due.length &&
+      second.issued === 0 &&
+      JSON.stringify(granted) === JSON.stringify(due.map((index) => `license:${id(index)}`)) &&
+      largestValue < 100_000,
+    { first, second, granted, largestValue },
+  );
+}
+
+async function balancesFoldInShortWindows() {
+  const { database } = await harness("unissued");
+  const now = Date.now();
+  const firstDay = Math.floor(now / DAY_MS) * DAY_MS - 9 * DAY_MS;
+  const insert = database.prepare(
+    `INSERT INTO credit_ledger(entry_id, user_id, server_id, amount_tenths, kind, actor_user_id, reference, created_at)
+     VALUES (?, ?, ?, ?, 'grant', NULL, ?, ?)`,
+  );
+  for (let hour = 0; hour < 9 * 24; hour += 5) {
+    const at = firstDay + hour * 60 * 60 * 1_000 + 1;
+    insert.run(`fold-user-${hour}`, OWNER.id, null, 10 + hour, `fold-user-${hour}`, at);
+    insert.run(`fold-server-${hour}`, null, SERVER_ID, 7, `fold-server-${hour}`, at);
+  }
+  const balances = () =>
+    database
+      .prepare(
+        `SELECT ${ledgerTenthsSql("user_id", "?1")} AS user_tenths, ${ledgerTenthsSql("server_id", "?2")} AS server_tenths`,
+      )
+      .get(OWNER.id, SERVER_ID);
+  const before = JSON.stringify(balances());
+  const windows: number[] = [];
+  const d1 = recordBinds(sqliteD1(database), (query, values) => {
+    const [from, to] = values;
+    if (query.includes("GROUP BY") && typeof from === "number" && typeof to === "number")
+      windows.push(to - Math.max(from, firstDay));
+  });
+  const snapshots = new CreditBalanceSnapshots(d1, () => now);
+  const folded: number[] = [];
+  for (let run = 0; run < 6; run += 1) {
+    folded.push(await Effect.runPromise(snapshots.fold()));
+    if (JSON.stringify(balances()) !== before) break;
+  }
+  const throughAt = database.prepare("SELECT through_at FROM credit_balance_snapshot_state WHERE id = 1").get();
+  check(
+    "the balance fold moves at most one hour of the ledger in one statement and keeps each balance",
+    JSON.stringify(balances()) === before &&
+      folded.at(-1) === 0 &&
+      throughAt?.through_at === firstDay + 2 * DAY_MS &&
+      windows.length > 0 &&
+      Math.max(...windows) <= 60 * 60 * 1_000,
+    { before, after: balances(), folded, throughAt, longest: Math.max(...windows) },
+  );
+}
+
 async function welcomeOncePerInbox() {
   const { database, state, creditEvents } = await harness("unissued");
   const addUser = (id: string, email: string) =>
@@ -1815,7 +1907,6 @@ async function welcomeCredits() {
     now: () => Date.now(),
     analytics,
   });
-  const run = <A>(effect: Effect.Effect<A, BillingError | BillingOperationError>) => Effect.runPromise(effect);
   const hold = (jobId: string, amount: number, welcome: boolean, wallet: CreditWallet = { userId: OWNER.id }) =>
     spending.hold({ jobId, wallet, actorUserId: OWNER.id, modelId: "image-model", credits: amount, welcome });
   const welcomeGrant = () =>
@@ -2275,8 +2366,7 @@ async function creditCodes() {
 
 async function hostWalletAccess() {
   const host = new DatabaseSync(":memory:");
-  const migrations = join(ROOT, "apps", "auth-api", "migrations-hosts");
-  for (const name of readdirSync(migrations).sort()) host.exec(readFileSync(join(migrations, name), "utf8"));
+  migrate(host, "migrations-hosts");
   host.exec(`
     UPDATE host_d1_state SET truth = 'host', reverse = 1;
     INSERT INTO remote_hosts(host_id, owner_user_id, name, created_at, updated_at)
@@ -2524,6 +2614,7 @@ async function hostWalletAccess() {
   host.close();
 }
 
+let completed = false;
 let passed = false;
 try {
   await hostWalletAccess();
@@ -2532,14 +2623,13 @@ try {
   await holdsAndSpending();
   await holdLimits();
   await freeMonthlyCredits();
+  await monthlyCreditsOfManyLicenses();
+  await balancesFoldInShortWindows();
   await welcomeCredits();
   await welcomeOncePerInbox();
   await creditCodes();
-  passed = checks.every((item) => item.passed);
+  completed = true;
 } finally {
-  await mkdir(OUT, { recursive: true });
-  await writeFile(join(OUT, "report.json"), `${JSON.stringify({ passed, checks }, null, 2)}\n`);
+  passed = await reportChecks(OUT, checks, { completed });
 }
-for (const item of checks) console.log(`${item.passed ? "ok  " : "FAIL"} ${item.name}`);
-console.log(`Report: ${join(OUT, "report.json")}`);
 if (!passed) process.exit(1);

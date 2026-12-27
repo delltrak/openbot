@@ -1,5 +1,10 @@
 import { agentProviderDescriptor, type ManagedProviderId } from "@openbot/contracts/agent-providers";
-import { CLEARABLE_STORAGE_CATEGORIES, type ClearableStorageCategory } from "@openbot/contracts/ipc";
+import { isStudioProject } from "@openbot/contracts/game-studio";
+import {
+  CLEARABLE_STORAGE_CATEGORIES,
+  type ClearableStorageCategory,
+  storageSharePercent,
+} from "@openbot/contracts/ipc";
 import { isOneOf } from "@openbot/contracts/runtime-values";
 import type { AppFormat, AppTextKey, AppTranslate } from "@openbot/i18n";
 import {
@@ -22,13 +27,10 @@ import { FileList } from "./FileList";
 import {
   type AgentStorageRow,
   type ConversationStorageRow,
-  chatCountLabel,
-  fileCountLabel,
   STORAGE_CATEGORY_LABELS,
   type StorageBreakdown,
   type StoredFileAction,
   type StoredFileRow,
-  sharePercent,
   sharePercentLabel,
   storageGroupTotals,
   storageTotal,
@@ -40,18 +42,18 @@ export type StorageScanState = "scanning" | "ready" | "error";
 export interface StorageOverviewProps {
   hostName: string;
   state: StorageScanState;
-  scanProgress?: number;
   error?: string | null;
   scannedAt?: string | null;
   breakdown: readonly StorageBreakdown[];
   freeBytes?: number | null;
   hostedPlan?: boolean;
-  agents: readonly AgentProfile[];
+  agents: readonly AgentProfile[] | undefined;
   agentUsage: readonly AgentStorageRow[];
   conversations: readonly ConversationStorageRow[];
   files: readonly StoredFileRow[];
   now?: Date;
   onRescan: () => void;
+  opensApps: boolean;
   onOpenAgent: (agentId: string) => void;
   onOpenConversation: (conversationId: string) => void;
   canManage?: boolean;
@@ -59,9 +61,12 @@ export interface StorageOverviewProps {
   runtimeBytes?: number;
   runtimeProviders?: readonly ManagedProviderId[];
   onRemoveRuntimes?: () => void | Promise<void>;
+  gameEngineBytes?: number;
+  onRemoveGameEngine?: () => void | Promise<void>;
   onPreviewFile: (file: StoredFileRow) => void;
   onFileAction: (file: StoredFileRow, action: StoredFileAction) => void | Promise<void>;
   machine?: JSX.Element;
+  retention?: JSX.Element;
 }
 
 const LARGEST_CHATS = 5;
@@ -81,20 +86,41 @@ export function StorageOverview(props: StorageOverviewProps) {
     ...(props.onRemoveRuntimes && props.runtimeBytes
       ? [{ category: "runtimes" as const, bytes: props.runtimeBytes, providers: props.runtimeProviders ?? [] }]
       : []),
+    ...(props.onRemoveGameEngine && props.gameEngineBytes
+      ? [{ category: "gameEngine" as const, bytes: props.gameEngineBytes }]
+      : []),
   ]);
   const removableBytes = () => removable().reduce((sum, entry) => sum + entry.bytes, 0);
+  const missingAgentName = () =>
+    props.agents === undefined ? t("chat.message.agentFallback") : t("files.storage.removedAgent");
   const agentRows = createMemo(() =>
     [...props.agentUsage]
       .sort((left, right) => right.bytes - left.bytes)
-      .map((row) => ({ ...row, agent: props.agents.find((agent) => agent.id === row.agentId) })),
+      .map((row): AgentRow => {
+        const agent = props.agents?.find((candidate) => candidate.id === row.agentId);
+        return {
+          ...row,
+          agent,
+          name: agent?.name ?? missingAgentName(),
+          game: agent !== undefined && isStudioProject(agent),
+        };
+      }),
   );
-  const largestAgentBytes = () => agentRows()[0]?.bytes ?? 0;
+  const clear = (category: CleanupCategory) => {
+    if (category === "runtimes") return props.onRemoveRuntimes?.();
+    if (category === "gameEngine") return props.onRemoveGameEngine?.();
+    return props.onClear(category);
+  };
   const largestChats = createMemo(() =>
     [...props.conversations].sort((left, right) => right.bytes - left.bytes).slice(0, LARGEST_CHATS),
   );
   const filesBytes = () => props.files.reduce((sum, file) => sum + file.size, 0);
   const agentName = (agentId: string) =>
-    props.agents.find((agent) => agent.id === agentId)?.name ?? t("files.storage.removedAgent");
+    props.agents?.find((agent) => agent.id === agentId)?.name ?? missingAgentName();
+  const canOpen = (agentId: string) => {
+    const agent = props.agents?.find((candidate) => candidate.id === agentId);
+    return props.opensApps || agent === undefined || !isStudioProject(agent);
+  };
 
   return (
     <Show
@@ -119,7 +145,6 @@ export function StorageOverview(props: StorageOverviewProps) {
             label={t("files.storage.allFilesOn", { host: props.hostName })}
             files={props.files}
             agents={props.agents}
-            showConversation
             groupByDay
             now={props.now}
             canDelete={props.canManage}
@@ -168,12 +193,7 @@ export function StorageOverview(props: StorageOverviewProps) {
           </div>
 
           <Show when={props.state === "scanning"}>
-            <Progress
-              class="storage-scan-progress"
-              value={props.scanProgress ?? 0}
-              indeterminate={props.scanProgress === undefined}
-              aria-label={t("files.storage.measuringStorage")}
-            />
+            <Progress class="storage-scan-progress" indeterminate aria-label={t("files.storage.measuringStorage")} />
           </Show>
 
           <Show when={props.state === "error"}>
@@ -200,58 +220,20 @@ export function StorageOverview(props: StorageOverviewProps) {
           </Show>
         </section>
 
-        <Show when={agentRows().length > 0}>
-          <section class="storage-section" aria-labelledby={`${headingId}-agents`}>
-            <h3 id={`${headingId}-agents`} class="storage-section-heading">
-              {t("files.storage.agents")}
-            </h3>
-            <ul class="storage-rows">
-              <For each={agentRows()}>
-                {(row) => (
-                  <li>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      class="storage-row"
-                      aria-label={t("files.storage.rowLabel", {
-                        name: row.agent?.name ?? t("files.storage.removedAgent"),
-                        size: format.fileSize(row.bytes),
-                      })}
-                      data-cuelume-tap="navigate"
-                      onClick={() => props.onOpenAgent(row.agentId)}
-                    >
-                      <AgentAvatar
-                        agent={row.agent}
-                        seed={row.agent ? undefined : row.agentId}
-                        class="storage-row-avatar"
-                      />
-                      <span class="storage-row-copy">
-                        <span class="storage-row-title">{row.agent?.name ?? t("files.storage.removedAgent")}</span>
-                        <span class="storage-row-meta">
-                          {fileCountLabel(row.fileCount, t)} · {chatCountLabel(row.conversationCount, t)}
-                        </span>
-                      </span>
-                      <span class="storage-row-share" aria-hidden="true">
-                        <span
-                          class="storage-row-share-fill"
-                          style={{
-                            width: `${largestAgentBytes() > 0 ? (row.bytes / largestAgentBytes()) * 100 : 0}%`,
-                          }}
-                        />
-                      </span>
-                      <span class="storage-row-size">
-                        {format.fileSize(row.bytes)}
-                        <span class="storage-row-percent">
-                          {sharePercentLabel(sharePercent(row.bytes, total()), format)}
-                        </span>
-                      </span>
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </section>
-        </Show>
+        {props.retention}
+
+        <AgentRows
+          title={t("files.storage.agents")}
+          rows={agentRows().filter((row) => !row.game)}
+          total={total()}
+          onOpen={props.onOpenAgent}
+        />
+        <AgentRows
+          title={t("files.games")}
+          rows={agentRows().filter((row) => row.game)}
+          total={total()}
+          onOpen={props.opensApps ? props.onOpenAgent : undefined}
+        />
 
         <Show when={largestChats().length > 0}>
           <section class="storage-section" aria-labelledby={`${headingId}-chats`}>
@@ -262,25 +244,21 @@ export function StorageOverview(props: StorageOverviewProps) {
               <For each={largestChats()}>
                 {(chat) => (
                   <li>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      class="storage-row"
-                      aria-label={t("files.storage.rowLabel", { name: chat.title, size: format.fileSize(chat.bytes) })}
-                      data-cuelume-tap="navigate"
-                      onClick={() => props.onOpenConversation(chat.id)}
+                    <StorageRow
+                      label={t("files.storage.rowLabel", { name: chat.title, size: format.fileSize(chat.bytes) })}
+                      onOpen={canOpen(chat.agentId) ? () => props.onOpenConversation(chat.id) : undefined}
                     >
                       <span class="storage-row-copy">
                         <span class="storage-row-title" title={chat.title}>
                           {chat.title}
                         </span>
                         <span class="storage-row-meta">
-                          {agentName(chat.agentId)} · {fileCountLabel(chat.fileCount, t)} ·{" "}
+                          {agentName(chat.agentId)} · {t("files.count", { count: chat.fileCount })} ·{" "}
                           {t("files.messageCount", { count: chat.messageCount })}
                         </span>
                       </span>
                       <span class="storage-row-size">{format.fileSize(chat.bytes)}</span>
-                    </Button>
+                    </StorageRow>
                   </li>
                 )}
               </For>
@@ -308,7 +286,7 @@ export function StorageOverview(props: StorageOverviewProps) {
                   </span>
                   <span class="storage-row-size">
                     {format.fileSize(filesBytes())}
-                    <span class="storage-row-percent">{fileCountLabel(props.files.length, t)}</span>
+                    <span class="storage-row-percent">{t("files.count", { count: props.files.length })}</span>
                   </span>
                   <ChevronRight class="storage-row-chevron" aria-hidden="true" />
                 </Button>
@@ -322,10 +300,95 @@ export function StorageOverview(props: StorageOverviewProps) {
             entries={removable()}
             totalBytes={removableBytes()}
             disabled={props.state === "scanning"}
-            onClear={(category) => (category === "runtimes" ? props.onRemoveRuntimes?.() : props.onClear(category))}
+            onClear={clear}
           />
         </Show>
       </div>
+    </Show>
+  );
+}
+
+interface AgentRow extends AgentStorageRow {
+  agent: AgentProfile | undefined;
+  name: string;
+  game: boolean;
+}
+
+function AgentRows(props: {
+  title: string;
+  rows: readonly AgentRow[];
+  total: number;
+  onOpen: ((agentId: string) => void) | undefined;
+}) {
+  const { t, format } = useText();
+  const headingId = `storage-agents-${createUniqueId()}`;
+  const largest = () => props.rows[0]?.bytes ?? 0;
+  return (
+    <Show when={props.rows.length > 0}>
+      <section class="storage-section" aria-labelledby={headingId}>
+        <h3 id={headingId} class="storage-section-heading">
+          {props.title}
+        </h3>
+        <ul class="storage-rows">
+          <For each={props.rows}>
+            {(row) => (
+              <li>
+                <StorageRow
+                  label={t("files.storage.rowLabel", {
+                    name: row.name,
+                    size: format.fileSize(row.bytes),
+                  })}
+                  onOpen={props.onOpen && (() => props.onOpen?.(row.agentId))}
+                >
+                  <AgentAvatar
+                    agent={row.agent}
+                    seed={row.agent ? undefined : row.agentId}
+                    class="storage-row-avatar"
+                  />
+                  <span class="storage-row-copy">
+                    <span class="storage-row-title">{row.name}</span>
+                    <Show when={!row.game}>
+                      <span class="storage-row-meta">
+                        {t("files.count", { count: row.fileCount })} ·{" "}
+                        {t("files.chatCount", { count: row.conversationCount })}
+                      </span>
+                    </Show>
+                  </span>
+                  <span class="storage-row-share" aria-hidden="true">
+                    <span
+                      class="storage-row-share-fill"
+                      style={{ width: `${largest() > 0 ? (row.bytes / largest()) * 100 : 0}%` }}
+                    />
+                  </span>
+                  <span class="storage-row-size">
+                    {format.fileSize(row.bytes)}
+                    <span class="storage-row-percent">
+                      {sharePercentLabel(storageSharePercent(row.bytes, props.total), format)}
+                    </span>
+                  </span>
+                </StorageRow>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
+    </Show>
+  );
+}
+
+function StorageRow(props: { label: string; onOpen: (() => void) | undefined; children: JSX.Element }) {
+  return (
+    <Show when={props.onOpen} fallback={<div class="storage-row">{props.children}</div>}>
+      <Button
+        type="button"
+        variant="ghost"
+        class="storage-row"
+        aria-label={props.label}
+        data-cuelume-tap="navigate"
+        onClick={() => props.onOpen?.()}
+      >
+        {props.children}
+      </Button>
     </Show>
   );
 }
@@ -363,7 +426,7 @@ function relativeTime(iso: string, now: Date, t: AppTranslate, format: AppFormat
   return format.date(new Date(iso), { month: "short", day: "numeric" });
 }
 
-type CleanupCategory = ClearableStorageCategory | "runtimes";
+type CleanupCategory = ClearableStorageCategory | "runtimes" | "gameEngine";
 
 interface CleanupEntry {
   category: CleanupCategory;
@@ -371,16 +434,25 @@ interface CleanupEntry {
   providers?: readonly ManagedProviderId[];
 }
 
+const CLEANUP_LABELS = {
+  caches: STORAGE_CATEGORY_LABELS.caches,
+  logs: STORAGE_CATEGORY_LABELS.logs,
+  runtimes: STORAGE_CATEGORY_LABELS.runtimes,
+  gameEngine: "files.cleanup.gameEngine",
+} as const satisfies Record<CleanupCategory, AppTextKey>;
+
 const CLEANUP_DESCRIPTIONS = {
   caches: "files.cleanup.description.caches",
   logs: "files.cleanup.description.logs",
   runtimes: "files.cleanup.description.runtimes",
+  gameEngine: "files.cleanup.description.gameEngine",
 } as const satisfies Record<CleanupCategory, AppTextKey>;
 
 const CLEANUP_CONFIRM_TITLES = {
   caches: "files.cleanup.confirm.caches",
   logs: "files.cleanup.confirm.logs",
   runtimes: "files.cleanup.confirm.runtimes",
+  gameEngine: "files.cleanup.confirm.gameEngine",
 } as const satisfies Record<CleanupCategory, AppTextKey>;
 
 function cleanupDescription(entry: CleanupEntry, t: AppTranslate, format: AppFormat): string {
@@ -442,7 +514,7 @@ function StorageCleanup(props: {
           {(entry) => (
             <li class="storage-cleanup-row">
               <span class="storage-row-copy">
-                <span class="storage-row-title">{t(STORAGE_CATEGORY_LABELS[entry.category])}</span>
+                <span class="storage-row-title">{t(CLEANUP_LABELS[entry.category])}</span>
                 <span class="storage-row-meta">{cleanupDescription(entry, t, format)}</span>
               </span>
               <span class="storage-cleanup-actions">
@@ -453,7 +525,7 @@ function StorageCleanup(props: {
                   variant="secondary"
                   disabled={props.disabled}
                   aria-label={t("files.cleanup.clearCategory", {
-                    category: t(STORAGE_CATEGORY_LABELS[entry.category]),
+                    category: t(CLEANUP_LABELS[entry.category]),
                   })}
                   onClick={() => {
                     setError(null);

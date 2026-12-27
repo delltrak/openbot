@@ -1,10 +1,11 @@
-import type { WorkflowWebhookSecret } from "@openbot/contracts/ipc";
+import type { WorkflowTriggerType, WorkflowWebhookSecret } from "@openbot/contracts/ipc";
 import {
   type RoutineScheduleDraft,
+  routineDraftProblemCode,
   routineScheduleFromDraft,
   routineScheduleToDraft,
 } from "@openbot/team-client/routine-schedule-draft";
-import { Button, CopyButton, Play, toast, Zap } from "@openbot/ui";
+import { Button, CopyButton, toast, Zap } from "@openbot/ui";
 import { createSignal, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { RoutineSchedulePicker } from "../conversation/RoutineSchedulePicker";
@@ -15,53 +16,43 @@ import { DiscordTriggerRows } from "./workflow-discord-parts";
 import { EmailTriggerRows, emailTriggerDefaults } from "./workflow-email-parts";
 import { GitHubTriggerRows, useGitHubTriggerReady } from "./workflow-github-parts";
 import { knownTimeZone, localTimeZone, newTriggerSchedule, stableJson } from "./workflow-history";
-import { NodeShell, NodeToolbar, oneOf, useField, useLocked, useStepRun } from "./workflow-node-parts";
-import {
-  HOST_TYPES,
-  TRIGGER_CHOICES,
-  TRIGGER_DEFAULTS,
-  TRIGGER_TYPES,
-  type TriggerType,
-  triggerOffered,
-} from "./workflow-node-types";
+import { NodeRunButton, NodeShell, NodeToolbar, oneOf, useField, useLocked, useStepRun } from "./workflow-node-parts";
+import { HOST_TYPES, TRIGGER_CHOICES, TRIGGER_DEFAULTS, TRIGGER_TYPES, triggerOffered } from "./workflow-node-types";
 import { PlaceRow, SettingRow, SettingRows, SettingsFoot, StaticRow } from "./workflow-setting-rows";
 import { SlackTriggerRows } from "./workflow-slack-parts";
 import { TelegramTriggerRows } from "./workflow-telegram-parts";
 
-export function TriggerNode(props: {
-  id: string;
-  trigger?: TriggerType;
-  connectionId?: string;
-  placeId?: string;
-  webhookUrl?: string | undefined;
-  nextRun?: string | undefined;
-}) {
+export function TriggerNode(props: { id: string; webhookUrl?: string | undefined; nextRun?: string | undefined }) {
   const board = useBoard();
   const { t, format, errorMessage } = useText();
-  const [trigger, setTrigger] = useField<TriggerType>(
+  const [trigger, setTrigger] = useField<WorkflowTriggerType>(
     () => props.id,
     "trigger",
-    untrack(() => props.trigger ?? "schedule"),
+    "schedule",
     oneOf(TRIGGER_TYPES),
   );
-  const chooseTrigger = (value: TriggerType) => {
+  const chooseTrigger = (value: WorkflowTriggerType) => {
     const defaults = value === "email" ? emailTriggerDefaults(board.catalogs().email ?? []) : TRIGGER_DEFAULTS[value];
     const fromOther = trigger() !== value && HOST_TYPES.includes(trigger());
     if (!defaults || (board.field(props.id, "event") !== undefined && !fromOther)) return setTrigger(value);
     board.setFields(props.id, { trigger: value, ...defaults });
   };
-  const offered = (type: TriggerType) => type === trigger() || triggerOffered(type, board.features()?.triggers);
-  const [edited, setEdited] = createSignal<RoutineScheduleDraft>();
+  const offered = (type: WorkflowTriggerType) => type === trigger() || triggerOffered(type, board.features()?.triggers);
+  const [edited, setEdited] = createSignal<{ draft: RoutineScheduleDraft; saved: string }>();
+  const savedSchedule = () => board.schedule(props.id) ?? newTriggerSchedule();
   const schedule = () => {
-    const saved = board.schedule(props.id) ?? newTriggerSchedule();
+    const saved = savedSchedule();
     const draft = edited();
-    return draft && stableJson(routineScheduleFromDraft(draft)) === stableJson(saved)
-      ? draft
-      : routineScheduleToDraft(saved);
+    return draft && draft.saved === stableJson(saved) ? draft.draft : routineScheduleToDraft(saved);
   };
   const changeSchedule = (draft: RoutineScheduleDraft) => {
-    setEdited(draft);
-    board.setSchedule(props.id, routineScheduleFromDraft(draft));
+    if (routineDraftProblemCode(draft)) {
+      setEdited({ draft, saved: stableJson(untrack(savedSchedule)) });
+      return;
+    }
+    const next = routineScheduleFromDraft(draft);
+    setEdited({ draft, saved: stableJson(next) });
+    board.setSchedule(props.id, next);
   };
   const [secret, setSecret] = createSignal<WorkflowWebhookSecret | null>(null);
   const [creating, setCreating] = createSignal(false);
@@ -84,7 +75,10 @@ export function TriggerNode(props: {
     return trigger() === "manual" ? t("workflow.trigger.runWorkflow") : t("workflow.trigger.runNow");
   };
   const start = () => {
-    if (isGitHub()) return board.github()?.runLastEvent(props.id);
+    if (isGitHub()) {
+      board.showLatestRun();
+      return board.github()?.runLastEvent(props.id);
+    }
     return board.runFrom ? board.runFrom(props.id) : run.start();
   };
   const nextRun = () => {
@@ -103,17 +97,11 @@ export function TriggerNode(props: {
   return (
     <NodeShell
       action={
-        <Button
-          class="wfn-run"
-          fullWidth
-          loading={run.running()}
-          loadingLabel={t("workflow.node.running")}
+        <NodeRunButton
+          run={{ running: run.running, start }}
           disabled={locked() || board.running() || (isGitHub() && !githubReady())}
-          onClick={start}
-        >
-          {runLabel()}
-          <Play aria-hidden="true" />
-        </Button>
+          label={runLabel()}
+        />
       }
       id={props.id}
       label={t("workflow.trigger.title")}
@@ -148,6 +136,7 @@ export function TriggerNode(props: {
             <RoutineSchedulePicker
               schedule={schedule()}
               density="card"
+              timeZone={knownTimeZone(board.field(props.id, "timezone"))}
               disabled={locked()}
               onChange={changeSchedule}
               onEditEnd={board.endScheduleEdit}
@@ -202,12 +191,7 @@ export function TriggerNode(props: {
           <AnswerProblems id={props.id} />
         </Show>
         <Show when={trigger() === "message"}>
-          <PlaceRow
-            id={props.id}
-            connectionId={untrack(() => props.connectionId)}
-            placeId={untrack(() => props.placeId)}
-            disabled={locked()}
-          />
+          <PlaceRow id={props.id} disabled={locked()} />
         </Show>
         <Show when={isGitHub()}>
           <GitHubTriggerRows id={props.id} locked={locked()} />

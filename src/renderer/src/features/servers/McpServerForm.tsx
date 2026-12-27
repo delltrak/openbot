@@ -1,3 +1,10 @@
+import {
+  isMcpHeaderName,
+  type McpServerConfig,
+  mcpConfigErrors,
+  mcpConfigIsValid,
+  normalizeMcpConfig,
+} from "@openbot/contracts/ipc";
 import { sameSignInAddress, withOwnMcpAccount } from "@openbot/contracts/mcp-accounts";
 import type { McpInstallServer } from "@openbot/contracts/mcp-install-links";
 import {
@@ -21,6 +28,8 @@ import { McpRelaySignIn } from "./McpRelaySignIn";
 import { McpSignInAppSection, type SaveMcpSignInAppDraft } from "./McpSignInAppSection";
 import {
   asksForSignInApp,
+  endsWithoutSignIn,
+  holdSignInAppNeed,
   type McpServerTools,
   mcpTestTone,
   type SettledTest,
@@ -29,17 +38,12 @@ import {
 } from "./mcp-server-tools";
 import {
   emptyMcpConfig,
-  isMcpHeaderName,
   isMcpHttpAddress,
-  type McpServerConfig,
   type McpTestState,
   mcpConfigChanged,
   mcpConfigDraft,
-  mcpConfigErrors,
-  mcpConfigIsValid,
   mcpSaveConnects,
   mcpUrlAtAddress,
-  normalizeMcpConfig,
 } from "./mcp-servers";
 
 export interface McpServerFormProps {
@@ -133,11 +137,13 @@ export function McpServerForm(props: McpServerFormProps) {
     if (!mcpConfigIsValid(state.draft) || !(await signInAppReady())) return null;
     const run = ++testRun;
     const tested = submitted();
+    const finishCheck = props.id !== null && !changed() ? props.tools.signInChecks.begin(tested, pending) : undefined;
     setState((current) => {
       current.test = { status: pending };
       current.testConfig = tested;
     });
     const result = await answer(tested);
+    finishCheck?.(result);
     if (run !== testRun) return null;
     setState((current) => {
       current.test = result;
@@ -204,7 +210,10 @@ export function McpServerForm(props: McpServerFormProps) {
     let saved: McpServerConfig | null = null;
     try {
       if ((await signInAppReady()) && (!connects || (await connectBeforeSave(tested)))) {
+        const shown = test();
+        const hasSignInApp = state.signInAppSaved && !signInAppUrlChanged();
         saved = await props.tools.save(submitted());
+        if (shown && !hasSignInApp && endsWithoutSignIn(shown)) holdSignInAppNeed(saved, shown);
       }
     } catch (error) {
       setState((current) => {
@@ -232,6 +241,7 @@ export function McpServerForm(props: McpServerFormProps) {
     }
     if (result.kind !== "sign-in" || !runs.canSignIn(state.draft)) return true;
     const signedIn = await signInDraft();
+    if (runs.takesSignInApp(submitted()) && endsWithoutSignIn(signedIn)) return true;
     if (signedIn?.status === "failed")
       setState((current) => {
         current.error = signedIn.error;

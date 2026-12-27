@@ -9,7 +9,7 @@ import {
   syncName,
 } from "@openbot/contracts/team-protocol/sync-v1";
 
-export type SyncStatus = "idle" | "syncing" | "synced" | "stale" | "unavailable";
+type SyncStatus = "idle" | "syncing" | "synced" | "stale" | "unavailable";
 
 export interface SyncMutation<Entity, Result> {
   key: string;
@@ -433,10 +433,21 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
           return;
         const decoded: { key: string; version: string; entity: Entity }[] = [];
         try {
-          for (const upsert of message.upserts) {
-            const entity = spec.decode(upsert.value);
-            if (spec.key(entity) !== upsert.key) throw new Error("Sync entity key does not match.");
-            decoded.push({ key: upsert.key, version: upsert.version, entity });
+          if (spec.decodeBatch && message.upserts.length > 0) {
+            const entities = spec.decodeBatch(message.upserts.map((upsert) => upsert.value));
+            if (entities.length !== message.upserts.length) throw new Error("Sync batch size does not match.");
+            for (const [index, upsert] of message.upserts.entries()) {
+              const entity = entities[index];
+              if (entity === undefined || spec.key(entity) !== upsert.key)
+                throw new Error("Sync entity key does not match.");
+              decoded.push({ key: upsert.key, version: upsert.version, entity });
+            }
+          } else {
+            for (const upsert of message.upserts) {
+              const entity = spec.decode(upsert.value);
+              if (spec.key(entity) !== upsert.key) throw new Error("Sync entity key does not match.");
+              decoded.push({ key: upsert.key, version: upsert.version, entity });
+            }
           }
         } catch (error) {
           fail(error);
@@ -560,6 +571,16 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     }
 
     function decodeRows(list: readonly { key: string; order: string; value: unknown }[]): SyncLogEntry<Entity>[] {
+      if (list.length === 0) return [];
+      if (spec.decodeBatch) {
+        const entities = spec.decodeBatch(list.map((row) => row.value));
+        if (entities.length !== list.length) throw new Error("Sync batch size does not match.");
+        return list.map((row, index) => {
+          const entity = entities[index];
+          if (entity === undefined || spec.key(entity) !== row.key) throw new Error("Sync entity key does not match.");
+          return { key: row.key, order: row.order, entity };
+        });
+      }
       return list.map((row) => {
         const entity = spec.decode(row.value);
         if (spec.key(entity) !== row.key) throw new Error("Sync entity key does not match.");
@@ -568,6 +589,17 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     }
 
     function decodeReferences(list: readonly { key: string; value: unknown }[] = []): (readonly [string, Entity])[] {
+      if (list.length === 0) return [];
+      if (spec.decodeBatch) {
+        const entities = spec.decodeBatch(list.map((reference) => reference.value));
+        if (entities.length !== list.length) throw new Error("Sync batch size does not match.");
+        return list.map((reference, index) => {
+          const entity = entities[index];
+          if (entity === undefined || spec.key(entity) !== reference.key)
+            throw new Error("Sync entity key does not match.");
+          return [reference.key, entity];
+        });
+      }
       return list.map((reference) => {
         const entity = spec.decode(reference.value);
         if (spec.key(entity) !== reference.key) throw new Error("Sync entity key does not match.");
@@ -707,11 +739,11 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     }
 
     function commitDiff(batch: PendingLogBatch<Entity, Meta>): void {
+      const oldest = complete ? null : oldestOrder();
       for (const key of batch.deletes) {
         base.delete(key);
         references.delete(key);
       }
-      const oldest = complete ? null : oldestOrder();
       for (const entry of batch.rows.values()) {
         if (references.has(entry.key)) references.set(entry.key, entry.entity);
         if (oldest === null || base.has(entry.key) || entry.order >= oldest) base.set(entry.key, entry);
@@ -726,6 +758,13 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
       send({ type: "sync-log-subscribe", log: name, after: null, limit }).catch(() => {
         rewindowing = false;
       });
+    }
+
+    function reopenEmptyWindow(): void {
+      if (base.size > 0 || complete) return;
+      cursor = null;
+      awaitingReset = true;
+      sendQuietly({ type: "sync-log-subscribe", log: name, after: null, limit });
     }
 
     function receiveChanges(message: Extract<SyncServerMessage, { type: "sync-log-changes" }>): void {
@@ -768,7 +807,9 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
       cursor = batch.cursor;
       status = "synced";
       changed();
-      if (!batch.reset) rewindowIfLong();
+      if (batch.reset) return;
+      reopenEmptyWindow();
+      rewindowIfLong();
     }
 
     const handle: SyncLog<Entity, Meta> = {

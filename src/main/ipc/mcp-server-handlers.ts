@@ -13,12 +13,10 @@ import {
   type McpAccessSnapshot,
   type McpServerConfig,
   parseSetMcpAccessInput,
-  type ServerSummary,
   type TestMcpServerInput,
 } from "@openbot/contracts/ipc";
 import { decodeMcpManagementState, parseMcpManagementInput } from "@openbot/contracts/openbot-mcp";
 import { TEAM_BROWSER_VIEW_CAPABILITY } from "@openbot/contracts/team-protocol/browser-view-v1";
-import type { TeamCurrentCapability } from "@openbot/contracts/team-protocol/current";
 import { MCP_ACCESS_CAPABILITY, MCP_ACCESS_ROUTES } from "@openbot/contracts/team-protocol/mcp-access-v1";
 import {
   MCP_SIGN_IN_APP_CAPABILITY,
@@ -38,11 +36,11 @@ import type { AgentService } from "../../backend/agent-service";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import { MCP_STDIO_PROBE_TIMEOUT_MS } from "../../backend/mcp-probe";
 import { type McpToolRuntimes, needsManagedRuntime } from "../../backend/mcp-provider-shapes";
-import { type McpAccessControl, mcpAccessSnapshot } from "../mcp-access-store";
+import { type McpAccessControl, mcpAccessIds, mcpAccessSnapshot } from "../mcp-access-store";
 import { manageOpenBotMcp } from "../mcp-management";
 import type { ProviderRuntimeManager } from "../provider-runtime-manager";
 import type { ResponseDecoder } from "../remote-host-decoding";
-import type { RemoteRequestInit } from "../remote-server-client";
+import type { RemoteServerManager } from "../remote-server-manager";
 import type { RemoteWorkflowError } from "../remote-service-effects";
 import { type SignInRelayClient, type SignInRelayRemote, signInRelayRemote } from "../sign-in-relay-client";
 import type { TeamApiOpenBotMcp } from "../team-api/dependencies";
@@ -51,12 +49,10 @@ import { LOCAL_OWNER } from "./host-admin-handlers";
 import {
   parseCancelMcpSignIn,
   parseCompleteMcpSignInRelay,
-  parseMcpSignInApp,
-  parseRemoveMcpServer,
-  parseSaveMcpServer,
+  parseMcpServerConfigInput,
+  parseMcpServerIdInput,
   parseSaveMcpSignInApp,
   parseSetMcpServerEnabled,
-  parseTestMcpServer,
 } from "./mcp-inputs";
 import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
 
@@ -78,27 +74,18 @@ type McpServerService = Pick<
   | "removeMcpSignInApp"
 >;
 
-interface McpRemoteServers {
-  list(): ServerSummary[];
-  supportsCapability(serverId: string, capability: TeamCurrentCapability): boolean;
-  request<T>(
-    serverId: string,
-    path: string,
-    decoder: ResponseDecoder<T>,
-    init?: RemoteRequestInit,
-  ): Effect.Effect<T, RemoteWorkflowError>;
-}
-
 export interface McpToolRuntimePreparation {
   startToolRuntimes: () => void;
   ensureToolRuntimesReady: OmitThisParameter<ProviderRuntimeManager["ensureToolRuntimesReady"]>;
   toolRuntimes: () => McpToolRuntimes;
+  loadCatalogApp?: (config: McpServerConfig) => Effect.Effect<void>;
 }
 
 export const prepareToolRuntimeForTest = Effect.fn("Mcp.prepareToolRuntimeForTest")(function* (
   config: McpServerConfig,
-  preparation: McpToolRuntimePreparation,
+  preparation: Omit<McpToolRuntimePreparation, "startToolRuntimes">,
 ) {
+  if (preparation.loadCatalogApp) yield* preparation.loadCatalogApp(config);
   if (yield* needsManagedRuntime(config, preparation.toolRuntimes())) {
     yield* preparation.ensureToolRuntimesReady().pipe(
       Effect.timeout(TOOL_RUNTIME_TEST_WAIT_MS),
@@ -111,7 +98,7 @@ interface McpServerIpcDependencies {
   service: McpServerService;
   mcpAccess: McpAccessControl;
   openbotMcp: TeamApiOpenBotMcp;
-  remoteServers: McpRemoteServers;
+  remoteServers: Pick<RemoteServerManager, "list" | "request" | "supportsCapability">;
   startToolRuntimes: () => void;
   ensureToolRuntimesReady: OmitThisParameter<ProviderRuntimeManager["ensureToolRuntimesReady"]>;
   toolRuntimes: () => McpToolRuntimes;
@@ -152,13 +139,7 @@ export function mcpServerIpcHandlers({
   }
 
   function localAccess(): McpAccessSnapshot {
-    return mcpAccessSnapshot(
-      mcpAccess,
-      service.listMcpServers().map((server) => server.id),
-      LOCAL_OWNER,
-      [],
-      () => true,
-    );
+    return mcpAccessSnapshot(mcpAccess, mcpAccessIds(service.listMcpServers(), true), LOCAL_OWNER, [], () => true);
   }
 
   function requireRemoteSignIn(serverId: string): void {
@@ -247,7 +228,7 @@ export function mcpServerIpcHandlers({
           return runCauseEffect(remoteServers.request(serverId, MCP_ROUTES.list, decodeMcpServerConfigs));
         },
       }),
-      saveMcpServer: scopedHandler(parseSaveMcpServer, {
+      saveMcpServer: scopedHandler(parseMcpServerConfigInput, {
         local: async (parsed) => {
           startToolRuntimes();
           if (
@@ -259,7 +240,7 @@ export function mcpServerIpcHandlers({
         },
         remote: (parsed, serverId) => remoteList(serverId, MCP_ROUTES.save, parsed),
       }),
-      removeMcpServer: scopedHandler(parseRemoveMcpServer, {
+      removeMcpServer: scopedHandler(parseMcpServerIdInput, {
         local: (parsed) =>
           runCauseEffect(service.removeMcpServer(parsed).pipe(Effect.tap(() => mcpAccess.remove(parsed.mcpServerId)))),
         remote: (parsed, serverId) => remoteList(serverId, MCP_ROUTES.remove, parsed),
@@ -270,7 +251,7 @@ export function mcpServerIpcHandlers({
       }),
       setMcpAccess: scopedHandler(parseSetMcpAccessInput, {
         local: async (parsed) => {
-          const existing = new Set(service.listMcpServers().map((server) => server.id));
+          const existing = new Set(mcpAccessIds(service.listMcpServers(), true));
           if (!existing.has(parsed.mcpServerId)) throw new Error("Invalid MCP access change.");
           const saved = await Effect.runPromise(Effect.result(mcpAccess.set(parsed, existing)));
           if (Result.isFailure(saved)) {
@@ -288,11 +269,10 @@ export function mcpServerIpcHandlers({
         },
         remote: (parsed, serverId) => remoteList(serverId, MCP_ROUTES.toggle, parsed),
       }),
-      testMcpServer: scopedHandler(parseTestMcpServer, {
+      testMcpServer: scopedHandler(parseMcpServerConfigInput, {
         local: async (parsed) => {
           await runCauseEffect(
             prepareToolRuntimeForTest(parsed.config, {
-              startToolRuntimes,
               ensureToolRuntimesReady,
               toolRuntimes,
             }),
@@ -310,7 +290,7 @@ export function mcpServerIpcHandlers({
           );
         },
       }),
-      signInMcpServer: scopedHandler(parseTestMcpServer, {
+      signInMcpServer: scopedHandler(parseMcpServerConfigInput, {
         local: (parsed) => runCauseEffect(service.signInMcpServer(parsed)),
         remote: (parsed, serverId) => {
           if (!remoteServers.supportsCapability(serverId, SIGN_IN_RELAY_CAPABILITY)) requireRemoteSignIn(serverId);
@@ -359,7 +339,7 @@ export function mcpServerIpcHandlers({
         },
         remote: () => signInOnHost(),
       }),
-      signOutMcpServer: scopedHandler(parseRemoveMcpServer, {
+      signOutMcpServer: scopedHandler(parseMcpServerIdInput, {
         local: (parsed) => runCauseEffect(service.signOutMcpServer(parsed)),
         remote: (parsed, serverId) => {
           requireRemoteSignIn(serverId);
@@ -383,7 +363,7 @@ export function mcpServerIpcHandlers({
           );
         },
       }),
-      mcpSignInApp: scopedHandler(parseMcpSignInApp, {
+      mcpSignInApp: scopedHandler(parseMcpServerIdInput, {
         local: (parsed) => service.mcpSignInApp(parsed),
         remote: (parsed, serverId) => remoteSignInApp(serverId, MCP_SIGN_IN_APP_ROUTES.get, parsed),
       }),
@@ -391,7 +371,7 @@ export function mcpServerIpcHandlers({
         local: (parsed) => runCauseEffect(service.saveMcpSignInApp(parsed)),
         remote: (parsed, serverId) => remoteSignInApp(serverId, MCP_SIGN_IN_APP_ROUTES.save, parsed),
       }),
-      removeMcpSignInApp: scopedHandler(parseMcpSignInApp, {
+      removeMcpSignInApp: scopedHandler(parseMcpServerIdInput, {
         local: (parsed) => runCauseEffect(service.removeMcpSignInApp(parsed)),
         remote: (parsed, serverId) => remoteSignInApp(serverId, MCP_SIGN_IN_APP_ROUTES.remove, parsed),
       }),

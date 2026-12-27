@@ -20,6 +20,7 @@ export const messages = {
   "email.list.label": "Utas",
   "email.list.empty": "Tidak ada email",
   "email.list.noMatch": "Tidak ada email yang cocok",
+  "email.list.unsearchable": "Server email {mailboxes} tidak dapat mencari email. Cari di webmail penyedia email Anda.",
   "email.list.clear": "Hapus pencarian dan filter",
   "email.list.loading": "Memuat email",
   "email.place.inbox": "Kotak masuk",
@@ -200,6 +201,9 @@ export const messages = {
   "email.compose.send": "Kirim",
   "email.compose.sent": "Terkirim",
   "email.compose.saveFailed": "Draf tidak tersimpan",
+  "email.compose.senderReplaced": "Dikirim dari {address}",
+  "email.compose.senderReplacedHint":
+    "Gmail tidak memakai {alias}. Di Gmail, periksa apakah alamat itu sudah ditambahkan dan diverifikasi di Setelan > Akun > Kirim email sebagai.",
   "email.compose.failed": "Email tidak dapat dikirim.",
   "email.compose.tooManyRecipients": "Gunakan maksimal {limit} alamat di Kepada, Cc, dan Bcc.",
   "email.compose.invalidRecipients": "Perbaiki alamat berwarna merah.",

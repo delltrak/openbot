@@ -61,6 +61,8 @@ export const messages = {
   "mobile.agent.menu.actionFailed": "サーバーがこの操作を完了できませんでした。もう一度お試しください。",
   "mobile.agent.menu.deleteTitle": "{name} を削除しますか？",
   "mobile.agent.menu.deleteBody": "このサーバーからエージェントを削除します。",
+  "mobile.agent.menu.deleteBodyWithProviderHistory":
+    "エージェントとその OpenBot の会話をアプリから削除します。キュー、メモリー、ルーティン、ワークスペースも削除されます。接続した CLI プロバイダーが保存しているチャット履歴も削除されます。Codex はチャットをアーカイブするだけで、プロバイダーの履歴が一部残ることがあります。",
   "mobile.agent.menu.markRead": "既読にする",
   "mobile.agent.menu.markUnread": "未読にする",
   "mobile.agent.menu.mute": "ミュート",
@@ -150,8 +152,8 @@ export const messages = {
   "mobile.agent.info.skillsUnsupported": "このホストはスキルに対応していません。ホストの OpenBot を更新してください。",
   "mobile.agent.info.noSkills": "スキルはまだありません。",
   "mobile.agent.info.skillsManaged": "このエージェントのスキルはホストで管理されています。",
-  "mobile.agent.info.skillsAddOnComputer":
-    "+ を使うと、このエージェントとスキルを作成できます。マーケットプレイスのスキルは、コンピューターの OpenBot か Web アプリで追加します。",
+  "mobile.agent.info.skillsAddInMarketplace":
+    "+ を使うと、このエージェントとスキルを作成できます。ほかのスキルはマーケットプレイスから追加します。",
   "mobile.agent.info.filesUnsupported":
     "このホストはファイル管理に対応していません。ホストの OpenBot を更新してください。",
   "mobile.agent.info.memoryGone": "このメモリーは利用できなくなりました。",
@@ -190,6 +192,8 @@ export const messages = {
   "mobile.agent.record.saveFailed": "変更を保存できませんでした。もう一度お試しください。",
   "mobile.agent.record.testFailed": "テスト実行を開始できませんでした。",
   "mobile.agent.record.memory": "メモリー",
+  "mobile.agent.record.memoryTooLong":
+    "メモリーを{limit}文字以内に短くするか、複数のメモリーに分けてください。これより長いメモリーは保存されません。",
   "mobile.agent.record.deleteMemoryTitle": "メモリーを削除しますか？",
   "mobile.agent.record.deleteMemoryBody": "このメモリーは削除されます。",
   "mobile.agent.record.deleteMemory": "メモリーを削除",
@@ -207,6 +211,8 @@ export const messages = {
   "mobile.agent.trigger.monthlyDescription": "毎月、指定した日に",
   "mobile.agent.trigger.yearlyDescription": "毎年、指定した日付に",
   "mobile.agent.trigger.customDescription": "cron スケジュールで",
+  "mobile.agent.trigger.interval": "一定間隔",
+  "mobile.agent.trigger.intervalDescription": "一定の間隔で",
   "mobile.agent.trigger.webhookDescription": "この Webhook がリクエストを受信したとき",
   "mobile.agent.record.eventType": "イベントの種類",
   "mobile.agent.record.eventTypePlaceholder": "build.completed",
@@ -287,6 +293,17 @@ export const messages = {
   "mobile.agent.record.lateMonthDay": "{day} 日がない月はスキップされます。",
   "mobile.agent.record.cronHint":
     "5 つのフィールド: 分、時、日、月、曜日。例えば 0 9 * * 1-5 は平日の 9:00 に実行されます。",
+  "mobile.agent.record.intervalMinutes": {
+    other: "{count} 分ごと",
+  },
+  "mobile.agent.record.intervalHours": {
+    other: "{count} 時間ごと",
+  },
+  "mobile.agent.record.intervalDays": {
+    other: "{count} 日ごと",
+  },
+  "mobile.agent.record.intervalFirstRun": "初回の実行: {start}",
+  "mobile.agent.record.intervalStarted": "開始: {start}",
   "mobile.agent.record.problem.invalidDate": "この月にはこの日がありません。",
   "mobile.agent.record.problem.cronRequired": "cron 式を入力してください。",
   "mobile.agent.record.problem.cronTooLong": "cron 式が長すぎます。",
@@ -351,6 +368,8 @@ export const messages = {
   "mobile.agent.runtime.accountApiKey": "APIキー",
   "mobile.agent.runtime.accountUnsupported":
     "このホストでは、リモートデバイスからエージェントのアカウントを変更できません。",
+  "mobile.agent.record.model.agent": "エージェントと同じ ({model}、{effort})",
+  "mobile.agent.record.model.own": "別のモデル",
   "mobile.agent.runtime.model": "モデル",
   "mobile.agent.runtime.reasoning": "推論",
   "mobile.agent.runtime.effort.none": "なし",
@@ -362,6 +381,7 @@ export const messages = {
   "mobile.agent.runtime.effort.max": "最大",
   "mobile.agent.runtime.effort.ultra": "ウルトラ",
   "mobile.agent.runtime.effort.persistent": "持続",
+  "mobile.agent.runtime.effortFixed": "{effort}（{provider} が固定）",
   "mobile.agent.runtime.loadingModels": "モデルを読み込んでいます…",
   "mobile.agent.runtime.noModels": "このプロバイダーで利用できるモデルはありません。",
   "mobile.agent.runtime.searchModels": "モデルを検索",
@@ -373,6 +393,9 @@ export const messages = {
   "mobile.agent.runtime.usageLimit": "使用量の上限に達しました",
   "mobile.agent.runtime.usageLimitWindow": "{window}の上限",
   "mobile.agent.runtime.usageLimitResets": "{limit} · {time} にリセット",
+  "mobile.agent.runtime.pendingWait":
+    "このモデルは、サイドスレッドも含めてエージェントの現在の作業が終わると使われます。それまで新しいメッセージは待機します。",
+  "mobile.agent.runtime.keepCurrent": "現在のモデルのままにする",
   "mobile.agent.access.title": "アクセス",
   "mobile.agent.access.label": "エージェントのアクセス",
   "mobile.agent.access.workspace": "ワークスペースのみ",
@@ -382,7 +405,7 @@ export const messages = {
     "このホストでは Turbo モードがオンのため、すべてのエージェントが自動承認します。",
   "mobile.agent.access.workspaceNote": "エージェントは、ホスト上のワークスペースと共有フォルダーで作業します。",
   "mobile.agent.access.askNote":
-    "エージェントは、OpenBot のツールを使う前、サイトを公開する前、およびプロバイダーが承認を求めたときに確認します。",
+    "エージェントは、サイトの公開など慎重な操作の前、およびプロバイダーが承認を求めたときに確認します。",
   "mobile.agent.access.fullNote": "エージェントは、あなたへの質問を除き、確認せずに操作します。",
   "mobile.agent.access.fullTitle": "このエージェントにフルアクセスを許可しますか？",
   "mobile.agent.access.askTitle": "このエージェントにワークスペースの外での作業を許可しますか？",
@@ -408,8 +431,13 @@ export const messages = {
   "mobile.agent.backupModels.intro":
     "{name} が書き始める前に {model} が使用量の上限に達した場合、{name} はどのモデルを使うかを確認します。",
   "mobile.agent.backupModels.introAutomatic":
-    "{model} が使用量または支出の上限に達した場合、{name} は順番の中で最初に使えるモデルに切り替えます。{name} が書き始める前に {model} がプロバイダーのエラーで失敗した場合も切り替えます。",
+    "{model} が使用量または支出の上限に達した場合、{name} は順番の中で最初に使えるモデルに切り替えます。{model} がプロバイダーのエラーで失敗した場合も切り替えることがあります。",
+  "mobile.agent.backupModels.introLowUsage":
+    "{model} の使用量の上限までの残りが {percent} 以下になると、{name} は次のメッセージを順番の中で最初に使えるモデルで始めます。リセット後は {model} に戻ります。{model} がプロバイダーのエラーで失敗した場合も切り替えることがあります。",
   "mobile.agent.backupModels.ask": "切り替える前に確認",
+  "mobile.agent.backupModels.switchAt": "切り替える時点",
+  "mobile.agent.backupModels.switchAtLimit": "上限に達した時",
+  "mobile.agent.backupModels.switchAtPercent": "残り {percent}",
   "mobile.agent.backupModels.order": "順番",
   "mobile.agent.backupModels.empty": "順番は設定されていません。{name} は使えるモデルをすべて表示します。",
   "mobile.agent.backupModels.add": "バックアップモデルを追加",
@@ -427,7 +455,7 @@ export const messages = {
     "作業の開始後に利用上限で {name} が止まると、{name} は順序の中で最初に使えるモデルで同じ作業を続けます。上限が解除されると、またはプロバイダーのエラーから 10 分後に {model} に戻ります。",
   "mobile.agent.busyMessage.label": "作業中",
   "mobile.agent.busyMessage.footer":
-    "エージェントの作業中に届いた、あなたや他のエージェントからのメッセージの扱いです。「キュー」ではターンが終わるまで保持します。「方向を修正」ではターン中にエージェントに渡します。",
+    "エージェントの作業中に届いた、あなたや他のエージェントからのメッセージの扱いです。「キュー」ではターンが終わるまで保持します。「方向を修正」ではターン中にエージェントに渡します。エージェントが別のエージェントの依頼を処理している間は、あなたのメッセージはキューで待機します。",
   "mobile.agent.busyMessage.queue": "キュー",
   "mobile.agent.busyMessage.steer": "方向を修正",
   "mobile.agent.busyMessage.hostDefaultQueue": "ホストの既定 (キュー)",
@@ -586,7 +614,9 @@ export const messages = {
   "mobile.agent.usage.tokenCount": "トークン数 {tokens}",
   "mobile.agent.usage.noDailyCost": "この期間の日別コスト推定はありません。",
   "mobile.agent.usage.noDailyTokens": "この期間に記録された日別のトークン使用量はありません。",
-  "mobile.agent.usage.selectedDay": "{date} · トークン数 {tokens} · {cost} · セッション数 {sessions}",
+  "mobile.agent.usage.selectedDay": {
+    other: "{date} · トークン数 {tokens} · {cost} · セッション数 {sessions}",
+  },
   "mobile.agent.usage.selectDay": "日を選択すると、その日の合計が表示されます。",
   "mobile.agent.usage.tryOtherRange": "以前のアクティビティを見るには、別の期間を選択してください。",
   "mobile.agent.usage.activity": "アクティビティ",
@@ -820,7 +850,7 @@ export const messages = {
   "mobile.agent.deleteHistory.footer": "このチャットのメッセージを削除し、エージェントも忘れます。設定は残ります。",
   "mobile.agent.deleteHistory.confirmTitle": "{name} とのチャット履歴を削除しますか？",
   "mobile.agent.deleteHistory.confirmBody":
-    "このチャットのすべてのメッセージとファイルをOpenBotから削除し、エージェントも忘れます。元に戻せません。サイドスレッド、指示、モデル、ツール、メモリー、ワークスペース、ブラウザーは変わりません。",
+    "このチャットのすべてのメッセージとファイルをOpenBotから削除し、エージェントも忘れます。元に戻せません。サイドスレッド、指示、モデル、ツール、メモリー、ワークスペース、ブラウザーは変わりません。CLI プロバイダーが保存している履歴も OpenBot が削除します。一部は残ることがあります。Codex はチャットをアーカイブするだけで、履歴を削除できないプロバイダーもあり、古いバージョンのサーバーでは履歴が残ります。",
   "mobile.agent.deleteHistory.confirm": "履歴を削除",
   "mobile.agent.deleteHistory.failed": "履歴を削除できませんでした",
   "mobile.agent.deleteHistory.failedBody": "ホストは履歴を削除できませんでした。",

@@ -4,6 +4,7 @@ import {
   classifyConnectFailure,
   classifyRemoteConnectionError,
   classifyTransportError,
+  DAMAGED_LOCAL_DATABASE_REFERENCE,
   hostUnreachable,
   type RemoteConnectionOutcome,
   type RemoteServerConnectionStatus,
@@ -15,17 +16,7 @@ export interface RemoteServerConnectionsOptions {
   onReconnectSuspended: (serverId: string) => void;
 }
 
-interface MutableStatus {
-  state: ServerSummary["state"];
-  compatibility: ServerCompatibility | null;
-  issue: ServerConnectionIssue | null;
-  connectionSequence: number;
-  capabilitiesPending: boolean;
-  hostRestart: ServerSummary["hostRestart"];
-  hostedSleep: HostedSleep;
-  hostedIssue: ServerSummary["hostedIssue"];
-  hostedStart: ServerSummary["hostedStart"];
-}
+type MutableStatus = Omit<RemoteServerConnectionStatus, "hostedSleep"> & { hostedSleep: HostedSleep };
 
 type HostedSleep = NonNullable<ServerSummary["hostedSleep"]> | null;
 
@@ -167,8 +158,8 @@ export class RemoteServerConnections {
     return suspended;
   }
 
-  reportUnreachable(serverId: string, reference?: string): void {
-    this.#apply(serverId, hostUnreachable(reference), null);
+  reportUnreachable(serverId: string, reference?: string, message?: string): void {
+    this.#apply(serverId, hostUnreachable(reference, message), null);
   }
 
   reportConnectFailure(serverId: string, failure: unknown): boolean {
@@ -200,7 +191,7 @@ export class RemoteServerConnections {
       changed ||= !sameCompatibility(status.compatibility, compatibility);
       status.compatibility = compatibility;
     }
-    if (outcome.issue) {
+    if (outcome.issue && !keepsDamagedDatabaseIssue(status.issue, outcome.issue)) {
       changed ||= !sameIssue(status.issue, outcome.issue);
       status.issue = outcome.issue;
     }
@@ -230,6 +221,10 @@ export class RemoteServerConnections {
     this.#statuses.set(serverId, status);
     return status;
   }
+}
+
+function keepsDamagedDatabaseIssue(current: ServerConnectionIssue | null, next: ServerConnectionIssue): boolean {
+  return current?.reference === DAMAGED_LOCAL_DATABASE_REFERENCE && next.code === "network_unavailable";
 }
 
 function sameIssue(left: ServerConnectionIssue | null, right: ServerConnectionIssue): boolean {

@@ -11,14 +11,16 @@ export interface SpeechPort {
     | "getModelStatuses"
     | "downloadSpeechModel"
     | "onSpeechModelStatus"
+    | "onModelStatus"
     | "speak"
     | "warmSpeech"
     | "prepareAgent"
     | "keepRecording"
+    | "hasSpeech"
     | "getServer"
     | "onServerSettings"
   >;
-  agent: Pick<OpenBotDesktopApi["agent"], "readConversationPage" | "discardDraftAttachment">;
+  agent: Pick<OpenBotDesktopApi["agent"], "readConversationPage" | "listQueue" | "discardDraftAttachment">;
 }
 
 export function speechPort(): SpeechPort {

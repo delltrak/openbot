@@ -1,0 +1,9 @@
+.usage-reading-card.ui-bubble {
+  width: min(480px, 100%);
+}
+
+.usage-reading-card :is(.usage-reading-unread, .usage-reading-same-account) {
+  grid-column: 2 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

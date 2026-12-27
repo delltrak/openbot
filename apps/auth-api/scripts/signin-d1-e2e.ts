@@ -1,20 +1,29 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { Schema } from "effect";
-import { freePort } from "./local-ports";
+import { applyLocalD1Migrations } from "../../../scripts/local-worker-storage.ts";
+import { SPLIT_PROBE_SOURCE } from "./probe-sources";
+import { tokenHash } from "./test-keys";
+import {
+  buildWorker,
+  type DevWorker,
+  offlineWorkerVars,
+  parsedBody,
+  probePost,
+  startDevWorker,
+  stopDevWorker,
+} from "./wrangler-dev-harness";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const OUT = join(ROOT, ".openbot-build", "signin-d1");
-const KEY_ID = "signin-d1-1";
 const HOST_ID = "signin-d1-host";
 const COMPANY_DOMAIN = "corp.signin-d1.example.test";
 const SCIM_TOKEN = `obscim_${"s".repeat(43)}`;
 const RATE_WINDOW_MS = 15 * 60_000;
 const START_EMAIL_LIMIT = 5;
 const SLOW_MS = 2_500;
+const MINUTE_MS = 60_000;
+const EARLIER_CODE_EXPIRED = "This code expired. Use the code from your newest email.";
 const PROBE_MODULE = "signin-d1-probe.js";
 const GATEWAY_MODULE = "signin-d1-gateway.js";
 const CONTROL_PATH = "/__signin-d1/control";
@@ -34,25 +43,7 @@ const emptyDatabase = () => ({ statements: 0, challenge: 0, rate: 0, writes: 0, 
 const empty = () => ({ main: emptyDatabase(), signin: emptyDatabase() });
 let counts = empty();
 let failure = "none";
-let quiet = false;
-const pending = new Set();
-const statements = new WeakMap();
-const tags = new WeakMap();
-const patchedPrototypes = new Set();
-const directFetch = globalThis.fetch;
-globalThis.fetch = (input, init) => {
-  const url = new URL(input instanceof Request ? input.url : String(input));
-  if (url.hostname === "127.0.0.1" || url.hostname === "localhost") return directFetch(input, init);
-  return Promise.resolve(Response.json({ error: { code: "blocked", message: "blocked" } }, { status: 503 }));
-};
-
-function track(value) {
-  const settled = Promise.resolve(value).then(() => undefined, () => undefined);
-  pending.add(settled);
-  settled.then(() => pending.delete(settled));
-  return value;
-}
-
+${SPLIT_PROBE_SOURCE}
 function count(tag, sqls) {
   const bucket = counts[tag];
   for (const sql of sqls) {
@@ -91,43 +82,17 @@ function statementInfo(statement) {
   return { tag: info ? info.tag : "main", sqls: [info ? info.sql : ""] };
 }
 
-function patchPrototypes(database) {
-  if (!database) return;
-  const databaseProto = Object.getPrototypeOf(database);
-  if (patchedPrototypes.has(databaseProto)) return;
-  patchedPrototypes.add(databaseProto);
-  const sessionProto = Object.getPrototypeOf(database.withSession("first-unconstrained"));
-  const statementProto = Object.getPrototypeOf(database.prepare("SELECT 1"));
-  const withSession = databaseProto.withSession;
-  databaseProto.withSession = function (...args) {
-    const session = withSession.apply(this, args);
-    tags.set(session, tags.get(this) ?? "main");
-    return session;
-  };
-  for (const proto of [databaseProto, sessionProto]) {
-    const prepare = proto.prepare;
-    proto.prepare = function (sql) {
-      const statement = prepare.call(this, sql);
-      statements.set(statement, { sql, tag: tags.get(this) ?? "main" });
-      return statement;
-    };
-    const batch = proto.batch;
-    proto.batch = measured(
-      (self, args) => batch.apply(self, args),
-      (self, [list]) => ({
-        tag: tags.get(self) ?? "main",
-        sqls: list.map((statement) => statements.get(statement)?.sql ?? ""),
-      }),
-    );
-  }
-  if (patchedPrototypes.has(statementProto)) return;
-  patchedPrototypes.add(statementProto);
-  const bind = statementProto.bind;
-  statementProto.bind = function (...values) {
-    const bound = bind.apply(this, values);
-    statements.set(bound, statements.get(this));
-    return bound;
-  };
+function measuredBatch(batch) {
+  return measured(
+    (self, args) => batch.apply(self, args),
+    (self, [list]) => ({
+      tag: tags.get(self) ?? "main",
+      sqls: list.map((statement) => statements.get(statement)?.sql ?? ""),
+    }),
+  );
+}
+
+function measureStatements(statementProto) {
   for (const method of ["all", "run", "raw", "first"]) {
     const original = statementProto[method];
     statementProto[method] = measured((self, args) => original.apply(self, args), statementInfo);
@@ -147,16 +112,6 @@ function prepareEnv(env) {
 async function settle() {
   await new Promise((done) => setTimeout(done, 0));
   while (pending.size > 0) await Promise.all([...pending]);
-}
-
-async function quietly(operation) {
-  await settle();
-  quiet = true;
-  try {
-    return await operation();
-  } finally {
-    quiet = false;
-  }
 }
 
 export default {
@@ -186,26 +141,12 @@ export default {
     if (path === "${SQL_PATH}") {
       const body = await request.json();
       const database = body.database === "signin" ? env.SIGNIN_DB : env.DB;
-      try {
-        const results = await quietly(() =>
-          database.batch(body.statements.map((entry) => database.prepare(entry.sql).bind(...entry.params))),
-        );
-        return Response.json(results.map((result) => result.results ?? []));
-      } catch (error) {
-        return Response.json({ error: String(error && error.message) }, { status: 409 });
-      }
+      return await runSql(() =>
+        database.batch(body.statements.map((entry) => database.prepare(entry.sql).bind(...entry.params))),
+      );
     }
     if (path === "${SCHEDULED_PATH}") {
-      const cron = url.searchParams.get("cron") ?? "";
-      const waits = [];
-      await worker.scheduled(
-        { cron, scheduledTime: Date.now(), noRetry() {} },
-        bindings,
-        { waitUntil: (promise) => waits.push(track(promise)), passThroughOnException() {}, props: ctx.props },
-      );
-      await Promise.allSettled(waits);
-      await settle();
-      return new Response(null, { status: 204 });
+      return await runScheduled(url.searchParams.get("cron") ?? "", bindings, ctx);
     }
     const headers = new Headers(request.headers);
     const testIp = headers.get("${TEST_IP_HEADER}");
@@ -236,9 +177,7 @@ type Database = "main" | "signin";
 type Json = Schema.Json;
 type SqlValue = string | number | null;
 
-interface Worker {
-  process: ChildProcess;
-  origin: string;
+interface Worker extends DevWorker {
   config: WorkerConfig;
 }
 
@@ -265,59 +204,22 @@ const decodeModes = Schema.decodeUnknownSync(
 const decodeSqlResults = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Array(Schema.Array(Schema.Record(Schema.String, Schema.Json)))),
 );
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 const decodeStarted = Schema.decodeUnknownSync(
   Schema.Struct({ challengeId: Schema.NonEmptyString, developmentCode: Schema.NonEmptyString }),
 );
 const decodeVerified = Schema.decodeUnknownSync(Schema.Struct({ sessionToken: Schema.NonEmptyString }));
-const decodeErrorCode = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) }));
-const decodeMe = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.NonEmptyString }));
-const decodeScimUser = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.NonEmptyString }));
+const decodeError = Schema.decodeUnknownSync(
+  Schema.Struct({ error: Schema.Struct({ code: Schema.String, message: Schema.String }) }),
+);
+const decodeId = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.NonEmptyString }));
 const decodeCount = Schema.decodeUnknownSync(Schema.Struct({ count: Schema.Number }));
-const decodeTotal = Schema.decodeUnknownSync(Schema.Struct({ total: Schema.Number }));
 const decodeConsumed = Schema.decodeUnknownSync(
   Schema.Struct({ total: Schema.Number, open: Schema.NullOr(Schema.Number) }),
 );
 
-async function run(command: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env) {
-  const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-  let output = "";
-  child.stdout.on("data", (chunk) => {
-    output += chunk;
-  });
-  child.stderr.on("data", (chunk) => {
-    output += chunk;
-  });
-  const code = await new Promise<number | null>((done) => child.once("exit", done));
-  if (code !== 0) throw new Error(`${command} ${args.join(" ")} failed:\n${output.slice(-4_000)}`);
-  return output;
-}
-
 async function testVars(): Promise<Record<string, string>> {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   return {
-    AUTH_EXPOSE_DEVELOPMENT_CODE: "true",
-    CF_ACCESS_TEAM_DOMAIN: "",
-    CF_ACCESS_ADMIN_AUD: "",
-    EMAIL_SMTP_HOST: "",
-    EMAIL_SMTP_PORT: "",
-    EMAIL_SMTP_USERNAME: "",
-    EMAIL_SMTP_PASSWORD: "",
-    EMAIL_FROM: "",
-    OPENPANEL_CLIENT_ID: "",
-    OPENPANEL_CLIENT_SECRET: "",
-    STRIPE_SECRET_KEY: "sk_test_signin_d1_offline",
-    STRIPE_WEBHOOK_SECRET: "whsec_signin_d1_offline",
-    SKILLS_ADMIN_TOKEN: crypto.randomUUID(),
-    SITE_REPORT_HASH_SECRET: crypto.randomUUID(),
-    REMOTE_TICKET_KEY_ID: KEY_ID,
-    REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({ ...privateJwk, kid: KEY_ID, alg: "ES256" }),
-    REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...publicJwk, kid: KEY_ID, alg: "ES256", use: "sig" }] }),
-    REMOTE_AUTH_WEBHOOK_SECRET: crypto.randomUUID(),
-    REMOTE_AUTH_WEBHOOK_URL: "",
-    REMOTE_AUTH_WEBHOOK_URLS: "",
+    ...(await offlineWorkerVars("signin-d1-1", "signin_d1")),
     BILLING_D1_MODE: "off",
     SIGNIN_D1_COMPARE_SAMPLE: "1",
   };
@@ -390,79 +292,10 @@ async function startWorker(
   gatewayConfig: string,
   state: string,
 ): Promise<Worker> {
-  const port = await freePort();
-  const inspectorPort = await freePort([port]);
-  const child = spawn(
-    "bunx",
-    [
-      "wrangler",
-      "dev",
-      "--config",
-      configPath,
-      "--config",
-      gatewayConfig,
-      "--local",
-      "--persist-to",
-      state,
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--inspector-port",
-      String(inspectorPort),
-      "--local-upstream",
-      `127.0.0.1:${port}`,
-      "--show-interactive-dev-session=false",
-      "--log-level",
-      "log",
-    ],
-    { cwd: app, env: { ...process.env, WRANGLER_SEND_METRICS: "false" }, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  let output = "";
-  const log = createWriteStream(join(OUT, "wrangler.log"), { flags: "a" });
-  child.stdout?.on("data", (chunk) => {
-    output += chunk;
-    log.write(chunk);
-  });
-  child.stderr?.on("data", (chunk) => {
-    output += chunk;
-    log.write(chunk);
-  });
-  child.once("close", () => log.end());
-  const origin = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`wrangler dev stopped:\n${output.slice(-4_000)}`);
-    const ready = await fetch(`${origin}/v1/me`).then(
-      (response) => response.status === 401,
-      () => false,
-    );
-    if (ready) {
-      const worker = { process: child, origin, config };
-      await expectMode(worker);
-      return worker;
-    }
-    await new Promise((done) => setTimeout(done, 250));
-  }
-  child.kill("SIGTERM");
-  throw new Error(`wrangler dev did not answer:\n${output.slice(-4_000)}`);
-}
-
-async function stopWorker(worker: Worker): Promise<void> {
-  if (worker.process.exitCode !== null) return;
-  const exited = new Promise((done) => worker.process.once("exit", done));
-  worker.process.kill("SIGTERM");
-  await exited;
-}
-
-async function probePost(worker: Worker, path: string, body: Json): Promise<Response> {
-  const response = await fetch(`${worker.origin}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`${path} answered ${response.status}: ${(await response.text()).slice(0, 400)}`);
-  return response;
+  const started = await startDevWorker(app, [configPath, gatewayConfig], state, join(OUT, "wrangler.log"));
+  const worker = { ...started, config };
+  await expectMode(worker);
+  return worker;
 }
 
 async function expectMode(worker: Worker): Promise<void> {
@@ -498,14 +331,6 @@ async function scheduled(worker: Worker, cron: string): Promise<void> {
   if (response.status !== 204) throw new Error(`The scheduled run answered ${response.status}.`);
 }
 
-function parsedBody(text: string): Json {
-  try {
-    return decodeJson(text);
-  } catch {
-    return text.slice(0, 200);
-  }
-}
-
 let ipCounter = 0;
 
 function nextIp(): string {
@@ -516,9 +341,9 @@ function nextIp(): string {
 async function request(
   worker: Worker,
   path: string,
-  init: { method?: string; json?: Json; token?: string } = {},
+  init: { method?: string; json?: Json; token?: string; ip?: string } = {},
 ): Promise<{ status: number; body: Json }> {
-  const headers = new Headers({ [TEST_IP_HEADER]: nextIp() });
+  const headers = new Headers({ [TEST_IP_HEADER]: init.ip ?? nextIp() });
   if (init.json !== undefined) headers.set("Content-Type", "application/json");
   if (init.token) headers.set("Authorization", `Bearer ${init.token}`);
   const response = await fetch(`${worker.origin}${path}`, {
@@ -531,7 +356,15 @@ async function request(
 
 function errorCode(body: Json): string | null {
   try {
-    return decodeErrorCode(body).error.code;
+    return decodeError(body).error.code;
+  } catch {
+    return null;
+  }
+}
+
+function errorMessage(body: Json): string | null {
+  try {
+    return decodeError(body).error.message;
   } catch {
     return null;
   }
@@ -543,22 +376,30 @@ interface Code {
   idHash: string;
 }
 
-function idHashOf(challengeId: string): string {
-  return createHash("sha256").update(challengeId).digest("base64url");
-}
-
-async function startCode(worker: Worker, email: string): Promise<Code> {
-  const answer = await request(worker, "/v1/auth/email/start", { method: "POST", json: { email } });
+async function startCode(worker: Worker, email: string, ip = nextIp()): Promise<Code> {
+  const answer = await request(worker, "/v1/auth/email/start", { method: "POST", json: { email }, ip });
   if (answer.status !== 200) {
     throw new Error(`Email start on ${worker.config} answered ${answer.status} ${errorCode(answer.body)}.`);
   }
   const started = decodeStarted(answer.body);
-  return { challengeId: started.challengeId, code: started.developmentCode, idHash: idHashOf(started.challengeId) };
+  return { challengeId: started.challengeId, code: started.developmentCode, idHash: tokenHash(started.challengeId) };
+}
+
+async function ageCode(worker: Worker, code: Code, milliseconds: number): Promise<void> {
+  for (const database of ["main", "signin"] as const) {
+    await sql(
+      worker,
+      database,
+      "UPDATE email_login_challenges SET created_at = created_at - ?, expires_at = expires_at - ? WHERE id_hash = ?",
+      [milliseconds, milliseconds, code.idHash],
+    );
+  }
 }
 
 interface Verified {
   status: number;
   code: string | null;
+  message: string | null;
   token: string | null;
 }
 
@@ -567,8 +408,10 @@ async function verify(worker: Worker, code: Code, value = code.code): Promise<Ve
     method: "POST",
     json: { challengeId: code.challengeId, code: value },
   });
-  if (answer.status !== 200) return { status: answer.status, code: errorCode(answer.body), token: null };
-  return { status: 200, code: null, token: decodeVerified(answer.body).sessionToken };
+  if (answer.status !== 200) {
+    return { status: answer.status, code: errorCode(answer.body), message: errorMessage(answer.body), token: null };
+  }
+  return { status: 200, code: null, message: null, token: decodeVerified(answer.body).sessionToken };
 }
 
 async function startStatus(worker: Worker, email: string): Promise<string> {
@@ -578,7 +421,7 @@ async function startStatus(worker: Worker, email: string): Promise<string> {
 
 async function userIdOf(worker: Worker, token: string): Promise<string> {
   const answer = await request(worker, "/v1/me", { token });
-  return decodeMe(answer.body).id;
+  return decodeId(answer.body).id;
 }
 
 async function rowCount(worker: Worker, database: Database, statement: string, params: readonly SqlValue[] = []) {
@@ -599,15 +442,12 @@ async function openCodes(worker: Worker, database: Database, email: string) {
 }
 
 async function activeMemberships(worker: Worker, userId: string): Promise<number> {
-  const row = (
-    await sql(
-      worker,
-      "main",
-      "SELECT count(*) AS total FROM remote_memberships WHERE user_id = ? AND status = 'active'",
-      [userId],
-    )
-  )[0];
-  return decodeTotal(row ?? { total: 0 }).total;
+  return await rowCount(
+    worker,
+    "main",
+    "SELECT count(*) AS count FROM remote_memberships WHERE user_id = ? AND status = 'active'",
+    [userId],
+  );
 }
 
 async function scimRequest(worker: Worker, path: string, method: string, json?: Json) {
@@ -631,7 +471,7 @@ async function scimCreate(worker: Worker, email: string): Promise<string> {
     active: true,
   });
   if (answer.status !== 201) throw new Error(`SCIM create answered ${answer.status}.`);
-  return decodeScimUser(answer.body).id;
+  return decodeId(answer.body).id;
 }
 
 function windowOf(time: number): number {
@@ -670,7 +510,7 @@ async function scenario(app: string) {
     return worker;
   };
   const stop = async (worker: Worker) => {
-    await stopWorker(worker);
+    await stopDevWorker(worker);
     running.delete(worker);
   };
   const restart = async (worker: Worker) => {
@@ -679,23 +519,7 @@ async function scenario(app: string) {
   };
   try {
     for (const binding of ["DB", "BILLING_DB", "SIGNIN_DB"]) {
-      await run(
-        "bunx",
-        [
-          "wrangler",
-          "d1",
-          "migrations",
-          "apply",
-          binding,
-          "--local",
-          "--persist-to",
-          state,
-          "--config",
-          configs.config("off"),
-        ],
-        app,
-        { ...process.env, CI: "1" },
-      );
+      await applyLocalD1Migrations({ config: configs.config("off"), persistTo: state, database: binding });
     }
 
     const signInWorks = async (worker: Worker, label: string) => {
@@ -729,6 +553,114 @@ async function scenario(app: string) {
 
       const scim = await scimCheck(worker);
       check(`${mode}: SCIM deactivation consumes an earlier code`, scim.passed, scim.detail);
+
+      await lateCodeChecks(worker);
+    };
+
+    const resent = async (worker: Worker, label: string, later: { ip?: string; age?: number } = {}) => {
+      const target = email(`${label}-${worker.config}`);
+      const ip = nextIp();
+      const earlier = await startCode(worker, target, ip);
+      await ageCode(worker, earlier, later.age ?? 2 * MINUTE_MS);
+      const newest = await startCode(worker, target, later.ip ?? ip);
+      return { target, ip, earlier, newest };
+    };
+
+    const lateCodeChecks = async (worker: Worker) => {
+      const mode = worker.config;
+      const late = await resent(worker, "late", { age: 31 * MINUTE_MS });
+      const lateFirst = await verify(worker, late.newest, late.earlier.code);
+      const lateAgain = await verify(worker, late.newest, late.earlier.code);
+      const lateOther = await verify(worker, late.newest);
+      check(
+        `${mode}: a code from an earlier email signs in once and uses up the newest code`,
+        lateFirst.status === 200 && lateAgain.status !== 200 && lateOther.status !== 200,
+        { first: lateFirst.status, again: lateAgain.status, other: lateOther.status },
+      );
+
+      const left = await resent(worker, "left");
+      const leftNewest = await verify(worker, left.newest);
+      await ageCode(worker, left.newest, 2 * MINUTE_MS);
+      const leftNext = await startCode(worker, left.target, left.ip);
+      const leftOther = await verify(worker, leftNext, left.earlier.code);
+      const leftOwn = await verify(worker, left.earlier);
+      check(
+        `${mode}: after a sign-in, an earlier code works only on the device that asked for it`,
+        leftNewest.status === 200 && leftOther.code === "invalid_sign_in_code" && leftOwn.status === 200,
+        { newest: leftNewest.status, other: leftOther.code, own: leftOwn.status },
+      );
+
+      const moved = await resent(worker, "moved", { ip: nextIp() });
+      const movedEarlier = await verify(worker, moved.newest, moved.earlier.code);
+      const movedNewest = await verify(worker, moved.newest);
+      check(
+        `${mode}: a code from another network is refused, and the newest code works`,
+        movedEarlier.code === "invalid_sign_in_code" && movedNewest.status === 200,
+        { earlier: movedEarlier.code, newest: movedNewest.status },
+      );
+
+      const old = await resent(worker, "old", { age: 61 * MINUTE_MS });
+      const oldEarlier = await verify(worker, old.newest, old.earlier.code);
+      const oldNewest = await verify(worker, old.newest);
+      check(
+        `${mode}: an expired earlier code says so, and the newest code works`,
+        oldEarlier.code === "invalid_sign_in_code" &&
+          oldEarlier.message === EARLIER_CODE_EXPIRED &&
+          oldNewest.status === 200,
+        { code: oldEarlier.code, message: oldEarlier.message, newest: oldNewest.status },
+      );
+
+      const guessed = await resent(worker, "guessed");
+      for (let attempt = 0; attempt < 5; attempt += 1) await verify(worker, guessed.newest, "ZZZZ-9999");
+      const afterGuesses = await verify(worker, guessed.newest, guessed.earlier.code);
+      check(`${mode}: wrong codes also lock the earlier codes`, afterGuesses.code === "too_many_code_attempts", {
+        code: afterGuesses.code,
+      });
+
+      const devices = await resent(worker, "devices");
+      const firstDevice = await verify(worker, devices.earlier);
+      const secondDevice = await verify(worker, devices.newest);
+      check(
+        `${mode}: a sign-in keeps the newer code of another device`,
+        firstDevice.status === 200 && secondDevice.status === 200,
+        { first: firstDevice.status, second: secondDevice.status },
+      );
+
+      const raced = await resent(worker, "raced");
+      const races = await Promise.all([
+        verify(worker, raced.newest, raced.earlier.code),
+        verify(worker, raced.newest, raced.earlier.code),
+      ]);
+      const raceUses = races.filter((entry) => entry.status === 200).length;
+      check(`${mode}: two uses of an earlier code at the same time give one sign-in`, raceUses === 1, {
+        statuses: races.map((entry) => entry.status),
+      });
+
+      const single = await startCode(worker, email(`single-${mode}`));
+      await ageCode(worker, single, 90 * MINUTE_MS);
+      await scheduled(worker, RETENTION_CRON);
+      const expired = await verify(worker, single);
+      check(`${mode}: a late code says "expired" after the cleanup`, expired.code === "sign_in_code_expired", {
+        code: expired.code,
+      });
+    };
+
+    const earlierFallbackCode = async (worker: Worker) => {
+      const target = email(`earlier-fallback-${worker.config}`);
+      const ip = nextIp();
+      await control(worker, "error");
+      const earlier = await startCode(worker, target, ip);
+      await control(worker, "none");
+      await ageCode(worker, earlier, 2 * MINUTE_MS);
+      const newest = await startCode(worker, target, ip);
+      const first = await verify(worker, newest, earlier.code);
+      const again = await verify(worker, newest, earlier.code);
+      const other = await verify(worker, newest);
+      check(
+        `${worker.config}: an earlier code from a SIGNIN_DB outage signs in once`,
+        first.status === 200 && again.status !== 200 && other.status !== 200,
+        { first: first.status, again: again.status, other: other.status },
+      );
     };
 
     const rateCheck = async (current: () => Worker, switchAfterThree?: () => Promise<void>) => {
@@ -793,7 +725,7 @@ async function scenario(app: string) {
         `INSERT INTO company_sign_in_connections(host_id, issuer, client_id, client_secret_ciphertext, enabled,
            updated_by_user_id, tested_at, scim_token_hash, scim_token_created_at, created_at, updated_at)
          VALUES (?, 'https://idp.example.test', 'client', 'cipher', 0, ?, ?, ?, ?, ?, ?)`,
-        [HOST_ID, ownerId, now, createHash("sha256").update(SCIM_TOKEN).digest("base64url"), now, now, now],
+        [HOST_ID, ownerId, now, tokenHash(SCIM_TOKEN), now, now, now],
       );
       await sql(worker, "main", "INSERT INTO company_sign_in_domains(domain, host_id) VALUES (?, ?)", [
         COMPANY_DOMAIN,
@@ -983,10 +915,11 @@ async function scenario(app: string) {
     await basicChecks(worker);
     worker = await failureChecks(worker);
     worker = await fallbackAfterRecovery(worker);
+    await earlierFallbackCode(worker);
     worker = await slowCreate(worker, false);
     worker = await slowCreate(worker, true);
     await scimOutage(worker);
-    const expiredId = createHash("sha256").update(`expired-${Date.now()}`).digest("base64url");
+    const expiredId = tokenHash(`expired-${Date.now()}`);
     await sql(
       worker,
       "signin",
@@ -1048,12 +981,22 @@ async function scenario(app: string) {
     for (let count = 0; count < START_EMAIL_LIMIT + 1 - 3; count += 1) {
       rollbackStatuses.push(await startStatus(worker, rollbackRate));
     }
-    const rollbackSameWindow = windowOf(rollbackStartedAt) === windowOf(Date.now());
-    check(
-      "rollback to compare: rate limit holds across the switch",
-      !rollbackSameWindow || rollbackStatuses[START_EMAIL_LIMIT] === "rate_limited",
-      { statuses: rollbackStatuses, sameWindow: rollbackSameWindow },
-    );
+    let rollbackLimit = {
+      limited: rollbackStatuses[START_EMAIL_LIMIT] === "rate_limited",
+      detail: { statuses: rollbackStatuses, attempt: 0 },
+    };
+    if (windowOf(rollbackStartedAt) !== windowOf(Date.now())) {
+      await stop(worker);
+      worker = await start("write");
+      rollbackLimit = await rateCheck(
+        () => worker,
+        async () => {
+          await stop(worker);
+          worker = await start("compare");
+        },
+      );
+    }
+    check("rollback to compare: rate limit holds across the switch", rollbackLimit.limited, rollbackLimit.detail);
     const truthAfter = await rowCount(
       worker,
       "signin",
@@ -1076,6 +1019,7 @@ async function scenario(app: string) {
     await basicChecks(worker);
     worker = await failureChecks(worker);
     worker = await fallbackAfterRecovery(worker);
+    await earlierFallbackCode(worker);
     await control(worker, "error");
     const outageRate = await rateCheck(() => worker);
     await control(worker, "none");
@@ -1135,20 +1079,16 @@ async function scenario(app: string) {
     measurements.pairs = pairResults;
     return { checks, measurements };
   } finally {
-    for (const worker of [...running]) await stopWorker(worker);
+    for (const worker of [...running]) await stopDevWorker(worker);
     await configs.cleanup();
   }
 }
 
 async function main() {
-  const build = !process.argv.includes("--no-build");
   await mkdir(OUT, { recursive: true });
   await rm(join(OUT, "wrangler.log"), { force: true });
   const app = join(ROOT, "apps", "auth-api");
-  if (build) await run("bun", ["run", "build"], app);
-  if (!existsSync(join(app, "dist", "server", "wrangler.json"))) {
-    throw new Error("Build the Worker first: bun run api:build, or leave out --no-build.");
-  }
+  await buildWorker(app);
   const result = await scenario(app);
   const passed = result.checks.length > 0 && result.checks.every((entry) => entry.passed);
   const report = { generatedAt: new Date().toISOString(), passed, ...result };

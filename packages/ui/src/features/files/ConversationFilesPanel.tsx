@@ -1,27 +1,26 @@
 import { Button, buttonVariants, ChevronDown, Folder, X } from "@openbot/ui";
-import type { AgentProfile } from "@openbot/ui/data";
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { onSettled, Show } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
 import { AgentPicker, type AgentPickerAgent } from "../agents/AgentPicker";
+import type { FileTransferProgress } from "../conversation/FileTransferTooltip";
 import { FileList } from "./FileList";
-import { fileCountLabel, type StoredFileAction, type StoredFileRow } from "./files-view";
+import type { StoredFileAction, StoredFileRow } from "./files-view";
 
 export interface ConversationFilesPanelProps {
   conversationTitle: string;
   files: readonly StoredFileRow[];
   chatBytes: number;
-  agents?: readonly AgentProfile[];
   loading?: boolean;
   canDelete?: boolean;
   error?: string | null;
   onRetry?: () => void;
-  width?: number;
   now?: Date;
   onClose: () => void;
   onPreviewFile: (file: StoredFileRow) => void;
   onFileAction: (file: StoredFileRow, action: StoredFileAction) => void | Promise<void>;
+  fileTransfer?: ((file: StoredFileRow) => FileTransferProgress | undefined) | undefined;
   workspaceAgents?: readonly AgentPickerAgent[];
   onOpenWorkspace?: (agentId: string) => void;
   resizer?: JSX.Element;
@@ -73,7 +72,6 @@ export function ConversationFilesPanel(props: ConversationFilesPanelProps) {
       id="conversation-files-panel"
       class="browser-panel conversation-files-panel"
       aria-label={t("files.conversation.label", { title: props.conversationTitle })}
-      style={props.width ? { "--browser-panel-width": `${props.width}px` } : undefined}
     >
       {props.resizer}
       <header class="file-preview-header conversation-files-header">
@@ -82,7 +80,7 @@ export function ConversationFilesPanel(props: ConversationFilesPanelProps) {
         <Show when={!props.loading}>
           <span class="conversation-files-summary">
             {t("files.conversation.summary", {
-              files: fileCountLabel(props.files.length, t),
+              files: t("files.count", { count: props.files.length }),
               size: format.fileSize(props.chatBytes),
             })}
           </span>
@@ -106,8 +104,6 @@ export function ConversationFilesPanel(props: ConversationFilesPanelProps) {
           <FileList
             label={t("files.conversation.label", { title: props.conversationTitle })}
             files={props.files}
-            agents={props.agents}
-            showConversation={false}
             compact
             groupByDay
             groupHeadingLevel={3}
@@ -118,6 +114,7 @@ export function ConversationFilesPanel(props: ConversationFilesPanelProps) {
             canDelete={props.canDelete}
             emptyTitle={t("files.conversation.emptyTitle")}
             emptyDescription={t("files.conversation.emptyDescription")}
+            transfer={props.fileTransfer}
             onPreview={props.onPreviewFile}
             onAction={props.onFileAction}
           />

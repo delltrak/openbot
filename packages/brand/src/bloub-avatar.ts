@@ -95,17 +95,17 @@ export const AVATAR_EXPRESSIONS: readonly ExpressionId[] = EXPRESSIONS.map((opti
 
 export { plushExpression as plushAvatarExpression } from "@norbert_bodziony/bloub/plush/appearance";
 
-export const AVATAR_HUE_CHOICES: ReadonlyArray<{ hue: AvatarHue; label: string }> = [
-  { hue: 0, label: "Red" },
-  { hue: 30, label: "Orange" },
-  { hue: 55, label: "Yellow" },
-  { hue: 100, label: "Lime" },
-  { hue: 150, label: "Green" },
-  { hue: 185, label: "Cyan" },
-  { hue: 215, label: "Blue" },
-  { hue: 245, label: "Indigo" },
-  { hue: 280, label: "Violet" },
-  { hue: 320, label: "Magenta" },
+export const AVATAR_HUE_CHOICES: ReadonlyArray<{ hue: AvatarHue }> = [
+  { hue: 0 },
+  { hue: 30 },
+  { hue: 55 },
+  { hue: 100 },
+  { hue: 150 },
+  { hue: 185 },
+  { hue: 215 },
+  { hue: 245 },
+  { hue: 280 },
+  { hue: 320 },
 ];
 
 export const AVATAR_COLOR_PRESETS = {
@@ -185,15 +185,11 @@ export function avatarHeadColor(seed: string, hue: AvatarHue | null, color: Avat
 
 export type ServerPlushColor = (typeof AUTOMATIC_COLORS)[number];
 
-export function serverPlushColor(serverId: string): ServerPlushColor {
-  return automaticColor(serverId);
-}
-
 export function serverPlushHex(serverId: string, color: string | null | undefined): string {
   return (color ?? colorHex(automaticColor(serverId))).toLowerCase();
 }
 
-function automaticColor(seed: string): ServerPlushColor {
+export function automaticColor(seed: string): ServerPlushColor {
   return requiredItem(AUTOMATIC_COLORS, stableIndex(`${seed}:color`, AUTOMATIC_COLORS.length));
 }
 
@@ -246,6 +242,21 @@ export function avatarDefaultSeed(agentId: string, style: AvatarStyle): string {
   if (style === "plush") return agentId;
   const face = bloubAvatarProfile(agentId, null);
   return avatarSeedForFace(agentId, { shape: face.shape, expression: face.expression }, style);
+}
+
+export function randomAvatarFace(current: { shape: SupportedAvatarSilhouetteId; expression: ExpressionId }): {
+  shape: SupportedAvatarSilhouetteId;
+  expression: ExpressionId;
+} {
+  return {
+    shape: randomOther(SUPPORTED_AVATAR_SILHOUETTES, current.shape),
+    expression: randomOther(AVATAR_EXPRESSIONS, current.expression),
+  };
+}
+
+function randomOther<T>(items: readonly T[], current: T): T {
+  const others = items.filter((item) => item !== current);
+  return others[Math.floor(Math.random() * others.length)] ?? current;
 }
 
 export function avatarSeedForFace(

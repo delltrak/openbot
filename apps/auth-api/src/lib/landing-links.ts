@@ -38,7 +38,6 @@ export const OPENBOT_LINKS = {
   news: "/news",
   guides: "/guides",
   hostedServers: "https://openbot.run/guides/openbot-hosted-servers",
-  marketplace: "/marketplace",
   changelog: "/changelog",
   releases: "https://github.com/openbot-hub/openbot/releases",
   repository: "https://github.com/openbot-hub/openbot",
@@ -55,6 +54,9 @@ export const OPENBOT_LINKS = {
   codex: "https://learn.chatgpt.com/docs/app-server",
   claude: "https://code.claude.com/docs/en/overview",
   anthropicAgents: "https://www.anthropic.com/engineering/building-effective-agents",
+  googleAgenticAI: "https://cloud.google.com/discover/what-is-agentic-ai",
+  ibmAgenticAI: "https://www.ibm.com/think/topics/agentic-ai",
+  agenticAITaxonomyPaper: "https://arxiv.org/abs/2505.10468",
 } as const;
 
 type FooterLabel = string | { readonly text: FooterTextId };

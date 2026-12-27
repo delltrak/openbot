@@ -3,14 +3,12 @@ import { ArrowLeft } from "@openbot/ui";
 import { AgentAvatar } from "@openbot/ui/features/agents/AgentAvatar";
 import { ChannelActivityIndicator, type ChannelWorker } from "@openbot/ui/features/channels/ChannelActivityIndicator";
 import { ChannelAvatar } from "@openbot/ui/features/channels/ChannelAvatar";
-import { AttachmentCards } from "@openbot/ui/features/conversation/AttachmentCards";
-import { MarkdownMessageText } from "@openbot/ui/features/conversation/MarkdownMessageText";
-import { safeBrowserUrl } from "@openbot/ui/features/conversation/RichMessageText";
 import { useText } from "@openbot/ui/text";
 import { createEffect, createMemo, For, onSettled, Show } from "solid-js";
 import { avatarAgent, bubbleColors, composerAgents, lookProfile } from "./agent-look";
 import { ChatComposer } from "./ChatComposer";
-import { stickToBottom } from "./stick-to-bottom";
+import { ChatMessageBody } from "./ChatMessageBody";
+import { type BottomStick, stickToBottom } from "./stick-to-bottom";
 import { isChatMessage, type OpenChannel, type Workspace } from "./workspace";
 
 export function ChannelScreen(props: {
@@ -38,6 +36,7 @@ function ChannelView(props: {
 }) {
   const { t } = useText();
   let list: HTMLDivElement | undefined;
+  let stick: BottomStick | undefined;
   const state = () => props.workspace.state;
   const agents = createMemo(() => composerAgents(state().agents, state()));
   const colors = createMemo(() => {
@@ -68,18 +67,22 @@ function ChannelView(props: {
       return agent ? [{ id, name: agent.name, agent: lookProfile(agent, state()) }] : [];
     });
   });
-  function openLink(url: string) {
-    const safe = safeBrowserUrl(url);
-    if (safe) window.open(safe, "_blank", "noopener");
-  }
 
   createEffect(
-    () => [entries().length, entries().at(-1)?.message.text.length, workers().length] as const,
-    () => {
-      if (list) list.scrollTop = list.scrollHeight;
+    () => props.channel.id,
+    () => stick?.toEnd(),
+  );
+  createEffect(
+    () => props.open.sending,
+    (sending) => {
+      if (sending) stick?.toEnd();
     },
   );
-  onSettled(() => (list ? stickToBottom(list) : undefined));
+  onSettled(() => {
+    if (!list) return undefined;
+    stick = stickToBottom(list);
+    return stick.stop;
+  });
 
   return (
     <div class="ch-chat" style={colors()}>
@@ -136,36 +139,15 @@ function ChannelView(props: {
                       <span>{agent()?.name ?? entry().author.name}</span>
                     </button>
                   </Show>
-                  <Show when={entry().message.attachments?.length ? entry().message.attachments : undefined}>
-                    {(files) => (
-                      <div class={mine(entry()) ? "ch-files ch-files-user" : "ch-files"}>
-                        <AttachmentCards
-                          attachments={files()}
-                          mediaSource={props.workspace.media}
-                          onPreview={(attachment) => {
-                            const url = props.workspace.media.url(attachment.id);
-                            if (url) window.open(url, "_blank", "noopener");
-                            else void props.workspace.media.save(attachment).catch(() => undefined);
-                          }}
-                          onAction={(attachment) => void props.workspace.media.save(attachment).catch(() => undefined)}
-                        />
-                      </div>
-                    )}
-                  </Show>
-                  <Show when={entry().message.text.trim()}>
-                    <Show when={!mine(entry())} fallback={<div class="ch-bubble ch-user">{entry().message.text}</div>}>
-                      <div class="ch-bubble ch-agent message-markdown">
-                        <MarkdownMessageText
-                          body={entry().message.text}
-                          streaming={entry().message.status === "streaming"}
-                          agents={agents()}
-                          attachments={entry().message.attachments}
-                          onSelectAgent={(agentId) => props.onOpenAgent(agentId)}
-                          onOpenLink={openLink}
-                        />
-                      </div>
-                    </Show>
-                  </Show>
+                  <ChatMessageBody
+                    message={entry().message}
+                    own={mine(entry())}
+                    agentText={entry().author.kind === "agent"}
+                    agents={agents()}
+                    media={props.workspace.media}
+                    onSelectAgent={(agentId) => props.onOpenAgent(agentId)}
+                    onSave={(attachment) => void props.workspace.saveChannelFile(attachment)}
+                  />
                 </>
               );
             }}
@@ -177,8 +159,9 @@ function ChannelView(props: {
       </div>
       <ChatComposer
         placeholder={t("extension.channel.ask", { name: props.channel.name })}
-        error={props.open.error}
+        error={props.open.error ?? props.open.loadError}
         conversationKey={`channel:${props.channel.id}`}
+        drafts={props.workspace.drafts}
         onDismissError={() => props.workspace.clearChannelError()}
         sending={props.open.sending}
         transcribe={props.workspace.transcribe}

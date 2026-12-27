@@ -19,6 +19,7 @@ const SEARCH_DEADLINE_MS = 15_000;
 const SEARCH_QUEUE_LIMIT_MS = 15_000;
 const WORKER_START_DEADLINE_MS = 10_000;
 const WORKER_CLOSE_DEADLINE_MS = 2_000;
+const WORKER_IDLE_STOP_MS = 10 * 60_000;
 const WORKER_START_RETRY_DELAYS_MS: readonly number[] = [30_000, 120_000, 600_000];
 const LAST_JOB_ID = 0x7fff_ffff;
 
@@ -70,10 +71,11 @@ export interface ConversationSearchDatabase {
 
 export interface ConversationSearchOptions {
   readonly database: ConversationSearchDatabase;
-  readonly workerPath: string | null;
+  readonly workerPath: string;
   readonly deadlineMs?: number;
   readonly queueLimitMs?: number;
   readonly startRetryDelaysMs?: readonly number[];
+  readonly idleStopMs?: number;
 }
 
 interface ConversationSearchShape {
@@ -248,13 +250,16 @@ class ConversationSearch extends Context.Service<ConversationSearch, Conversatio
         const deadlineMs = options.deadlineMs ?? SEARCH_DEADLINE_MS;
         const queueLimitMs = options.queueLimitMs ?? SEARCH_QUEUE_LIMIT_MS;
         const startRetryDelaysMs = options.startRetryDelaysMs ?? WORKER_START_RETRY_DELAYS_MS;
+        const idleStopMs = options.idleStopMs ?? WORKER_IDLE_STOP_MS;
+        const scope = yield* Effect.scope;
         const permit = Semaphore.makeUnsafe(1);
         let current: SearchWorker | null = null;
-        let workerUnavailable = workerPath === null;
+        let workerUnavailable = false;
         let startFailures = 0;
         let nextStartAt = 0;
         let closed = false;
         let lastJobId = 0;
+        let lastSearchAt = 0;
 
         const nextJobId = () => {
           lastJobId = lastJobId >= LAST_JOB_ID ? 1 : lastJobId + 1;
@@ -280,9 +285,27 @@ class ConversationSearch extends Context.Service<ConversationSearch, Conversatio
           });
         });
 
+        const stopWhenIdle = Effect.fn("ConversationSearch.stopWhenIdle")(function* (running: SearchWorker) {
+          while (running.alive && current === running) {
+            const idleMs = (yield* Clock.currentTimeMillis) - lastSearchAt;
+            if (idleMs < idleStopMs) {
+              yield* Effect.sleep(idleStopMs - idleMs);
+              continue;
+            }
+            yield* permit.withPermits(1)(
+              Effect.gen(function* () {
+                if (closed || current !== running) return;
+                if ((yield* Clock.currentTimeMillis) - lastSearchAt < idleStopMs) return;
+                yield* closeWorker(running);
+                current = null;
+              }),
+            );
+          }
+        });
+
         const readyWorker = Effect.gen(function* () {
           if (closed) return yield* Effect.fail(requestFailed());
-          if (workerUnavailable || workerPath === null) return null;
+          if (workerUnavailable) return null;
           if (current?.alive) return current;
           current = null;
           if ((yield* Clock.currentTimeMillis) < nextStartAt) return null;
@@ -309,7 +332,9 @@ class ConversationSearch extends Context.Service<ConversationSearch, Conversatio
             return null;
           }
           startFailures = 0;
+          lastSearchAt = yield* Clock.currentTimeMillis;
           current = started.success;
+          yield* stopWhenIdle(started.success).pipe(Effect.forkIn(scope));
           return current;
         });
 
@@ -339,6 +364,11 @@ class ConversationSearch extends Context.Service<ConversationSearch, Conversatio
               return yield* page.pipe(
                 Effect.timeoutOrElse({ duration: remainingMs, orElse: () => Effect.fail(timedOut()) }),
                 Effect.ensuring(spend(budget, startedAt)),
+                Effect.ensuring(
+                  Effect.map(Clock.currentTimeMillis, (now) => {
+                    lastSearchAt = now;
+                  }),
+                ),
               );
             }),
           );

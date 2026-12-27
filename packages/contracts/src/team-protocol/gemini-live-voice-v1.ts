@@ -14,6 +14,7 @@ import {
 } from "./admin-wire";
 
 export const GEMINI_LIVE_VOICE_CAPABILITY = "gemini-live-voice-v1";
+export const GEMINI_LIVE_VOICE_EARLY_ANSWERS_CAPABILITY = "gemini-live-voice-early-answers-v1";
 
 export const GEMINI_LIVE_VOICE_ROUTES = {
   status: "/v1/gemini-live-voice/status",
@@ -45,6 +46,11 @@ export interface GeminiLiveVoiceStatus {
   available: boolean;
 }
 
+export interface GeminiLiveVoiceStartRequest {
+  agentId: string;
+  taskId?: string;
+}
+
 export interface GeminiLiveVoiceSessionResponse {
   sessionId: string;
   token: string;
@@ -69,7 +75,7 @@ export const GEMINI_LIVE_VOICE_CODECS: ReadonlyMap<string, OptionalRouteCodec> =
   [
     GEMINI_LIVE_VOICE_ROUTES.start,
     adminRoute(
-      fields({ agentId: identifier }),
+      fields({ agentId: identifier }, { taskId: identifier }),
       fields({
         sessionId: identifier,
         token: string(GEMINI_LIVE_VOICE_LIMITS.token),
@@ -98,9 +104,14 @@ export function decodeGeminiLiveVoiceStatus(value: unknown): GeminiLiveVoiceStat
   return { available: value.available };
 }
 
-export function decodeGeminiLiveVoiceStart(value: unknown): string {
-  if (!isDynamicRecord(value) || !isIdentifier(value.agentId)) throw new Error("Invalid Gemini live voice start.");
-  return value.agentId;
+export function decodeGeminiLiveVoiceStart(value: unknown): GeminiLiveVoiceStartRequest {
+  if (
+    !isDynamicRecord(value) ||
+    !isIdentifier(value.agentId) ||
+    (value.taskId !== undefined && !isIdentifier(value.taskId))
+  )
+    throw new Error("Invalid Gemini live voice start.");
+  return { agentId: value.agentId, ...(value.taskId ? { taskId: value.taskId } : {}) };
 }
 
 export function decodeGeminiLiveVoiceSession(value: unknown): GeminiLiveVoiceSessionResponse {
@@ -159,6 +170,7 @@ export type GeminiLiveVoiceEvent =
       callId: string;
       success: boolean;
       text: string;
+      more?: boolean;
     }
   | { type: typeof GEMINI_LIVE_VOICE_EVENT; kind: "ended"; sessionId: string; error: string | null };
 
@@ -167,10 +179,15 @@ export function geminiLiveVoiceEvent(value: unknown): GeminiLiveVoiceEvent | nul
   const { kind, sessionId } = value;
   if (!isIdentifier(sessionId)) throw new Error("Invalid Gemini live voice event.");
   if (kind === "answer") {
-    const { callId, success, text } = value;
-    if (!isIdentifier(callId) || typeof success !== "boolean" || !isText(text, GEMINI_LIVE_VOICE_LIMITS.answer))
+    const { callId, success, text, more } = value;
+    if (
+      !isIdentifier(callId) ||
+      typeof success !== "boolean" ||
+      !isText(text, GEMINI_LIVE_VOICE_LIMITS.answer) ||
+      (more !== undefined && typeof more !== "boolean")
+    )
       throw new Error("Invalid Gemini live voice event.");
-    return { type: GEMINI_LIVE_VOICE_EVENT, kind, sessionId, callId, success, text };
+    return { type: GEMINI_LIVE_VOICE_EVENT, kind, sessionId, callId, success, text, ...(more ? { more } : {}) };
   }
   if (kind === "ended") {
     const { error } = value;

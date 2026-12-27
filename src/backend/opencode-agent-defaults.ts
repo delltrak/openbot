@@ -146,14 +146,14 @@ function collectRules(config: PermissionRules, rules: { tools: string[]; skills:
 
 const warnedFiles = new Set<string>();
 
-function globalConfigFolders(env: NodeJS.ProcessEnv, home: string): string[] {
-  const folders = [join(env.XDG_CONFIG_HOME?.trim() || join(home, ".config"), "opencode")];
+function globalConfigFolders(env: NodeJS.ProcessEnv): string[] {
+  const folders = [join(env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "opencode")];
   const configDirectory = env.OPENCODE_CONFIG_DIR?.trim();
   if (configDirectory && !folders.includes(configDirectory)) folders.push(configDirectory);
   return folders;
 }
 
-function readUserRules(env: NodeJS.ProcessEnv, home: string): UserRules | null {
+function readUserRules(env: NodeJS.ProcessEnv): UserRules | null {
   const rules: {
     tools: string[];
     skills: string[];
@@ -167,7 +167,7 @@ function readUserRules(env: NodeJS.ProcessEnv, home: string): UserRules | null {
     allTools: false,
     setsIdleFolderUnload: false,
   };
-  for (const folder of globalConfigFolders(env, home)) {
+  for (const folder of globalConfigFolders(env)) {
     for (const name of GLOBAL_CONFIG_FILES) {
       const file = join(folder, name);
       let text: string;
@@ -218,19 +218,47 @@ function configHasMediaSetup(text: string, paysForMedia: (provider: string) => b
   );
 }
 
+export function openCodeUserConfigFiles(env: NodeJS.ProcessEnv): string[] {
+  const userFile = env.OPENCODE_CONFIG?.trim();
+  return [
+    ...globalConfigFolders(env).flatMap((folder) => GLOBAL_CONFIG_FILES.map((name) => join(folder, name))),
+    ...(userFile ? [userFile] : []),
+  ];
+}
+
 export function openCodeUserConfigHasMediaSetup(
   env: NodeJS.ProcessEnv,
   paysForMedia: (provider: string) => boolean,
-  home = homedir(),
 ): boolean {
-  const userFile = env.OPENCODE_CONFIG?.trim();
-  const files = [
-    ...globalConfigFolders(env, home).flatMap((folder) => GLOBAL_CONFIG_FILES.map((name) => join(folder, name))),
-    ...(userFile ? [userFile] : []),
-  ];
-  return files.some((file) => {
+  return openCodeUserConfigFiles(env).some((file) => {
     const text = readTextOrNull(file);
     return text !== null && configHasMediaSetup(text, paysForMedia);
+  });
+}
+
+const UserProviderModels = Schema.optional(
+  Schema.Record(
+    Schema.String,
+    Schema.Struct({ models: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)) }),
+  ),
+);
+
+const decodeUserModels = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ provider: UserProviderModels, providers: UserProviderModels })),
+);
+
+export function openCodeUserConfigSetsModel(env: NodeJS.ProcessEnv, modelId: string, projectFolder: string): boolean {
+  const separator = modelId.indexOf("/");
+  const service = modelId.slice(0, separator);
+  const model = modelId.slice(separator + 1);
+  const projectFiles = OPENCODE_SECOND_MAJOR_CONFIG_FILES.map((name) => join(projectFolder, name));
+  return [...openCodeUserConfigFiles(env), ...projectFiles].some((file) => {
+    const text = readTextOrNull(file);
+    if (text === null) return false;
+    const config = decodeUserModels(stripJsonc(text));
+    if (Option.isNone(config)) return true;
+    const { provider, providers } = config.value;
+    return [provider, providers].some((entries) => entries?.[service]?.models?.[model] !== undefined);
   });
 }
 
@@ -248,15 +276,15 @@ function latestExperimental(files: readonly string[]): Schema.JsonObject {
   }, {});
 }
 
-function globalExperimentalFiles(env: NodeJS.ProcessEnv, home: string): string[] {
+function globalExperimentalFiles(env: NodeJS.ProcessEnv): string[] {
   const folder =
-    env.OPENCODE_CONFIG_DIR?.trim() || join(env.XDG_CONFIG_HOME?.trim() || join(home, ".config"), "opencode");
+    env.OPENCODE_CONFIG_DIR?.trim() || join(env.XDG_CONFIG_HOME?.trim() || join(homedir(), ".config"), "opencode");
   return OPENCODE_SECOND_MAJOR_CONFIG_FILES.map((name) => join(folder, name));
 }
 
-export function openCodeUserExperimental(env: NodeJS.ProcessEnv, home = homedir()): Schema.JsonObject {
+export function openCodeUserExperimental(env: NodeJS.ProcessEnv): Schema.JsonObject {
   const userFile = env.OPENCODE_CONFIG?.trim();
-  return latestExperimental([...globalExperimentalFiles(env, home), ...(userFile ? [userFile] : [])]);
+  return latestExperimental([...globalExperimentalFiles(env), ...(userFile ? [userFile] : [])]);
 }
 
 function readTextOrNull(file: string): string | null {
@@ -267,8 +295,17 @@ function readTextOrNull(file: string): string | null {
   }
 }
 
-function hasWebSearchAnswer(env: NodeJS.ProcessEnv, home: string): boolean | null {
-  const path = openCodeDatabasePath(env, home);
+export function writeWhenChanged(folder: string, name: string, content: string): void {
+  const file = join(folder, name);
+  if (readTextOrNull(file) === content) return;
+  mkdirSync(folder, { recursive: true });
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, content);
+  renameSync(temporary, file);
+}
+
+function hasWebSearchAnswer(env: NodeJS.ProcessEnv): boolean | null {
+  const path = openCodeDatabasePath(env);
   if (!path || !existsSync(path)) return false;
   try {
     return readOpenCodeDatabase(path, (database) => {
@@ -325,12 +362,11 @@ export function openCodeAgentDefaultsEnv(
   env: NodeJS.ProcessEnv,
   cliVersion: string,
   approvals: "provider-asks" | "confined",
-  home = homedir(),
 ): Record<string, string> {
   if (!stateDirectory || env.OPENCODE_CONFIG?.trim()) return {};
-  const rules = readUserRules(env, home);
+  const rules = readUserRules(env);
   const secondMajor = Number.parseInt(cliVersion, 10) >= 2;
-  const webSearch = secondMajor && rules?.webSearch === false && hasWebSearchAnswer(env, home) === false;
+  const webSearch = secondMajor && rules?.webSearch === false && hasWebSearchAnswer(env) === false;
   const asksBeforeChanges = secondMajor && approvals === "provider-asks";
   const unloadsIdleFolders =
     rules?.setsIdleFolderUnload === false &&
@@ -344,24 +380,19 @@ export function openCodeAgentDefaultsEnv(
           experimental: {
             todo: true,
             ...(unloadsIdleFolders ? OPENCODE_IDLE_FOLDER_UNLOAD : {}),
-            ...latestExperimental(globalExperimentalFiles(env, home)),
+            ...latestExperimental(globalExperimentalFiles(env)),
           },
         }
       : ruleLayer;
   if (!layer) return {};
   const folder = join(stateDirectory, "opencode");
-  const file = join(folder, asksBeforeChanges ? APPROVAL_DEFAULTS_FILE : DEFAULTS_FILE);
+  const name = asksBeforeChanges ? APPROVAL_DEFAULTS_FILE : DEFAULTS_FILE;
   const content = `${JSON.stringify(layer, null, 2)}\n`;
   try {
-    if (readTextOrNull(file) !== content) {
-      mkdirSync(folder, { recursive: true });
-      const temporary = `${file}.${process.pid}.tmp`;
-      writeFileSync(temporary, content);
-      renameSync(temporary, file);
-    }
+    writeWhenChanged(folder, name, content);
   } catch (cause) {
     logger.warn("OpenBot could not write its OpenCode prompt rules.", toLogValue(cause));
     return {};
   }
-  return { OPENCODE_CONFIG: file };
+  return { OPENCODE_CONFIG: join(folder, name) };
 }

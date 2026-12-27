@@ -4,12 +4,10 @@ import type { RemoteWorkflowError } from "./remote-service-effects";
 
 const REMOTE_ATTACHMENT_CACHE_BYTES = 64 * 1024 * 1024;
 const REMOTE_ATTACHMENT_CACHE_ENTRY_BYTES = 16 * 1024 * 1024;
-const REMOTE_ATTACHMENT_CACHE_MEDIA_BYTES = REMOTE_ATTACHMENT_CACHE_BYTES;
 
 export function canAnswerRemoteRanges(attachment: RemoteAttachment): boolean {
   return (
-    playableMediaKind(attachment.mimeType) !== null &&
-    attachment.bytes.byteLength <= REMOTE_ATTACHMENT_CACHE_MEDIA_BYTES
+    playableMediaKind(attachment.mimeType) !== null && attachment.bytes.byteLength <= REMOTE_ATTACHMENT_CACHE_BYTES
   );
 }
 const REMOTE_ATTACHMENT_CACHE_TTL_MS = 10 * 60_000;
@@ -64,12 +62,10 @@ export class RemoteAttachmentCache {
   readonly #downloads = new Map<string, Semaphore.Semaphore>();
   readonly #generations = new Map<string, number>();
   #epoch = 0;
-  readonly #now: () => number;
   readonly #limits: RemoteAttachmentCacheLimits;
   #bytes = 0;
 
-  constructor(now: () => number = () => performance.now(), limits: RemoteAttachmentCacheLimits = FILE_LIMITS) {
-    this.#now = now;
+  constructor(limits: RemoteAttachmentCacheLimits = FILE_LIMITS) {
     this.#limits = limits;
   }
 
@@ -86,7 +82,7 @@ export class RemoteAttachmentCache {
     const entry = this.#entries.get(key);
     if (entry) {
       this.#delete(key, entry);
-      this.#entries.set(key, { ...entry, storedAt: this.#now() });
+      this.#entries.set(key, { ...entry, storedAt: performance.now() });
       this.#bytes += entry.attachment.bytes.byteLength;
       return entry.attachment;
     }
@@ -189,7 +185,7 @@ export class RemoteAttachmentCache {
   }
 
   #removeExpired(): void {
-    const now = this.#now();
+    const now = performance.now();
     for (const [key, entry] of this.#entries) {
       if (now - entry.storedAt < this.#limits.ttlMs) break;
       this.#delete(key, entry);
@@ -206,7 +202,7 @@ export class RemoteAttachmentCache {
       if (this.#bytes + size <= this.#limits.bytes) break;
       this.#delete(oldestKey, oldest);
     }
-    this.#entries.set(key, { serverId, attachment, storedAt: this.#now() });
+    this.#entries.set(key, { serverId, attachment, storedAt: performance.now() });
     this.#bytes += size;
   }
 

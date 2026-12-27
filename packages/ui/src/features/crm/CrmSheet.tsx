@@ -6,7 +6,6 @@ import {
   ArrowUp,
   Button,
   buttonVariants,
-  Check,
   Checkbox,
   DropdownMenu,
   Eye,
@@ -28,6 +27,7 @@ import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
 import { createDragScrollStep } from "../../components/createDragScroll";
+import { MenuMark } from "../../components/MenuMark";
 import { COLUMN_MAX_WIDTH, COLUMN_MIN_WIDTH, matches, parseNumber, type SheetRange, type SheetSort } from "./crm-model";
 
 export type CrmIcon = typeof UsersRound;
@@ -52,7 +52,7 @@ export interface SheetColumn<R> {
   cell: (row: R) => JSX.Element;
   text: (row: R) => string;
   total?: (rows: readonly R[]) => { label: string; lines: string[] } | null;
-  filter?: "text" | "none" | { range: (row: R) => number | null };
+  filter?: "none" | { range: (row: R) => number | null };
 }
 
 export interface SheetAction<R> {
@@ -94,9 +94,9 @@ function columnTest<R>(
   find: Record<string, string>,
   range: Record<string, SheetRange>,
 ): ((row: R) => boolean) | null {
-  const filter = column.filter ?? "text";
+  const { filter } = column;
   if (filter === "none") return null;
-  if (filter === "text") {
+  if (!filter) {
     const text = find[column.id]?.trim() ?? "";
     return text === "" ? null : (row) => matches(text, column.text(row));
   }
@@ -190,16 +190,6 @@ export function useCsvExport() {
     URL.revokeObjectURL(url);
     toast(t("crm.export.done", { count: rows.length, file: name }));
   };
-}
-
-export function MenuMark(props: { on: boolean }) {
-  return (
-    <span class="ui-menu-check" data-checked={props.on ? "" : undefined}>
-      <Show when={props.on}>
-        <Check aria-hidden="true" />
-      </Show>
-    </span>
-  );
 }
 
 function SheetHead<R>(props: {
@@ -502,6 +492,7 @@ export function Sheet<R>(props: {
     INDEX_WIDTH + props.columns.reduce((sum, column) => sum + columnWidth(column), 0) + (props.action?.width ?? 0);
   const picked = (row: R) => props.pick?.ids.includes(props.rowId(row)) ?? false;
   const allPicked = () => props.rows.length > 0 && props.rows.every(picked);
+  const somePicked = () => !allPicked() && props.rows.some(picked);
   const togglePick = (row: R, on: boolean) => {
     const pick = props.pick;
     if (!pick) return;
@@ -724,6 +715,7 @@ export function Sheet<R>(props: {
                     class="crm-sheet-pick"
                     aria-label={t("crm.sheet.selectAll")}
                     checked={allPicked()}
+                    mixed={somePicked()}
                     onChange={(event) =>
                       props.pick?.onChange(event.currentTarget.checked ? props.rows.map(props.rowId) : [])
                     }

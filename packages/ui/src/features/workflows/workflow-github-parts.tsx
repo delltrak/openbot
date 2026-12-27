@@ -1,16 +1,19 @@
 import {
+  isWorkflowGitHubPullRequestAction,
+  sameWorkflowGitHubItem,
   WORKFLOW_GITHUB_ACTIONS,
   WORKFLOW_GITHUB_CLOSE_REASONS,
   WORKFLOW_GITHUB_EVENTS,
   WORKFLOW_GITHUB_FILTERS,
-  WORKFLOW_GITHUB_PULL_REQUEST_ACTIONS,
   type WorkflowGitHubAction,
   type WorkflowGitHubCloseReason,
   type WorkflowGitHubDelivery,
   type WorkflowGitHubEvent,
   type WorkflowGitHubFilter,
   type WorkflowGitHubItem,
+  type WorkflowGitHubRepository,
   type WorkflowGitHubSkipReason,
+  withChosenValues,
   workflowGitHubEventItemKind,
   workflowGitHubTriggerRepositories,
   workflowGitHubTriggerRepositoryFields,
@@ -40,7 +43,7 @@ import {
   MessageSquare,
   MessageSquareReply,
   OctagonX,
-  Repeat2,
+  Repeat,
   RotateCcw,
   Stop,
   Tag,
@@ -143,9 +146,6 @@ const eventGroups = (t: AppTranslate) =>
     ),
   }));
 
-const isPullRequestAction = (action: WorkflowGitHubAction) =>
-  WORKFLOW_GITHUB_PULL_REQUEST_ACTIONS.some((value) => value === action);
-
 const labelTone = (color: string | undefined) => (color ? `#${color}` : undefined);
 
 const itemIcon = (item: WorkflowGitHubItem) => () =>
@@ -185,7 +185,7 @@ function OpenGitHubButton(props: { github: WorkflowGitHubCanvas; label: string }
   );
 }
 
-type AccessProblem = "missing" | "readOnly" | "eventsOff";
+type AccessProblem = "missing" | "readOnly" | "eventsOff" | "notReceiving";
 
 function accessProblem(
   github: WorkflowGitHubCanvas | undefined,
@@ -198,6 +198,7 @@ function accessProblem(
   if (!entry) return "missing";
   if (need.write && !entry.canWrite) return "readOnly";
   if (need.events && !entry.events) return "eventsOff";
+  if (need.events && entry.receiving === false) return "notReceiving";
   return undefined;
 }
 
@@ -205,6 +206,7 @@ const ACCESS_ALERT = {
   missing: "workflow.github.alert.missing",
   readOnly: "workflow.github.alert.readOnly",
   eventsOff: "workflow.github.alert.eventsOff",
+  notReceiving: "workflow.github.alert.notReceiving",
 } as const satisfies Record<AccessProblem, string>;
 
 function AccessAlerts(props: {
@@ -228,7 +230,9 @@ function AccessAlerts(props: {
       <For each={problems()}>
         {(entry) => <Warning>{t(ACCESS_ALERT[entry.problem], { repository: entry.repository })}</Warning>}
       </For>
-      <OpenGitHubButton github={props.github} label={buttonLabel()} />
+      <Show when={problems().some((entry) => entry.problem !== "notReceiving")}>
+        <OpenGitHubButton github={props.github} label={buttonLabel()} />
+      </Show>
     </Show>
   );
 }
@@ -246,16 +250,39 @@ function Connected(props: { children: JSX.Element }) {
   );
 }
 
+const sameRepository = (repository: WorkflowGitHubRepository, fullName: string) =>
+  repository.fullName.toLowerCase() === fullName.toLowerCase();
+
+const sameShownRepositories = (
+  before: readonly WorkflowGitHubRepository[],
+  after: readonly WorkflowGitHubRepository[],
+) =>
+  before.length === after.length &&
+  before.every((repository, index) => {
+    const other = after[index];
+    return (
+      repository.fullName === other?.fullName &&
+      repository.private === other.private &&
+      repository.events === other.events
+    );
+  });
+
+const createShownRepositories = (github: () => WorkflowGitHubCanvas | undefined) =>
+  createMemo((): readonly WorkflowGitHubRepository[] => github()?.catalog()?.repositories ?? [], {
+    equals: sameShownRepositories,
+  });
+
 function useRepositoryChoices() {
   const board = useBoard();
+  const shown = createShownRepositories(() => board.github());
   return (current: string): Choice<string>[] => {
-    const repositories = board.github()?.catalog()?.repositories ?? [];
+    const repositories = shown();
     const choices = repositories.map((repository) => ({
       value: repository.fullName,
       label: repository.fullName,
       icon: () => (repository.private ? <Lock aria-hidden="true" /> : <GitHubIcon />),
     }));
-    const known = repositories.some((repository) => repository.fullName.toLowerCase() === current.toLowerCase());
+    const known = repositories.some((repository) => sameRepository(repository, current));
     return current && current !== "trigger" && !known
       ? [{ value: current, label: current, icon: () => <GitHubIcon /> }, ...choices]
       : choices;
@@ -282,11 +309,6 @@ function useRepositoryOptions(repositories: () => readonly string[]) {
   };
 }
 
-const withValues = (options: readonly string[], values: readonly string[]) => [
-  ...values.filter((value) => !options.includes(value)),
-  ...options,
-];
-
 const sameNames = (before: readonly string[], after: readonly string[]) =>
   before.length === after.length && before.every((name, index) => name === after[index]);
 const repositoryOwner = (fullName: string) => fullName.slice(0, Math.max(fullName.indexOf("/"), 0));
@@ -300,7 +322,8 @@ function RepositoriesRow(props: {
 }) {
   const { t } = useText();
   const name = () => (props.values.length > 1 ? t("workflow.github.repositories") : t("workflow.github.repository"));
-  const entry = (fullName: string) => githubRepository(props.github, fullName);
+  const repositories = createShownRepositories(() => props.github);
+  const entry = (fullName: string) => repositories().find((repository) => sameRepository(repository, fullName));
   const noEvents = (fullName: string) => entry(fullName)?.events === false;
   const icon = (fullName: string) => (entry(fullName)?.private ? <Lock aria-hidden="true" /> : <GitHubIcon />);
   const values = () => props.values.map((fullName) => entry(fullName)?.fullName ?? fullName);
@@ -312,7 +335,7 @@ function RepositoriesRow(props: {
   ];
   const unknown = createMemo(() => props.values.filter((fullName) => !entry(fullName)), { equals: sameNames });
   const groups = createMemo((): PickerGroup<string>[] => {
-    const known = props.github?.catalog()?.repositories.map((repository) => repository.fullName) ?? [];
+    const known = repositories().map((repository) => repository.fullName);
     const names = [...unknown(), ...known];
     return [...new Set(names.map(repositoryOwner))].map((owner) => ({
       label: owner,
@@ -472,7 +495,7 @@ export function GitHubTriggerRows(props: { id: string; locked: boolean }) {
       <SettingListRow
         name={labelsName()}
         empty={t("workflow.github.trigger.anyLabel")}
-        options={withValues(options.labels(), fields.labels())}
+        options={withChosenValues(options.labels(), fields.labels())}
         tone={options.tone}
         values={fields.labels()}
         loading={options.loading()}
@@ -536,7 +559,7 @@ export function useGitHubTriggerReady(id: () => string) {
 
 const SKIP_ICONS: Record<WorkflowGitHubSkipReason, () => JSX.Element> = {
   filter: () => <Filter aria-hidden="true" />,
-  self: () => <Repeat2 aria-hidden="true" />,
+  self: () => <Repeat aria-hidden="true" />,
   chain: () => <OctagonX aria-hidden="true" />,
   offline: () => <WifiOff aria-hidden="true" />,
   refused: () => <OctagonX aria-hidden="true" />,
@@ -554,9 +577,6 @@ function deliveryIcon(delivery: WorkflowGitHubDelivery) {
   return delivery.item ? itemIcon(delivery.item) : () => <WifiOff aria-hidden="true" />;
 }
 
-const sameItem = (left: WorkflowGitHubItem, right: WorkflowGitHubItem) =>
-  left.number === right.number && left.repository.toLowerCase() === right.repository.toLowerCase();
-
 function useGitHubHistory(github: () => WorkflowGitHubCanvas | undefined) {
   const { t, format } = useText();
   const runName = (number: number) => t("workflow.canvas.run.number", { number });
@@ -567,7 +587,8 @@ function useGitHubHistory(github: () => WorkflowGitHubCanvas | undefined) {
     if (!item || !host) return undefined;
     for (const entry of host.history().runs) {
       const run = host.run(entry.runId);
-      if (run && sameItem(entry.item, item) && ["running", "approval", "stopping"].includes(run.status)) return run;
+      if (run && sameWorkflowGitHubItem(entry.item, item) && ["running", "approval", "stopping"].includes(run.status))
+        return run;
     }
     return undefined;
   };
@@ -621,7 +642,7 @@ function useGitHubHistory(github: () => WorkflowGitHubCanvas | undefined) {
     if (!item) return t("workflow.github.history.offline");
     return `${withRepository ? repositoryName(item.repository) : ""}#${item.number} ${item.title}`;
   };
-  return { runName, clock, waitsFor, outcomeChip, label };
+  return { clock, waitsFor, outcomeChip, label };
 }
 
 function EventsRow(props: { id: string; github: WorkflowGitHubCanvas; withRepository: boolean }) {
@@ -747,7 +768,7 @@ function useGitHubOutput(id: () => string) {
     !fromEvent() && (repository() === "trigger" || !repository() || (!creates() && item() === "event"));
   const issuesOnly = () =>
     fromEvent() && !creates() && item() === "event" && workflowGitHubEventItemKind(trigger.event()) === "issue";
-  const pullRequestOnly = () => isPullRequestAction(action()) && issuesOnly();
+  const pullRequestOnly = () => isWorkflowGitHubPullRequestAction(action()) && issuesOnly();
   const chooseRepository = (value: string) => board.setFields(id(), { repository: value, labels: "", person: "" });
   return {
     fromEvent,
@@ -821,17 +842,23 @@ export function GitHubOutputRows(props: { id: string; locked: boolean }) {
   };
   const items = (): Choice<OutputItem>[] => [
     ...(fields.fromEvent() || fields.item() === "event"
-      ? [{ value: "event" as const, label: t("workflow.github.output.sameItem"), icon: () => <GitHubIcon /> }]
+      ? [
+          {
+            value: "event" as const,
+            label: t("workflow.github.output.sameItem"),
+            icon: () => <GitHubIcon />,
+          },
+        ]
       : []),
     { value: "input", label: t("workflow.github.output.numberInInput"), icon: () => <Hash aria-hidden="true" /> },
   ];
   const actions = (): Choice<WorkflowGitHubAction>[] =>
     WORKFLOW_GITHUB_ACTIONS.filter(
-      (action) => action === fields.action() || !(fields.issuesOnly() && isPullRequestAction(action)),
+      (action) => action === fields.action() || !(fields.issuesOnly() && isWorkflowGitHubPullRequestAction(action)),
     ).map((action) => ({ value: action, label: actionLabel(action), icon: ACTION_ICONS[action] }));
   const people = (): Choice<string>[] => [
     { value: "agent", label: t("workflow.row.agentChooses"), icon: () => <Bot aria-hidden="true" /> },
-    ...withValues(options.people(), fields.person() && fields.person() !== "agent" ? [fields.person()] : []).map(
+    ...withChosenValues(options.people(), fields.person() && fields.person() !== "agent" ? [fields.person()] : []).map(
       (login) => ({
         value: login,
         label: login.includes("{{") ? login : `@${login}`,
@@ -895,7 +922,7 @@ export function GitHubOutputRows(props: { id: string; locked: boolean }) {
         <SettingListRow
           name={t("workflow.github.output.labels")}
           empty={t("workflow.github.output.none")}
-          options={withValues(options.labels(), fields.labels())}
+          options={withChosenValues(options.labels(), fields.labels())}
           tone={options.tone}
           values={fields.labels()}
           loading={options.loading()}

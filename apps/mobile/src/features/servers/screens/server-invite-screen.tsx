@@ -2,13 +2,13 @@ import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { PERMANENT_INVITE_EXPIRES_AT_MS } from "@openbot/contracts/invite-links";
 import { normalizeEmailAddress } from "@openbot/contracts/validation";
 import { runTeamEffect } from "@openbot/team-client";
-import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
 import { useState } from "react";
 import { Share } from "react-native";
 import { useCSSVariable, useUniwind } from "uniwind";
 import { showFailureAlert } from "@/features/analytics/failure-reports";
+import { copyValue } from "@/features/servers/components/openbot-mcp-parts";
 import { ServerUnavailablePage } from "@/features/servers/components/server-unavailable-page";
 import { SERVER_ROLE_KEYS, SERVER_ROLE_LABEL_KEYS } from "@/features/servers/model/server-role";
 import { useServerMembers } from "@/features/servers/model/use-server-members";
@@ -97,7 +97,6 @@ export function ServerInviteScreen() {
 
   function invite() {
     setInviteFailure(undefined);
-    let failure: unknown;
     void perform(async () => {
       try {
         if (method === "email") {
@@ -113,48 +112,28 @@ export function ServerInviteScreen() {
           );
         }
       } catch (cause) {
-        failure = cause;
+        setInviteFailure(cause);
         throw cause;
       }
-    }).then((done) => {
-      if (!done && failure !== undefined) setInviteFailure(failure);
     });
   }
 
   function revoke(inviteId: string) {
-    let failure: unknown;
     void perform(async () => {
       try {
         await runTeamEffect(teamDirectory.revokeInvite(inviteId));
       } catch (cause) {
-        failure = cause;
+        const text = currentText();
+        showFailureAlert(
+          cause,
+          "team",
+          text.t("mobile.server.members.revokeFailedTitle"),
+          text.errorMessage(cause, text.t("mobile.server.members.updateFailed")),
+        );
         throw cause;
       }
       if (created?.inviteId === inviteId) setCreated(null);
-    }).then((done) => {
-      if (done || failure === undefined) return;
-      const text = currentText();
-      showFailureAlert(
-        failure,
-        "team",
-        text.t("mobile.server.members.revokeFailedTitle"),
-        text.errorMessage(failure, text.t("mobile.server.members.updateFailed")),
-      );
     });
-  }
-
-  function copy(url: string) {
-    void Clipboard.setStringAsync(url)
-      .then(() => haptics.notification("success"))
-      .catch((error: unknown) => {
-        const text = currentText();
-        showFailureAlert(
-          error,
-          "other",
-          text.t("mobile.server.members.copyFailed"),
-          text.t("mobile.server.members.copyFailedBody"),
-        );
-      });
   }
 
   const createdNote = created
@@ -225,7 +204,12 @@ export function ServerInviteScreen() {
       <SettingsSection
         footer={
           membersFull
-            ? t("mobile.server.members.full", { limit: memberLimit })
+            ? server.planRaisesMemberLimit === true
+              ? t(
+                  server.role === "owner" ? "mobile.server.members.planFull" : "mobile.server.members.planFullAskOwner",
+                  { count: memberLimit },
+                )
+              : t("mobile.server.members.full", { limit: memberLimit })
             : permanentLimitReached
               ? t("mobile.server.members.permanentLimit")
               : activeMembers
@@ -274,7 +258,7 @@ export function ServerInviteScreen() {
               {created.inviteUrl}
             </Typography.Paragraph>
           </SettingsRow>
-          <SettingsRow disclosure={false} disabled={inviteUsed} onPress={() => copy(created.inviteUrl)}>
+          <SettingsRow disclosure={false} disabled={inviteUsed} onPress={() => copyValue(created.inviteUrl)}>
             <Typography.Paragraph className="text-accent">{t("mobile.server.members.copyLink")}</Typography.Paragraph>
           </SettingsRow>
           <SettingsRow

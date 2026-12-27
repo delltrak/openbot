@@ -12,6 +12,7 @@ import {
   type AgentProviderStatus,
   agentProviderName,
   type ClaudeCompactWindowSetting,
+  CUSTOM_PROVIDER_LIMITS,
   type CustomProviderSummary,
   claudeCompactWindowSizes,
   DEFAULT_CUSTOM_PROVIDER_HARNESS,
@@ -31,6 +32,7 @@ import {
   type ProviderUsageResetOutcome,
   type ProviderUsageResets,
   providerEnvironmentProblem,
+  type UnreadableCustomProvider,
 } from "@openbot/contracts/ipc";
 import type { AppFormat, AppMessages, AppTextKey, AppTranslate } from "@openbot/i18n";
 import {
@@ -56,7 +58,7 @@ import {
   ItemMedia,
   ItemTitle,
   KeyRound,
-  Link,
+  Link2,
   LogIn,
   LogOut,
   Pencil,
@@ -77,7 +79,7 @@ import {
   Switch,
   Text,
   Trash2,
-  UserRoundPlus,
+  UserPlus,
   X,
 } from "@openbot/ui";
 import type { JSX } from "@solidjs/web";
@@ -117,6 +119,7 @@ import type {
   AccountUsageWindowRow,
 } from "../account/account-usage-view";
 import { providerUpdateAvailable, providerVersionLabel } from "../provider-updates/provider-update";
+import { type DefaultModelControl, DefaultModelRow, resolveDefaultModel } from "./DefaultModelRow";
 import { DangerZone, DetailHeader, type IntegrationStatus } from "./IntegrationLayout";
 import { type KeyDialogText, OpenCodeKeyDialog, type ProviderKeyApi } from "./OpenCodeKeyDialog";
 
@@ -133,14 +136,7 @@ export interface ProviderPromptCache {
   pending: boolean;
   error: string | null;
   onChange: (ttl: PromptCacheTtl) => void;
-  compaction?: ProviderCacheExpiryCompaction | undefined;
-}
-
-export interface ProviderCacheExpiryCompaction {
-  value: boolean | null;
-  pending: boolean;
-  error: string | null;
-  onChange: (enabled: boolean) => void;
+  compaction?: ProviderSwitchSetting | undefined;
 }
 
 export interface ProviderCompactionSize {
@@ -184,6 +180,7 @@ export interface ProviderSettingsPageProps extends ProviderRowHost {
         onChange: (choice: ProviderDefaultChoice) => void;
       }
     | undefined;
+  defaultModel?: DefaultModelControl | undefined;
   disabled?: boolean | undefined;
   onCancelProviderRestart?: ((provider: AgentProviderId) => void | Promise<void>) | undefined;
   onChooseInstalledCli?: ((provider: ManagedProviderId, installed: boolean) => void | Promise<void>) | undefined;
@@ -194,6 +191,8 @@ export interface ProviderSettingsPageProps extends ProviderRowHost {
   usagePace?: AccountUsagePaceChoice | undefined;
   menuMount?: HTMLElement | undefined;
   customProviders?: readonly CustomProviderSummary[] | undefined;
+  unreadableCustomProviders?: readonly UnreadableCustomProvider[] | undefined;
+  onRemoveUnreadableCustomProvider?: ((key: string) => Promise<void>) | undefined;
   onAddCustomProvider?: (() => void) | undefined;
   onEditCustomProvider?: ((provider: CustomProviderSummary) => void) | undefined;
   customProviderHarnesses?: boolean | undefined;
@@ -327,14 +326,24 @@ function ProviderList(props: ProviderSettingsPageProps & { onOpen: (id: PageId) 
       ),
     ),
   );
+  const defaultModel = () => {
+    const control = props.defaultModel;
+    return control && resolveDefaultModel(control) ? control : undefined;
+  };
   const connectedRows = () => shown().filter(isConnected);
   const otherRows = () => shown().filter((option) => !isConnected(option));
   const endpoints = () => props.customProviders ?? [];
+  const unreadable = () => props.unreadableCustomProviders ?? [];
   const endpointsShown = () =>
     Boolean(props.onAddCustomProvider) &&
-    matches(t("provider.custom.name"), ...endpoints().map((endpoint) => endpoint.name));
-  const endpointsConnected = () => endpointsShown() && endpoints().length > 0;
-  const endpointsOther = () => endpointsShown() && endpoints().length === 0;
+    matches(
+      t("provider.custom.name"),
+      ...endpoints().map((endpoint) => endpoint.name),
+      ...unreadable().map((endpoint) => endpoint.name),
+    );
+  const endpointsSaved = () => endpoints().length > 0 || unreadable().length > 0;
+  const endpointsConnected = () => endpointsShown() && endpointsSaved();
+  const endpointsOther = () => endpointsShown() && !endpointsSaved();
   const emptyText = () => {
     if (needle() === "") return t("provider.settings.noneConnected");
     return otherRows().length === 0 && !endpointsOther()
@@ -345,7 +354,11 @@ function ProviderList(props: ProviderSettingsPageProps & { onOpen: (id: PageId) 
     <>
       <Show when={props.defaultProvider}>
         <ItemGroup class="settings-modal-card">
-          <DefaultProviderRow {...props} />
+          <Show when={defaultModel()} fallback={<DefaultProviderRow {...props} />}>
+            {(control) => (
+              <DefaultModelRow control={control()} customProviders={props.customProviders} disabled={props.disabled} />
+            )}
+          </Show>
         </ItemGroup>
       </Show>
       <SettingsSection
@@ -445,11 +458,23 @@ function ProviderNavRow(props: { option: ProviderPickerOption; summary: string; 
 function EndpointsNavRow(props: ProviderSettingsPageProps & { onOpen: () => void }) {
   const { t, format } = useText();
   const names = () => (props.customProviders ?? []).map((endpoint) => endpoint.name);
+  const unreadable = () =>
+    (props.unreadableCustomProviders ?? []).map((endpoint) => endpoint.name ?? t("customProvider.unreadable.unnamed"));
+  const listUnreadable = () => (props.unreadableCustomProviders ?? []).some((endpoint) => endpoint.wholeList);
+  const summary = () =>
+    [
+      ...(names().length > 0 ? [format.list(names())] : []),
+      ...(unreadable().length > 0
+        ? [t("customProvider.unreadable.summary", { names: format.list(unreadable()) })]
+        : []),
+    ].join(" · ");
   return (
     <NavRow
       logo={<SlidersHorizontal class="provider-picker-custom-mark" aria-hidden="true" />}
       name={t("provider.custom.name")}
-      summary={names().length > 0 ? format.list(names()) : t("provider.custom.description")}
+      summary={
+        listUnreadable() ? t("customProvider.unreadableList.title") : summary() || t("provider.custom.description")
+      }
       onOpen={props.onOpen}
     />
   );
@@ -678,9 +703,7 @@ function ProviderPage(props: PageProps) {
           )}
         </Show>
       </Show>
-      <Show when={!runtimeMissing()}>
-        <UseSection {...props} row={row} />
-      </Show>
+      <UseSection {...props} row={row} />
       <DeleteSection {...props} row={row} />
     </>
   );
@@ -707,7 +730,7 @@ function AlternativeItem(props: { row: ProviderRow; provider: AgentProviderId })
       {(kind) => (
         <DropdownMenu.Item onSelect={props.row.signInAlternative}>
           <Show when={kind() === "address"} fallback={<Smartphone aria-hidden="true" />}>
-            <Link aria-hidden="true" />
+            <Link2 aria-hidden="true" />
           </Show>
           {kind() === "address" ? t("provider.action.pasteAddress") : providerCodeSignInText(t, props.provider)}
         </DropdownMenu.Item>
@@ -819,7 +842,9 @@ function AccountsSection(props: SectionProps) {
         ? API_KEY_ACCOUNT_TEXT[props.option.id]
         : undefined;
   const keyOffered = () => Boolean(hasKeyAccounts(props.option.id) && keyText() && props.accountActions?.connectKey);
-  const addMenuOffered = () => !keyOffered() && (props.row.accountCodeOffered() || apiKeyAccountOffered());
+  const addMenuOffered = () => !keyOffered() && props.row.accountCodeOffered();
+  const addKeyButtonOffered = () => !keyOffered() && apiKeyAccountOffered();
+  const addOtherWayDisabled = () => props.disabled || accounts().length >= maxAccounts() || adding();
   const [keyTarget, setKeyTarget] = createSignal<string | null | undefined>(undefined);
   const keyApi = (accountId: string | null): ProviderKeyApi => ({
     onHost: !props.accountActions?.local,
@@ -828,7 +853,6 @@ function AccountsSection(props: SectionProps) {
       await props.accountActions?.connectKey?.(props.option.id, accountId, key);
     },
     clearProviderApiKey: async () => undefined,
-    openExternal: async () => undefined,
   });
   const [removing, setRemoving] = createSignal<ProviderPickerAccount | null>(null);
   const [resetting, setResetting] = createSignal<ProviderPickerAccount | null>(null);
@@ -905,9 +929,10 @@ function AccountsSection(props: SectionProps) {
   const poolDescription = (): AppTextKey =>
     poolStrategy() === "spread" ? "provider.account.poolSpreadDescription" : "provider.account.poolDescription";
   const disconnectTarget = () => {
-    const target = accounts().find(
+    const ready = accounts().filter(
       (account) => account.id !== DEFAULT_PROVIDER_ACCOUNT_ID && account.state === "connected",
     );
+    const target = ready.find((account) => isApiKeyAccount(account.id)) ?? ready[0];
     return target ? providerAccountName(t, accounts(), target.id) : null;
   };
   const removeDescription = (account: ProviderPickerAccount | null) => {
@@ -938,29 +963,33 @@ function AccountsSection(props: SectionProps) {
             disabled={props.disabled || !props.row.accountsOffered() || accounts().length >= maxAccounts() || adding()}
             onClick={() => (keyOffered() ? setKeyTarget(null) : props.row.addAccount())}
           >
-            <UserRoundPlus aria-hidden="true" />
+            <UserPlus aria-hidden="true" />
             {t("provider.account.add")}
           </Button>
+          <Show when={addKeyButtonOffered()}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={addOtherWayDisabled()}
+              onClick={() => setKeyTarget(null)}
+            >
+              <KeyRound aria-hidden="true" />
+              {t("provider.account.addWithKey")}
+            </Button>
+          </Show>
           <Show when={addMenuOffered()}>
             <DropdownMenu.Root placement="bottom-end" gutter={4} modal={false}>
               <MenuTrigger
                 label={t("provider.account.moreActions", { name: t("provider.account.add") })}
-                disabled={props.disabled || accounts().length >= maxAccounts() || adding()}
+                disabled={addOtherWayDisabled()}
               />
               <DropdownMenu.Portal mount={props.menuMount ?? document.body}>
                 <DropdownMenu.Content>
-                  <Show when={props.row.accountCodeOffered()}>
-                    <DropdownMenu.Item onSelect={props.row.addAccountWithCode}>
-                      <Smartphone aria-hidden="true" />
-                      {t("provider.account.addWithCode")}
-                    </DropdownMenu.Item>
-                  </Show>
-                  <Show when={apiKeyAccountOffered()}>
-                    <DropdownMenu.Item onSelect={() => setKeyTarget(null)}>
-                      <KeyRound aria-hidden="true" />
-                      {t("provider.account.addWithKey")}
-                    </DropdownMenu.Item>
-                  </Show>
+                  <DropdownMenu.Item onSelect={props.row.addAccountWithCode}>
+                    <Smartphone aria-hidden="true" />
+                    {t("provider.account.addWithCode")}
+                  </DropdownMenu.Item>
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
@@ -1220,8 +1249,14 @@ function AccountRow(
   const state = (): ProviderAccountState =>
     Object.hasOwn(ACCOUNT_STATE_TEXT, props.account.state) ? props.account.state : "error";
   const needsSignIn = () => state() === "signed-out" || state() === "error";
+  const credentialRefused = () => own() && state() === "error";
   const signInAgain = () => !own() && !apiKey() && !keyAccount() && needsSignIn();
   const ownSignIn = () => own() && !keyReplacesOwn() && needsSignIn() && !props.row.signingIn();
+  const savedKeyWaits = () => state() === "signed-out" && props.accounts.some((account) => isApiKeyAccount(account.id));
+  const disconnect = () =>
+    own() && !keyReplacesOwn() && (state() === "connected" || credentialRefused() || savedKeyWaits())
+      ? props.onDisconnect
+      : undefined;
   const changeKey = () => (keyAccount() ? props.onChangeKey : undefined);
   const connecting = () => !own() && !apiKey() && !keyAccount() && state() === "connecting";
   const ownSigningIn = () => own() && props.row.signingIn();
@@ -1278,7 +1313,7 @@ function AccountRow(
         <Show when={state() !== "connected"}>
           <ItemDescription class={{ "provider-settings-warning": needsSignIn() }}>
             {props.account.message ? sourceText(props.account.message) : t(ACCOUNT_STATE_TEXT[state()])}
-            <Show when={needsSignIn() && agents().length > 0}>
+            <Show when={needsSignIn() && !credentialRefused() && agents().length > 0}>
               {` ${t("provider.settings.accountBlocked", { agents: format.list(agents()) })}`}
             </Show>
           </ItemDescription>
@@ -1414,11 +1449,11 @@ function AccountRow(
                   {t("provider.account.remove")}
                 </DropdownMenu.Item>
               </Show>
-              <Show when={own() && !keyReplacesOwn() && state() === "connected" && props.onDisconnect}>
-                {(disconnect) => (
+              <Show when={disconnect()}>
+                {(open) => (
                   <>
                     <DropdownMenu.Separator />
-                    <DropdownMenu.Item onSelect={() => disconnect()()}>
+                    <DropdownMenu.Item onSelect={() => open()()}>
                       <LogOut aria-hidden="true" />
                       {t("provider.account.disconnect")}
                     </DropdownMenu.Item>
@@ -2035,12 +2070,7 @@ function PromptCacheSection(props: {
                   itemComponent={(item) => <SelectItem item={item.item}>{label(item.item.rawValue)}</SelectItem>}
                 >
                   <SelectTrigger size="sm" aria-labelledby="provider-settings-prompt-cache-label">
-                    <SelectValue<PromptCacheTtl>>
-                      {(state) => {
-                        const selected = state.selectedOption();
-                        return selected ? label(selected) : "";
-                      }}
-                    </SelectValue>
+                    <SelectValue<PromptCacheTtl>>{(state) => label(state.selectedOption())}</SelectValue>
                   </SelectTrigger>
                   <SelectContent mount={props.menuMount} />
                 </Select>
@@ -2049,44 +2079,18 @@ function PromptCacheSection(props: {
           </Show>
         </Item>
         <Show when={props.cache.compaction}>
-          {(compaction) => <CacheExpiryCompactionRow compaction={compaction()} disabled={props.disabled} />}
+          {(compaction) => (
+            <ProviderSwitchRow
+              label={t("provider.settings.cacheExpiryCompaction")}
+              description={t("provider.settings.cacheExpiryCompactionDescription")}
+              labelId="provider-settings-cache-expiry-compaction-label"
+              setting={compaction()}
+              disabled={props.disabled}
+            />
+          )}
         </Show>
       </ItemGroup>
     </SettingsSection>
-  );
-}
-
-function CacheExpiryCompactionRow(props: { compaction: ProviderCacheExpiryCompaction; disabled: boolean | undefined }) {
-  const { t } = useText();
-  return (
-    <Item class="settings-modal-row">
-      <ItemContent>
-        <ItemTitle id="provider-settings-cache-expiry-compaction-label">
-          {t("provider.settings.cacheExpiryCompaction")}
-        </ItemTitle>
-        <Show
-          when={props.compaction.error}
-          fallback={<ItemDescription>{t("provider.settings.cacheExpiryCompactionDescription")}</ItemDescription>}
-        >
-          {(message) => (
-            <ItemDescription class="provider-settings-error" role="alert">
-              {message()}
-            </ItemDescription>
-          )}
-        </Show>
-      </ItemContent>
-      <Show when={props.compaction.value !== null}>
-        <ItemActions>
-          <Switch
-            checked={props.compaction.value === true}
-            disabled={Boolean(props.disabled || props.compaction.pending)}
-            aria-busy={props.compaction.pending ? "true" : "false"}
-            aria-labelledby="provider-settings-cache-expiry-compaction-label"
-            onChange={(enabled: boolean) => props.compaction.onChange(enabled)}
-          />
-        </ItemActions>
-      </Show>
-    </Item>
   );
 }
 
@@ -2149,12 +2153,7 @@ function CompactWindowSection(props: {
                   itemComponent={(item) => <SelectItem item={item.item}>{label(item.item.rawValue)}</SelectItem>}
                 >
                   <SelectTrigger size="sm" aria-labelledby="provider-settings-compact-window-label">
-                    <SelectValue<CompactWindowChoice>>
-                      {(state) => {
-                        const selected = state.selectedOption();
-                        return selected ? label(selected) : "";
-                      }}
-                    </SelectValue>
+                    <SelectValue<CompactWindowChoice>>{(state) => label(state.selectedOption())}</SelectValue>
                   </SelectTrigger>
                   <SelectContent mount={props.menuMount} />
                 </Select>
@@ -2213,40 +2212,47 @@ function VoiceAudioSection(props: { setting: ProviderSwitchSetting; disabled: bo
   );
 }
 
-function ProviderSwitchSection(props: {
-  title: string;
+interface ProviderSwitchRowProps {
   label: string;
   description: string;
   labelId: string;
   setting: ProviderSwitchSetting;
   disabled: boolean | undefined;
-}) {
+}
+
+function ProviderSwitchRow(props: ProviderSwitchRowProps) {
+  return (
+    <Item class="settings-modal-row">
+      <ItemContent>
+        <ItemTitle id={props.labelId}>{props.label}</ItemTitle>
+        <Show when={props.setting.error} fallback={<ItemDescription>{props.description}</ItemDescription>}>
+          {(message) => (
+            <ItemDescription class="provider-settings-error" role="alert">
+              {message()}
+            </ItemDescription>
+          )}
+        </Show>
+      </ItemContent>
+      <Show when={props.setting.value !== null}>
+        <ItemActions>
+          <Switch
+            checked={props.setting.value === true}
+            disabled={Boolean(props.disabled || props.setting.pending)}
+            aria-busy={props.setting.pending ? "true" : "false"}
+            aria-labelledby={props.labelId}
+            onChange={(enabled: boolean) => props.setting.onChange(enabled)}
+          />
+        </ItemActions>
+      </Show>
+    </Item>
+  );
+}
+
+function ProviderSwitchSection(props: ProviderSwitchRowProps & { title: string }) {
   return (
     <SettingsSection title={props.title}>
       <ItemGroup class="settings-modal-card">
-        <Item class="settings-modal-row">
-          <ItemContent>
-            <ItemTitle id={props.labelId}>{props.label}</ItemTitle>
-            <Show when={props.setting.error} fallback={<ItemDescription>{props.description}</ItemDescription>}>
-              {(message) => (
-                <ItemDescription class="provider-settings-error" role="alert">
-                  {message()}
-                </ItemDescription>
-              )}
-            </Show>
-          </ItemContent>
-          <Show when={props.setting.value !== null}>
-            <ItemActions>
-              <Switch
-                checked={props.setting.value === true}
-                disabled={Boolean(props.disabled || props.setting.pending)}
-                aria-busy={props.setting.pending ? "true" : "false"}
-                aria-labelledby={props.labelId}
-                onChange={(enabled: boolean) => props.setting.onChange(enabled)}
-              />
-            </ItemActions>
-          </Show>
-        </Item>
+        <ProviderSwitchRow {...props} />
       </ItemGroup>
     </SettingsSection>
   );
@@ -2296,6 +2302,8 @@ function EnvironmentSection(props: {
   );
   const busy = () => Boolean(props.disabled || props.control.pending || props.control.value === null);
   const keptNames = () => kept().map((row) => row.name.trim());
+  const hasSavedSecret = (name: string) =>
+    (props.control.value?.variables ?? []).some((variable) => variable.stored && variable.name === name.trim());
   const problem = (row: EnvironmentRow): string | null => {
     if (!isProviderEnvironmentProvider(props.provider)) return null;
     const name = row.name.trim();
@@ -2304,6 +2312,8 @@ function EnvironmentSection(props: {
     if (found === "name") return t("error.provider.environmentNameInvalid", { name: name || "…" });
     if (found === "reserved") return t("error.provider.environmentNameReserved", { name });
     if (found === "duplicate") return t("error.provider.environmentNameDuplicate", { name });
+    if (row.sensitive && !row.stored && row.value === "")
+      return t("error.provider.customAgentEnvValueMissing", { name });
     return null;
   };
   const invalid = () => kept().some((row) => problem(row) !== null);
@@ -2414,7 +2424,9 @@ function EnvironmentSection(props: {
                     aria-label={t("provider.settings.environmentNameLabel", { index: index() + 1 })}
                     disabled={busy()}
                     value={row().name}
-                    onValueChange={(value) => update(row().id, { name: value, stored: false })}
+                    onValueChange={(value) =>
+                      update(row().id, { name: value, stored: row().sensitive && hasSavedSecret(value) })
+                    }
                   />
                   <Input
                     size="sm"
@@ -2443,7 +2455,9 @@ function EnvironmentSection(props: {
                       checked={row().sensitive}
                       disabled={busy()}
                       aria-label={t("provider.settings.environmentSensitiveLabel", { name: label(row(), index()) })}
-                      onChange={(on: boolean) => update(row().id, { sensitive: on, stored: on && row().stored })}
+                      onChange={(on: boolean) =>
+                        update(row().id, { sensitive: on, stored: on && hasSavedSecret(row().name) })
+                      }
                     />
                     <span aria-hidden="true">{t("provider.settings.environmentSensitive")}</span>
                   </div>
@@ -2623,6 +2637,14 @@ function UseSection(props: SectionProps) {
     const name = defaultName();
     return name ? t("provider.settings.startsWith", { name }) : null;
   };
+  const firstDownloadRuns = () => {
+    const runtime = props.option.runtimeStatus;
+    return (
+      !props.row.off() &&
+      runtime?.version === null &&
+      (runtime.phase === "downloading" || runtime.phase === "finishing")
+    );
+  };
   async function setOn(on: boolean) {
     if (!on && usedBy().length > 0) {
       showProviderInUse(t, usedBy(), props.option.name);
@@ -2687,7 +2709,7 @@ function UseSection(props: SectionProps) {
               <ItemActions>
                 <Switch
                   checked={!props.row.off()}
-                  disabled={Boolean(props.disabled || change.pending)}
+                  disabled={Boolean(props.disabled || change.pending || firstDownloadRuns())}
                   aria-busy={change.pending ? "true" : "false"}
                   aria-label={t("provider.aria.use", { name: props.option.name })}
                   onChange={(on: boolean) => void setOn(on)}
@@ -2703,7 +2725,11 @@ function UseSection(props: SectionProps) {
 
 function DeleteSection(props: SectionProps) {
   const { t, format, errorMessage } = useText();
-  const [state, setState] = createStore({ bytes: 0, busy: false });
+  const [state, setState] = createStore<{ bytes: number; busy: boolean; notRemoved: AgentProviderId | null }>({
+    bytes: 0,
+    busy: false,
+    notRemoved: null,
+  });
   const usedBy = () => props.option.usedBy ?? [];
   const offered = () =>
     Boolean(props.onSetProviderOn && props.onRemoveProviderDownload) && isManagedRuntimeProvider(props.option.id);
@@ -2715,31 +2741,36 @@ function DeleteSection(props: SectionProps) {
   let reads = 0;
   async function measure(provider: AgentProviderId, read = props.onMeasureProviderDownload): Promise<number> {
     const serial = ++reads;
-    const bytes = read
-      ? await read(provider).then(
-          (download) => download.bytes,
-          () => 0,
-        )
-      : 0;
-    if (serial === reads)
-      setState((draft) => {
-        draft.bytes = bytes;
-      });
-    return bytes;
+    try {
+      const bytes = read ? (await read(provider)).bytes : 0;
+      if (serial === reads)
+        setState((draft) => {
+          draft.bytes = bytes;
+          draft.notRemoved = null;
+        });
+      return bytes;
+    } catch (error) {
+      if (serial === reads)
+        setState((draft) => {
+          draft.bytes = 0;
+        });
+      throw error;
+    }
   }
   createEffect(
     () => ({ provider: props.option.id, off: offered() && props.row.off(), read: props.onMeasureProviderDownload }),
     ({ provider, off, read }) => {
-      if (off) void measure(provider, read);
+      if (off) void measure(provider, read).catch(() => undefined);
       else
         setState((draft) => {
           draft.bytes = 0;
+          draft.notRemoved = null;
         });
     },
   );
   const description = () =>
     props.row.off() && state.bytes > 0
-      ? t("provider.settings.deleteOff", { name: props.option.name, size: format.fileSize(state.bytes) })
+      ? t("provider.settings.deleteOff", { size: format.fileSize(state.bytes) })
       : t("provider.settings.deleteOn", { name: props.option.name });
   async function remove() {
     const provider = props.option.id;
@@ -2759,14 +2790,23 @@ function DeleteSection(props: SectionProps) {
       if ((await measure(provider)) > 0) await props.onRemoveProviderDownload?.(provider);
     } catch (error) {
       toast.error(errorMessage(error, t("provider.settings.removeDownloadFailed")));
+      setState((draft) => {
+        draft.notRemoved = provider;
+      });
     }
-    await measure(provider);
+    await measure(provider).catch(() => undefined);
     setState((draft) => {
       draft.busy = false;
     });
   }
   return (
-    <Show when={offered() && !props.disabled && (state.busy || onWithDownload() || state.bytes > 0)}>
+    <Show
+      when={
+        offered() &&
+        !props.disabled &&
+        (state.busy || onWithDownload() || state.bytes > 0 || state.notRemoved === props.option.id)
+      }
+    >
       <DangerZone
         title={t("provider.settings.deleteTitle", { name: props.option.name })}
         description={description()}
@@ -2817,6 +2857,30 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
       name: agentProviderName(endpoint.harness ?? DEFAULT_CUSTOM_PROVIDER_HARNESS),
     });
   const [confirming, setConfirming] = createSignal<CustomProviderSummary | null>(null);
+  const unreadable = () => props.unreadableCustomProviders ?? [];
+  const unreadableName = (endpoint: UnreadableCustomProvider) =>
+    endpoint.wholeList
+      ? t("customProvider.unreadableList.title")
+      : (endpoint.name ?? t("customProvider.unreadable.unnamed"));
+  const [confirmingUnreadable, setConfirmingUnreadable] = createSignal<UnreadableCustomProvider | null>(null);
+  const [removingUnreadable, setRemovingUnreadable] = createSignal<string | null>(null);
+  async function removeUnreadable(endpoint: UnreadableCustomProvider) {
+    setRemovingUnreadable(endpoint.key);
+    try {
+      await props.onRemoveUnreadableCustomProvider?.(endpoint.key);
+    } catch (error) {
+      toast.error(
+        errorMessage(
+          error,
+          endpoint.wholeList
+            ? t("customProvider.unreadableList.failed")
+            : t("customProvider.removeFailed", { name: unreadableName(endpoint) }),
+        ),
+      );
+    } finally {
+      setRemovingUnreadable(null);
+    }
+  }
   return (
     <>
       <DetailHeader
@@ -2892,7 +2956,7 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
       >
         <ItemGroup class="settings-modal-card" aria-label={t("customProvider.list.label")}>
           <Show
-            when={endpoints().length > 0}
+            when={endpoints().length > 0 || unreadable().length > 0}
             fallback={
               <Item class="server-settings-empty-row">
                 <ItemContent>
@@ -2914,6 +2978,11 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
                       {endpoint().hasApiKey ? ` · ${t("customProvider.list.apiKeySaved")}` : ""}
                       {props.customProviderHarnesses ? ` · ${runsOn(endpoint())}` : ""}
                     </ItemDescription>
+                    <Show when={endpoint().models.length > CUSTOM_PROVIDER_LIMITS.models}>
+                      <ItemDescription>
+                        {t("customProvider.list.tooManyModels", { max: CUSTOM_PROVIDER_LIMITS.models })}
+                      </ItemDescription>
+                    </Show>
                   </ItemContent>
                   <Show when={props.onEditCustomProvider || props.onRemoveCustomProvider}>
                     <ItemActions>
@@ -2951,9 +3020,78 @@ function CustomEndpointsPage(props: ProviderSettingsPageProps) {
                 </Item>
               )}
             </For>
+            <For each={unreadable()} keyed={(endpoint) => endpoint.key}>
+              {(endpoint) => (
+                <Item class="settings-modal-row">
+                  <ItemContent>
+                    <ItemTitle>{unreadableName(endpoint())}</ItemTitle>
+                    <ItemDescription>
+                      {endpoint().wholeList
+                        ? t("customProvider.unreadableList.description")
+                        : t("customProvider.unreadable.description")}
+                    </ItemDescription>
+                  </ItemContent>
+                  <Show when={props.onRemoveUnreadableCustomProvider}>
+                    <ItemActions>
+                      <Show
+                        when={endpoint().wholeList}
+                        fallback={
+                          <Button
+                            type="button"
+                            variant="destructive-ghost"
+                            size="sm"
+                            aria-label={t("customProvider.list.deleteLabel", { name: unreadableName(endpoint()) })}
+                            loading={removingUnreadable() === endpoint().key}
+                            disabled={props.disabled || removingUnreadable() !== null}
+                            onClick={() => setConfirmingUnreadable(endpoint())}
+                          >
+                            <Trash2 aria-hidden="true" />
+                            {t("common.remove")}
+                          </Button>
+                        }
+                      >
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          loading={removingUnreadable() === endpoint().key}
+                          disabled={props.disabled || removingUnreadable() !== null}
+                          onClick={() => setConfirmingUnreadable(endpoint())}
+                        >
+                          {t("customProvider.unreadableList.start")}
+                        </Button>
+                      </Show>
+                    </ItemActions>
+                  </Show>
+                </Item>
+              )}
+            </For>
           </Show>
         </ItemGroup>
       </SettingsSection>
+      <ConfirmDialog
+        open={confirmingUnreadable() !== null}
+        tone={confirmingUnreadable()?.wholeList ? "default" : "destructive"}
+        title={
+          confirmingUnreadable()?.wholeList
+            ? t("customProvider.unreadableList.confirmTitle")
+            : t("customProvider.list.confirmTitle", {
+                name: confirmingUnreadable()?.name ?? t("customProvider.unreadable.unnamed"),
+              })
+        }
+        description={
+          confirmingUnreadable()?.wholeList
+            ? t("customProvider.unreadableList.confirmDescription")
+            : t("customProvider.unreadable.confirmDescription")
+        }
+        confirmLabel={confirmingUnreadable()?.wholeList ? t("customProvider.unreadableList.start") : t("common.remove")}
+        onCancel={() => setConfirmingUnreadable(null)}
+        onConfirm={() => {
+          const target = confirmingUnreadable();
+          setConfirmingUnreadable(null);
+          if (target) void removeUnreadable(target);
+        }}
+      />
       <ConfirmDialog
         open={confirming() !== null}
         tone="destructive"

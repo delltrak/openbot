@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join, parse, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
@@ -23,7 +23,7 @@ const scriptRoot = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(scriptRoot, "..");
 const sourceRoot = join(projectRoot, "marketplace", "production-catalog");
 const defaultOutput = join(projectRoot, "out", "marketplace-production");
-const zipTimestamp = new Date(1980, 0, 1);
+const zipTimestamp = new Date(1980, 0, 1, 1);
 const dependencyPattern =
   /(?:\bMCP\b|\bconnectors?\b|https?:\/\/|\b(?:npm|pnpm|yarn|bun|pipx?|uv|brew|apt(?:-get)?|cargo)\s+(?:add|install)\b)/iu;
 
@@ -32,7 +32,7 @@ interface UpstreamSource {
   commit: string;
 }
 
-type UpstreamProvider = "openai" | "anthropic" | "cursor";
+type UpstreamProvider = "openai" | "anthropic" | "cursor" | "stripe";
 
 interface PackSpec {
   slug: string;
@@ -108,7 +108,8 @@ export async function buildProductionCatalog(outputArgument?: string): Promise<s
   const version = catalogVersionNumber(spec.catalogVersion);
   const license = await readFile(join(sourceRoot, "licenses", "APACHE-2.0.txt"), "utf8");
   const openbotLicense = await readFile(join(projectRoot, "LICENSE"), "utf8");
-  const staging = await mkdtemp(join(tmpdir(), "openbot-production-catalog-"));
+  await mkdir(dirname(output), { recursive: true });
+  const staging = await mkdtemp(join(dirname(output), ".openbot-production-catalog-"));
 
   try {
     const skillOutput = join(staging, "skills");
@@ -120,8 +121,10 @@ export async function buildProductionCatalog(outputArgument?: string): Promise<s
       const archive =
         skill.source !== "openbot" && pack
           ? await packArchive(pack, spec.sources[skill.source])
-          : await promptArchive(skill, skill.source === "openbot" ? openbotLicense : license, spec.sources);
-      const preview = inspectGeneratedArchive(archive, pack !== undefined);
+          : skill.source === "stripe"
+            ? await copiedArchive(skill.slug)
+            : await promptArchive(skill, skill.source === "openbot" ? openbotLicense : license, spec.sources);
+      const preview = inspectGeneratedArchive(archive, pack !== undefined || skill.source === "stripe");
       if (preview.slug !== skill.slug) {
         throw new Error(`Skill folder ${skill.slug} does not match its SKILL.md name (${preview.slug}).`);
       }
@@ -179,7 +182,7 @@ export async function buildProductionCatalog(outputArgument?: string): Promise<s
     await writeFile(join(staging, "agents.json"), stableJson(agents));
     await writeFile(join(staging, "UPSTREAM_NOTICES.md"), notices);
 
-    const checksumPaths = (await listRelativeFiles(staging)).filter((path) => path !== "SHA256SUMS");
+    const checksumPaths = await listRelativeFiles(staging);
     const checksums = await Promise.all(
       checksumPaths.map(async (path) => `${sha256(await readFile(join(staging, path)))}  ${path}`),
     );
@@ -191,7 +194,7 @@ export async function buildProductionCatalog(outputArgument?: string): Promise<s
   }
 }
 
-export function validateSkillMarkdown(slug: string, markdown: string): void {
+function validateSkillMarkdown(slug: string, markdown: string): void {
   if (!markdown.startsWith("---\n")) throw new Error(`${slug}/SKILL.md must start with YAML frontmatter.`);
   if (dependencyPattern.test(markdown)) {
     throw new Error(`${slug}/SKILL.md requires a forbidden external dependency or network resource.`);
@@ -213,6 +216,15 @@ async function promptArchive(skill: SkillSpec, license: string, sources: Catalog
     },
     { level: 9 },
   );
+}
+
+async function copiedArchive(slug: string): Promise<Uint8Array> {
+  const root = join(sourceRoot, "bundles", slug);
+  const entries: Record<string, [Uint8Array, { mtime: Date }]> = {};
+  for (const file of await listRelativeFiles(root))
+    entries[file] = [new Uint8Array(await readFile(join(root, file))), { mtime: zipTimestamp }];
+  if (!entries.LICENSE || !entries["NOTICE.md"]) throw new Error(`${slug} must have a LICENSE and a NOTICE.md.`);
+  return zipSync(entries, { level: 9 });
 }
 
 async function packArchive(pack: Pack, upstream: UpstreamSource): Promise<Uint8Array> {
@@ -320,7 +332,7 @@ function renamePackReferences(
   upstream: UpstreamSource,
 ): string {
   const prefix = pack.spec.slug;
-  const names = [...pack.folders].sort((left, right) => right.length - left.length).map(escapeRegExp);
+  const names = [...pack.folders].sort((left, right) => right.length - left.length).map(RegExp.escape);
   const aliases = new Map(
     pack.folders.flatMap((candidate) =>
       pack.spec.aliasPrefixes
@@ -342,14 +354,14 @@ function renamePackReferences(
       return `](${next}${anchor === undefined ? "" : `#${anchor}`})`;
     })
     .replace(
-      new RegExp(`(?<![\\w.-])${escapeRegExp(pack.spec.upstreamPath)}/skills/(${named})/`, "gu"),
+      new RegExp(`(?<![\\w.-])${RegExp.escape(pack.spec.upstreamPath)}/skills/(${named})/`, "gu"),
       `.agents/skills/${prefix}-$1/`,
     )
     .replace(new RegExp(`(?<![\\w/.$-])/(${named})(?![\\w/-]|\\.\\w)`, "gu"), `$${prefix}-$1`)
     .replace(new RegExp(`\`(${named})\``, "gu"), `\`${prefix}-$1\``)
     .replace(new RegExp(`\\*\\*(${named})\\*\\*`, "gu"), `**${prefix}-$1**`)
     .replace(
-      new RegExp(`\\*\\*(${[...aliases.keys()].map(escapeRegExp).join("|") || "(?!)"})\\*\\*`, "gu"),
+      new RegExp(`\\*\\*(${[...aliases.keys()].map(RegExp.escape).join("|") || "(?!)"})\\*\\*`, "gu"),
       (_match, alias: string) => `**${prefix}-${aliases.get(alias)}**`,
     );
 }
@@ -366,13 +378,9 @@ function packNotice(notice: string, pack: Pack, upstream: UpstreamSource): strin
   return `${notice.trimEnd()}\n\nOpenBot publishes that plugin at commit \`${upstream.commit}\` as the skill \`${prefix}\`, which installs\neach folder of its \`skills/\` as the skill \`${prefix}-<folder>\`. The changes are: names of other ${prefix}\nskills in links, commands and mentions start with \`${prefix}-\`, \`disable-model-invocation\` is removed, the\n\`${prefix} in OpenBot\` section is added to each \`SKILL.md\`, a skill that names a subagent gets \`agents/\`, links\nto files outside the skills go to the upstream commit, and the index \`SKILL.md\` is added.\n`;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
 function skillLicense(source: SkillSpec["source"]): BuiltSkill["license"] {
   if (source === "openbot") return "PolyForm-Noncommercial-1.0.0";
-  return source === "cursor" ? "MIT" : "Apache-2.0";
+  return source === "cursor" || source === "stripe" ? "MIT" : "Apache-2.0";
 }
 
 function inspectGeneratedArchive(archive: Uint8Array, vendored: boolean) {
@@ -475,7 +483,6 @@ async function loadCatalogSpec(): Promise<CatalogSpec> {
 }
 
 function parseRetiredAgents(value: unknown): string[] {
-  if (value === undefined) return [];
   if (
     !isDynamicRecord(value) ||
     !Array.isArray(value.agents) ||
@@ -535,6 +542,7 @@ function parseSources(value: unknown): CatalogSpec["sources"] {
     openai: parseSource(value.openai, "openai"),
     anthropic: parseSource(value.anthropic, "anthropic"),
     cursor: parseSource(value.cursor, "cursor"),
+    stripe: parseSource(value.stripe, "stripe"),
   };
 }
 
@@ -555,7 +563,10 @@ function parseSkillSpec(value: unknown): SkillSpec {
     !isDynamicRecord(value) ||
     !isString(value.slug) ||
     !isSkillCategory(value.category) ||
-    (value.source !== "openai" && value.source !== "anthropic" && value.source !== "openbot") ||
+    (value.source !== "openai" &&
+      value.source !== "anthropic" &&
+      value.source !== "stripe" &&
+      value.source !== "openbot") ||
     (value.source !== "openbot" && !isString(value.upstreamSkill)) ||
     (value.featured !== undefined && typeof value.featured !== "boolean")
   ) {
@@ -625,9 +636,11 @@ function createUpstreamNotices(spec: CatalogSpec, skills: BuiltSkill[]): string 
       ? `- **${skill.slug}** — original OpenBot team instructions; PolyForm Noncommercial 1.0.0.`
       : skill.source.provider === "cursor"
         ? `- **${skill.slug}** — copy of [${skill.source.upstreamSkill}](${skill.source.url}) from cursor commit \`${skill.source.commit}\`, with pstack skill names prefixed; MIT.`
-        : `- **${skill.slug}** — derivative of [${skill.source.upstreamSkill}](${skill.source.url}) from ${skill.source.provider} commit \`${skill.source.commit}\`.`,
+        : skill.source.provider === "stripe"
+          ? `- **${skill.slug}** — copy of [${skill.source.upstreamSkill}](${skill.source.url}) from stripe commit \`${skill.source.commit}\`, with a shorter description; MIT.`
+          : `- **${skill.slug}** — derivative of [${skill.source.upstreamSkill}](${skill.source.url}) from ${skill.source.provider} commit \`${skill.source.commit}\`.`,
   );
-  return `# Upstream Notices\n\nThis catalog contains original OpenBot team skills under PolyForm Noncommercial 1.0.0, derivatives from the pinned OpenAI and Anthropic repositories under Apache License 2.0, and the skills of the pinned Cursor pstack plugin, with their names prefixed, under the MIT License. Each bundle includes its applicable license and notice.\n\n${entries.join("\n")}\n\nCatalog version: \`${spec.catalogVersion}\`\n`;
+  return `# Upstream Notices\n\nThis catalog contains original OpenBot team skills under PolyForm Noncommercial 1.0.0, derivatives from the pinned OpenAI and Anthropic repositories under Apache License 2.0, the skills of the pinned Cursor pstack plugin, with their names prefixed, under the MIT License, and a copy of a skill from the pinned Stripe repository under the MIT License. Each bundle includes its applicable license and notice.\n\n${entries.join("\n")}\n\nCatalog version: \`${spec.catalogVersion}\`\n`;
 }
 
 function upstreamSkillUrl(skill: Extract<SkillSpec, { upstreamSkill: string }>, upstream: UpstreamSource): string {
@@ -694,7 +707,6 @@ function validateOutputTarget(output: string): void {
 }
 
 async function publishStaging(staging: string, output: string): Promise<void> {
-  await mkdir(dirname(output), { recursive: true });
   if (!(await pathExists(output))) {
     await rename(staging, output);
     return;

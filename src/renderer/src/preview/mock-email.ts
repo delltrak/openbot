@@ -10,6 +10,7 @@ import {
   type EmailChange,
   type EmailDetectResult,
   type EmailDomainRule,
+  type EmailDraftInput,
   type EmailDraftResult,
   type EmailErrorCode,
   type EmailFolder,
@@ -23,6 +24,7 @@ import {
   type EmailPictureType,
   type EmailRewrite,
   type EmailRule,
+  type EmailSendInput,
   type EmailServer,
   type EmailSignature,
   type EmailSignatureCard,
@@ -106,10 +108,9 @@ function folder(
   path: string,
   role: EmailFolderRole | null,
   parentPath: string | null = null,
-  selectable = true,
 ): MockEmailFolder {
   const name = parentPath === null ? path : path.slice(parentPath.length + 1);
-  return { accountId, path, name: path === "INBOX" ? "Inbox" : name, parentPath, role, selectable };
+  return { accountId, path, name: path === "INBOX" ? "Inbox" : name, parentPath, role, selectable: true };
 }
 
 function demoFolders(): MockEmailFolder[] {
@@ -151,9 +152,7 @@ function demoDomainRules(): EmailDomainRule[] {
 
 interface DemoThread {
   id: string;
-  accountId: string;
   folderPath: string;
-  sentPath: string;
   own?: EmailPerson;
   subject: string;
   tagIds?: string[];
@@ -191,9 +190,7 @@ function pdf(name: string, size: number): EmailAttachment {
 const DEMO_THREADS: DemoThread[] = [
   {
     id: "maya-homepage",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "Re: Homepage redesign — round 2 feedback",
     tagIds: ["urgent", "follow-up"],
     unread: true,
@@ -233,9 +230,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "linear-code",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "Your verification code",
     unread: true,
     messages: [
@@ -248,9 +243,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "jonas-partnership",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "Partnership for the Q1 campaign",
     tagIds: ["waiting"],
     unread: true,
@@ -265,9 +258,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "fieldnotes-weekly",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "Fieldnotes Weekly #42: Small studios, big ideas",
     unread: true,
     html: DEMO_NEWSLETTER_HTML,
@@ -282,9 +273,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "figma-invoice",
-    accountId: NORTHWIND,
     folderPath: "Invoices",
-    sentPath: "Sent",
     subject: "Invoice INV-2048",
     attachments: [pdf("INV-2048.pdf", 88_402)],
     messages: [
@@ -297,9 +286,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "tap-booking",
-    accountId: NORTHWIND,
     folderPath: "Travel",
-    sentPath: "Sent",
     subject: "Booking confirmed: Warsaw → Lisbon",
     attachments: [pdf("e-ticket-Q7HX2M.pdf", 214_009)],
     messages: [
@@ -312,9 +299,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "docusign-contract",
-    accountId: NORTHWIND,
     folderPath: "Clients/Lumen",
-    sentPath: "Sent",
     subject: "Please sign: Northwind × Lumen — Contract v3",
     tagIds: ["urgent"],
     unread: true,
@@ -328,9 +313,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "office-keys",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "Re: Office keys",
     messages: [
       [MAREK, 31, "Ola, do you have the spare office keys? The cleaner comes on Friday."],
@@ -339,9 +322,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "stripe-payout",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "Payout of €3,214.60 is on the way",
     messages: [
       [
@@ -353,9 +334,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "podcast-invite",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "Podcast invite: Building Small, episode 41",
     unread: true,
     messages: [
@@ -368,9 +347,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "aws-bill",
-    accountId: NORTHWIND,
     folderPath: "Invoices",
-    sentPath: "Sent",
     subject: "Your AWS bill for November",
     attachments: [pdf("aws-invoice-november.pdf", 64_220)],
     messages: [
@@ -383,9 +360,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "product-hunt",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "The best of the week: 5 tools for small teams",
     messages: [
       [
@@ -397,9 +372,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "linear-issues",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     subject: "3 issues were assigned to you",
     tagIds: ["follow-up"],
     messages: [
@@ -412,9 +385,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "lumen-assets",
-    accountId: NORTHWIND,
     folderPath: "Archive",
-    sentPath: "Sent",
     subject: "Lumen brand assets",
     tagIds: ["waiting"],
     messages: [
@@ -428,9 +399,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "trial-ending",
-    accountId: NORTHWIND,
     folderPath: "Trash",
-    sentPath: "Sent",
     subject: "Your free trial ends in 3 days",
     messages: [
       [
@@ -442,9 +411,7 @@ const DEMO_THREADS: DemoThread[] = [
   },
   {
     id: "priya-portfolio",
-    accountId: NORTHWIND,
     folderPath: "INBOX",
-    sentPath: "Sent",
     own: ME_JOBS,
     subject: "Portfolio — senior product designer",
     tagIds: ["follow-up"],
@@ -476,14 +443,14 @@ function demoMessages(now: number): MockEmailMessage[] {
     const account = thread.own ?? ME;
     const outgoing = from.address === account.address;
     const last = index === thread.messages.length - 1;
-    const folderPath = outgoing && thread.folderPath !== "Archive" ? thread.sentPath : thread.folderPath;
+    const folderPath = outgoing && thread.folderPath !== "Archive" ? "Sent" : thread.folderPath;
     const firstIncoming = thread.messages.find(([person]) => person.address !== account.address);
     const counterpart = firstIncoming?.[0] ?? account;
     return {
-      accountId: thread.accountId,
+      accountId: NORTHWIND,
       threadId: thread.id,
       tagIds: [...(thread.tagIds ?? [])],
-      ref: { folderPath, uid: nextUid(thread.accountId, folderPath) },
+      ref: { folderPath, uid: nextUid(NORTHWIND, folderPath) },
       from,
       to: [outgoing ? counterpart : account],
       cc: last && !outgoing ? [...(thread.cc ?? [])] : [],
@@ -591,12 +558,6 @@ function pictureSize(type: EmailPictureType, data: string): Promise<{ width: num
   });
 }
 
-class MockEmailError extends Error {
-  constructor() {
-    super(sourceText("error.email.missing"));
-  }
-}
-
 function isNoReply(address: string): boolean {
   return /^(no-?reply|do-?not-?reply|notifications?)@/iu.test(address);
 }
@@ -663,8 +624,34 @@ export function mockEmail(
     folders.push(entry);
     return entry;
   };
+  const findMessage = (accountId: string, ref: EmailMessageRef) =>
+    messages.find((message) => message.accountId === accountId && sameRef(message.ref, ref));
   const findDraft = (accountId: string, ref: EmailMessageRef) =>
     messages.find((message) => message.accountId === accountId && message.draft === true && sameRef(message.ref, ref));
+  const person = (address: string): EmailPerson => ({ name: "", address });
+  const outgoingMessage = (
+    account: EmailAccount,
+    input: EmailSendInput | EmailDraftInput,
+    ref: EmailMessageRef,
+    threadId: string,
+  ): MockEmailMessage => ({
+    accountId: account.id,
+    threadId,
+    tagIds: [],
+    ref,
+    from: { name: account.name, address: input.from.trim() },
+    to: input.to.map(person),
+    cc: input.cc.map(person),
+    ...(input.bcc?.length ? { bcc: input.bcc.map(person) } : {}),
+    subject: input.subject,
+    at: new Date().toISOString(),
+    text: input.text,
+    truncated: false,
+    unread: false,
+    starred: false,
+    outgoing: true,
+    attachments: [],
+  });
   const nextUid = (accountId: string, path: string) =>
     messages
       .filter((message) => message.accountId === accountId && message.ref.folderPath === path)
@@ -693,7 +680,9 @@ export function mockEmail(
 
   const overview = () => ({
     accounts: structuredClone(accounts),
-    defaultAccountId,
+    defaultAccountId: accounts.some((account) => account.id === defaultAccountId)
+      ? defaultAccountId
+      : (accounts[0]?.id ?? null),
     folders: folders.map((entry) => {
       const inFolder = messages.filter(
         (message) => message.accountId === entry.accountId && message.ref.folderPath === entry.path,
@@ -1003,6 +992,7 @@ export function mockEmail(
     removeAccount: async (input) => {
       if (!findAccount(input.accountId)) return failure("missing");
       accounts = accounts.filter((account) => account.id !== input.accountId);
+      if (defaultAccountId === input.accountId) defaultAccountId = null;
       folders = folders.filter((entry) => entry.accountId !== input.accountId);
       messages = messages.filter((message) => message.accountId !== input.accountId);
       rules = rules.filter((rule) => rule.accountId !== input.accountId);
@@ -1012,7 +1002,7 @@ export function mockEmail(
     },
     list: async (input) => {
       const listed = findFolder(input.accountId, input.folderPath);
-      if (!listed) throw new MockEmailError();
+      if (!listed) throw new Error(sourceText("error.email.missing"));
       const query = input.query?.trim().toLowerCase() ?? "";
       const inFolder = messages.filter(
         (message) =>
@@ -1043,7 +1033,7 @@ export function mockEmail(
       const selected = matching(input.accountId, input.refs).filter(
         (message) => input.drafts === true || message.draft !== true,
       );
-      if (selected.length === 0) throw new MockEmailError();
+      if (selected.length === 0) throw new Error(sourceText("error.email.missing"));
       return {
         messages: selected
           .sort((left, right) => Date.parse(left.at) - Date.parse(right.at))
@@ -1058,34 +1048,14 @@ export function mockEmail(
       const sent = roleFolder(input.accountId, "sent");
       if (!account || !sent) return failure("missing");
       if (!canSendFromEmailAddress(account, input.from)) return failure("missing");
-      const from = input.from.trim();
       const replyTo = input.replyTo;
-      const original =
-        replyTo === null
-          ? undefined
-          : messages.find((message) => message.accountId === account.id && sameRef(message.ref, replyTo));
+      const original = replyTo === null ? undefined : findMessage(account.id, replyTo);
       if (replyTo !== null && !original) return failure("missing");
       const draft = input.draft ? findDraft(account.id, input.draft) : undefined;
       if (draft) messages = messages.filter((message) => message !== draft);
-      const person = (address: string): EmailPerson => ({ name: "", address });
-      messages.push({
-        accountId: account.id,
-        threadId: original?.threadId ?? draft?.threadId ?? crypto.randomUUID(),
-        tagIds: [],
-        ref: { folderPath: sent.path, uid: nextUid(account.id, sent.path) },
-        from: { name: account.name, address: from },
-        to: input.to.map(person),
-        cc: input.cc.map(person),
-        ...(input.bcc?.length ? { bcc: input.bcc.map(person) } : {}),
-        subject: input.subject,
-        at: new Date().toISOString(),
-        text: input.text,
-        truncated: false,
-        unread: false,
-        starred: false,
-        outgoing: true,
-        attachments: [],
-      });
+      const threadId = original?.threadId ?? draft?.threadId ?? crypto.randomUUID();
+      const ref = { folderPath: sent.path, uid: nextUid(account.id, sent.path) };
+      messages.push(outgoingMessage(account, input, ref, threadId));
       return changed({ ok: true });
     },
     saveDraft: async (input): Promise<EmailDraftResult> => {
@@ -1095,32 +1065,11 @@ export function mockEmail(
       const replaced = input.replaces ? findDraft(account.id, input.replaces) : undefined;
       if (input.replaces && !replaced) return failure("missing");
       const replyTo = input.replyTo;
-      const original =
-        replyTo === null
-          ? undefined
-          : messages.find((message) => message.accountId === account.id && sameRef(message.ref, replyTo));
+      const original = replyTo === null ? undefined : findMessage(account.id, replyTo);
       if (replaced) messages = messages.filter((message) => message !== replaced);
       const ref = { folderPath: drafts.path, uid: nextUid(account.id, drafts.path) };
-      const person = (address: string): EmailPerson => ({ name: "", address });
-      messages.push({
-        accountId: account.id,
-        threadId: replaced?.threadId ?? original?.threadId ?? crypto.randomUUID(),
-        tagIds: [],
-        ref,
-        from: { name: account.name, address: input.from.trim() },
-        to: input.to.map(person),
-        cc: input.cc.map(person),
-        ...(input.bcc?.length ? { bcc: input.bcc.map(person) } : {}),
-        subject: input.subject,
-        at: new Date().toISOString(),
-        text: input.text,
-        truncated: false,
-        unread: false,
-        starred: false,
-        outgoing: true,
-        draft: true,
-        attachments: [],
-      });
+      const threadId = replaced?.threadId ?? original?.threadId ?? crypto.randomUUID();
+      messages.push({ ...outgoingMessage(account, input, ref, threadId), draft: true });
       return changed({ ok: true, ref });
     },
     deleteDraft: async (input) => {
@@ -1234,6 +1183,7 @@ export function mockEmail(
       const [message] = matching(input.accountId, [input.ref]);
       return { messageId: message ? mockMessageId(message.threadId) : null };
     },
+    sentFrom: async () => ({ from: null }),
     locate: async (input) => {
       const group = messages.filter(
         (message) => message.accountId === input.accountId && mockMessageId(message.threadId) === input.messageId,

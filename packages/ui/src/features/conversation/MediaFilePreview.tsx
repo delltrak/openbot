@@ -1,5 +1,6 @@
 import { createSignal, Show, untrack } from "solid-js";
 import { useText } from "../../text";
+import { pauseOtherAudio } from "./audio-playback";
 import { type MediaSize, rememberedMediaSize, rememberMediaSize } from "./media-size-memory";
 import { VideoPlayer } from "./VideoPlayer";
 import { VideoStage, type VideoStageMenu } from "./VideoStage";
@@ -45,7 +46,10 @@ export function MediaFilePreview(props: {
             preload={props.preload}
             src={url()}
             aria-label={props.name}
-            onPlay={() => props.onPlay?.()}
+            onPlay={(event) => {
+              pauseOtherAudio(event.currentTarget);
+              props.onPlay?.();
+            }}
           >
             <track kind="captions" />
           </audio>
@@ -62,7 +66,6 @@ export function MediaFilePreview(props: {
             onLoad={props.onLoad}
             onPlay={props.onPlay}
             onError={props.onError}
-            fullControls
             onDownload={props.onDownload}
             onMetadata={(video) => {
               const next = { width: video.videoWidth, height: video.videoHeight };

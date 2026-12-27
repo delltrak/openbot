@@ -14,7 +14,6 @@ import {
   type RemoteTeamDiagnostic,
   type RemoteTeamEvent,
 } from "@openbot/team-client/remote-peer";
-import type { DOMProps } from "expo/dom";
 import * as Crypto from "expo-crypto";
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { ConnectPhase } from "@/features/analytics/connection";
@@ -33,7 +32,7 @@ import { supportLog } from "@/features/support/model/support-log";
 import { referencedError } from "@/features/workspace/model/referenced-error";
 import { createReadScheduler } from "@/features/workspace/model/request-lanes";
 import { rememberSignalHome, signalHomeOf, signalHomesGeneration } from "@/features/workspace/model/signal-homes";
-import { expoGoDomOptions } from "@/shared/lib/expo-go-dom";
+import { HIDDEN_DOM } from "@/shared/lib/expo-go-dom";
 import type { NetworkChange } from "@/shared/lib/network-change";
 import { currentText } from "@/shared/lib/text";
 import RemoteTeamBridge, { type RemoteTeamBridgeHandle } from "./remote-team-bridge.dom";
@@ -48,9 +47,9 @@ import {
 
 export interface RemoteTeamTransportRef {
   connect(hostId: string, hostPublicKey: string): Promise<{ kept: boolean }>;
-  disconnect(): Promise<void>;
   networkChanged(change: NetworkChange): void;
   newPage(): void;
+  cancelDownload(file: string): void;
   request<T>(
     method: string,
     path: string,
@@ -88,30 +87,14 @@ interface RemoteTeamTransportProps {
   active: boolean;
   directory: RemoteTeamDirectoryClient;
   onConnectionUpdate: (update: RemoteTeamConnectionUpdate) => void;
-  onDiagnostic?: (step: RemoteTeamDiagnostic["step"], detail: string | undefined) => void;
-  onMembershipChanged?: () => Promise<void>;
-  onNetworkRestored?: () => void;
+  onDiagnostic: (step: RemoteTeamDiagnostic["step"], detail: string | undefined) => void;
+  onMembershipChanged: () => Promise<void>;
+  onNetworkRestored: () => void;
   onTeamEvent: (hostId: string, event: RemoteTeamEvent) => void;
-  onSyncEvent?: (hostId: string, value: unknown) => void;
-  onNewPage?: () => void;
-  onPhase?: (phase: ConnectPhase) => void;
+  onSyncEvent: (hostId: string, value: unknown) => void;
+  onNewPage: () => void;
+  onPhase: (phase: ConnectPhase) => void;
 }
-
-const BRIDGE_DOM: DOMProps = {
-  ...expoGoDomOptions,
-  containerStyle: {
-    flex: 0,
-    height: 1,
-    left: 0,
-    opacity: 0,
-    position: "absolute",
-    top: 0,
-    width: 1,
-  },
-  pointerEvents: "none",
-  scrollEnabled: false,
-  style: { flex: 0, height: 1, width: 1 },
-};
 
 const GATHERING_STALLS_BEFORE_NEW_BRIDGE = 2;
 
@@ -202,13 +185,9 @@ export const RemoteTeamTransport = memo(
           if (typeof networkChanged === "function") networkChanged(change);
         },
         newPage: () => newPage("on refresh"),
-        disconnect: async () => {
-          const result = await enqueue({ type: "disconnect" });
-          if (!result.ok)
-            throw referencedError(
-              result.error ?? currentText().t("mobile.workspace.error.disconnectFailed"),
-              result.reference,
-            );
+        cancelDownload: (file) => {
+          const cancelDownload = bridge.current?.cancelDownload;
+          if (typeof cancelDownload === "function") cancelDownload(file);
         },
         request: async <T,>(
           method: string,
@@ -298,8 +277,8 @@ export const RemoteTeamTransport = memo(
         `${latest.current.props.hostId} page ready, load ${pageLoads.current}, ${outstanding.length} commands waiting`,
       );
       sendActive(latest.current.props.active);
-      latest.current.props.onPhase?.("bridge");
-      if (pageLoads.current > 1) latest.current.props.onNewPage?.();
+      latest.current.props.onPhase("bridge");
+      if (pageLoads.current > 1) latest.current.props.onNewPage();
       deliverCommands(outstanding);
     }, [sendActive, deliverCommands, mailbox]);
     const handleCommandResult = useCallback(
@@ -319,7 +298,7 @@ export const RemoteTeamTransport = memo(
       endSession: (sessionId: string) => runTeamEffect(latest.current.props.directory.endSession(sessionId)),
       getBootstrap: async (hostId: string, clientPublicKey: string, existingSessionId: string | null) => {
         const ticket = await bootstrapTickets.ticket(hostId, clientPublicKey, existingSessionId);
-        latest.current.props.onPhase?.("ticket");
+        latest.current.props.onPhase("ticket");
         return ticket;
       },
       onAccountProfileChanged: () => latest.current.refreshProfile(),
@@ -333,7 +312,7 @@ export const RemoteTeamTransport = memo(
         if (event.type === "closed") desktopListeners.current.delete(event.streamId);
         listener?.(event);
       },
-      onAccountServersChanged: async () => latest.current.props.onMembershipChanged?.(),
+      onAccountServersChanged: async () => latest.current.props.onMembershipChanged(),
       onConnectionUpdate: async (update: RemoteTeamConnectionUpdate) => latest.current.props.onConnectionUpdate(update),
       onDiagnostic: async ({ hostId, step, detail }: RemoteTeamDiagnostic) => {
         supportLog.add(diagnosticLevel(step), "connection", `${hostId} peer ${step}${detail ? `: ${detail}` : ""}`);
@@ -342,12 +321,12 @@ export const RemoteTeamTransport = memo(
           gatheringStalls.current += 1;
           if (gatheringStalls.current >= GATHERING_STALLS_BEFORE_NEW_BRIDGE) newPage("after ICE gathering stalls");
         }
-        latest.current.props.onDiagnostic?.(step, detail);
+        latest.current.props.onDiagnostic(step, detail);
       },
-      onNetworkRestored: async () => latest.current.props.onNetworkRestored?.(),
+      onNetworkRestored: async () => latest.current.props.onNetworkRestored(),
       onSignalHome: async (hostId: string, signalUrl: string) =>
         rememberSignalHome(hostId, signalUrl, signalHomesFrom.current),
-      onSyncEvent: async (hostId: string, value: unknown) => latest.current.props.onSyncEvent?.(hostId, value),
+      onSyncEvent: async (hostId: string, value: unknown) => latest.current.props.onSyncEvent(hostId, value),
       onTeamEvents: async (hostId: string, events: RemoteTeamEvent[]) => {
         const { onTeamEvent } = latest.current.props;
         let failure: { error: unknown } | null = null;
@@ -369,7 +348,7 @@ export const RemoteTeamTransport = memo(
         active={props.active}
         signalHomeHostId={props.hostId}
         signalHomeUrl={signalHomeOf(props.hostId) ?? null}
-        dom={BRIDGE_DOM}
+        dom={HIDDEN_DOM}
         onCommandResult={handleCommandResult}
         onReady={handleReady}
         {...actions}

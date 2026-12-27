@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { olderVersion } from "@openbot/contracts/cli-version";
 import { MANAGED_RUNTIME_PROVIDERS, type ManagedProviderId } from "@openbot/contracts/ipc";
 import { Effect, Option, Schema } from "effect";
 import lockValue from "../native-runtime.lock.json";
 import { isMissingProviderSessionError } from "../src/backend/agent/thread-items";
 import type { AgentClient } from "../src/backend/agent-client";
-import { olderVersion } from "../src/backend/cli";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { decodeModelListResponse } from "../src/backend/protocol";
 import { NO_PROVIDER_CREDENTIALS, requireProviderDriver } from "../src/backend/provider-drivers";
@@ -27,9 +27,9 @@ const OUT = resolve(import.meta.dirname, "../.openbot-build/provider-cli-canary"
 const REQUEST_TIMEOUT_MS = 120_000;
 const TARGETS: readonly RuntimeTarget[] = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"];
 
-const FREE_MODELS: Readonly<Partial<Record<ManagedProviderId, string>>> = {
-  opencode: "canary/fake",
-};
+const FREE_MODELS: readonly { provider: ManagedProviderId; model: string }[] = [
+  { provider: "opencode", model: "canary/fake" },
+];
 const LONG_PROMPT = "Count from 1 to 2000, one number on each line.";
 const FAKE_STREAM_LIMIT_MS = 30_000;
 
@@ -53,11 +53,6 @@ interface CanaryResult {
   version: string | null;
   expected: string;
   model: string;
-  listed: boolean;
-  turn: { status: string | null; error: string | null; replied: boolean };
-  cancel: { status: string | null; next: string | null };
-  resume: { status: string | null };
-  missingSession: boolean;
 }
 
 interface Report {
@@ -68,13 +63,9 @@ interface Report {
   notCovered: Readonly<Record<string, string>>;
 }
 
-function requestedProviders(): ManagedProviderId[] {
-  const names = process.argv.slice(2);
-  const known = Object.keys(FREE_MODELS).filter((name): name is ManagedProviderId => name in FREE_MODELS);
-  if (names.length === 0) return known;
-  const unknown = names.filter((name) => !known.some((provider) => provider === name));
-  if (unknown.length > 0) throw new Error(`The canary cannot run: ${unknown.join(", ")}.`);
-  return known.filter((provider) => names.includes(provider));
+const startedAt = performance.now();
+function announce(phase: string): void {
+  process.stdout.write(`[${Math.round((performance.now() - startedAt) / 1000)} s] ${phase}\n`);
 }
 
 const root = await mkdtemp(join(tmpdir(), "openbot-provider-cli-canary-"));
@@ -169,14 +160,21 @@ const CANARY_CREDENTIALS = {
 
 async function readReleases(): Promise<string[]> {
   const failures: string[] = [];
-  const responses = new Map<string, Promise<Response>>();
-  const fetchOnce: LatestReleaseContext["fetch"] = (input, init) => {
+  const bodies = new Map<string, Promise<() => Response>>();
+  const fetchOnce: LatestReleaseContext["fetch"] = async (input, init) => {
+    if (new Headers(init?.headers).has("Range")) return fetch(input, init);
     const url = input instanceof Request ? input.url : String(input);
-    const response = responses.get(url) ?? fetch(input, init);
-    responses.set(url, response);
-    return response.then((answer) => answer.clone());
+    const body =
+      bodies.get(url) ??
+      fetch(input, init).then(async (response) => {
+        const bytes = await response.arrayBuffer();
+        return () => new Response(bytes, { status: response.status });
+      });
+    bodies.set(url, body);
+    return (await body)();
   };
   for (const provider of MANAGED_RUNTIME_PROVIDERS) {
+    announce(`${provider}: read the newest release of each target`);
     const versions: Record<string, string> = {};
     for (const target of TARGETS) {
       const release = await Effect.runPromise(
@@ -205,13 +203,18 @@ async function expectedVersion(provider: ManagedProviderId): Promise<string> {
   return blocked.get(provider)?.has(newest.version) || !olderVersion(pinned, newest.version) ? pinned : newest.version;
 }
 
-async function canary(manager: ProviderRuntimeManager, provider: ManagedProviderId): Promise<CanaryResult> {
-  const model = FREE_MODELS[provider] ?? "";
+async function canary(
+  manager: ProviderRuntimeManager,
+  provider: ManagedProviderId,
+  model: string,
+): Promise<CanaryResult> {
+  announce(`${provider}: install the newest release`);
   await runCauseEffect(manager.downloadAndWait(provider));
   const executable = manager.executablePath(provider);
   const version = manager.getStatus().providers[provider].version;
   if (!executable || !version) throw new Error(`${provider}: the newest release did not install.`);
   process.stdout.write(`${provider} ${version}: ${executable}\n`);
+  announce(`${provider}: read the version that an update installs now`);
   const expected = await expectedVersion(provider);
   assert.equal(version, expected, `${provider}: installed ${version}, but an update installs ${expected} now.`);
 
@@ -229,17 +232,20 @@ async function canary(manager: ProviderRuntimeManager, provider: ManagedProvider
   const workspace = join(root, "workspace");
   await mkdir(workspace, { recursive: true });
 
+  announce(`${provider}: list the models`);
   let client = open();
   const listed = await runCauseEffect(client.request("model/list", {}, decodeModelListResponse));
   const isListed = listed.data.some((entry) => entry.model === model);
   assert.ok(isListed, `${provider} ${version}: model/list gives ${model}.`);
 
+  announce(`${provider}: run a turn`);
   const thread = await startThread(client, { cwd: workspace, model });
   const turn = await runTurn(client, thread, { model, text: "Reply with the single word: ok" });
   assert.equal(turn.error, null, `${provider} ${version}: the turn succeeds.`);
   assert.equal(turn.status, "completed", `${provider} ${version}: the turn completes.`);
   assert.ok(turn.reply.trim().length > 0, `${provider} ${version}: the reply reaches the client.`);
 
+  announce(`${provider}: cancel a turn and run the next one`);
   const started = new Promise<void>((started) => {
     client.on("notification", (notification) => {
       if (notification.method === "turn/started") started();
@@ -253,12 +259,14 @@ async function canary(manager: ProviderRuntimeManager, provider: ManagedProvider
   assert.equal(cancelled.status, "interrupted", `${provider} ${version}: a cancelled turn ends as interrupted.`);
   assert.equal(next.status, "completed", `${provider} ${version}: a turn after the cancel completes.`);
 
+  announce(`${provider}: restart the CLI and restore the session`);
   await runCauseEffect(client.stop());
   client = open();
   await runCauseEffect(client.request("thread/resume", { threadId: thread, cwd: workspace, model }, (value) => value));
   const resumed = await runTurn(client, thread, { model, text: "Reply with the single word: ok" });
   assert.equal(resumed.status, "completed", `${provider} ${version}: a turn on the restored session completes.`);
 
+  announce(`${provider}: restore a missing session`);
   const gone = thread.replace(/[^:]+$/u, "ses_openbotcanarymissing");
   const missingSession = await runCauseEffect(
     client.request("thread/resume", { threadId: gone, cwd: workspace, model }, (value) => value),
@@ -268,26 +276,17 @@ async function canary(manager: ProviderRuntimeManager, provider: ManagedProvider
   );
   assert.equal(missingSession, true, `${provider} ${version}: a missing session is reported as missing.`);
 
-  return {
-    provider,
-    version,
-    expected,
-    model,
-    listed: isListed,
-    turn: { status: turn.status, error: turn.error, replied: turn.reply.trim().length > 0 },
-    cancel: { status: cancelled.status, next: next.status },
-    resume: { status: resumed.status },
-    missingSession,
-  };
+  return { provider, version, expected, model };
 }
 
 const manager = new ProviderRuntimeManager({ root: join(root, "runtimes") });
 try {
   await mkdir(home, { recursive: true });
+  announce("check for provider updates");
   await runCauseEffect(manager.initialize());
   await runCauseEffect(manager.checkForUpdates());
-  for (const provider of requestedProviders()) {
-    report.results.push(await canary(manager, provider));
+  for (const { provider, model } of FREE_MODELS) {
+    report.results.push(await canary(manager, provider, model));
     await stopClients(clients.splice(0));
   }
   const unreadable = await readReleases();

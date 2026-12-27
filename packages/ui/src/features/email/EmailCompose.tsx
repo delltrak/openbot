@@ -37,11 +37,13 @@ import {
   createSignal,
   createStore,
   For,
+  flush,
   onCleanup,
   onSettled,
   Show,
   untrack,
 } from "solid-js";
+import { MenuMark } from "../../components/MenuMark";
 import { appendVoiceTranscript } from "../../voice-recording";
 import { ComposerAttachmentRow } from "../conversation/ComposerAttachmentRow";
 import { isSendShortcutKey, type SendShortcut } from "../conversation/send-shortcut";
@@ -54,7 +56,6 @@ import {
   type EmailVoice,
   type EmailVoiceTarget,
 } from "./EmailDictation";
-import { MenuMark } from "./EmailParts";
 import {
   RecipientField,
   type RecipientValue,
@@ -373,10 +374,12 @@ export function Composer(props: {
   };
   const pickTemplate = (choice: EmailChosenTemplate | null, source: EmailTemplate | null) => {
     setTemplate(choice);
+    flush();
     if (!source) return;
     if (source.text.trim() !== "" && isBlank()) {
       const filled = withSignature(source.text, signature());
       setText(filled);
+      flush();
       filledText = filled;
     }
     if (props.compose && source.subject.trim() !== "" && (subject().trim() === "" || subject() === filledSubject)) {
@@ -466,11 +469,8 @@ export function Composer(props: {
             const newer = current();
             const cc = restoredDraftList(draft.cc, newer.cc, (address) => address.toLowerCase());
             const bcc = restoredDraftList(draft.bcc, newer.bcc, (address) => address.toLowerCase());
-            if (newer.to.length === 0) setTo(recipientValue(draft.to));
             applyBcc(recipientValue(bcc));
             applyCc(recipientValue(cc));
-            changed({});
-            if (newer.subject === "") setSubject(draft.subject);
             const blank = isBlank();
             setText(blank ? draft.text : restoredDraftText(draft.text, newer.text));
             if (blank) setTemplate(draft.template);

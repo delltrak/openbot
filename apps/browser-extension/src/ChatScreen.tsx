@@ -1,20 +1,22 @@
 import type { ClientAgentSummary } from "@openbot/contracts/ipc";
-import { ArrowLeft, Check, ChevronDown, Plus, Settings } from "@openbot/ui";
+import { markdownPreviewSource, markdownPreviewText } from "@openbot/contracts/markdown-preview-text";
+import { cleanAgentMessageText } from "@openbot/team-client/agent-message-text";
+import { ArrowLeft, Button, Check, ChevronDown, Plus, Settings } from "@openbot/ui";
 import { QuestionPromptBubble } from "@openbot/ui/components/QuestionPromptBubble";
 import { AgentAvatar } from "@openbot/ui/features/agents/AgentAvatar";
 import { AgentActivityIndicator, nextAgentActivityLabel } from "@openbot/ui/features/conversation/AgentActivity";
-import { AttachmentCards } from "@openbot/ui/features/conversation/AttachmentCards";
-import { MarkdownMessageText } from "@openbot/ui/features/conversation/MarkdownMessageText";
-import { safeBrowserUrl } from "@openbot/ui/features/conversation/RichMessageText";
+import { ApprovalCard } from "@openbot/ui/features/conversation/ConversationPrompts";
 import { useText } from "@openbot/ui/text";
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js";
 import { avatarAgent, bubbleColors, composerAgents, lookProfile } from "./agent-look";
 import { ChatComposer } from "./ChatComposer";
+import { ChatMessageBody, openLink } from "./ChatMessageBody";
+import { conversationKey } from "./chat-drafts";
 import { createMenuPresence } from "./menu-presence";
-import { stickToBottom } from "./stick-to-bottom";
-import { isChatMessage, type OpenChat, type Workspace } from "./workspace";
+import { type BottomStick, stickToBottom } from "./stick-to-bottom";
+import { isChatMessage, type OpenChat, queuedMessageAction, queuedUserDelivery, type Workspace } from "./workspace";
 
-const SLIDE_MS = 340;
+export const SLIDE_MS = 340;
 const ROWS_WHILE_SLIDING = 12;
 
 interface ChatScreenProps {
@@ -39,12 +41,18 @@ function ChatView(props: ChatScreenProps & { chat: OpenChat; agent: ClientAgentS
   const [menuOpen, setMenuOpen] = createSignal(false);
   const menu = createMenuPresence(menuOpen);
   let list: HTMLDivElement | undefined;
+  let stick: BottomStick | undefined;
   let focusField: () => void = () => undefined;
   const state = () => props.workspace.state;
   const color = () => state().colors[props.agent.id];
   const messages = createMemo(() => props.chat.messages.filter(isChatMessage));
   const prompts = createMemo(() =>
     state().prompts.filter((prompt) => prompt.agentId === props.agent.id && prompt.threadId === props.chat.threadId),
+  );
+  const approvals = createMemo(() =>
+    state().approvals.filter(
+      (approval) => approval.agentId === props.agent.id && approval.threadId === props.chat.threadId,
+    ),
   );
   const [slid, setSlid] = createSignal(false);
   const shownMessages = createMemo(() => (slid() ? messages() : messages().slice(-ROWS_WHILE_SLIDING)));
@@ -63,28 +71,44 @@ function ChatView(props: ChatScreenProps & { chat: OpenChat; agent: ClientAgentS
         ? null
         : (thread()?.title ?? null);
   const answering = () => {
+    if (approvals().length > 0) return false;
     if (props.chat.activeTurnId === null && !props.chat.sending) return false;
     const last = props.chat.messages.at(-1);
-    return !(last && last.author !== "user" && last.status === "streaming");
+    return !(last && last.author !== "user" && last.status === "streaming" && isChatMessage(last));
   };
   const profile = createMemo(() => lookProfile(props.agent, state()));
   const activityLabel = createMemo(() => {
     void props.chat.activeTurnId;
     return nextAgentActivityLabel();
   });
+  const progressDetail = createMemo(() => {
+    const turnId = props.chat.activeTurnId;
+    if (turnId === null || prompts().length > 0) return null;
+    for (let index = props.chat.messages.length - 1; index >= 0; index -= 1) {
+      const message = props.chat.messages[index];
+      if (message?.turnId !== turnId || message.itemType !== "commentary") continue;
+      const detail = markdownPreviewText(markdownPreviewSource(cleanAgentMessageText(message.text)));
+      if (detail) return detail;
+    }
+    return null;
+  });
   const mentionAgents = createMemo(() => composerAgents(state().agents, state()));
-  function openLink(url: string) {
-    const safe = safeBrowserUrl(url);
-    if (safe) window.open(safe, "_blank", "noopener");
-  }
 
   createEffect(
-    () => [messages().length, messages().at(-1)?.text.length, answering()] as const,
-    () => {
-      if (list) list.scrollTop = list.scrollHeight;
+    () => conversationKey(props.chat),
+    () => stick?.toEnd(),
+  );
+  createEffect(
+    () => props.chat.sending,
+    (sending) => {
+      if (sending) stick?.toEnd();
     },
   );
-  onSettled(() => (list ? stickToBottom(list) : undefined));
+  onSettled(() => {
+    if (!list) return undefined;
+    stick = stickToBottom(list);
+    return stick.stop;
+  });
   onSettled(() => {
     const timer = setTimeout(() => setSlid(true), SLIDE_MS);
     return () => clearTimeout(timer);
@@ -219,45 +243,40 @@ function ChatView(props: ChatScreenProps & { chat: OpenChat; agent: ClientAgentS
           <For each={shownMessages()} keyed={(message) => message.id}>
             {(message) => (
               <>
-                <Show when={message().attachments?.length ? message().attachments : undefined}>
-                  {(files) => (
-                    <div class={message().author === "user" ? "ch-files ch-files-user" : "ch-files"}>
-                      <AttachmentCards
-                        attachments={files()}
-                        mediaSource={props.workspace.media}
-                        onPreview={(attachment) => {
-                          const url = props.workspace.media.url(attachment.id);
-                          if (url) window.open(url, "_blank", "noopener");
-                          else void props.workspace.media.save(attachment).catch(() => undefined);
-                        }}
-                        onAction={(attachment) => void props.workspace.media.save(attachment).catch(() => undefined)}
-                      />
+                <ChatMessageBody
+                  message={message()}
+                  own={message().author === "user"}
+                  agentText
+                  agents={mentionAgents()}
+                  media={props.workspace.media}
+                  onSelectAgent={(agentId) => props.onOpen(agentId, null)}
+                  onSave={(attachment) => void props.workspace.saveChatFile(attachment)}
+                />
+                <Show when={queuedUserDelivery(props.chat, message())}>
+                  {(delivery) => (
+                    <div class="ch-queued">
+                      <span>{t("extension.chat.queued")}</span>
+                      <Show when={queuedMessageAction(props.chat, delivery().id)}>
+                        {(action) => (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={props.chat.queueAction !== null}
+                            onClick={() => void props.workspace.sendQueuedNow(delivery().id)}
+                          >
+                            {t(action() === "steer" ? "queue.item.steer" : "queue.item.sendNow")}
+                          </Button>
+                        )}
+                      </Show>
                     </div>
                   )}
-                </Show>
-                <Show when={message().text.trim()}>
-                  <Show
-                    when={message().author !== "user"}
-                    fallback={<div class="ch-bubble ch-user">{message().text}</div>}
-                  >
-                    <div class="ch-bubble ch-agent message-markdown">
-                      <MarkdownMessageText
-                        body={message().text}
-                        streaming={message().status === "streaming"}
-                        agents={mentionAgents()}
-                        attachments={message().attachments}
-                        onSelectAgent={(agentId) => props.onOpen(agentId, null)}
-                        onOpenLink={openLink}
-                      />
-                    </div>
-                  </Show>
                 </Show>
               </>
             )}
           </For>
         </Show>
         <Show when={answering()}>
-          <AgentActivityIndicator agent={profile()} label={activityLabel()} />
+          <AgentActivityIndicator agent={profile()} label={activityLabel()} detail={progressDetail()} />
         </Show>
         <For each={prompts()} keyed={(prompt) => String(prompt.requestId)}>
           {(prompt) => (
@@ -268,11 +287,22 @@ function ChatView(props: ChatScreenProps & { chat: OpenChat; agent: ClientAgentS
             />
           )}
         </For>
+        <For each={approvals()} keyed={(approval) => String(approval.requestId)}>
+          {(approval) => (
+            <ApprovalCard
+              approval={approval()}
+              agentName={props.agent.name}
+              onApprove={() => props.workspace.answerApproval({ requestId: approval().requestId, decision: "accept" })}
+              onReject={() => props.workspace.answerApproval({ requestId: approval().requestId, decision: "decline" })}
+            />
+          )}
+        </For>
       </div>
       <ChatComposer
         placeholder={t("extension.chat.ask", { name: props.agent.name })}
-        error={props.chat.error}
-        conversationKey={`${props.chat.agentId}:${props.chat.taskId ?? (props.chat.draftThread ? "new-thread" : "")}`}
+        error={props.chat.error ?? props.chat.loadError}
+        conversationKey={conversationKey(props.chat)}
+        drafts={props.workspace.drafts}
         onDismissError={() => props.workspace.clearChatError()}
         sending={props.chat.sending}
         transcribe={props.workspace.transcribe}

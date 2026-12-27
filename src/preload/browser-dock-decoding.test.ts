@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { BROWSER_DOCK_LIMITS, BROWSER_ELEMENT_NOTE_LIMITS, type BrowserDockPresentation } from "@openbot/contracts/ipc";
 import { describe, expect, it } from "vitest";
@@ -163,6 +161,21 @@ describe("browser dock decoding", () => {
       { type: "answer-prompt", requestId: "req-1", answers: { slot: [1] } },
       { type: "answer-prompt", requestId: "req-1", answers: { slot: [tooLong] } },
       { type: "respond-approval", requestId: 7, decision: "always" },
+    ];
+    for (const action of invalid) {
+      expect(() => decodeBrowserDockAction(action)).toThrow("Invalid browser dock action.");
+    }
+  });
+
+  it("accepts the state of a secure answer and rejects others", () => {
+    for (const state of ["sent", "failed"]) {
+      const action = { type: "secret-answer", requestId: "req-1", state };
+      expect(decodeBrowserDockAction(action)).toEqual(action);
+    }
+    const invalid = [
+      { type: "secret-answer", requestId: "req-1" },
+      { type: "secret-answer", requestId: "", state: "sent" },
+      { type: "secret-answer", requestId: "req-1", state: "123456" },
     ];
     for (const action of invalid) {
       expect(() => decodeBrowserDockAction(action)).toThrow("Invalid browser dock action.");

@@ -8,9 +8,11 @@ export interface ResultWaveTransition {
   sweep?: "top";
 }
 
-const PRIMARY_BUTTON = ".ui-block-actions > .ui-button:last-child";
-const SECONDARY_BUTTON = ".ui-block-actions > .ui-button:first-child";
-const CARD_ICON = ".ui-block-icon";
+const ACTION_ROW = ".ui-block-actions:not([data-stacked]) > .ui-button";
+const ACTION_STACK = ".ui-block-actions[data-stacked] > .ui-button";
+const PRIMARY_BUTTON = `:is(${ACTION_ROW}:last-child, ${ACTION_STACK}:first-child)`;
+const SECONDARY_BUTTON = `:is(${ACTION_ROW}:first-child, ${ACTION_STACK}:last-child)`;
+const CARD_ICON = ".ui-block-header > .ui-block-mark";
 export const MEDIA_STAGE = ":is(.image-generation-stage, .media-generation-stage)";
 
 const RESULT_RING: WaveStyleInput = {
@@ -52,17 +54,17 @@ const ANSWER_BEAT: WaveStyleInput = {
 
 const DECLINE_BEAT: WaveStyleInput = { ...ANSWER_BEAT, strength: 0.4, rimStrength: 0.4, hairlineWhite: 0 };
 
-export const ANSWERED: ResultWaveTransition = { source: PRIMARY_BUTTON, tone: "accent", waveStyle: ANSWER_BEAT };
-export const DECLINED: ResultWaveTransition = { source: SECONDARY_BUTTON, tone: "muted", waveStyle: DECLINE_BEAT };
+const ANSWERED: ResultWaveTransition = { source: PRIMARY_BUTTON, tone: "accent", waveStyle: ANSWER_BEAT };
+const DECLINED: ResultWaveTransition = { source: SECONDARY_BUTTON, tone: "muted", waveStyle: DECLINE_BEAT };
 export const SUCCEEDED: ResultWaveTransition = { source: CARD_ICON, tone: "success", waveStyle: RESULT_RING };
 export const FAILED: ResultWaveTransition = { source: CARD_ICON, tone: "danger", waveStyle: FAIL_RING };
-export const MEDIA_READY: ResultWaveTransition = {
+const MEDIA_READY: ResultWaveTransition = {
   source: MEDIA_STAGE,
   tone: "success",
   waveStyle: RESULT_RING,
   sweep: "top",
 };
-export const MEDIA_FAILED: ResultWaveTransition = {
+const MEDIA_FAILED: ResultWaveTransition = {
   source: MEDIA_STAGE,
   tone: "danger",
   waveStyle: FAIL_RING,

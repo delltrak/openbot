@@ -3,6 +3,7 @@ import {
   type AgentContextCategory,
   type AgentContextCompactionReason,
   type AgentContextState,
+  contextWindowAssumed,
 } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import {
@@ -17,6 +18,7 @@ import {
   RadialProgress,
   type RadialProgressTone,
   TriangleAlert,
+  toast,
 } from "@openbot/ui";
 import { ContentExitMotion } from "@openbot/ui/menu-motion";
 import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
@@ -43,8 +45,14 @@ export function contextUsageView(state: AgentContextState | undefined): ContextU
   if (!state) return undefined;
   const { usage, compaction } = state;
   if (!usage)
-    return compaction === null || compaction.status === "running"
-      ? { usedTokens: 0, windowTokens: 0, autoCompactAt: null, sizeUnknown: true, compacting: compaction !== null }
+    return compaction === null || compaction.status === "running" || compaction.beforeTokens !== undefined
+      ? {
+          usedTokens: 0,
+          windowTokens: 0,
+          autoCompactAt: null,
+          sizeUnknown: true,
+          compacting: compaction?.status === "running",
+        }
       : undefined;
   return {
     ...usage,
@@ -80,10 +88,17 @@ function usedShare(usage: ContextUsageView): number {
   return usage.windowTokens > 0 ? Math.min(1, Math.max(0, usage.usedTokens / usage.windowTokens)) : 0;
 }
 
+const WARNING_SHARE_OF_COMPACTION = 0.875;
+const WARNING_SHARE_WITHOUT_COMPACTION_POINT = 0.8;
+
 function meterLevel(usage: ContextUsageView): "quiet" | "normal" | RadialProgressTone {
   const share = usedShare(usage);
   if (!usage.nativeManaged && usage.autoCompactAt === null && share >= 0.9) return "danger";
-  if (share >= (usage.autoCompactAt ?? 0.9) - 0.1) return "warning";
+  const warningAt =
+    usage.autoCompactAt === null
+      ? WARNING_SHARE_WITHOUT_COMPACTION_POINT
+      : usage.autoCompactAt * WARNING_SHARE_OF_COMPACTION;
+  if (share >= warningAt) return "warning";
   return share < 0.5 ? "quiet" : "normal";
 }
 
@@ -93,6 +108,7 @@ export function ContextUsageMeter(props: {
     | {
         agent: Pick<AgentProfile, "name" | "avatarSeed" | "avatarHue" | "avatarUrl">;
         start: () => Promise<void>;
+        working?: boolean | undefined;
       }
     | undefined;
   compact?: (() => Promise<void>) | undefined;
@@ -102,7 +118,10 @@ export function ContextUsageMeter(props: {
   const [compaction, setCompaction] = createSignal<
     { phase: "idle" } | { phase: "requesting" } | { phase: "refused"; message: string }
   >({ phase: "idle" });
-  const compact = () => (props.usage.sizeUnknown || props.usage.autoCompactAt !== null ? props.compact : undefined);
+  const compact = () =>
+    props.usage.sizeUnknown || props.usage.autoCompactAt !== null || contextWindowAssumed(props.usage)
+      ? props.compact
+      : undefined;
   const compactError = () => {
     const current = compaction();
     return current.phase === "refused" ? current.message : null;
@@ -203,27 +222,35 @@ export function ContextUsageMeter(props: {
                   </li>
                 </ul>
               </Show>
-              <Popover.Description class="context-meter-note">
-                <Show
-                  when={props.usage.autoCompactAt}
-                  fallback={t(props.usage.nativeManaged ? "composer.context.nativeAuto" : "composer.context.noAuto")}
-                >
-                  {(at) => (
-                    <>{t("composer.context.autoAt", { percent: format.percent(at(), { maximumFractionDigits: 0 }) })}</>
-                  )}
-                </Show>
-                <Show when={props.usage.lastCompaction}>
-                  {(last) => (
-                    <>
-                      {" "}
-                      {t("composer.context.lastCompaction", {
-                        before: format.compact(last().beforeTokens),
-                        after: format.compact(last().afterTokens),
-                      })}
-                    </>
-                  )}
-                </Show>
-              </Popover.Description>
+              <Show when={!contextWindowAssumed(props.usage) || props.usage.lastCompaction}>
+                <Popover.Description class="context-meter-note">
+                  <Show
+                    when={props.usage.autoCompactAt}
+                    fallback={
+                      <Show when={!contextWindowAssumed(props.usage)}>
+                        {t(props.usage.nativeManaged ? "composer.context.nativeAuto" : "composer.context.noAuto")}
+                      </Show>
+                    }
+                  >
+                    {(at) => (
+                      <>
+                        {t("composer.context.autoAt", { percent: format.percent(at(), { maximumFractionDigits: 0 }) })}
+                      </>
+                    )}
+                  </Show>
+                  <Show when={props.usage.lastCompaction}>
+                    {(last) => (
+                      <>
+                        {" "}
+                        {t("composer.context.lastCompaction", {
+                          before: format.compact(last().beforeTokens),
+                          after: format.compact(last().afterTokens),
+                        })}
+                      </>
+                    )}
+                  </Show>
+                </Popover.Description>
+              </Show>
               <Show when={props.newChat && props.usage.compacted}>
                 <p class="context-meter-note">{t("composer.context.newChatHint")}</p>
               </Show>
@@ -260,6 +287,10 @@ export function ContextUsageMeter(props: {
                     disabled={props.usage.compacting}
                     onClick={() => {
                       setOpen(false);
+                      if (props.newChat?.working) {
+                        toast.info(t("agentSettings.newChat.busy"), { id: "agent-new-chat-busy" });
+                        return;
+                      }
                       setConfirming(true);
                     }}
                   >
@@ -331,29 +362,29 @@ function estimatedCompaction(elapsedMs: number, expectedMs: number): number {
 export function ComposerCompactionNotice(props: {
   startedAt: number;
   expectedMs?: number | undefined;
-  status?: ContextCompactionView["status"] | undefined;
+  status: ContextCompactionView["status"];
   reason?: AgentContextCompactionReason | undefined;
   onDone?: (() => void) | undefined;
 }) {
   const { t, format } = useText();
   const [now, setNow] = createSignal(Date.now());
-  const [leaving, setLeaving] = createSignal(false);
-  const status = () => props.status ?? "running";
-  createEffect(status, (current) => {
-    setLeaving(false);
-    if (current === "completed") {
-      const hold = window.setTimeout(() => setLeaving(true), COMPACTION_DONE_HOLD_MS);
-      return () => window.clearTimeout(hold);
-    }
-    if (current === "failed") return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  });
+  createEffect(
+    () => props.status,
+    (current) => {
+      if (current === "completed") {
+        const hold = window.setTimeout(() => props.onDone?.(), COMPACTION_DONE_HOLD_MS);
+        return () => window.clearTimeout(hold);
+      }
+      if (current === "failed") return;
+      setNow(Date.now());
+      const timer = window.setInterval(() => setNow(Date.now()), 250);
+      return () => window.clearInterval(timer);
+    },
+  );
   const expectedMs = () => props.expectedMs ?? DEFAULT_COMPACTION_MS;
   const elapsedMs = () => Math.max(0, now() - props.startedAt);
   const progress = () => {
-    if (status() === "completed") return format.percent(1, { maximumFractionDigits: 0 });
+    if (props.status === "completed") return format.percent(1, { maximumFractionDigits: 0 });
     if (elapsedMs() > COMPACTION_SLOW_FACTOR * expectedMs()) {
       const seconds = Math.floor(elapsedMs() / 1000);
       return t("composer.compaction.elapsed", {
@@ -369,39 +400,35 @@ export function ComposerCompactionNotice(props: {
   return (
     <div
       class="composer-notice context-compaction-notice"
-      data-tone={status() === "completed" ? "success" : "warning"}
-      data-leaving={leaving() ? "" : undefined}
+      data-tone={props.status === "completed" ? "success" : "warning"}
       role="status"
-      onAnimationEnd={(event) => {
-        if (event.target === event.currentTarget && leaving()) props.onDone?.();
-      }}
       onKeyDown={(event) => {
-        if (status() !== "failed" || event.key !== "Escape" || event.defaultPrevented) return;
+        if (props.status !== "failed" || event.key !== "Escape" || event.defaultPrevented) return;
         event.preventDefault();
-        setLeaving(true);
+        props.onDone?.();
       }}
     >
       <Switch fallback={<LoaderCircle class="composer-notice-icon composer-spinner" aria-hidden="true" />}>
-        <Match when={status() === "completed"}>
+        <Match when={props.status === "completed"}>
           <CircleCheck class="composer-notice-icon" aria-hidden="true" />
         </Match>
-        <Match when={status() === "failed"}>
+        <Match when={props.status === "failed"}>
           <TriangleAlert class="composer-notice-icon" aria-hidden="true" />
         </Match>
       </Switch>
       <p class="context-compaction-notice-copy">
-        <strong>{t(compactionLabel(status(), props.reason))}</strong>
-        <Show when={status() === "failed"}>
+        <strong>{t(compactionLabel(props.status, props.reason))}</strong>
+        <Show when={props.status === "failed"}>
           <span> · {t("chat.compaction.continues")}</span>
         </Show>
       </p>
       <Show
-        when={status() === "failed"}
+        when={props.status === "failed"}
         fallback={
           <span
             class="context-compaction-notice-percent"
             aria-hidden="true"
-            title={status() === "running" ? t("composer.compaction.estimated") : undefined}
+            title={props.status === "running" ? t("composer.compaction.estimated") : undefined}
           >
             {progress()}
           </span>
@@ -414,7 +441,7 @@ export function ComposerCompactionNotice(props: {
           class="composer-notice-dismiss"
           aria-label={t("composer.notice.dismiss")}
           data-cuelume-tap="close"
-          onClick={() => setLeaving(true)}
+          onClick={() => props.onDone?.()}
         >
           <CloseIcon />
         </Button>

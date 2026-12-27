@@ -4,6 +4,8 @@ import {
   type BrowserProfileSummary,
   type BrowserProxyComputer,
   type BrowserProxySummary,
+  type ClientAgentModelOption,
+  type ClientAgentSummary,
   type HostStatus,
   type HostUpdateStatus,
   nextBrowserProfileHue,
@@ -25,9 +27,11 @@ import type { OwnerTransferCalls } from "../src/features/servers/ServerOwnerTran
 import type { ServerAgentAccessOptions } from "../src/features/servers/ServerRolesSection";
 import { ServerSettingsModal, type ServerSettingsModalProps } from "../src/features/servers/ServerSettingsModal";
 import {
+  STORY_AGENT_STATUS,
   STORY_AGENT_SUMMARIES,
   STORY_HOST_STATUS,
   STORY_HOSTED_SITES,
+  STORY_MODELS,
   STORY_PRESENCE,
   STORY_SERVER_AUDIT_ENTRIES,
 } from "../src/preview/fixtures";
@@ -38,9 +42,6 @@ import {
   STORY_REMOTE_SERVER,
   serverSettingsArgs,
 } from "./server-settings-story";
-
-const localServer = STORY_LOCAL_SERVER;
-const remoteServer = STORY_REMOTE_SERVER;
 
 const meta = {
   title: "Settings/ServerSettingsModal",
@@ -78,7 +79,7 @@ type Story = StoryObj<typeof meta>;
 
 export const LocalFirstSetup: Story = {
   args: {
-    server: { ...localServer, name: "Local", state: "online", apiUrl: null },
+    server: { ...STORY_LOCAL_SERVER, name: "Local", state: "online", apiUrl: null },
     hostStatus: {
       ...STORY_HOST_STATUS,
       phase: "unconfigured",
@@ -98,13 +99,6 @@ export const LocalFirstSetup: Story = {
     },
     members: [],
     invites: [],
-  },
-};
-
-export const FirstSetupInvalidNameSmallViewport: Story = {
-  args: LocalFirstSetup.args,
-  parameters: {
-    viewport: { defaultViewport: "serverMobile" },
   },
 };
 
@@ -144,7 +138,7 @@ export const LocalOnline: Story = {
 };
 
 export const EmailSetting: Story = {
-  args: { initialSection: "general", email: desktopEmailHost(localServer.id) },
+  args: { initialSection: "general", email: desktopEmailHost(STORY_LOCAL_SERVER.id) },
 };
 
 export const ActionError: Story = {
@@ -155,7 +149,7 @@ export const ActionError: Story = {
 
 export const RemoteOwnerInBrowser: Story = {
   args: {
-    server: remoteServer,
+    server: STORY_REMOTE_SERVER,
     hostStatus: null,
     initialSection: "members",
     onDownloadDesktopApp: fn(),
@@ -170,14 +164,14 @@ export const RemoteOwnerInBrowser: Story = {
 
 export const RemoteAdministrator: Story = {
   args: {
-    server: { ...remoteServer, role: "admin" },
+    server: { ...STORY_REMOTE_SERVER, role: "admin" },
     hostStatus: null,
   },
 };
 
 export const RemoteMember: Story = {
   args: {
-    server: { ...remoteServer, role: "member" },
+    server: { ...STORY_REMOTE_SERVER, role: "member" },
     hostStatus: null,
     invites: [],
   },
@@ -453,7 +447,7 @@ export const BrowserProfilesEmpty: Story = {
 export const SitesForMember: Story = {
   args: {
     ...Sites.args,
-    server: { ...remoteServer, role: "member" },
+    server: { ...STORY_REMOTE_SERVER, role: "member" },
     hostStatus: null,
   },
 };
@@ -471,7 +465,7 @@ const STORY_HOST_UPDATE: HostUpdateStatus = {
 };
 
 const remoteUpdateArgs = {
-  server: { ...remoteServer, role: "admin" as const },
+  server: { ...STORY_REMOTE_SERVER, role: "admin" as const },
   hostStatus: null,
   hostUpdate: {},
   initialSection: "updates" as const,
@@ -536,9 +530,7 @@ export const RemoteUpdateDisabled: Story = {
 };
 
 export const SmallViewport: Story = {
-  parameters: {
-    viewport: { defaultViewport: "serverMobile" },
-  },
+  globals: { viewport: "serverMobile" },
 };
 
 export const HostedReleaseAvailable: Story = {
@@ -707,8 +699,8 @@ export const MembersEmpty: Story = {
 
 const STORY_OWNER_TRANSFER: OwnerTransfer = {
   transferId: "transfer-story",
-  hostId: remoteServer.id,
-  hostName: remoteServer.name,
+  hostId: STORY_REMOTE_SERVER.id,
+  hostName: STORY_REMOTE_SERVER.name,
   fromEmail: "person@example.com",
   fromName: "Norbert",
   toEmail: "ada@example.com",
@@ -732,7 +724,7 @@ function storyOwnerTransfer(pending: OwnerTransfer | null): OwnerTransferCalls {
 
 export const OwnerTransferStart: Story = {
   args: {
-    server: { ...remoteServer, role: "owner" },
+    server: { ...STORY_REMOTE_SERVER, role: "owner" },
     hostStatus: null,
     initialSection: "members",
     ownerTransfer: storyOwnerTransfer(null),
@@ -741,7 +733,7 @@ export const OwnerTransferStart: Story = {
 
 export const OwnerTransferPending: Story = {
   args: {
-    server: { ...remoteServer, role: "owner" },
+    server: { ...STORY_REMOTE_SERVER, role: "owner" },
     hostStatus: null,
     initialSection: "members",
     ownerTransfer: storyOwnerTransfer(STORY_OWNER_TRANSFER),
@@ -750,7 +742,7 @@ export const OwnerTransferPending: Story = {
 
 export const OwnerTransferPendingForAdministrator: Story = {
   args: {
-    server: { ...remoteServer, role: "admin" },
+    server: { ...STORY_REMOTE_SERVER, role: "admin" },
     hostStatus: null,
     initialSection: "members",
     ownerTransfer: storyOwnerTransfer(STORY_OWNER_TRANSFER),
@@ -776,4 +768,55 @@ export const OwnerTransferIncoming: Story = {
 
 export const Personality: Story = {
   args: { initialSection: "personality", hostPersonality: {}, hostSharedInstructions: {} },
+};
+
+const STORY_NEWEST_MODEL: ClientAgentModelOption = {
+  provider: "claude",
+  id: "claude-opus-5-6",
+  name: "Claude Opus 5.6",
+  description: "Most capable Claude model for complex work.",
+  defaultReasoningEffort: "high",
+  supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+};
+
+const STORY_MODEL_MIX: ReadonlyArray<Pick<ClientAgentSummary, "provider" | "model" | "reasoningEffort">> = [
+  { provider: "claude", model: "claude-opus-5-5", reasoningEffort: "high" },
+  { provider: "claude", model: "claude-opus-5-5", reasoningEffort: "medium" },
+  { provider: "claude", model: "claude-sonnet-5", reasoningEffort: "high" },
+  { provider: "codex", model: "gpt-5.6-luna", reasoningEffort: "medium" },
+  { provider: "claude", model: "claude-haiku-5-5", reasoningEffort: "medium" },
+  { provider: "codex", model: "gpt-6.3-astra", reasoningEffort: "high" },
+  { provider: "grok", model: "grok-4.7", reasoningEffort: "medium" },
+];
+
+function storyAgentModels(): NonNullable<ServerSettingsModalProps["agentDefaults"]> {
+  const agents = MANY_AGENTS.map((agent, index) => ({
+    ...agent,
+    ...STORY_MODEL_MIX[index % STORY_MODEL_MIX.length],
+  }));
+  return {
+    listAgents: async () => agents.map((agent) => ({ ...agent })),
+    models: {
+      calls: {
+        getStatus: async () => STORY_AGENT_STATUS,
+        listModels: async () => [STORY_NEWEST_MODEL, ...STORY_MODELS],
+        listAgents: async () => agents.map((agent) => ({ ...agent })),
+        updateAgent: async ({ agentId, provider, model, reasoningEffort }) => {
+          const agent = agents.find((item) => item.id === agentId);
+          if (!agent) return;
+          if (provider && model) Object.assign(agent, { provider, model });
+          if (reasoningEffort) agent.reasoningEffort = reasoningEffort;
+        },
+      },
+    },
+  };
+}
+
+export const AgentModels: Story = {
+  render: (args) => (
+    <>
+      <ServerSettingsStory settings={{ ...args, initialSection: "agents", agentDefaults: storyAgentModels() }} />
+      <Toaster />
+    </>
+  ),
 };

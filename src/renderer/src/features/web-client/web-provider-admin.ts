@@ -1,4 +1,4 @@
-import { isKeyOnlyProvider, isKnownAgentProvider } from "@openbot/contracts/agent-providers";
+import { isKeyOnlyProvider, isKnownAgentProvider, isManagedRuntimeProvider } from "@openbot/contracts/agent-providers";
 import { providerCliSource } from "@openbot/contracts/cli-version";
 import { bugReportFormUrl } from "@openbot/contracts/feedback";
 import type {
@@ -8,6 +8,7 @@ import type {
   HostDefaultProvider,
   ProviderAccountPoolStrategy,
   ProviderAdminDesktopApi,
+  ProviderRuntimeDownload,
   ServerSummary,
   UpdateCustomProviderInput,
 } from "@openbot/contracts/ipc";
@@ -16,6 +17,10 @@ import { ACP_REGISTRY_ROUTES } from "@openbot/contracts/team-protocol/acp-regist
 import { CLAUDE_API_KEY_CAPABILITY } from "@openbot/contracts/team-protocol/claude-api-key-v1";
 import { CODEX_API_KEY_CAPABILITY } from "@openbot/contracts/team-protocol/codex-api-key-v1";
 import { CUSTOM_AGENTS_CAPABILITY } from "@openbot/contracts/team-protocol/custom-agents-v1";
+import {
+  CUSTOM_PROVIDER_ALL_MODELS_CAPABILITY,
+  CUSTOM_PROVIDER_ALL_MODELS_ROUTES,
+} from "@openbot/contracts/team-protocol/custom-provider-all-models-v1";
 import {
   CUSTOM_PROVIDER_EDIT_CAPABILITY,
   CUSTOM_PROVIDER_EDIT_ROUTES,
@@ -32,6 +37,8 @@ import {
   CUSTOM_PROVIDER_MODEL_SETTINGS_CAPABILITY,
   CUSTOM_PROVIDER_MODEL_SETTINGS_ROUTES,
 } from "@openbot/contracts/team-protocol/custom-provider-model-settings-v1";
+import { CUSTOM_PROVIDER_UNREADABLE_CAPABILITY } from "@openbot/contracts/team-protocol/custom-provider-unreadable-v1";
+import { DEFAULT_MODEL_CAPABILITY } from "@openbot/contracts/team-protocol/default-model-v1";
 import { LIVE_VOICE_ACCOUNT_CAPABILITY } from "@openbot/contracts/team-protocol/live-voice-account-v1";
 import { PROVIDER_ACCOUNT_CODE_CAPABILITY } from "@openbot/contracts/team-protocol/provider-account-code-v1";
 import {
@@ -46,6 +53,7 @@ import {
   type ProviderAccountRelay,
   providerAccountRelay,
 } from "@openbot/contracts/team-protocol/provider-account-relays";
+import { PROVIDER_ACCOUNT_SPEEDS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-account-speeds-v1";
 import { PROVIDER_ACCOUNTS_EVENTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-accounts-events-v1";
 import { PROVIDER_ACCOUNTS_CAPABILITY } from "@openbot/contracts/team-protocol/provider-accounts-v1";
 import {
@@ -56,6 +64,7 @@ import {
   PROVIDER_DETECTION_CAPABILITY,
   PROVIDER_DETECTION_ROUTES,
 } from "@openbot/contracts/team-protocol/provider-detection-v1";
+import { PROVIDER_DOWNLOAD_CAPABILITY } from "@openbot/contracts/team-protocol/provider-download-v1";
 import { peerProviderAccountLimit } from "@openbot/contracts/team-protocol/provider-many-accounts-v2";
 import { providerSignInRelay } from "@openbot/contracts/team-protocol/provider-sign-in-relays";
 import {
@@ -76,7 +85,7 @@ import {
 import { PROVIDERS_V4_CAPABILITY, PROVIDERS_V4_ROUTES } from "@openbot/contracts/team-protocol/providers-v4";
 import { PROVIDERS_V5_CAPABILITY, PROVIDERS_V5_ROUTES } from "@openbot/contracts/team-protocol/providers-v5";
 import { PROVIDERS_V8_CAPABILITY, PROVIDERS_V8_ROUTES } from "@openbot/contracts/team-protocol/providers-v8";
-import { runTeamEffect } from "@openbot/team-client";
+import { runTeamRequest } from "@openbot/team-client";
 import {
   type CustomProviderRoutes,
   cancelProviderAccountCodeLogin,
@@ -90,14 +99,18 @@ import {
   deleteCustomAgent,
   deleteCustomProvider,
   downloadProviderRuntime,
+  getHostDefaultModel,
   getHostProviderDefault,
   getProviderApiKeyState,
   getProviderRuntimes,
   getProviderUse,
+  type HostDefaultModel,
   type HostProviderDefault,
   listCustomAgents,
   listCustomProviders,
+  listUnreadableCustomProviders,
   loadProviderAccountParts,
+  measureProviderDownload,
   type ProviderAccountPartsEntry,
   type ProviderAccountPartsStore,
   type ProviderCodeLoginRoutes,
@@ -109,10 +122,13 @@ import {
   providerHostSignInStatus,
   providerUsageResets,
   removeProviderAccount,
+  removeProviderDownload,
+  removeUnreadableCustomProvider,
   renameProviderAccount,
   resetProviderUsage,
   saveCustomAgent,
   saveCustomProvider,
+  setHostDefaultModel,
   setHostProviderDefault,
   setLiveVoiceAccount,
   setProviderAccountPool,
@@ -178,9 +194,13 @@ export function openWebDestination(destination: ExternalDestination): Promise<vo
   return Promise.resolve();
 }
 
-function knownHostDefault({ provider, model }: HostProviderDefault): HostDefaultProvider {
+function knownHostDefault({
+  provider,
+  model,
+  effort,
+}: HostProviderDefault & Partial<HostDefaultModel>): HostDefaultProvider {
   return provider !== null && isKnownAgentProvider(provider)
-    ? { preferredProvider: provider, preferredModel: model }
+    ? { preferredProvider: provider, preferredModel: model, ...(effort ? { preferredReasoningEffort: effort } : {}) }
     : { preferredProvider: null, preferredModel: null };
 }
 
@@ -190,101 +210,67 @@ function webProviderAdmin(
   signInRoutes: () => ProviderCodeLoginRoutes,
   keyRoutes: () => typeof PROVIDERS_ADMIN_ROUTES | typeof PROVIDERS_V5_ROUTES | typeof PROVIDERS_V8_ROUTES,
   customRoutes: () => CustomProviderRoutes,
+  listsUnreadableEndpoints: () => boolean,
   accountRelay: () => ProviderAccountRelay | null,
   accountModels: () => boolean,
+  accountSpeeds: () => boolean,
   accountPools: () => boolean,
   accountPoolStrategy: () => boolean,
   liveVoiceAccount: () => boolean,
+  choosesDefaultModel: () => boolean,
   providerRelay: (provider: AgentProviderId) => ReturnType<typeof providerSignInRelay>,
 ): ProviderAdminDesktopApi {
   const accountParts = new Map<string, ProviderAccountPartsEntry>();
   return {
     startCodeLogin: async (provider, serverId) =>
-      runTeamEffect(
-        startProviderCodeLogin(request(serverId), provider, signInRoutes()).pipe(
-          Effect.mapError((error) => error.cause),
-        ),
-      ),
+      runTeamRequest(startProviderCodeLogin(request(serverId), provider, signInRoutes())),
     submitCodeLogin: async (input, serverId) => {
       const routes = signInRoutes();
-      return runTeamEffect(
+      return runTeamRequest(
         submitProviderCodeLogin(
           request(serverId),
           input,
           routes === PROVIDERS_V8_ROUTES || routes === PROVIDERS_V4_ROUTES ? routes : PROVIDERS_SIGN_IN_V3_ROUTES,
-        ).pipe(Effect.mapError((error) => error.cause)),
+        ),
       );
     },
     cancelCodeLogin: async (provider, serverId) =>
-      runTeamEffect(
-        cancelProviderCodeLogin(request(serverId), provider, signInRoutes()).pipe(
-          Effect.mapError((error) => error.cause),
-        ),
-      ),
-    startHostSignIn: async (provider, serverId) =>
-      runTeamEffect(startProviderHostSignIn(request(serverId), provider).pipe(Effect.mapError((error) => error.cause))),
+      runTeamRequest(cancelProviderCodeLogin(request(serverId), provider, signInRoutes())),
+    startHostSignIn: async (provider, serverId) => runTeamRequest(startProviderHostSignIn(request(serverId), provider)),
     hostSignInStatus: async (provider, serverId) =>
-      runTeamEffect(
-        providerHostSignInStatus(request(serverId), provider).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(providerHostSignInStatus(request(serverId), provider)),
     cancelHostSignIn: async (provider, serverId) =>
-      runTeamEffect(
-        cancelProviderHostSignIn(request(serverId), provider).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(cancelProviderHostSignIn(request(serverId), provider)),
     getApiKeyState: async (provider, serverId) =>
-      runTeamEffect(
-        getProviderApiKeyState(request(serverId), provider, keyRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
-    setApiKey: async (input, serverId) =>
-      runTeamEffect(
-        setProviderApiKey(request(serverId), input, keyRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(getProviderApiKeyState(request(serverId), provider, keyRoutes())),
+    setApiKey: async (input, serverId) => runTeamRequest(setProviderApiKey(request(serverId), input, keyRoutes())),
     clearApiKey: async (provider, serverId) =>
-      runTeamEffect(
-        clearProviderApiKey(request(serverId), provider, keyRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
-    getRuntimes: async (serverId) =>
-      runTeamEffect(
-        getProviderRuntimes(request(serverId), runtimeRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(clearProviderApiKey(request(serverId), provider, keyRoutes())),
+    getRuntimes: async (serverId) => runTeamRequest(getProviderRuntimes(request(serverId), runtimeRoutes())),
     downloadRuntime: async (provider, serverId) =>
-      runTeamEffect(
-        downloadProviderRuntime(request(serverId), provider, runtimeRoutes()).pipe(
-          Effect.mapError((error) => error.cause),
-        ),
-      ),
+      runTeamRequest(downloadProviderRuntime(request(serverId), provider, runtimeRoutes())),
     cancelRuntime: async (provider, serverId) =>
-      runTeamEffect(
-        cancelProviderRuntime(request(serverId), provider, runtimeRoutes()).pipe(
-          Effect.mapError((error) => error.cause),
-        ),
-      ),
+      runTeamRequest(cancelProviderRuntime(request(serverId), provider, runtimeRoutes())),
     checkRuntimeUpdates: async (serverId) =>
-      runTeamEffect(
-        checkProviderRuntimeUpdates(request(serverId), runtimeRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
-    listCustomProviders: async (serverId) =>
-      runTeamEffect(
-        listCustomProviders(request(serverId), customRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(checkProviderRuntimeUpdates(request(serverId), runtimeRoutes())),
+    listCustomProviders: async (serverId) => runTeamRequest(listCustomProviders(request(serverId), customRoutes())),
     saveCustomProvider: async (input, serverId) =>
-      runTeamEffect(
-        saveCustomProvider(request(serverId), input, customRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(saveCustomProvider(request(serverId), input, customRoutes())),
     updateCustomProvider: async (input, serverId) => {
       const routes = customRoutes();
       if (!("customUpdate" in routes)) throw new Error(currentText().t("error.provider.localOnly"));
-      return runTeamEffect(
-        updateCustomProvider(request(serverId), input, routes).pipe(Effect.mapError((error) => error.cause)),
-      );
+      return runTeamRequest(updateCustomProvider(request(serverId), input, routes));
     },
     deleteCustomProvider: async (input, serverId) =>
-      runTeamEffect(
-        deleteCustomProvider(request(serverId), input, customRoutes()).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(deleteCustomProvider(request(serverId), input, customRoutes())),
+    listUnreadableCustomProviders: async (serverId) =>
+      listsUnreadableEndpoints() ? runTeamRequest(listUnreadableCustomProviders(request(serverId))) : [],
+    removeUnreadableCustomProvider: async (input, serverId) =>
+      runTeamRequest(removeUnreadableCustomProvider(request(serverId), input)),
     accounts: async (reload, serverId) => {
       const loaders = providerAccountPartLoaders(request(serverId), {
         models: accountModels(),
+        speeds: accountSpeeds(),
         pools: accountPools(),
         liveVoice: liveVoiceAccount(),
         poolStrategy: accountPoolStrategy(),
@@ -293,85 +279,63 @@ function webProviderAdmin(
         current: () => accountParts.get(serverId) ?? null,
         save: (entry) => accountParts.set(serverId, entry),
       };
-      return runTeamEffect(
-        loadProviderAccountParts(loaders, reload, store).pipe(Effect.mapError((error) => error.cause)),
-      );
+      return runTeamRequest(loadProviderAccountParts(loaders, reload, store));
     },
-    accountUsage: async (serverId) =>
-      runTeamEffect(providerAccountUsage(request(serverId)).pipe(Effect.mapError((error) => error.cause))),
-    startAccountSignIn: async (input, serverId) =>
-      runTeamEffect(startProviderAccountSignIn(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
+    accountUsage: async (serverId) => runTeamRequest(providerAccountUsage(request(serverId))),
+    startAccountSignIn: async (input, serverId) => runTeamRequest(startProviderAccountSignIn(request(serverId), input)),
     accountSignInStatus: async (provider, serverId) =>
-      runTeamEffect(
-        providerAccountSignInStatus(request(serverId), provider).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(providerAccountSignInStatus(request(serverId), provider)),
     cancelAccountSignIn: async (provider, serverId) =>
-      runTeamEffect(
-        cancelProviderAccountSignIn(request(serverId), provider).pipe(Effect.mapError((error) => error.cause)),
-      ),
-    connectAccountKey: async (input, serverId) =>
-      runTeamEffect(connectProviderAccountKey(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
+      runTeamRequest(cancelProviderAccountSignIn(request(serverId), provider)),
+    connectAccountKey: async (input, serverId) => runTeamRequest(connectProviderAccountKey(request(serverId), input)),
     startAccountCodeLogin: async (input, serverId) =>
-      runTeamEffect(
-        startProviderAccountCodeLogin(request(serverId), input).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(startProviderAccountCodeLogin(request(serverId), input)),
     submitAccountCodeLogin: async (input, serverId) =>
-      runTeamEffect(
-        submitProviderAccountCodeLogin(request(serverId), input).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(submitProviderAccountCodeLogin(request(serverId), input)),
     accountCodeLoginStatus: async (input, serverId) =>
-      runTeamEffect(
-        providerAccountCodeLoginStatus(request(serverId), input).pipe(Effect.mapError((error) => error.cause)),
-      ),
+      runTeamRequest(providerAccountCodeLoginStatus(request(serverId), input)),
     cancelAccountCodeLogin: async (input, serverId) =>
-      runTeamEffect(
-        cancelProviderAccountCodeLogin(request(serverId), input).pipe(Effect.mapError((error) => error.cause)),
-      ),
-    renameAccount: async (input, serverId) =>
-      runTeamEffect(renameProviderAccount(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
-    removeAccount: async (input, serverId) =>
-      runTeamEffect(removeProviderAccount(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
+      runTeamRequest(cancelProviderAccountCodeLogin(request(serverId), input)),
+    renameAccount: async (input, serverId) => runTeamRequest(renameProviderAccount(request(serverId), input)),
+    removeAccount: async (input, serverId) => runTeamRequest(removeProviderAccount(request(serverId), input)),
     setAccountPool: async (input, serverId) =>
-      runTeamEffect(
-        setProviderAccountPool(request(serverId), input, accountPoolStrategy()).pipe(
-          Effect.mapError((error) => error.cause),
-        ),
-      ),
-    setLiveVoiceAccount: async (input, serverId) =>
-      runTeamEffect(setLiveVoiceAccount(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
+      runTeamRequest(setProviderAccountPool(request(serverId), input, accountPoolStrategy())),
+    setLiveVoiceAccount: async (input, serverId) => runTeamRequest(setLiveVoiceAccount(request(serverId), input)),
     hostDefaultProvider: async (serverId) =>
       knownHostDefault(
-        await runTeamEffect(getHostProviderDefault(request(serverId)).pipe(Effect.mapError((error) => error.cause))),
-      ),
-    setHostDefaultProvider: async ({ preferredProvider, preferredModel }, serverId) =>
-      knownHostDefault(
-        await runTeamEffect(
-          setHostProviderDefault(request(serverId), preferredProvider, preferredModel).pipe(
-            Effect.mapError((error) => error.cause),
+        await runTeamRequest(
+          Effect.suspend(() =>
+            choosesDefaultModel() ? getHostDefaultModel(request(serverId)) : getHostProviderDefault(request(serverId)),
           ),
         ),
       ),
-    usageResets: async (provider, serverId) =>
-      runTeamEffect(providerUsageResets(request(serverId), provider).pipe(Effect.mapError((error) => error.cause))),
-    resetUsage: async (input, serverId) =>
-      runTeamEffect(resetProviderUsage(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
-    signOut: async (provider, serverId) =>
-      runTeamEffect(signOutProvider(request(serverId), provider).pipe(Effect.mapError((error) => error.cause))),
-    providerUse: async (serverId) =>
-      runTeamEffect(getProviderUse(request(serverId)).pipe(Effect.mapError((error) => error.cause))),
+    setHostDefaultProvider: async (input, serverId) =>
+      knownHostDefault(
+        await runTeamRequest(
+          Effect.suspend(() =>
+            choosesDefaultModel()
+              ? setHostDefaultModel(request(serverId), input)
+              : setHostProviderDefault(request(serverId), input.preferredProvider, input.preferredModel),
+          ),
+        ),
+      ),
+    usageResets: async (provider, serverId) => runTeamRequest(providerUsageResets(request(serverId), provider)),
+    resetUsage: async (input, serverId) => runTeamRequest(resetProviderUsage(request(serverId), input)),
+    signOut: async (provider, serverId) => runTeamRequest(signOutProvider(request(serverId), provider)),
+    providerUse: async (serverId) => runTeamRequest(getProviderUse(request(serverId))),
     setProviderUse: async ({ provider, on }, serverId) =>
-      runTeamEffect(setProviderUse(request(serverId), provider, on).pipe(Effect.mapError((error) => error.cause))),
+      runTeamRequest(setProviderUse(request(serverId), provider, on)),
+    measureDownload: async (provider, serverId) => runTeamRequest(measureProviderDownload(request(serverId), provider)),
+    removeDownload: async (provider, serverId) => runTeamRequest(removeProviderDownload(request(serverId), provider)),
     ...webProviderRelay(request, accountRelay, providerRelay),
   };
 }
 
 function webCustomAgentsApi(request: (serverId?: string) => TeamApiRequest, serverId: string): CustomAgentsEndpointApi {
   return {
-    list: async () => runTeamEffect(listCustomAgents(request(serverId)).pipe(Effect.mapError((error) => error.cause))),
-    save: async (input) =>
-      runTeamEffect(saveCustomAgent(request(serverId), input).pipe(Effect.mapError((error) => error.cause))),
-    delete: async ({ id }) =>
-      runTeamEffect(deleteCustomAgent(request(serverId), id).pipe(Effect.mapError((error) => error.cause))),
+    list: async () => runTeamRequest(listCustomAgents(request(serverId))),
+    save: async (input) => runTeamRequest(saveCustomAgent(request(serverId), input)),
+    delete: async ({ id }) => runTeamRequest(deleteCustomAgent(request(serverId), id)),
   };
 }
 
@@ -385,6 +349,7 @@ function webProviderDetectionCalls(send: TeamApiRequest): ProviderDetectionCalls
         apiKey: input.apiKey,
         headers: input.headers.map((header) => ({ name: header.name, value: header.value })),
         ...(input.savedProviderId === undefined ? {} : { savedProviderId: input.savedProviderId }),
+        ...(input.readsBaseUrl === undefined ? {} : { readsBaseUrl: input.readsBaseUrl }),
       }),
     getSettings: () => send("POST", PROVIDER_DETECTION_ROUTES.settings, decodeDetectionSettings, {}),
     setSettings: (settings) =>
@@ -437,11 +402,14 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
           ? PROVIDERS_V5_ROUTES
           : PROVIDERS_ADMIN_ROUTES,
     () => webCustomProviderRoutes(options.server()),
+    () => serverSupportsCapability(options.server(), CUSTOM_PROVIDER_UNREADABLE_CAPABILITY),
     accountRelayOfServer,
     () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_MODELS_CAPABILITY),
+    () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_SPEEDS_CAPABILITY),
     () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_POOL_CAPABILITY),
     () => serverSupportsCapability(options.server(), PROVIDER_ACCOUNT_POOL_STRATEGY_CAPABILITY),
     () => serverSupportsCapability(options.server(), LIVE_VOICE_ACCOUNT_CAPABILITY),
+    () => serverSupportsCapability(options.server(), DEFAULT_MODEL_CAPABILITY),
     (provider) => providerSignInRelay(provider, (capability) => serverSupportsCapability(options.server(), capability)),
   );
   const serverId = createMemo(() => remoteAdminServer(options.server(), "providers-v1")?.id);
@@ -458,14 +426,19 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
       isLocalServer: () => false,
       managesRuntimes: () => serverId() !== undefined,
       hostConnection: () => hostConnection(options.server()),
+      hostProviders: () => (serverId() ? options.status().providers : undefined),
     },
   );
   const editsCustomProviders = createMemo(() =>
     serverSupportsCapability(options.server(), CUSTOM_PROVIDER_EDIT_CAPABILITY),
   );
+  const listsUnreadableEndpoints = createMemo(() =>
+    serverSupportsCapability(options.server(), CUSTOM_PROVIDER_UNREADABLE_CAPABILITY),
+  );
   const customProviders = createMemo(() => {
     const id = serverId();
     editsCustomProviders();
+    listsUnreadableEndpoints();
     if (!id) return undefined;
     const store = createCustomProvidersStore(() => hostCustomProvidersApi(() => admin, id));
     void untrack(() => store.refreshCustomProviders()).catch(() => undefined);
@@ -476,7 +449,7 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
   const providerKeys = createMemo(() => {
     const id = serverId();
     if (!id) return undefined;
-    const api = hostProviderKeyApi(() => admin, id, openWebDestination);
+    const api = hostProviderKeyApi(() => admin, id);
     return {
       ...api,
       readsClaudeKey: readsClaudeKey(),
@@ -518,6 +491,20 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
       .catch(() => undefined);
   }
   createEffect(providerUseServerId, () => untrack(refreshProviderUse));
+  const providerDownloadServerId = createMemo(
+    () => remoteAdminServer(options.server(), PROVIDER_DOWNLOAD_CAPABILITY)?.id,
+  );
+  async function measureDownload(provider: AgentProviderId): Promise<ProviderRuntimeDownload> {
+    const id = providerDownloadServerId();
+    if (!id || !isManagedRuntimeProvider(provider)) return { bytes: 0, versions: 0 };
+    return await admin.measureDownload(provider, id);
+  }
+  async function removeDownload(provider: AgentProviderId): Promise<void> {
+    const id = providerDownloadServerId();
+    if (!id || !isManagedRuntimeProvider(provider)) return;
+    await admin.removeDownload(provider, id);
+    if (providerDownloadServerId() === id) runtimes.refreshProviderRuntimes();
+  }
   async function setProviderOn(provider: AgentProviderId, on: boolean): Promise<void> {
     const id = providerUseServerId();
     if (!id) return;
@@ -532,7 +519,9 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     applyStatus: options.setStatus,
     target: () => {
       const id = serverId();
-      const relayed = accountsServerId() ? accountRelayOfServer() : null;
+      const accountsId = accountsServerId();
+      const accountCodeId = accountCodeServerId();
+      const relayed = accountsId ? accountRelayOfServer() : null;
       return {
         start: (provider: AgentProviderId) => admin.startCodeLogin(provider, id ?? ""),
         submit: (provider: AgentProviderId, code: string) => admin.submitCodeLogin({ provider, code }, id ?? ""),
@@ -545,9 +534,9 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
           status: (provider: AgentProviderId) => admin.hostSignInStatus(provider, id ?? ""),
           cancel: (provider: AgentProviderId) => admin.cancelHostSignIn(provider, id ?? ""),
         },
-        ...(accountsServerId() ? { accountSignIn: accountSignIn(accountsServerId() ?? "") } : {}),
-        ...(relayed ? { accountRelay: accountRelay(accountsServerId() ?? "", relayed) } : {}),
-        ...(accountCodeServerId() ? { accountCode: accountCode(accountCodeServerId() ?? "") } : {}),
+        ...(accountsId ? { accountSignIn: accountSignIn(accountsId) } : {}),
+        ...(accountsId && relayed ? { accountRelay: accountRelay(accountsId, relayed) } : {}),
+        ...(accountCodeId ? { accountCode: accountCode(accountCodeId) } : {}),
         ...(id && runtimes.providerRuntimeDownloadsAvailable()
           ? {
               download: async (provider: AgentProviderId) => {
@@ -846,6 +835,12 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     get onSetProviderOn() {
       return providerUseServerId() ? setProviderOn : undefined;
     },
+    get onMeasureProviderDownload() {
+      return providerDownloadServerId() ? measureDownload : undefined;
+    },
+    get onRemoveProviderDownload() {
+      return providerDownloadServerId() ? removeDownload : undefined;
+    },
     get providerRuntimeStatuses() {
       return runtimes.providerRuntimeStatuses();
     },
@@ -857,6 +852,14 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     onUpdateProvider: (provider) => runtimes.startProviderUpdate(provider),
     get customProviders() {
       return customProviders()?.customProviders() ?? [];
+    },
+    get unreadableCustomProviders() {
+      return customProviders()?.unreadableCustomProviders() ?? [];
+    },
+    onRemoveUnreadableCustomProvider: async (key) => {
+      const store = customProviders();
+      if (!store) throw new Error(currentText().t("webClient.error.removeEndpointOffline"));
+      await store.removeUnreadableCustomProvider(key);
     },
     onAddCustomProvider: async (value) => {
       const store = customProviders();
@@ -906,9 +909,11 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     },
     get onShown() {
       const store = detection();
+      const agents = customAgentsStore();
       const readsUse = providerUseServerId() !== undefined;
       return () => {
         refreshEndpoints();
+        if (agents) void agents.refreshCustomAgents().catch(() => undefined);
         if (store) void store.scan();
         if (readsUse) refreshProviderUse();
       };
@@ -921,10 +926,12 @@ export function createWebProviderSettings(options: WebProviderSettingsOptions) {
     hostDefaultProviderCalls: admin,
     status,
     hostAccounts,
+    readAccounts: admin.accounts,
   };
 }
 
 function webCustomProviderRoutes(server: ServerSummary | undefined): CustomProviderRoutes {
+  if (serverSupportsCapability(server, CUSTOM_PROVIDER_ALL_MODELS_CAPABILITY)) return CUSTOM_PROVIDER_ALL_MODELS_ROUTES;
   if (serverSupportsCapability(server, CUSTOM_PROVIDER_MODEL_SETTINGS_CAPABILITY))
     return CUSTOM_PROVIDER_MODEL_SETTINGS_ROUTES;
   if (serverSupportsCapability(server, CUSTOM_PROVIDER_HARNESS_CHOICE_CAPABILITY))

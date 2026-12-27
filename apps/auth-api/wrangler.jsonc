@@ -84,6 +84,7 @@
     "HOST_TRUTH_READ_WAIT_MS": "50",
     "ACCOUNT_LIVE_TICKETS": "on",
     "HOST_LIST_COPY_MODE": "on",
+    "HOST_LIVE_PUSH": "on",
     "BILLING_D1_MODE": "write",
     "BILLING_D1_COMPARE_SAMPLE": "4",
     "BILLING_D1_BACKFILL_ROWS": "2000",
@@ -238,6 +239,11 @@
       "simple": { "limit": 30, "period": 60 }
     },
     {
+      "name": "EXTENSION_TICKET_RATE_LIMITER",
+      "namespace_id": "2026122201",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
       "name": "AUTH_IP_RATE_LIMITER",
       "namespace_id": "2026112811",
       "simple": { "limit": 60, "period": 60 }
@@ -304,11 +310,9 @@
         "BILLING_D1_MODE": "off",
         "BILLING_D1_REPLICA_READS": "off",
         "APPS_D1_MODE": "off",
-        "APPS_D1_REPLICA_READS": "off",
         "HOST_D1_MODE": "off",
         "SIGNIN_D1_MODE": "off",
         "SIGNIN_D1_MAIN_READS": "on",
-        "SIGNIN_D1_COMPARE_SAMPLE": "100",
         "BILLING_OBJECT_MODE": "off",
         "SESSION_TRUTH_MODE": "off",
         "SESSION_TRUTH_SOURCE": "d1",
@@ -421,6 +425,11 @@
           "simple": { "limit": 30, "period": 60 }
         },
         {
+          "name": "EXTENSION_TICKET_RATE_LIMITER",
+          "namespace_id": "2026122202",
+          "simple": { "limit": 10, "period": 60 }
+        },
+        {
           "name": "AUTH_IP_RATE_LIMITER",
           "namespace_id": "2026112831",
           "simple": { "limit": 60, "period": 60 }
@@ -501,11 +510,9 @@
         "BILLING_D1_MODE": "off",
         "BILLING_D1_REPLICA_READS": "off",
         "APPS_D1_MODE": "off",
-        "APPS_D1_REPLICA_READS": "off",
         "HOST_D1_MODE": "off",
         "SIGNIN_D1_MODE": "off",
         "SIGNIN_D1_MAIN_READS": "on",
-        "SIGNIN_D1_COMPARE_SAMPLE": "100",
         "BILLING_OBJECT_MODE": "compare",
         "BILLING_OBJECT_COMPARE_SAMPLE": "1",
         "SESSION_TRUTH_MODE": "off",
@@ -629,6 +636,11 @@
           "name": "WATCH_TICKET_RATE_LIMITER",
           "namespace_id": "2026112503",
           "simple": { "limit": 30, "period": 60 }
+        },
+        {
+          "name": "EXTENSION_TICKET_RATE_LIMITER",
+          "namespace_id": "2026122203",
+          "simple": { "limit": 10, "period": 60 }
         },
         {
           "name": "AUTH_IP_RATE_LIMITER",

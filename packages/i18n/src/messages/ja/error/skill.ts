@@ -3,9 +3,9 @@ import type { messages as source } from "../../en/error/skill";
 
 export const messages = {
   "error.skill.symlinks": "スキルパッケージにシンボリックリンクを含めることはできません。",
-  "error.skill.expandedTooLarge": "展開後のスキルは 10 MB 未満である必要があります。",
+  "error.skill.expandedTooLarge": "展開後のスキルは {limit} MB 未満である必要があります。",
   "error.skill.irregularEntry": "スキルパッケージに含められるのは通常のファイルとフォルダーのみです。",
-  "error.skill.packageTooLarge": "スキルパッケージは 10 MB 未満である必要があります。",
+  "error.skill.packageTooLarge": "スキルパッケージは {limit} MB 未満である必要があります。",
   "error.skill.missingSkillFile": "スキルパッケージのルートに SKILL.md が必要です。",
   "error.skill.frontmatterMissing": "SKILL.md は YAML フロントマターで始まる必要があります。",
   "error.skill.metadataInvalid": "SKILL.md のメタデータが無効です。",
@@ -20,7 +20,6 @@ export const messages = {
   "error.skill.frontmatterInvalid": "SKILL.md のフロントマターが有効な YAML ではありません。",
   "error.skill.descriptionLength": "SKILL.md には 1〜{limit} 文字の説明が必要です。",
   "error.skill.nameMismatch": "SKILL.md にはフォルダー名と同じ「name: {slug}」が必要です。",
-  "error.skill.draftExpired": "選択したスキルパッケージの有効期限が切れました。もう一度選択してください。",
   "error.skill.localHasNoVersion": "公開済みのバージョンがないローカルスキルがあります。",
   "error.skill.publishLocalFirst": "このエージェントを公開する前に、ローカルスキルを個別に公開してください。",
   "error.skill.bundleMismatch": "ダウンロードしたスキルが、署名済みのカタログ記録と一致しませんでした。",
@@ -29,8 +28,12 @@ export const messages = {
   "error.skill.replaceModified": "このスキルにはローカルの変更があります。続けるには置き換えを確認してください。",
   "error.skill.removeModified": "このスキルにはローカルの変更があります。変更を削除するには削除を確認してください。",
   "error.skill.notFound": "スキルが見つかりません。",
+  "error.skill.folderSkillToggle":
+    "このスキルは OpenBot がインストールしたものではないため、有効・無効を切り替えられません。{location} で編集または削除してください。",
   "error.skill.disableModified":
     "このスキルにはローカルの変更があります。無効にする前に、両方のプロバイダーのコピーを保存するか一致させてください。",
+  "error.skill.disableDifferentChanges":
+    "このスキルは2つの異なる方法で変更されています。エージェントに1つのバージョンだけを残すよう頼んでから、もう一度スキルをオフにしてください。",
   "error.skill.disableNeedsRepair": "このスキルを無効にするには、先に修復が必要です。",
   "error.skill.enableNeedsRepair": "このスキルを有効にするには、先に修復が必要です。",
   "error.skill.providerFolderOccupied":
@@ -38,6 +41,7 @@ export const messages = {
   "error.skill.chooseLocalAgent": "先にローカルエージェントを選択してください。",
   "error.skill.localLibraryUnavailable": "ローカルスキルライブラリを利用できません。",
   "error.skill.lockInvalid": "インストール済みスキルの記録が無効です。変更せずにそのままにしました。",
+  "error.skill.recordDamaged": "このスキルのインストール記録が壊れています。スキルを修復するか、削除してください。",
   "error.skill.installPathSymlink": "スキルのインストールパスにシンボリックリンクを含めることはできません。",
   "error.skill.duplicateSlug":
     "「{slug}」という名前のスキルが 2 つあります。公開する前にどちらかの名前を変更してください。",
@@ -47,6 +51,8 @@ export const messages = {
   "error.skill.tooManySkills": "エージェントに追加できるスキルは {limit} 個までです。",
   "error.skill.ownSkillExists":
     "このエージェントには {slug} という名前の独自のスキルがすでにあります。エージェントにそのスキルの名前の変更か削除を頼んでから、このスキルをもう一度追加してください。",
+  "error.skill.ownCopyOlder":
+    "このエージェント独自の {slug} スキルは、このスキルの古いリビジョンです。そのファイルをこのリビジョンに置き換えてから、スキルをもう一度追加してください。",
   "error.skill.managedSlug":
     "OpenBot はすべてのエージェントに独自の {slug} スキルを提供します。このスキルには別の名前を付けてください。",
   "error.skill.templateMarkdownTooLarge": "{name}: SKILL.md が 64 KB を超えています。公開する前に短くしてください。",
@@ -54,6 +60,8 @@ export const messages = {
   "error.skill.localNotFound": "このローカルスキルは存在しません。ローカルスキルの一覧で ID を確認してください。",
   "error.skill.localRevisionNotFound":
     "このローカルスキルにはリビジョン {revision} がありません。最新のリビジョンは {latest} です。",
+  "error.skill.localRevisionDamaged":
+    "このスキルのリビジョン {revision} は破損しています。スキルのフォルダからもう一度保存してください。保存できない場合は、フォルダをコピーしてからスキルをアンインストールし、コピーから作り直してください。",
   "error.skill.localRevisionAhead":
     "このスキルのリビジョン {revision} はまだありません。最新のリビジョンは {latest} です。expectedRevision を {latest} にしてください。",
   "error.skill.localRevisionChanged":

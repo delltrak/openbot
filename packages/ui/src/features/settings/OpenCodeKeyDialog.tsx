@@ -1,10 +1,5 @@
 import { isKeyOnlyProvider } from "@openbot/contracts/agent-providers";
-import type {
-  AgentProviderId,
-  ExternalDestination,
-  ProviderApiKeyState,
-  ProviderApiKeyStatus,
-} from "@openbot/contracts/ipc";
+import type { AgentProviderId, ProviderApiKeyState, ProviderApiKeyStatus } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import {
   Alert,
@@ -29,7 +24,7 @@ const KEY_TEXT = {
     label: "provider.openCodeKey.label",
   },
   muse: {
-    name: "Muse",
+    name: "Muse Code",
     title: "provider.museKey.title",
     description: "provider.museKey.description",
     label: "provider.museKey.label",
@@ -98,7 +93,6 @@ export interface ProviderKeyApi {
   getProviderApiKeyState: (provider: AgentProviderId) => Promise<ProviderApiKeyState>;
   setProviderApiKey: (input: { provider: AgentProviderId; key: string }) => Promise<unknown>;
   clearProviderApiKey: (provider: AgentProviderId) => Promise<unknown>;
-  openExternal: (destination: ExternalDestination) => Promise<void>;
 }
 
 export interface OpenCodeKeyDialogProps {

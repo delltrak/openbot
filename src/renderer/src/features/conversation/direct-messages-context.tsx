@@ -236,6 +236,8 @@ const DirectMessages = createSimpleContext({
           ...current,
           [memberId]: text.errorMessage(error, text.t("conversation.direct.unreadFailed")),
         }));
+      } finally {
+        if (scopeIsCurrent() && request === directConversationRequest) setDirectConversationLoading(false);
       }
     }
 
@@ -492,7 +494,6 @@ const DirectMessages = createSimpleContext({
       conversationVisible,
       setDirectTyping,
       clearDirectSelection,
-      cancelDirectConversationRequests,
     };
   },
 });

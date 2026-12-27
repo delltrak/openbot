@@ -4,7 +4,6 @@ import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 
 const PROBE_GLOBAL = "__openbotWorkload";
 const CONTROL_URL = process.env.EXPO_PUBLIC_OPENBOT_WORKLOAD_CONTROL ?? "";
-const CONTROL_AT_BOOT = process.env.EXPO_PUBLIC_OPENBOT_WORKLOAD_CONTROL_AT_BOOT === "1";
 const CONTROL_RETRY_MS = 1_000;
 const SETTLE_FRAMES = 2;
 const FRAME_BUDGET_MS = 1000 / 60;
@@ -37,7 +36,7 @@ function stormTarget(agents: readonly MobileAgent[], count: number, fromEnd: boo
   return { serverId, agentIds: fromEnd ? agentIds.slice(-count) : agentIds.slice(0, count) };
 }
 
-interface FrameWindow {
+export interface FrameWindow {
   frames: number;
   blockedMs: number;
   longestMs: number;
@@ -69,7 +68,7 @@ function watchStartupFrames() {
   requestAnimationFrame(tick);
 }
 
-function watchFrames(): () => FrameWindow {
+export function watchFrames(): () => FrameWindow {
   const window: FrameWindow = { frames: 0, blockedMs: 0, longestMs: 0 };
   let last = performance.now();
   let watching = true;
@@ -89,7 +88,7 @@ function watchFrames(): () => FrameWindow {
   };
 }
 
-function afterFrames(count: number): Promise<number> {
+export function afterFrames(count: number): Promise<number> {
   return new Promise((resolve) => {
     const step = (left: number) =>
       requestAnimationFrame(() => (left <= 1 ? resolve(performance.now()) : step(left - 1)));
@@ -249,9 +248,8 @@ function createWorkloadProbe() {
   const follow = () => {
     if (following || !CONTROL_URL) return;
     following = true;
-    void followControl(CONTROL_URL, probe, probe.info);
+    void followControl(CONTROL_URL, probe);
   };
-  if (CONTROL_AT_BOOT) setTimeout(follow, 0);
 
   return {
     listShown: () => {
@@ -337,8 +335,8 @@ async function runControlCall(probe: WorkloadProbe, call: ControlCall): Promise<
   }
 }
 
-async function followControl(url: string, probe: WorkloadProbe, info: () => string): Promise<void> {
-  await fetch(`${url}/listed`, { method: "POST", body: info() }).catch(() => null);
+async function followControl(url: string, probe: WorkloadProbe): Promise<void> {
+  await fetch(`${url}/listed`, { method: "POST", body: probe.info() }).catch(() => null);
   for (;;) {
     const command = await nextControlCommand(url);
     if (!command) {

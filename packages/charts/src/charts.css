@@ -91,7 +91,6 @@
   color: var(--chart-label);
   font-size: var(--openbot-text-xs);
   line-height: var(--openbot-leading-xs);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   transition:
     opacity var(--openbot-duration-normal) var(--openbot-ease-out),
@@ -301,7 +300,6 @@
   fill: var(--chart-surface, var(--openbot-bg-canvas));
   font-weight: var(--openbot-weight-semibold);
   font-size: 9px;
-  font-variant-numeric: tabular-nums;
   text-anchor: middle;
   dominant-baseline: central;
   pointer-events: none;
@@ -398,7 +396,6 @@
   font-weight: var(--openbot-weight-medium);
   font-size: var(--openbot-text-xs);
   line-height: var(--openbot-leading-xs);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -514,12 +511,11 @@
   padding-inline-start: var(--openbot-space-3);
   color: var(--chart-foreground);
   font-weight: var(--openbot-weight-semibold);
-  font-variant-numeric: tabular-nums;
   text-align: right;
   white-space: nowrap;
 }
 
-.openbot-chart-tooltip-notes {
+.openbot-chart .openbot-chart-tooltip-notes {
   display: grid;
   gap: var(--openbot-space-1);
   margin: 0;
@@ -559,7 +555,7 @@
   min-height: var(--openbot-space-6);
 }
 
-.openbot-chart-legend {
+.openbot-chart .openbot-chart-legend {
   display: flex;
   flex: 1;
   flex-wrap: wrap;
@@ -567,6 +563,10 @@
   margin: 0 0 0 calc(var(--openbot-space-2) * -1);
   padding: 0;
   list-style: none;
+}
+
+.openbot-chart :is(.openbot-chart-legend, .openbot-chart-radial-legend, .openbot-chart-tooltip-notes) > li {
+  margin: 0;
 }
 
 .openbot-chart-fit > .openbot-chart > .openbot-chart-header {
@@ -594,7 +594,6 @@
   font-weight: var(--openbot-weight-medium);
   font-size: var(--openbot-text-xs);
   line-height: var(--openbot-leading-xs);
-  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
     opacity var(--openbot-duration-normal) var(--openbot-ease-out),
@@ -797,6 +796,16 @@
 @keyframes openbot-chart-pulse {
   50% {
     opacity: 0.5;
+  }
+}
+
+@keyframes openbot-chart-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+
+  to {
+    stroke-dashoffset: 0;
   }
 }
 

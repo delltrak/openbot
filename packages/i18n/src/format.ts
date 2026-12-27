@@ -10,6 +10,7 @@ export interface AppFormat {
   percent: (value: number, options?: Intl.NumberFormatOptions) => string;
   currencyUsd: (value: number, options?: Intl.NumberFormatOptions) => string;
   date: (value: Date | number, options?: Intl.DateTimeFormatOptions) => string;
+  dateRange: (from: Date | number, to: Date | number, options?: Intl.DateTimeFormatOptions) => string;
   readonly hour12: boolean;
   list: (items: readonly string[]) => string;
   fileSize: (bytes: number) => string;
@@ -80,7 +81,7 @@ export function createFormat(locale: TranslatedLocale, intlLocale: string | null
   if (cached) return cached;
   const tag = intlLocale ?? undefined;
   const translation = formatTranslation(locale);
-  const t = createTranslate({ source: en, translation, locale, sourceLocale: "en" });
+  const t = createTranslate({ source: en, translation, locale });
   const oneDecimal = (value: number) =>
     numberFormat(tag, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false }).format(value);
   const fileSizeAmount = (bytes: number, exponent: number, base = 1024) => {
@@ -106,6 +107,7 @@ export function createFormat(locale: TranslatedLocale, intlLocale: string | null
     currencyUsd: (value, options) =>
       numberFormat(tag, { style: "currency", currency: "USD", ...options }).format(value),
     date: (value, options) => dateFormat(tag, options).format(value),
+    dateRange: (from, to, options) => dateFormat(tag, options).formatRange(from, to),
     hour12: clockUsesDayPeriod(intlLocale),
     list: (items) => {
       if (typeof Intl.ListFormat === "function") {
@@ -124,4 +126,17 @@ export function createFormat(locale: TranslatedLocale, intlLocale: string | null
   };
   if (translation) formats.set(cacheKey, format);
   return format;
+}
+
+export function formatUpdatedAt(value: string | null, format: AppFormat, now: number): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  const today = new Date(now);
+  if (date.toDateString() === today.toDateString()) {
+    return format.date(date, { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.getFullYear() === today.getFullYear()
+    ? format.date(date, { month: "short", day: "numeric" })
+    : format.date(date, { month: "short", day: "numeric", year: "numeric" });
 }

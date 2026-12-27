@@ -1,57 +1,23 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { Effect, Result } from "effect";
-import { ConversationRuntime } from "../src/backend/agent/conversation-runtime";
-import { ProviderRuntime } from "../src/backend/agent/provider-runtime";
 import { AgentStore } from "../src/backend/agent-store";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
-import { BUILT_IN_PROVIDER_DRIVERS, NO_PROVIDER_CREDENTIALS } from "../src/backend/provider-drivers";
 import { checkProviderAccountReload } from "./provider-account-reload-e2e";
+import { antigravityRuntime, installFakeAgy, killLogged } from "./provider-fakes/antigravity-runtime";
+import { waitFor as waitUntil } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/provider-update-busy-e2e");
 const WAIT_MS = 15_000;
 const INSTALLED = "1.5.3";
 const NEWER = "1.5.4";
 
-const fakeAgy = (version: string) => `#!/usr/bin/env node
-const fs = require("node:fs");
-const NL = String.fromCharCode(10);
-if (process.argv[2] === "--version") {
-  process.stdout.write("${version}" + NL);
-  process.exit(0);
-}
-fs.appendFileSync(process.env.FAKE_AGY_LOG, process.pid + NL);
-const write = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + NL);
-function handle(message) {
-  if (message.id === undefined) return;
-  if (message.method === "initialize")
-    return write({ id: message.id, result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
-  if (message.method === "session/new")
-    return write({ id: message.id, result: {
-      sessionId: "s-" + message.id,
-      models: { availableModels: [{ modelId: "gemini-fake", name: "Gemini Fake" }], currentModelId: "gemini-fake" },
-    } });
-  write({ id: message.id, result: {} });
-}
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let index;
-  while ((index = buffer.indexOf(NL)) >= 0) {
-    const line = buffer.slice(0, index);
-    buffer = buffer.slice(index + 1);
-    if (line.trim()) handle(JSON.parse(line));
-  }
-});
-setInterval(() => {}, 1000);
-`;
-
 interface Report {
   passed: boolean;
+  running?: { beforeUpdate: string[]; afterUpdate: string[] };
   queued?: {
     waited: boolean;
     installs: number;
@@ -78,6 +44,7 @@ interface Report {
     restartHoldsNewTurns: boolean;
     restartedAfterWork: boolean;
   };
+  otherProvider?: { ownProcessCurrent: boolean; currentForOtherProvider: boolean };
   stuckOldStop?: { updateEnded: boolean; newVersionRuns: boolean; holdsNewTurns: boolean };
 }
 
@@ -87,23 +54,10 @@ const report: Report = { passed: false };
 process.env.FAKE_AGY_LOG = log;
 process.env.GEMINI_HOME = join(root, "gemini");
 
-async function waitFor(label: string, check: () => boolean): Promise<void> {
-  const deadline = Date.now() + WAIT_MS;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((resume) => setTimeout(resume, 20));
-  }
-}
-
-async function installVersion(version: string): Promise<string> {
-  const executable = join(root, "agy", version, "bin", "antigravity");
-  await mkdir(join(root, "agy", version, "bin"), { recursive: true });
-  await writeFile(executable, fakeAgy(version));
-  await chmod(executable, 0o755);
-  return executable;
-}
+const waitFor = (label: string, check: () => boolean) => waitUntil(label, check, WAIT_MS, 20);
 
 let busy = false;
+let agentWithoutGitHub: string | null = null;
 let resumed = 0;
 let installs = 0;
 let running = 0;
@@ -123,40 +77,17 @@ function install(executable: string, hold = false) {
 }
 
 const store = new AgentStore(join(root, "profile"), join(root, "home"), new OpenBotDatabase(join(root, "profile")));
-const installedExecutable = await installVersion(INSTALLED);
-const newerExecutable = await installVersion(NEWER);
-const providers = new ProviderRuntime({
-  offProviders: BUILT_IN_PROVIDER_DRIVERS.map((driver) => driver.id).filter((id) => id !== "antigravity"),
-  conversation: new ConversationRuntime(
-    store,
-    () => undefined,
-    () => store.list(),
-  ),
+const installedExecutable = await installFakeAgy(root, INSTALLED);
+const newerExecutable = await installFakeAgy(root, NEWER);
+const providers = antigravityRuntime(store, root, {
+  executable: installedExecutable,
   hooks: {
-    bindClient: () => undefined,
-    onProvidersReady: () => Effect.void,
-    onProviderLost: () => undefined,
-    onClientStopped: () => Effect.void,
-    isStopping: () => false,
     isProviderBusy: () => busy,
-    isAgentBusy: () => false,
-    isProviderAssigned: () => true,
-    onAgentClientLost: () => Effect.void,
-    sharedRoot: () => join(root, "shared"),
+    withholdsGitHub: (agentId) => agentId === agentWithoutGitHub,
     onProviderResumed: () => {
       resumed += 1;
     },
-    onProviderActivated: () => Effect.void,
-    captureConfigRevision: () => 0,
   },
-  emit: () => undefined,
-  emitError: () => undefined,
-  requestTimeoutMs: 5_000,
-  preferredProvider: "antigravity",
-  clientFactory: null,
-  bundledExecutables: { antigravity: installedExecutable },
-  credentials: { ...NO_PROVIDER_CREDENTIALS, providerTempDirectory: join(root, "temp") },
-  redactMcp: (text) => text,
 });
 const row = () => providers.status().providers?.find((candidate) => candidate.id === "antigravity");
 
@@ -164,6 +95,28 @@ try {
   await runCauseEffect(providers.ensureProvider("antigravity"));
   assert.equal(row()?.state, "available");
   assert.equal(row()?.version, INSTALLED);
+  const runningBeforeUpdate = providers.runningExecutables();
+  assert.deepEqual(runningBeforeUpdate, [installedExecutable], "the cleanup sees the version of the shared process");
+
+  await runCauseEffect(store.initialize());
+  const created = await runCauseEffect(
+    store.createAgent({ name: "Writer", description: "", avatarSeed: "writer", avatarHue: null }),
+  );
+  agentWithoutGitHub = created.id;
+  const ownProcessAgent = { ...created, provider: "antigravity" as const };
+  const ownClient = await runCauseEffect(providers.ensureAgentClient(ownProcessAgent));
+  const otherProvider = { ...ownProcessAgent, provider: "kimi" as const };
+  let currentForOtherProvider = false;
+  for (let change = 0; change < 20; change += 1) {
+    await runCauseEffect(providers.startSettingsChanged("kimi").pipe(Effect.ignore));
+    currentForOtherProvider ||= providers.agentClientCurrent(otherProvider);
+  }
+  report.otherProvider = {
+    ownProcessCurrent: ownClient !== providers.currentClient("antigravity"),
+    currentForOtherProvider,
+  };
+  assert.ok(report.otherProvider.ownProcessCurrent, "an agent without GitHub access runs its own process");
+  assert.equal(report.otherProvider.currentForOtherProvider, false, "work on another provider waits for the agent");
 
   busy = true;
   let waited = false;
@@ -201,6 +154,17 @@ try {
   assert.equal(row()?.version, NEWER);
   assert.equal(row()?.state, "available");
   assert.equal(report.turnEnded.holdsNewTurns, false);
+  assert.equal(
+    providers.agentClientCurrent(ownProcessAgent),
+    false,
+    "an own process that uses the first sign-in waits when that sign-in is not known to be the same",
+  );
+  await runCauseEffect(providers.stopAgentProcess(created.id));
+  report.running = {
+    beforeUpdate: runningBeforeUpdate.map((path) => relative(root, path)),
+    afterUpdate: providers.runningExecutables().map((path) => relative(root, path)),
+  };
+  assert.deepEqual(providers.runningExecutables(), [newerExecutable], "the old version is free after the update");
   assert.ok(report.turnEnded.resumed >= 1, "held turns are told to go on");
 
   installs = 0;
@@ -392,12 +356,8 @@ try {
   report.passed = true;
 } finally {
   for (const client of await runCauseEffect(providers.dispose())) await runCauseEffect(client.stop());
-  const pids = (await readFile(log, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number);
-  for (const pid of pids) {
-    try {
-      process.kill(pid);
-    } catch {}
-  }
+  await killLogged(log);
+  store.database.close();
   await mkdir(OUT, { recursive: true });
   await writeFile(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
   await rm(root, { recursive: true, force: true });

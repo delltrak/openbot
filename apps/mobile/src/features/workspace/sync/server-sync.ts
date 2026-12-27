@@ -147,9 +147,9 @@ function seedOfCheckpoint<Entity>(checkpoint: SyncLogCheckpoint<Entity> | null):
 
 export class MobileServerSync {
   readonly #servers = new Map<string, ServerSync>();
-  readonly #confirm: ConfirmSync | null;
+  readonly #confirm: ConfirmSync;
 
-  constructor(confirm: ConfirmSync | null = null) {
+  constructor(confirm: ConfirmSync) {
     this.#confirm = confirm;
   }
 
@@ -216,6 +216,14 @@ export class MobileServerSync {
     const server = this.#server(serverId);
     if (server.client?.has(name)) return;
     server.logSeeds.set(name, checkpoint);
+  }
+
+  retainLogs(serverId: string, spec: { readonly name: string }, params: ReadonlySet<string>): void {
+    const server = this.#servers.get(serverId);
+    if (!server) return;
+    const prefix = `${spec.name}:`;
+    for (const name of server.logSeeds.keys())
+      if (name.startsWith(prefix) && !params.has(name.slice(prefix.length))) server.logSeeds.delete(name);
   }
 
   collectionVersions(
@@ -385,7 +393,7 @@ export class MobileServerSync {
   #reconfirm(serverId: string, server: ServerSync, background: boolean): void {
     const confirm = this.#confirm;
     const send = server.send;
-    if (!confirm || !send || (!server.client && !server.confirmRefused)) return;
+    if (!send || (!server.client && !server.confirmRefused)) return;
     const epoch = server.epoch;
     const current = () =>
       this.#servers.get(serverId) === server && server.epoch === epoch && server.online && server.send === send;

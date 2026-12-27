@@ -1,4 +1,3 @@
-import type { AppTranslate } from "@openbot/i18n";
 import { ArrowDown, Button, CornerDownLeft, X } from "@openbot/ui";
 import { Show } from "solid-js";
 import { useText } from "../../text";
@@ -15,8 +14,21 @@ export function scrollToLatestMessage(scrollElement: HTMLElement): void {
   });
 }
 
-export function newMessagesLabel(count: number, t: AppTranslate): string {
-  return t("chat.newMessages.count", { count });
+export interface FollowedChat {
+  element: HTMLElement | undefined;
+  followsLatest: boolean;
+  leaveLatest: () => void;
+}
+
+export function revealInChat(target: HTMLElement, chat: FollowedChat): void {
+  const { element } = chat;
+  if (!element) return;
+  const view = element.getBoundingClientRect();
+  const { top, bottom } = target.getBoundingClientRect();
+  const stillToFollow = chat.followsLatest ? element.scrollHeight - element.clientHeight - element.scrollTop : 0;
+  if (top - stillToFollow >= view.top && bottom - stillToFollow <= view.bottom) return;
+  chat.leaveLatest();
+  target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
 
 export function ScrollToLatestButton(props: { onClick: () => void; newMessageCount?: number; onDismiss?: () => void }) {
@@ -35,7 +47,7 @@ export function ScrollToLatestButton(props: { onClick: () => void; newMessageCou
       >
         <ArrowDown />
         <Show when={showCount()}>
-          <span class="scroll-to-latest-count">{newMessagesLabel(count(), t)}</span>
+          <span class="scroll-to-latest-count">{t("chat.newMessages.count", { count: count() })}</span>
         </Show>
       </Button>
       <Show when={showCount()}>

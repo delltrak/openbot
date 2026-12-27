@@ -2,6 +2,7 @@ import type { AgentEvent, ClientAgentSummary } from "@openbot/contracts/ipc";
 import { teammateTurnCompleted } from "@openbot/team-client/agent-notifications";
 import { TASK_SOUND_CHOICES, type TaskSoundChoice } from "@openbot/ui/features/settings/app-settings";
 import { play, unlock } from "cuelume";
+import { playCompletionTone } from "./completion-tone";
 
 const TASK_SOUND_STORAGE_KEY = "openbot:task-sound";
 const COMPLETION_SOUND_STORAGE_KEY = "openbot:completion-sound-enabled";
@@ -10,27 +11,24 @@ const COMPLETION_SOUND_DURATION_SECONDS = 0.22;
 let completionAudioContext: AudioContext | undefined;
 
 type NotificationAgent = Pick<ClientAgentSummary, "id" | "notifications">;
-type PreferenceStorage = Pick<Storage, "getItem">;
 
 let unsavedPreference: TaskSoundChoice | undefined;
 
-export function readTaskSound(storage?: PreferenceStorage): TaskSoundChoice {
+export function readTaskSound(): TaskSoundChoice {
   if (unsavedPreference !== undefined) return unsavedPreference;
   try {
-    const source = storage ?? window.localStorage;
-    if (source.getItem(COMPLETION_SOUND_STORAGE_KEY) === "false") return "off";
-    const saved = source.getItem(TASK_SOUND_STORAGE_KEY);
+    if (window.localStorage.getItem(COMPLETION_SOUND_STORAGE_KEY) === "false") return "off";
+    const saved = window.localStorage.getItem(TASK_SOUND_STORAGE_KEY);
     return TASK_SOUND_CHOICES.find((choice) => choice === saved && choice !== "off") ?? "classic";
   } catch {
     return "classic";
   }
 }
 
-export function setTaskSound(choice: TaskSoundChoice, storage?: Pick<Storage, "setItem">): void {
+export function setTaskSound(choice: TaskSoundChoice): void {
   try {
-    const target = storage ?? window.localStorage;
-    target.setItem(COMPLETION_SOUND_STORAGE_KEY, String(choice !== "off"));
-    target.setItem(TASK_SOUND_STORAGE_KEY, choice);
+    window.localStorage.setItem(COMPLETION_SOUND_STORAGE_KEY, String(choice !== "off"));
+    window.localStorage.setItem(TASK_SOUND_STORAGE_KEY, choice);
     unsavedPreference = undefined;
   } catch {
     unsavedPreference = choice;
@@ -43,12 +41,8 @@ function shouldPlayCompletionSound(event: AgentEvent, agents: NotificationAgent[
   return agents.some((agent) => agent.id === event.agentId && agent.notifications);
 }
 
-export function playCompletionSoundForAgentEvent(
-  event: AgentEvent,
-  agents: NotificationAgent[],
-  storage?: PreferenceStorage,
-): void {
-  if (shouldPlayCompletionSound(event, agents)) playSoundChoice(readTaskSound(storage));
+export function playCompletionSoundForAgentEvent(event: AgentEvent, agents: NotificationAgent[]): void {
+  if (shouldPlayCompletionSound(event, agents)) playSoundChoice(readTaskSound());
 }
 
 export function playSoundChoice(choice: TaskSoundChoice): void {
@@ -67,26 +61,6 @@ export function unlockCompletionSound(): void {
   }
 }
 
-let preparing = false;
-
-function whenIdle(callback: () => void): void {
-  if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(callback);
-  else window.setTimeout(callback, 0);
-}
-
-export function prepareCompletionSound(): void {
-  if (completionAudioContext || preparing || readTaskSound() !== "classic") return;
-  preparing = true;
-  whenIdle(() => {
-    preparing = false;
-    try {
-      completionAudioContext ??= new AudioContext();
-    } catch {
-      completionAudioContext = undefined;
-    }
-  });
-}
-
 export async function appSoundContext(): Promise<AudioContext> {
   try {
     completionAudioContext ??= new AudioContext();
@@ -99,6 +73,10 @@ export async function appSoundContext(): Promise<AudioContext> {
 }
 
 async function playClassicTone(): Promise<void> {
+  if (!completionAudioContext) {
+    await playCompletionTone().catch(() => undefined);
+    return;
+  }
   try {
     const context = await appSoundContext();
 

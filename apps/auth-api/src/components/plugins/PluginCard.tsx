@@ -1,26 +1,20 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
-import { PLUGIN_DETAIL_ROUTE, pluginTags, type SitePlugin } from "../../lib/plugins";
+import { PLUGIN_DETAIL_ROUTE } from "../../lib/plugin-links";
+import { pluginTags, type SitePlugin } from "../../lib/plugins";
 import { ArticleGradient } from "../content/ArticleGradient";
 import { PluginIcon } from "./PluginIcon";
 import { hasPluginLogo, PluginLogo } from "./PluginLogo";
 
 export interface PluginCardProps {
   plugin: SitePlugin;
-  index: number;
 }
 
 export function PluginCard(props: PluginCardProps) {
   let root: HTMLAnchorElement | undefined;
 
   return (
-    <Link
-      ref={root}
-      class="plugin-card"
-      to={PLUGIN_DETAIL_ROUTE}
-      params={{ slug: props.plugin.slug }}
-      style={{ "--plugin-card-index": props.index }}
-    >
+    <Link ref={root} class="plugin-card" to={PLUGIN_DETAIL_ROUTE} params={{ slug: props.plugin.slug }}>
       <div class="plugin-card-art">
         <ArticleGradient title={props.plugin.name} mode="hover" hoverTarget={() => root} />
         <Show

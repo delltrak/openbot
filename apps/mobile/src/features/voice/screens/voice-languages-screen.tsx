@@ -11,9 +11,8 @@ import {
   SettingsSection,
 } from "@/features/settings/components/settings-content";
 import { SaveError } from "@/shared/components/save-error";
-import { SheetFormField } from "@/shared/components/sheet-form-field";
+import { ScreenSearchField } from "@/shared/components/screen-search-field";
 import { haptics } from "@/shared/lib/haptics";
-import { isIOS } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
 import { Check } from "@/shared/ui/icons";
 import { PREFERENCE_LANGUAGES, usePreferredLanguages } from "../model/voice-models";
@@ -25,11 +24,6 @@ export function languageListText(codes: readonly string[], t: MobileTranslate): 
   if (second === undefined) return first;
   if (names.length === 2) return t("mobile.settings.voice.languages.two", { first, second });
   return t("mobile.settings.voice.languages.more", { first, second, count: names.length - 2 });
-}
-
-export function useLanguageListText(codes: readonly string[]): string {
-  const { t } = useText();
-  return languageListText(codes, t);
 }
 
 export function VoiceLanguagesScreen() {
@@ -78,27 +72,7 @@ export function VoiceLanguagesScreen() {
   return (
     <SettingsContent>
       <Stack.Screen options={{ title: t("mobile.settings.voice.languages.title") }} />
-      {isIOS ? (
-        <Stack.SearchBar
-          placeholder={placeholder}
-          autoCapitalize="none"
-          hideWhenScrolling={false}
-          hideNavigationBar={false}
-          onChangeText={(event) => setSearch(event.nativeEvent.text)}
-          onCancelButtonPress={() => setSearch("")}
-        />
-      ) : (
-        <SheetFormField
-          label={placeholder}
-          hideLabel
-          appearance="soft"
-          placeholder={placeholder}
-          autoCapitalize="none"
-          autoCorrect={false}
-          value={search}
-          onChangeText={setSearch}
-        />
-      )}
+      <ScreenSearchField placeholder={placeholder} value={search} onChange={setSearch} />
       <SaveError error={error?.text ?? null} cause={error?.cause} className="px-4" />
       {chosen.length > 0 ? (
         <SettingsSection

@@ -4,6 +4,7 @@ import { decodeHostAnalytics } from "../ipc-host-analytics";
 import { copyJsonValue, parseJsonObject, parseJsonValue } from "../json-value";
 import { isBoolean, isDynamicRecord, isOneOf, isString } from "../runtime-values";
 import { isAgentListRoute, withAgentPendingRuntimes } from "./agent-pending-runtime-v1";
+import { isAgentSummaryRoute, withAgentSetupGuide } from "./agent-setup-guide-v1";
 import { decodeAnalyticsV1Response } from "./analytics-v1";
 import {
   decodeBrowserDisplayResponse,
@@ -59,6 +60,7 @@ import { withConversationSubagents } from "./subagents-v1";
 import { withConversationTurnStarts } from "./turn-started-at-v1";
 import { withConversationUiBlocks } from "./ui-blocks-v1";
 import { withUsageGroups } from "./usage-groups-v1";
+import { withUsageMoney } from "./usage-money-v1";
 import { withUsageReadFailedReason } from "./usage-read-failed-reason-v1";
 import { withUsageReadFailed } from "./usage-read-failed-v1";
 import { isUsageRoute, withUsageTertiary } from "./usage-tertiary-v1";
@@ -68,7 +70,7 @@ import {
   decodeTeamProtocolV8BaseCurrentHttpRequest,
   decodeTeamProtocolV8BaseCurrentHttpResponse,
   encodeTeamProtocolV8BaseCurrentHttpRequest,
-  encodeTeamProtocolV8BaseCurrentHttpResponse,
+  encodeTeamProtocolV8BaseCurrentHttpResponseValue,
 } from "./v8-base-adapter";
 import { withConversationVideoGeneration } from "./video-generation-v1";
 
@@ -110,10 +112,6 @@ function messageTimezone(source: unknown): TeamProtocolV8BaseJsonObject {
     return {};
   }
   return { timezone };
-}
-
-function encodeQueueSnapshot(json: string, source: unknown): string {
-  return JSON.stringify(withQueueMarks(parseJsonValue(json), source));
 }
 
 const profile = currentProfileRoutes({
@@ -190,7 +188,7 @@ export function decodeTeamProtocolV8CurrentHttpRequest(
   return toCurrentAgentKeysObjectForPath(path, structuredClone(decodeTeamProtocolV8HttpRequest(method, path, value)));
 }
 
-export function encodeTeamProtocolV8CurrentHttpResponse(
+export function encodeTeamProtocolV8CurrentHttpResponseValue(
   method: string,
   path: string,
   status: number,
@@ -206,14 +204,16 @@ export function encodeTeamProtocolV8CurrentHttpResponse(
     usageGroups?: boolean;
     usageReadFailed?: boolean;
     usageReadFailedReason?: boolean;
+    usageMoney?: boolean;
     agentPendingRuntime?: boolean;
+    agentSetupGuide?: boolean;
     memoryChanges?: boolean;
     turnStartedAt?: boolean;
     queueHold?: boolean;
     queueHoldSignIn?: boolean;
     queueWelcome?: boolean;
   } = {},
-): string {
+): TeamProtocolV8BaseJsonValue {
   const {
     historyExtent,
     uiBlocks,
@@ -224,7 +224,9 @@ export function encodeTeamProtocolV8CurrentHttpResponse(
     usageGroups,
     usageReadFailed,
     usageReadFailedReason,
+    usageMoney,
     agentPendingRuntime,
+    agentSetupGuide,
     memoryChanges,
     turnStartedAt,
     queueHold,
@@ -232,109 +234,105 @@ export function encodeTeamProtocolV8CurrentHttpResponse(
     queueWelcome,
     ...frozen
   } = options;
-  const encoded = encodeFrozenResponse(method, path, status, value, frozen);
-  if (status >= 400) return encoded;
+  let output: TeamProtocolV8BaseJsonValue = encodeFrozenResponseValue(method, path, status, value, frozen);
+  if (status >= 400) return output;
   if ((queueHold || queueWelcome) && (isQueueSnapshotRoute(method, path) || isQueueEditRoute(method, path))) {
-    const parsed = parseJsonValue(encoded);
-    const held = queueHold ? withQueueHold(parsed, value, true, queueHoldSignIn === true) : parsed;
-    return JSON.stringify(queueWelcome ? withQueueWelcome(held, value) : held);
+    const held = queueHold ? withQueueHold(output, value, true, queueHoldSignIn === true) : output;
+    return queueWelcome ? withQueueWelcome(held, value) : held;
   }
   const withUsage = usageTertiary && isUsageRoute(method, path);
   const withGroups = usageGroups && isUsageRoute(method, path);
   const withReadFailed = usageReadFailed && isUsageRoute(method, path);
+  const withMoney = usageMoney && isUsageRoute(method, path);
   const withExtent = historyExtent && isHistoryExtentRoute(method, path);
   const withBlocks = uiBlocks && isConversationRoute(method, path);
   const withSubagents = subagents && isConversationRoute(method, path);
   const withMultiSelect = promptMultiSelect && isConversationRoute(method, path);
   const withVideo = videoGeneration && isConversationRoute(method, path);
   const withPending = agentPendingRuntime && isAgentListRoute(method, path);
+  const withGuide = agentSetupGuide && isAgentSummaryRoute(method, path);
   const withMemory = memoryChanges && isConversationRoute(method, path);
   const withTurnStarts = turnStartedAt && isConversationRoute(method, path);
-  if (
-    !withUsage &&
-    !withGroups &&
-    !withReadFailed &&
-    !withExtent &&
-    !withBlocks &&
-    !withSubagents &&
-    !withMultiSelect &&
-    !withVideo &&
-    !withPending &&
-    !withMemory &&
-    !withTurnStarts
-  )
-    return encoded;
-  let output: TeamProtocolV8BaseJsonValue = parseJsonValue(encoded);
   if (withUsage) output = withUsageTertiary(output, value, true);
   if (withGroups) output = withUsageGroups(output, value, true);
   if (withReadFailed) output = withUsageReadFailed(output, value, true);
   if (withReadFailed && usageReadFailedReason) output = withUsageReadFailedReason(output, value);
+  if (withMoney) output = withUsageMoney(output, value, true);
   if (withExtent) output = withPageHistoryExtent(output, value);
   if (withBlocks) output = withConversationUiBlocks(output, value);
   if (withSubagents) output = withConversationSubagents(output, value);
   if (withMultiSelect) output = withConversationPromptMultiSelect(output, value);
   if (withVideo) output = withConversationVideoGeneration(output, value);
   if (withPending) output = withAgentPendingRuntimes(output, value, true);
+  if (withGuide) output = withAgentSetupGuide(output, value);
   if (withMemory) output = withConversationMemoryChanges(output, value);
   if (withTurnStarts) output = withConversationTurnStarts(output, value);
-  return JSON.stringify(output);
+  return output;
 }
 
-function encodeFrozenResponse(
+export function encodeTeamProtocolV8CurrentHttpResponse(
+  method: string,
+  path: string,
+  status: number,
+  value: unknown,
+  options: Parameters<typeof encodeTeamProtocolV8CurrentHttpResponseValue>[4] = {},
+): string {
+  return JSON.stringify(encodeTeamProtocolV8CurrentHttpResponseValue(method, path, status, value, options));
+}
+
+function encodeFrozenResponseValue(
   method: string,
   path: string,
   status: number,
   value: unknown,
   options: { preserveSemanticTags?: boolean },
-): string {
+): TeamProtocolV8BaseJsonValue {
   if (isRemoteDesktopSetupRoute(method, path) && status < 400)
-    return JSON.stringify(decodeRemoteDesktopSetupResponse(path, value));
+    return decodeRemoteDesktopSetupResponse(path, copyJsonValue(value));
   if (isHostAnalyticsRoute(method, path) && status < 400)
-    return JSON.stringify(decodeHostAnalyticsV1Response(decodeHostAnalytics(value)));
+    return decodeHostAnalyticsV1Response(decodeHostAnalytics(copyJsonValue(value)));
   if (isAgentAnalyticsRoute(method, path) && status < 400)
-    return JSON.stringify(decodeAnalyticsV1Response(decodeAgentAnalytics(value)));
-  if (isAgentProfileRoute(method, path) && status < 400) return JSON.stringify(profile.encodeResponse(path, value));
-  if (isBrowserLoadRoute(method, path) && status < 400) return "{}";
-  if (path === BROWSER_SECRET_RESPONSE_PATH && status === 204) return "{}";
-  if (isBrowserViewSessionRoute(method, path) && status < 400) return "{}";
+    return decodeAnalyticsV1Response(decodeAgentAnalytics(copyJsonValue(value)));
+  if (isAgentProfileRoute(method, path) && status < 400) return profile.encodeResponse(path, copyJsonValue(value));
+  if (isBrowserLoadRoute(method, path) && status < 400) return {};
+  if (path === BROWSER_SECRET_RESPONSE_PATH && status === 204) return {};
+  if (isBrowserViewSessionRoute(method, path) && status < 400) return {};
   if (isBrowserViewSessionsRoute(method, path) && status < 400)
-    return JSON.stringify(decodeBrowserViewSessionResponse(value));
+    return copyJsonValue(decodeBrowserViewSessionResponse(value));
   if (isBrowserDisplayRoute(method, path) && status < 400)
-    return JSON.stringify(decodeBrowserDisplayResponse(toWireAgentKeys(copyJsonValue(value ?? null))));
-  if (isQueueEditRoute(method, path) && status === 204) return "{}";
+    return decodeBrowserDisplayResponse(toWireAgentKeys(copyJsonValue(value ?? null)));
+  if (isQueueEditRoute(method, path) && status === 204) return {};
   if (isQueueEditRoute(method, path))
-    return encodeQueueSnapshot(
-      encodeTeamProtocolV8BaseCurrentHttpResponse("GET", "/v1/agents/queue/queue", status, value, options),
+    return withQueueMarks(
+      encodeTeamProtocolV8BaseCurrentHttpResponseValue("GET", "/v1/agents/queue/queue", status, value, options),
       value,
     );
   if (isQueueSnapshotRoute(method, path) && status < 400)
-    return encodeQueueSnapshot(
-      encodeTeamProtocolV8BaseCurrentHttpResponse(method, path, status, value, options),
+    return withQueueMarks(
+      encodeTeamProtocolV8BaseCurrentHttpResponseValue(method, path, status, value, options),
       value,
     );
   if (isConversationRoute(method, path) && status < 400)
-    return JSON.stringify(
-      withConversationSenders(
-        withConversationPlans(
-          withExchangeExpectsReply(
-            parseJsonValue(encodeTeamProtocolV8BaseCurrentHttpResponse(method, path, status, value, options)),
-            value,
-          ),
+    return withConversationSenders(
+      withConversationPlans(
+        withExchangeExpectsReply(
+          encodeTeamProtocolV8BaseCurrentHttpResponseValue(method, path, status, value, options),
           value,
         ),
         value,
       ),
+      value,
     );
   if (isConversationUnreadRoute(method, path))
-    return encodeTeamProtocolV8BaseCurrentHttpResponse(method, readPath(path), status, value, options);
+    return encodeTeamProtocolV8BaseCurrentHttpResponseValue(method, readPath(path), status, value, options);
   if (scopedUsageRoute(method, path) || isAgentAnalyticsRoute(method, path) || isHostAnalyticsRoute(method, path)) {
-    return encodeTeamProtocolV8BaseCurrentHttpResponse(method, "/v1/agents/usage", status, value, options);
+    return encodeTeamProtocolV8BaseCurrentHttpResponseValue(method, "/v1/agents/usage", status, value, options);
   }
   if (!duplicateRoute(method, path)) {
-    return encodeTeamProtocolV8BaseCurrentHttpResponse(method, path, status, value, options);
+    return encodeTeamProtocolV8BaseCurrentHttpResponseValue(method, path, status, value, options);
   }
   const currentValue: TeamProtocolV8BaseJsonValue = copyJsonValue(value ?? null);
-  return JSON.stringify(decodeTeamProtocolV8HttpResponse(method, path, status, toWireAgentKeys(currentValue)));
+  return decodeTeamProtocolV8HttpResponse(method, path, status, toWireAgentKeys(currentValue));
 }
 
 export function decodeTeamProtocolV8CurrentHttpResponse(
@@ -345,10 +343,17 @@ export function decodeTeamProtocolV8CurrentHttpResponse(
 ): TeamProtocolV8BaseJsonValue {
   const decoded = decodeFrozenResponse(method, path, status, value);
   if (status >= 400) return decoded;
-  if (isAgentListRoute(method, path)) return withAgentPendingRuntimes(decoded, value);
+  if (isAgentSummaryRoute(method, path))
+    return withAgentSetupGuide(
+      isAgentListRoute(method, path) ? withAgentPendingRuntimes(decoded, value) : decoded,
+      value,
+    );
   const withUsage = isUsageRoute(method, path)
-    ? withUsageReadFailedReason(
-        withUsageReadFailed(withUsageGroups(withUsageTertiary(decoded, value), value), value),
+    ? withUsageMoney(
+        withUsageReadFailedReason(
+          withUsageReadFailed(withUsageGroups(withUsageTertiary(decoded, value), value), value),
+          value,
+        ),
         value,
       )
     : decoded;

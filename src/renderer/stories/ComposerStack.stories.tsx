@@ -1,4 +1,4 @@
-import type { QueueDelivery } from "@openbot/contracts/ipc";
+import type { AgentContextState, QueueDelivery } from "@openbot/contracts/ipc";
 import { Button } from "@openbot/ui";
 import { ComposerErrorBanner } from "@openbot/ui/features/conversation/ComposerErrorBanner";
 import {
@@ -15,6 +15,7 @@ import { type JSX, Portal } from "@solidjs/web";
 import { createSignal, createStore, For, onSettled, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import type { MockOpenBotControls } from "../src/preview/mock-openbot";
+import { USAGE_RESETS_AT } from "./fixtures";
 import { openChat, PrototypeApp } from "./prototype-support";
 
 const meta = {
@@ -53,7 +54,6 @@ const QUEUE: QueueDelivery[] = [
   queued("send", 3, "Then send the plan to Sales Outbound."),
 ];
 
-const USAGE_RESETS_AT = Date.UTC(2026, 8, 21, 9, 0) / 1_000;
 const WAITS: OpenWaitItem[] = [
   {
     id: "wait-release",
@@ -70,6 +70,34 @@ const WAITS: OpenWaitItem[] = [
     state: "woken",
   },
 ];
+
+const COMPACTION_RUN_MS = 2_500;
+
+function emitCompaction(mock: MockOpenBotControls, compaction: AgentContextState["compaction"]) {
+  const completed = compaction?.status === "completed";
+  mock.setRuntimeSnapshot({
+    contextStates: ["chief", "research"].map((agentId) => ({
+      agentId,
+      threadId: mock.readConversationSnapshot(agentId).threadId ?? `thread-${agentId}`,
+      usage: {
+        usedTokens: completed ? 19_400 : 611_000,
+        windowTokens: 1_000_000,
+        autoCompactAt: 0.8,
+        nativeManaged: false,
+      },
+      compaction: compaction && { ...compaction, id: `${compaction.id}-${agentId}` },
+    })),
+    agents: [],
+    activeTurns: [],
+    work: [],
+    latestMessages: [],
+    attentionComplete: true,
+    pendingPrompts: [],
+    pendingApprovals: [],
+    pendingBrowserTakeovers: [],
+    failedTurns: [],
+  });
+}
 
 const CASES = [
   "Error with a title and an action",
@@ -148,7 +176,7 @@ function CaseCard(props: { name: Case; onClose: () => void }): JSX.Element {
     case "Usage limit":
       return <ComposerUsageLimitNotice provider="codex" resetsAt={USAGE_RESETS_AT} onDismiss={props.onClose} />;
     case "Compaction":
-      return <ComposerCompactionNotice startedAt={Date.now()} expectedMs={600_000} />;
+      return <ComposerCompactionNotice startedAt={Date.now()} status="running" expectedMs={600_000} />;
     case "Open waits":
       return <OpenWaits items={WAITS} onCancel={props.onClose} />;
   }
@@ -252,6 +280,26 @@ function ComposerStackPlayground() {
           }
         >
           Error
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          type="button"
+          onClick={() => {
+            const startedAt = Date.now();
+            const run = {
+              id: `compaction-${startedAt}`,
+              startedAt,
+              expectedMs: COMPACTION_RUN_MS,
+              reason: "cacheExpiry",
+            } as const;
+            if (mock) emitCompaction(mock, { ...run, status: "running" });
+            window.setTimeout(() => {
+              if (mock) emitCompaction(mock, { ...run, status: "completed" });
+            }, COMPACTION_RUN_MS);
+          }}
+        >
+          Compaction cycle
         </Button>
         <For each={CASES}>
           {(name) => (

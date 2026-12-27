@@ -3,6 +3,7 @@ import { HOST_D1_TABLES } from "./host-d1-tables";
 import { mailBounceSuppressionCutoff, mailRecipientDayCutoff } from "./mail-guard";
 import { REMOTE_AUTH_EVENT_DELIVERED, REMOTE_AUTH_EVENT_RETENTION_MS } from "./remote-control-plane";
 import { SESSION_CHANGES_RETENTION_MS } from "./session-cache";
+import { EXPIRED_CHALLENGE_KEEP_MS } from "./signin-d1";
 
 const RATE_LIMIT_WINDOW_MS = 15 * 60_000;
 const CREDIT_CODE_LIMIT_WINDOW_MS = 60 * 60_000;
@@ -60,7 +61,7 @@ function remoteSessionRetentionOperations(now: number): AuthRetentionOperation[]
 export function authRetentionOperations(now: number): AuthRetentionOperation[] {
   const linkCutoff = now - 24 * 60 * 60_000;
   return [
-    expiredBefore("challenges", "email_login_challenges", "expires_at", now),
+    expiredBefore("challenges", "email_login_challenges", "expires_at", now - EXPIRED_CHALLENGE_KEEP_MS),
     expiredBefore("sessions", "auth_sessions", "expires_at", now),
     marked("sessions", "auth_sessions", "revoked_at"),
     {
@@ -284,6 +285,14 @@ const prune = Effect.fn("AuthRetention.prune")(function* (now: number, sessionUs
   );
 });
 
+function retentionDatabases(database: D1Database, billing = database, hosts = database) {
+  return Layer.mergeAll(
+    Layer.succeed(AuthRetentionDatabase)(database),
+    Layer.succeed(AuthRetentionBillingDatabase)(billing),
+    Layer.succeed(AuthRetentionHostDatabase)(hosts),
+  );
+}
+
 export function pruneExpiredAuthData(
   database: D1Database,
   now: number,
@@ -291,15 +300,7 @@ export function pruneExpiredAuthData(
   billing: D1Database = database,
   hosts: D1Database = database,
 ) {
-  return prune(now, sessionUsersPruned).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(AuthRetentionDatabase)(database),
-        Layer.succeed(AuthRetentionBillingDatabase)(billing),
-        Layer.succeed(AuthRetentionHostDatabase)(hosts),
-      ),
-    ),
-  );
+  return prune(now, sessionUsersPruned).pipe(Effect.provide(retentionDatabases(database, billing, hosts)));
 }
 
 const pruneRateLimits = Effect.fn("AuthRetention.pruneRateLimits")(function* (now: number) {
@@ -332,15 +333,7 @@ const pruneRemoteSessions = Effect.fn("AuthRetention.pruneRemoteSessions")(funct
 });
 
 export function pruneExpiredRemoteSessions(database: D1Database, now: number) {
-  return pruneRemoteSessions(now).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(AuthRetentionDatabase)(database),
-        Layer.succeed(AuthRetentionBillingDatabase)(database),
-        Layer.succeed(AuthRetentionHostDatabase)(database),
-      ),
-    ),
-  );
+  return pruneRemoteSessions(now).pipe(Effect.provide(retentionDatabases(database)));
 }
 
 function deliveredHostAuthEvents(now: number): AuthRetentionOperation {
@@ -353,15 +346,7 @@ function deliveredHostAuthEvents(now: number): AuthRetentionOperation {
 }
 
 export function pruneDeliveredHostAuthEvents(hostDatabase: D1Database, now: number) {
-  return pruneOperation(deliveredHostAuthEvents(now), null).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        Layer.succeed(AuthRetentionDatabase)(hostDatabase),
-        Layer.succeed(AuthRetentionBillingDatabase)(hostDatabase),
-        Layer.succeed(AuthRetentionHostDatabase)(hostDatabase),
-      ),
-    ),
-  );
+  return pruneOperation(deliveredHostAuthEvents(now), null).pipe(Effect.provide(retentionDatabases(hostDatabase)));
 }
 
 export function pruneExpiredRateLimits(database: D1Database, now: number) {

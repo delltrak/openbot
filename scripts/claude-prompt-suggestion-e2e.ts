@@ -1,24 +1,15 @@
-import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_PROVIDERS, type AgentEvent, defaultProviderModel } from "@openbot/contracts/ipc";
 import { isString } from "@openbot/contracts/runtime-values";
-import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
-import type { AgentClient, DiagnosticOrigin } from "../src/backend/agent-client";
-import type { ClaudeCliInfo } from "../src/backend/cli";
-import {
-  type AppServerNotification,
-  type AppServerRequest,
-  isRecord,
-  type RequestId,
-  type ResponseDecoder,
-} from "../src/backend/protocol";
-import { providerSync } from "../src/backend/provider-client-effects";
-import type { ReadProviderHistory } from "../src/backend/provider-history";
+import type { AgentCliInfo } from "../src/backend/cli";
+import { isRecord } from "../src/backend/protocol";
 import { completeLines } from "./complete-lines";
+import { ClaudeStandIn } from "./provider-fakes/agent-stand-in";
+import { claudeProgram, claudeTranscript } from "./provider-fakes/claude-program";
+import { idleAgentBrowser as browser, waitForProvider as waitFor } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/claude-prompt-suggestion-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-claude-prompt-suggestion-"));
@@ -32,6 +23,8 @@ const CLAUDE_MODEL = defaultProviderModel("claude");
 const FAKE_SECRET = "ghp_FAKEFAKEFAKEFAKEFAKE0000";
 const SECRET_MARKER = "ASK-FOR-SECRET";
 const IGNORE_FLAG_MARKER = "IGNORE-SUGGESTION-FLAG";
+const SUGGEST_FROM_NOW_MARKER = "SUGGEST-FROM-NOW ";
+const RUSSIAN_SUGGESTION = "Запусти тесты снова";
 
 process.env.HOME = home;
 process.env.OPENBOT_CLAUDE_PATH = claudeExecutable;
@@ -45,33 +38,14 @@ const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
-const STAND_IN_CLAUDE = `#!${process.execPath}
-const fs = require("node:fs");
-const { join } = require("node:path");
-const { randomUUID } = require("node:crypto");
-const args = process.argv.slice(2);
-if (args.includes("--version")) {
-  process.stdout.write("2.1.329 (Claude Code)\\n");
-  process.exit(0);
-}
-const option = (name) => {
-  const index = args.findIndex((arg) => arg === name || arg.startsWith(name + "="));
-  if (index < 0) return null;
-  return args[index] === name ? (args[index + 1] ?? null) : args[index].slice(name.length + 1);
-};
-const sessionId = option("--resume") ?? option("--session-id") ?? randomUUID();
-const transcript = join(${JSON.stringify(projectsDir)}, sessionId + ".jsonl");
+const STAND_IN_CLAUDE = claudeProgram({
+  version: "2.1.329",
+  body: `${claudeTranscript(projectsDir)}
 const log = (entry) => fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ pid: process.pid, sessionId, ...entry }) + "\\n");
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-let parentUuid = null;
 let suggestionsOn = false;
 let suggestionFlag = true;
 let turns = 0;
-const save = (entry) => {
-  fs.appendFileSync(transcript, JSON.stringify({ ...entry, parentUuid, sessionId, timestamp: new Date().toISOString(), isSidechain: false }) + "\\n");
-  parentUuid = entry.uuid;
-};
-const frame = (message) => ({ ...message, parent_tool_use_id: null, session_id: sessionId });
+let fixedSuggestion = null;
 const turn = (message) => {
   const text = typeof message.message.content === "string" ? message.message.content : JSON.stringify(message.message);
   turns += 1;
@@ -87,143 +61,60 @@ const turn = (message) => {
     duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 },
     permission_denials: [] }));
   if (!suggestionsOn || (!suggestionFlag && !text.includes(${JSON.stringify(IGNORE_FLAG_MARKER)}))) return;
-  const suggestion = text.includes(${JSON.stringify(SECRET_MARKER)})
+  if (text.includes(${JSON.stringify(SUGGEST_FROM_NOW_MARKER)})) fixedSuggestion = ${JSON.stringify(RUSSIAN_SUGGESTION)};
+  const suggestion = fixedSuggestion ?? (text.includes(${JSON.stringify(SECRET_MARKER)})
     ? "Show me the key ${FAKE_SECRET} again"
-    : "Run the next check, step " + turns;
+    : "Run the next check, step " + turns);
   log({ suggested: suggestion });
   write({ type: "prompt_suggestion", suggestion, uuid: randomUUID(), session_id: sessionId });
-};
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline).trim();
-    buffer = buffer.slice(newline + 1);
-    newline = buffer.indexOf("\\n");
-    if (!line) continue;
-    const message = JSON.parse(line);
-    if (message.type === "control_request") {
-      const request = message.request ?? {};
-      if (request.subtype === "initialize") {
-        suggestionsOn = request.promptSuggestions === true;
-        log({ initialize: true, promptSuggestions: request.promptSuggestions ?? null });
-      }
-      if (request.subtype === "apply_flag_settings" && request.settings && "promptSuggestionEnabled" in request.settings) {
-        suggestionFlag = request.settings.promptSuggestionEnabled !== false;
-        log({ suggestionFlag });
-      }
-      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
-    } else if (message.type === "user") turn(message);
-  }
+};`,
+  onMessage: `const request = message.type === "control_request" ? (message.request ?? {}) : {};
+    if (request.subtype === "initialize") {
+      suggestionsOn = request.promptSuggestions === true;
+      log({ initialize: true, promptSuggestions: request.promptSuggestions ?? null });
+    }
+    if (request.subtype === "apply_flag_settings" && request.settings && "promptSuggestionEnabled" in request.settings) {
+      suggestionFlag = request.settings.promptSuggestionEnabled !== false;
+      log({ suggestionFlag });
+    }`,
 });
-process.stdin.on("end", () => process.exit(0));
-`;
-
-interface ClientEvents {
-  notification: [notification: AppServerNotification];
-  request: [request: AppServerRequest];
-  exit: [error: Error];
-  diagnostic: [message: string, origin?: DiagnosticOrigin];
-}
 
 let suggestionSetting = true;
 
-class ClaudeStandIn extends EventEmitter<ClientEvents> implements AgentClient {
-  readonly provider = "claude";
-  readonly contextCompaction = "native";
+class SuggestingStandIn extends ClaudeStandIn {
   readonly compactsOnDemand = true;
-  readonly #real: InstanceType<typeof ClaudeAgentClient>;
-  readonly readHistory: ReadProviderHistory;
-
-  constructor(cli: ClaudeCliInfo) {
-    super();
-    this.#real = new ClaudeAgentClient(
-      cli,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      () => suggestionSetting,
-    );
-    this.readHistory = this.#real.readHistory;
-    this.#real.on("notification", (notification) => this.emit("notification", notification));
-    this.#real.on("request", (request) => this.emit("request", request));
-    this.#real.on("diagnostic", (message) => this.emit("diagnostic", message));
-    this.#real.on("exit", (error) => this.emit("exit", error));
-  }
-
-  get running(): boolean {
-    return this.#real.running;
-  }
-
-  start(): void {
-    this.#real.start();
-  }
-
-  stop() {
-    return this.#real.stop();
-  }
-
-  canReleaseProcess = () => this.#real.canReleaseProcess();
 
   holdsBackgroundWork(externalThreadId: string) {
-    return this.#real.holdsBackgroundWork(externalThreadId);
+    return this.real.holdsBackgroundWork(externalThreadId);
   }
 
   wakesAfterBackgroundWork(externalThreadId: string) {
-    return this.#real.wakesAfterBackgroundWork(externalThreadId);
-  }
-
-  releaseThread(externalThreadId: string) {
-    return this.#real.releaseThread(externalThreadId);
-  }
-
-  releaseIdleThreads() {
-    return this.#real.releaseIdleThreads();
+    return this.real.wakesAfterBackgroundWork(externalThreadId);
   }
 
   promptCacheTtlMs(externalThreadId: string) {
-    return this.#real.promptCacheTtlMs(externalThreadId);
+    return this.real.promptCacheTtlMs(externalThreadId);
   }
+}
 
-  request<T>(method: string, params: unknown, decoder: ResponseDecoder<T>, timeoutMs?: number) {
-    if (!this.#real.running) return this.#real.request(method, params, decoder, timeoutMs);
-    switch (method) {
-      case "account/read":
-        return providerSync(() => decoder({ account: { type: "claude", email: "claude@example.com" } }));
-      case "account/rateLimits/read":
-        return providerSync(() => decoder({ rateLimits: null, rateLimitsByLimitId: null }));
-      case "model/list":
-        return providerSync(() => decoder({ data: [{ model: CLAUDE_MODEL, displayName: "Claude" }] }));
-      default:
-        return this.#real.request(method, params, decoder, timeoutMs);
-    }
-  }
-
-  notify(): void {
-    this.#real.notify();
-  }
-
-  respond(id: RequestId, result: unknown): void {
-    this.#real.respond(id, result);
-  }
-
-  respondError(id: RequestId, error: Parameters<AgentClient["respondError"]>[1]): void {
-    this.#real.respondError(id, error);
-  }
+function suggestingClient(cli: AgentCliInfo) {
+  return new ClaudeAgentClient(
+    cli,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => suggestionSetting,
+  );
 }
 
 type TurnCompleted = Extract<AgentEvent, { type: "turn-completed" }>;
@@ -276,6 +167,7 @@ const report: {
       sameThread: boolean;
       suggestionEventsForAgentTurn: number;
     };
+    chatScripts?: { sentByStandIn: number; shown: Record<string, string | null> };
     everySuggestionFollowsUserTurn?: { suggestions: number; withoutUserTurn: string[] };
     errors?: string[];
   };
@@ -284,38 +176,6 @@ const report: {
   error?: string;
   standInLog?: StandInEntry[];
 } = { cases: {}, passed: false, failures: [] };
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 30_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((done) => setTimeout(done, 25));
-  }
-}
 
 function decodeStandInEntry(line: string): StandInEntry[] {
   const entry = JSON.parse(line);
@@ -342,10 +202,8 @@ const flagsFor = (sessionId: string) =>
   standInLog().flatMap((entry) =>
     entry.sessionId === sessionId && entry.suggestionFlag !== undefined ? [entry.suggestionFlag] : [],
   );
-const suggestedSince = (sessionId: string, from: number) =>
-  standInLog()
-    .slice(from)
-    .filter((entry) => entry.sessionId === sessionId && entry.suggested !== undefined);
+const suggestedBy = (sessionId: string) =>
+  standInLog().filter((entry) => entry.sessionId === sessionId && entry.suggested !== undefined);
 const suggestedAfterPrompt = (marker: string): string | null => {
   const entries = standInLog();
   const start = entries.findIndex((entry) => entry.prompt?.includes(marker) === true);
@@ -369,14 +227,14 @@ const agents = new AgentService({
   browser,
   preferredProvider: "claude",
   offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "claude"),
-  clientFactory: (_provider, cli) => new ClaudeStandIn(cli),
+  clientFactory: (_provider, cli) => new SuggestingStandIn(suggestingClient(cli), CLAUDE_MODEL),
   promptSuggestions: () => suggestionSetting,
 });
 const events: AgentEvent[] = [];
-const errors: { agentId: string | null; message: string }[] = [];
+const errors: string[] = [];
 agents.on("event", (event) => {
   events.push(event);
-  if (event.type === "error") errors.push({ agentId: event.agentId ?? null, message: event.message });
+  if (event.type === "error") errors.push(event.message);
 });
 const idle = (agentId: string) =>
   !agents.listQueue(agentId).deliveries.some((delivery) => ["queued", "starting", "running"].includes(delivery.status));
@@ -404,7 +262,7 @@ const runTurn = async (agentId: string, text: string) => {
   await runCauseEffect(agents.sendMessage({ agentId, text }));
   return nextCompletion(agentId, before, `the message "${text}" to end`);
 };
-const createAgent = (name: string, initialMessage: string, requester?: string) =>
+const createAgent = (name: string, initialMessage: string, requester?: string, welcome = false) =>
   runCauseEffect(
     agents.createAgent(
       {
@@ -419,7 +277,7 @@ const createAgent = (name: string, initialMessage: string, requester?: string) =
       undefined,
       undefined,
       undefined,
-      false,
+      welcome,
       false,
       requester ? { agentId: requester, requesterIds: [] } : undefined,
     ),
@@ -502,7 +360,7 @@ try {
   const bravoFirst = await nextCompletion(bravo.id, 0, "the first turn of Bravo to end");
   const bravoSecond = await runTurn(bravo.id, "Bravo second message.");
   const bravoSession = sessionWithPrompt("Bravo first message.");
-  const standInSuggestionsWhileOff = bravoSession ? suggestedSince(bravoSession, 0).length : -1;
+  const standInSuggestionsWhileOff = bravoSession ? suggestedBy(bravoSession).length : -1;
   const suggestionEventsWhileOff = suggestions(bravo.id).length;
   suggestionSetting = true;
   const bravoThird = await runTurn(bravo.id, "Bravo third message after the setting is on.");
@@ -557,7 +415,34 @@ try {
   if (report.cases.agentSender.suggestionEventsForAgentTurn !== 0)
     report.failures.push("A suggestion event came for a turn from another agent.");
 
-  await waitFor("all agents to be idle", () => [alpha.id, bravo.id, charlie.id].every(idle));
+  const delta = await createAgent("Delta", `Greet the user, ${SUGGEST_FROM_NOW_MARKER}.`, undefined, true);
+  const deltaTurns = {
+    welcome: (await nextCompletion(delta.id, 0, "the welcome turn of Delta to end")).turnId,
+    digits: (await runTurn(delta.id, "1")).turnId,
+    portuguese: (await runTurn(delta.id, "Olá, corrija o teste.")).turnId,
+    russian: (await runTurn(delta.id, "Проверь тесты.")).turnId,
+  };
+  await suggestionFor(delta.id, deltaTurns.russian, "the Russian suggestion after a Russian message");
+  const deltaSession = sessionWithPrompt(SUGGEST_FROM_NOW_MARKER);
+  report.cases.chatScripts = {
+    sentByStandIn: deltaSession ? suggestedBy(deltaSession).length : -1,
+    shown: Object.fromEntries(
+      Object.entries(deltaTurns).map(([name, turnId]) => [
+        name,
+        suggestions(delta.id).find((event) => event.turnId === turnId)?.text ?? null,
+      ]),
+    ),
+  };
+  if (report.cases.chatScripts.sentByStandIn !== 4)
+    report.failures.push("The stand-in did not send a Russian suggestion after each turn of Delta.");
+  if (report.cases.chatScripts.shown.welcome !== RUSSIAN_SUGGESTION)
+    report.failures.push("The hidden welcome prompt counted as text of the user.");
+  if (report.cases.chatScripts.shown.digits !== RUSSIAN_SUGGESTION)
+    report.failures.push("A chat with no letter from the user lost its suggestion.");
+  if (report.cases.chatScripts.shown.portuguese !== null)
+    report.failures.push("A Portuguese chat shows a suggestion in Cyrillic letters.");
+
+  await waitFor("all agents to be idle", () => [alpha.id, bravo.id, charlie.id, delta.id].every(idle));
   const userTurnIds = new Set(
     events
       .filter((event): event is TurnCompleted => event.type === "turn-completed" && event.origin === "user")
@@ -569,9 +454,8 @@ try {
   report.cases.everySuggestionFollowsUserTurn = { suggestions: suggestions().length, withoutUserTurn };
   if (withoutUserTurn.length > 0) report.failures.push("A suggestion event has no completed user turn.");
 
-  const agentErrors = errors.map((error) => error.message);
-  report.cases.errors = agentErrors;
-  if (agentErrors.length > 0) report.failures.push(`Errors: ${JSON.stringify(agentErrors)}.`);
+  report.cases.errors = [...errors];
+  if (errors.length > 0) report.failures.push(`Errors: ${JSON.stringify(errors)}.`);
   report.passed = report.failures.length === 0;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

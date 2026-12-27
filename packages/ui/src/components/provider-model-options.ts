@@ -2,6 +2,7 @@ import type {
   AgentModelListing,
   AgentProviderId,
   AgentProviderStatus,
+  AgentReasoningEffort,
   AgentStatus,
   ClientAgentModelOption,
   CustomProviderHarness,
@@ -16,11 +17,12 @@ import {
   isFreeOpencodeModel,
   isFreeOpencodeModelName,
   isKnownAgentProvider,
+  isReasoningEffort,
 } from "@openbot/contracts/ipc";
 import type { AppTextKey, AppTranslate } from "@openbot/i18n";
 import { currentText } from "../text";
 
-const EFFORT_LABELS: Partial<Record<string, AppTextKey>> = {
+export const REASONING_LABEL = {
   none: "provider.effort.none",
   minimal: "provider.effort.minimal",
   low: "provider.effort.low",
@@ -30,7 +32,7 @@ const EFFORT_LABELS: Partial<Record<string, AppTextKey>> = {
   max: "provider.effort.max",
   ultra: "provider.effort.ultra",
   persistent: "provider.effort.persistent",
-};
+} as const satisfies Record<AgentReasoningEffort, AppTextKey>;
 
 export interface PickerModel {
   id: string;
@@ -48,11 +50,20 @@ export interface PickerModelGroup {
 }
 
 const SERVICE_NAMES = new Map([
+  ["ai", "AI"],
   ["chatgpt", "ChatGPT"],
+  ["cn", "CN"],
   ["gemini", "Gemini"],
   ["github", "GitHub"],
   ["github-copilot", agentProviderName("copilot")],
+  ["huggingface", "Hugging Face"],
+  ["minimax", "MiniMax"],
+  ["moonshotai", "Moonshot AI"],
+  ["nvidia", "NVIDIA"],
   ["openai", "OpenAI"],
+  ["opencode", "OpenCode"],
+  ["xai", "xAI"],
+  ["zai", "Z.ai"],
 ]);
 
 function providerLabel(id: string): string {
@@ -62,7 +73,9 @@ function providerLabel(id: string): string {
   if (title) return title;
   const words = id.split(/[-_\s]+/);
   if (words.at(-1) === "") words.pop();
-  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+  return words
+    .map((word) => SERVICE_NAMES.get(word.toLowerCase()) ?? word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
 }
 
 function modelGroupName(model: PickerModel) {
@@ -125,10 +138,8 @@ export function pickerModels(
     const match = /^(.*)\/(none|minimal|low|medium|high|xhigh|max|ultra)$/.exec(model.id);
     const [, baseId, effort] = match ?? [];
     const base = baseId === undefined ? undefined : byId.get(baseId);
-    if (!base || effort === undefined || model.name !== `${base.name} (${effort})`) continue;
-    const label = EFFORT_LABELS[effort];
-    const name = label ? t(label) : effort.charAt(0).toUpperCase() + effort.slice(1);
-    variants.set(base.id, [...(variants.get(base.id) ?? []), { id: model.id, name }]);
+    if (!base || !isReasoningEffort(effort) || model.name !== `${base.name} (${effort})`) continue;
+    variants.set(base.id, [...(variants.get(base.id) ?? []), { id: model.id, name: t(REASONING_LABEL[effort]) }]);
     variantIds.add(model.id);
   }
   const labNames = openRouterLabNames(options);
@@ -163,6 +174,8 @@ export function pickerModels(
         if (endpoint) {
           service = endpoint;
           piEndpointModel = true;
+        } else if (separator > 0) {
+          service = providerLabel(model.id.slice(0, separator));
         }
       }
       if (model.provider === "openrouter") {
@@ -273,10 +286,9 @@ export function providerOffersModels(
   status: AgentStatus,
   models: readonly ClientAgentModelOption[],
   provider: AgentProviderId,
-  runtime?: ProviderRuntimeStatus,
 ): boolean {
   return (
     !providerTurnedOff(status, provider) &&
-    providerUsable(providerAvailability(status, models, provider, currentText().t), runtime)
+    providerUsable(providerAvailability(status, models, provider, currentText().t))
   );
 }

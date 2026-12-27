@@ -41,7 +41,8 @@ export const messages = {
   "error.voice.speech.providerRefused": "{provider} menolak membuat audio: {reason}",
   "error.voice.speech.providerUnreachable": "Gagal terhubung ke {provider}. Periksa koneksi.",
   "error.voice.recordingNotKept": "OpenBot gagal menyimpan rekaman suara.",
-  "error.voice.live.timedOut": "Suara langsung Codex tidak dimulai tepat waktu. Coba lagi.",
+  "error.voice.live.timedOut":
+    "Suara langsung Codex tidak dimulai tepat waktu. Periksa koneksi internet dan coba lagi, atau nonaktifkan suara langsung di Pengaturan untuk mengobrol dengan suara.",
   "error.voice.live.failed": "Suara langsung berhenti: {reason}",
   "error.voice.live.disconnected": "Koneksi suara langsung terputus.",
   "error.voice.live.connectionLost": "Koneksi suara langsung terputus. Aktifkan mikrofon untuk memulainya kembali.",
@@ -55,6 +56,10 @@ export const messages = {
   "error.voice.live.unavailable": "OpenAI gagal memulai suara langsung. Masalah ada di pihak OpenAI. Coba lagi nanti.",
   "error.voice.live.refused":
     "OpenAI menolak memulai suara langsung. Coba lagi nanti atau nonaktifkan suara langsung di Pengaturan untuk mengobrol dengan suara.",
+  "error.voice.live.signInRefused":
+    "Suara langsung tidak menerima login Codex. Masuk lagi ke Codex dan pastikan paket ChatGPT mencakup suara, atau nonaktifkan suara langsung di Pengaturan untuk mengobrol dengan suara.",
+  "error.voice.live.limited":
+    "Suara langsung mencapai batas. Coba lagi nanti atau nonaktifkan suara langsung di Pengaturan untuk mengobrol dengan suara.",
   "error.voice.live.off": "Suara langsung Codex nonaktif. Aktifkan di Pengaturan → Suara.",
   "error.voice.geminiLive.off": "Suara langsung Gemini nonaktif. Aktifkan di Pengaturan → Suara.",
   "error.voice.geminiLive.serverKeyRequired":
@@ -74,6 +79,10 @@ export const messages = {
   "error.voice.server.tooLarge": "Jawaban dari {host} terlalu besar.",
   "error.voice.server.modelUnsupported":
     "{host} tidak dapat mentranskripsikan audio dengan {model}. Di Pengaturan → Suara, pilih model dikte lain untuk server suara.",
+  "error.voice.server.speechModelUnsupported":
+    "{host} tidak dapat membacakan balasan dengan {model}. Di Pengaturan → Suara, pilih model balasan lisan lain untuk server suara.",
+  "error.voice.server.noModels": "{host} tidak memiliki model untuk dikte atau balasan lisan. Periksa alamatnya.",
+  "error.voice.server.httpsRequired": "iOS tidak mengizinkan koneksi http:// ke {host}. Gunakan alamat https://.",
   "error.voice.host.preparing": "Server sedang mengunduh model pengenalan ucapannya. Coba lagi dalam beberapa menit.",
   "error.voice.host.notSetUp":
     "Pengenalan ucapan belum disiapkan di server ini. Minta pemiliknya menyiapkannya di Pengaturan → Suara.",

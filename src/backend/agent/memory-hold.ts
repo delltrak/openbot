@@ -1,12 +1,12 @@
-import { sourceText } from "@openbot/i18n/source";
 import { Duration, Effect, Exit, Schedule, Scope } from "effect";
-import type { HostMemory } from "../host-memory";
+import { type HostMemory, lowMemoryWaitText } from "../host-memory";
 import type { ProviderClientOperationError } from "../provider-client-effects";
 
 export interface MemoryHoldHooks {
   scheduleAll(): void;
   retryWaiting(): void;
   releaseIdleThreads(): Effect.Effect<void, ProviderClientOperationError>;
+  releaseExtraIdleThreads(): Effect.Effect<void, ProviderClientOperationError>;
   releaseQuietBackgroundThreads(): Effect.Effect<void, ProviderClientOperationError>;
   releaseIdleBrowserTabs(): Effect.Effect<void>;
   emitError(code: string, error: unknown, agentId?: string): void;
@@ -62,17 +62,14 @@ export class MemoryHold {
     this.#scope = Scope.makeUnsafe();
   }).bind(this);
 
-  mayDrain(_agentId: string): boolean {
+  mayDrain(): boolean {
     return (this.#memory?.level() ?? "ok") === "ok";
   }
 
   held(agentId: string): void {
     if (this.#told.has(agentId)) return;
     this.#told.add(agentId);
-    const message = this.#memory?.hostedPlan
-      ? sourceText("error.agent.lowMemory")
-      : sourceText("error.agent.lowMemoryServer");
-    this.#hooks.emitError("host_memory_low", new Error(message), agentId);
+    this.#hooks.emitError("host_memory_low", new Error(lowMemoryWaitText(this.#memory)), agentId);
   }
 
   reserveTurn(): () => void {
@@ -95,7 +92,7 @@ export class MemoryHold {
       const releases = [this.#hooks.releaseQuietBackgroundThreads()];
       if (critical || this.#told.size > 0) {
         releases.push(this.#hooks.releaseIdleThreads(), this.#hooks.releaseIdleBrowserTabs());
-      }
+      } else releases.push(this.#hooks.releaseExtraIdleThreads());
       if (critical) this.#criticalReleased = true;
       yield* Effect.forEach(
         releases,

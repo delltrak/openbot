@@ -1,17 +1,23 @@
-import { customAgentIdOfModel } from "@openbot/contracts/agent-providers";
+import { agentProviderName, customAgentIdOfModel, providerRunsToolless } from "@openbot/contracts/agent-providers";
 import { developmentStartingModel } from "@openbot/contracts/development-defaults";
-import type { AgentModelId, AgentModelOption, AgentProviderStatus, CreateAgentInput } from "@openbot/contracts/ipc";
-import { defaultProviderModel, PICKER_PROVIDERS } from "@openbot/contracts/ipc";
+import type {
+  AgentModelId,
+  AgentModelOption,
+  AgentProviderStatus,
+  AgentReasoningEffort,
+  CreateAgentInput,
+} from "@openbot/contracts/ipc";
+import { defaultProviderModel, firstChatModel, PICKER_PROVIDERS } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
 import type { AgentProvider } from "../agent-client";
 import { DEFAULT_AGENT_PROVIDER } from "../agent-store";
 import { AgentSettingsRefused } from "./agent-settings-refused";
 import { providerCanRun, providerNotReadyText } from "./model-tools";
-import { providerLabel } from "./thread-items";
 
 export interface ProviderPreference {
   provider: AgentProvider;
   model: AgentModelId | null;
+  effort?: AgentReasoningEffort | undefined;
 }
 
 export interface ModelChoice {
@@ -27,14 +33,27 @@ export function startingModel(
   const listed = (id: AgentModelId) => models.find((model) => model.provider === provider && model.id === id);
   const chosen = preference.model !== null && provider === preference.provider ? listed(preference.model) : null;
   return (
-    chosen ?? listed(defaultProviderModel(provider)) ?? models.find((model) => model.provider === provider) ?? null
+    chosen ??
+    listed(defaultProviderModel(provider)) ??
+    firstChatModel(models.filter((model) => model.provider === provider)) ??
+    null
   );
+}
+
+export function startingEffort({ provider, model }: ModelChoice, preference: ProviderPreference): AgentReasoningEffort {
+  const { effort } = preference;
+  const chosen = provider === preference.provider && model.id === preference.model;
+  return chosen && effort && model.supportedReasoningEfforts.includes(effort) ? effort : model.defaultReasoningEffort;
 }
 
 const LIGHT_MODELS: Partial<Record<AgentProvider, readonly AgentModelId[]>> = {
   claude: ["claude-haiku-5-5"],
   codex: ["gpt-6-luna", "gpt-5.6-luna"],
 };
+
+export function lightModelId(provider: AgentProvider): AgentModelId | undefined {
+  return LIGHT_MODELS[provider]?.[0];
+}
 
 export function lightModel(provider: AgentProvider, models: readonly AgentModelOption[]): AgentModelOption | null {
   for (const id of LIGHT_MODELS[provider] ?? []) {
@@ -52,7 +71,7 @@ export function modelUnavailableError(
 ): AgentSettingsRefused {
   if (provider === undefined) return new AgentSettingsRefused(sourceText("error.agent.modelUnavailable"));
   const customAgentId = provider === "acp" ? customAgentIdOfModel(model) : null;
-  const name = customAgentId ?? providerLabel(provider);
+  const name = customAgentId ?? agentProviderName(provider);
   const row = providers.find((candidate) => candidate.id === provider);
   if (row?.state !== "available") {
     return new AgentSettingsRefused(providerNotReadyText(model, name, row));
@@ -84,19 +103,15 @@ export function creationModel(
       (candidate) => candidate.id === requestedId && (provider === undefined || candidate.provider === provider),
     );
     if (!model) throw modelUnavailableError(requestedId, provider, models, providers);
-    if (provider !== undefined && model.provider !== provider) {
-      throw new Error(sourceText("error.agent.modelProviderMismatch"));
-    }
     return { provider: model.provider, model };
   }
   if (provider === undefined) return null;
   const offered = models.filter(startable);
   const model =
     offered.find((candidate) => candidate.provider === provider && candidate.id === defaultProviderModel(provider)) ??
-    offered.find((candidate) => candidate.provider === provider) ??
-    models.find((candidate) => candidate.provider === provider) ??
-    null;
-  if (!model) throw new Error(sourceText("error.provider.noModelNamed", { provider: providerLabel(provider) }));
+    firstChatModel(offered.filter((candidate) => candidate.provider === provider)) ??
+    firstChatModel(models.filter((candidate) => candidate.provider === provider));
+  if (!model) throw new Error(sourceText("error.provider.noModelNamed", { provider: agentProviderName(provider) }));
   return { provider, model };
 }
 
@@ -152,11 +167,13 @@ export function workflowProvider(
   providers: readonly AgentProviderStatus[],
   models: readonly AgentModelOption[],
 ): AgentProvider {
-  if (starting !== DEFAULT_AGENT_PROVIDER || !builtInDefault(preference)) return starting;
-  if (providerCanRun(starting, providers)) return starting;
+  const runsSteps = providerRunsToolless(starting);
+  if (runsSteps && (starting !== DEFAULT_AGENT_PROVIDER || !builtInDefault(preference))) return starting;
+  if (runsSteps && providerCanRun(starting, providers)) return starting;
   return (
     PICKER_PROVIDERS.find(
       (provider) =>
+        providerRunsToolless(provider) &&
         providers.some((candidate) => candidate.id === provider && candidate.state === "available") &&
         models.some((model) => model.provider === provider),
     ) ?? starting

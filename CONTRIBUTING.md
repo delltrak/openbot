@@ -29,16 +29,15 @@ To propose one, open a [feature request](https://github.com/openbot-hub/openbot/
 and wait. A maintainer adds `approved` when the change fits OpenBot. Then link the issue in your
 pull request with `Closes #<number>`.
 
-The `Contribution policy` workflow applies these labels:
+No workflow checks this rule on a pull request, and no workflow closes a pull request.
+
+These labels show the state of an issue:
 
 | Label | Meaning |
 | --- | --- |
-| `external` | The author is outside the organization. The workflow adds it. |
-| `needs-approved-issue` | A maintainer decided that the pull request needs an approved issue. The `Contribution policy` check fails until the pull request closes an issue with the `approved` label. If it does not do this in 7 days, the workflow closes the pull request. |
-| `approved` | A maintainer accepts the issue. Pull requests that close it pass the check. |
-| `policy-exempt` | A maintainer turned off the check for this pull request. |
-
-A maintainer who reopens a closed pull request starts a new 7-day period.
+| `external` | The author is outside the organization. The `Contribution policy` workflow adds it to a new issue. |
+| `approved` | A maintainer accepts the issue, so you can write code for it. |
+| `invalid` | The issue did not come from a form, or a required answer is empty. The `Contribution policy` workflow adds it and closes the issue. |
 
 ## Before opening an issue
 
@@ -174,7 +173,7 @@ they fit. Each prompt has a limit of 180,000 bytes, including rules, PR details 
 This leaves space for the CLI to add its own text. The runner masks known keys, bearer tokens and
 quoted credential values before it divides a diff. If three lines of context still do not fit, the
 runner reviews the changes in sections, one at a time. It keeps file changes together when possible.
-The first section also checks open findings. All sections share a 15-minute limit. Each must return
+The first section also checks open findings. All sections share a 75-minute limit. Each must return
 a valid result with the unique code at the end of its prompt. A missing code or a failed section
 leaves the previous report in place.
 For a review with multiple sections, `meta.sections` gives the total and `meta.completed` gives the
@@ -226,7 +225,7 @@ original commit messages, prior findings or expected answers.
 - Read `.openbot-build/norbiai-review-bench-*.json`. Only a complete live run gives a score.
   A match needs a blocker in the expected file and line range. Its text must match patterns for
   both the trigger and the failure. The PR title alone cannot give a match.
-  `failedReviews` lists reviews that did not complete, for example after the 15-minute limit. A
+  `failedReviews` lists reviews that did not complete, for example after the 75-minute limit. A
   failed review counts as a miss or as a blocked fix. `missed` lists cases without a match.
   `blockedAfterFix` lists fixes with any blocker.
   `repeatedAfterFix` lists fixes that still match the original issue. Check the recorded findings

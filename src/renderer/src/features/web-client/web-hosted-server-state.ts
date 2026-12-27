@@ -33,7 +33,7 @@ export function createWebHostedServers(options: WebHostedServersOptions) {
     ownsHostedServer: () => false,
     planDeletesAt: (_serverId: string): null => null,
     refresh: async () => false,
-    renewPlan: (serverId: string) => openServerPlanCheckout(calls.openCheckout, serverId),
+    renewPlan: (serverId: string) => openServerPlanCheckout(calls.openCheckout, serverId, undefined),
     addServer,
     closeAddServer: () => setAddServer(null),
     /** The plus button opens the join dialog. Hosted plans belong to the cloud account. */

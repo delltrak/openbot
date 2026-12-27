@@ -1,9 +1,11 @@
-import { isFixedSourceText, sourceText } from "@openbot/i18n/source";
+import { agentProviderName } from "@openbot/contracts/agent-providers";
+import { isFixedSourceText, matchingSourceKeys, sourceText } from "@openbot/i18n/source";
 import { redactText } from "@openbot/logging";
 import { type CauseCode, classifyFailure } from "@openbot/telemetry";
+import { shownFailureDetail } from "../acp-flavor";
 import type { AgentProvider } from "../agent-client";
+import { ProviderReportedError } from "./profile-generation";
 import { isSpentBalanceDiagnostic } from "./provider-diagnostics";
-import { providerLabel } from "./thread-items";
 
 const PROVIDER_REASON_LIMIT = 300;
 
@@ -21,10 +23,55 @@ export function workflowGenerationError(
   const providerError = workflowProviderError(failure, provider, sourceText("error.workflow.modelTimedOut"));
   if (providerError) return providerError;
   if (failure?.message === sourceText("error.agent.profileToolUse")) return sourceText("error.workflow.modelToolUse");
-  const reason = failure?.message === sourceText("error.agent.profileFailed") ? providerReason(failure, redact) : null;
+  if (failure?.message === sourceText("error.agent.profileDisconnected"))
+    return providerRefusal(failure, null) ?? sourceText("error.workflow.modelStopped");
+  const turnFailed = failure?.message === sourceText("error.agent.profileFailed");
+  const reported = turnFailed ? failure?.cause : failure;
+  const said = reported instanceof Error ? providerText(reported, redact) : "";
+  const ownText = isFixedSourceText(said);
+  const reason = turnFailed && !ownText ? shortReason(said) : null;
   const refusal = providerRefusal(failure, reason);
   if (refusal) return refusal;
-  return reason ? sourceText("error.workflow.providerRefused", { reason }) : sourceText("error.workflow.modelFailed");
+  const chatText = turnFailed ? stepTextOfChatText(said) : null;
+  if (chatText) return chatText;
+  if (reason) return sourceText("error.workflow.providerRefused", { reason });
+  if (!ownText) return sourceText("error.workflow.modelFailed");
+  const causeCode = reported instanceof ProviderReportedError ? reported.causeCode : null;
+  return stepCauseText(causeCode) ?? (isProviderText(said) ? said : sourceText("error.workflow.modelFailed"));
+}
+
+function stepTextOfChatText(said: string): string | null {
+  const keys = matchingSourceKeys(said);
+  if (keys.length !== 1) return null;
+  switch (keys[0]) {
+    case "error.provider.acpProcessStopped":
+    case "error.provider.piThreadStopped":
+    case "error.provider.hermesConnectionLost":
+      return sourceText("error.workflow.modelStopped");
+    case "error.provider.acpNoAnswer":
+      return sourceText("error.workflow.modelNoAnswer");
+    case "error.provider.opencodeContextFull":
+      return sourceText("error.workflow.inputTooLong");
+  }
+  return null;
+}
+
+function stepCauseText(causeCode: CauseCode | null): string | null {
+  switch (causeCode) {
+    case "model_not_found":
+      return sourceText("error.workflow.modelUnavailable");
+    case "content_blocked":
+      return sourceText("error.workflow.contentBlocked");
+    case "context_too_long":
+      return sourceText("error.workflow.inputTooLong");
+    case "empty_answer":
+      return sourceText("error.workflow.modelNoAnswer");
+  }
+  return null;
+}
+
+function isProviderText(text: string): boolean {
+  return matchingSourceKeys(text).some((key) => key.startsWith("error.provider."));
 }
 
 export function workflowMediaError(cause: unknown, provider: AgentProvider): string {
@@ -34,23 +81,31 @@ export function workflowMediaError(cause: unknown, provider: AgentProvider): str
   return workflowProviderError(failure, provider, failed) ?? failed;
 }
 
+export function workflowMediaStoreError(cause: unknown): string {
+  const text = cause instanceof Error ? cause.message : "";
+  return matchingSourceKeys(text).some((key) => MEDIA_STORE_TEXTS.has(key))
+    ? text
+    : sourceText("error.workflow.mediaFailed");
+}
+
+const MEDIA_STORE_TEXTS: ReadonlySet<string> = new Set([
+  "error.attachment.namedFileTooLarge",
+  "error.backend.generatedImageTooLarge",
+  "error.backend.generatedVideoTooLarge",
+]);
+
 const MEDIA_ANSWER_LENGTH = 500;
 
 export function workflowMediaAnswerError(answer: string): string {
-  const characters = Array.from(redactText(answer).replace(/\s+/gu, " ").trim());
-  if (characters.length === 0) return sourceText("error.workflow.mediaFailed");
-  const text =
-    characters.length > MEDIA_ANSWER_LENGTH
-      ? `${characters.slice(0, MEDIA_ANSWER_LENGTH - 1).join("")}…`
-      : characters.join("");
-  return sourceText("error.workflow.mediaNotMade", { answer: text });
+  const text = shownFailureDetail(redactText(answer).replace(/\s+/gu, " ").trim(), MEDIA_ANSWER_LENGTH);
+  return text ? sourceText("error.workflow.mediaNotMade", { answer: text }) : sourceText("error.workflow.mediaFailed");
 }
 
 function workflowProviderError(failure: Error | null, provider: AgentProvider, timedOut: string): string | null {
   const providerCause = failure?.cause instanceof Error ? classifyFailure(failure.cause) : "unknown";
   switch (providerCause === "unknown" ? classifyFailure(failure) : providerCause) {
     case "authentication":
-      return sourceText("error.provider.signInExpired", { provider: providerLabel(provider) });
+      return sourceText("error.provider.signInExpired", { provider: agentProviderName(provider) });
     case "model_not_found":
       return sourceText("error.workflow.modelUnavailable");
     case "rate_limit":
@@ -113,17 +168,15 @@ function providerRefusal(failure: Error | null, reason: string | null): string |
   }
 }
 
-function providerReason(failure: Error, redact: (text: string) => string): string | null {
-  const said = failure.cause instanceof Error ? failure.cause.message : "";
-  const text = redact(said)
+function providerText(reported: Error, redact: (text: string) => string): string {
+  return redact(reported.message)
     .replace(/\s+/gu, " ")
     .trim()
     .replace(/^(?:[A-Za-z]*Error:\s*)+/u, "");
-  if (!text || isFixedSourceText(text)) return null;
-  const characters = Array.from(text);
-  return characters.length > PROVIDER_REASON_LIMIT
-    ? `${characters.slice(0, PROVIDER_REASON_LIMIT - 1).join("")}…`
-    : text;
+}
+
+function shortReason(text: string): string | null {
+  return text ? shownFailureDetail(text, PROVIDER_REASON_LIMIT) : null;
 }
 
 function unhandledCause(_cause: never): null {

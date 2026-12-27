@@ -20,6 +20,7 @@ export const messages = {
   "email.list.label": "스레드",
   "email.list.empty": "메일 없음",
   "email.list.noMatch": "일치하는 메일 없음",
+  "email.list.unsearchable": "{mailboxes}의 메일 서버는 메일을 검색할 수 없어요. 메일 서비스의 웹메일에서 검색하세요.",
   "email.list.clear": "검색 및 필터 지우기",
   "email.list.loading": "메일 불러오는 중",
 
@@ -216,6 +217,9 @@ export const messages = {
   "email.compose.send": "보내기",
   "email.compose.sent": "보냈어요",
   "email.compose.saveFailed": "임시저장 실패",
+  "email.compose.senderReplaced": "{address}에서 보냈어요",
+  "email.compose.senderReplacedHint":
+    "Gmail이 {alias} 주소를 사용하지 않았어요. Gmail의 설정 > 계정 > 다른 주소에서 메일 보내기에서 주소가 추가되고 인증되었는지 확인하세요.",
   "email.compose.failed": "이메일을 보낼 수 없어요.",
   "email.compose.tooManyRecipients": "받는 사람, 참조, 숨은 참조에 주소를 {limit}개 이하로 입력하세요.",
   "email.compose.invalidRecipients": "빨간색 주소를 수정하세요.",

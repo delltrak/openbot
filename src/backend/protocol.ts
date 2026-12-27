@@ -1,4 +1,5 @@
 import {
+  type AccountUsageMoney,
   type AgentProviderId,
   isAgentProvider,
   PROVIDER_USAGE_RESET_OUTCOMES,
@@ -13,6 +14,7 @@ import {
   isOneOf,
   isString,
 } from "@openbot/contracts/runtime-values";
+import { piOpenBotToolName } from "./pi-mcp-names";
 
 export type RequestId = string | number;
 
@@ -56,6 +58,9 @@ export interface DynamicToolResult {
   success: boolean;
 }
 
+export const TEXT_ONLY_MODEL_IMAGE_NOTE =
+  "No picture is included: the current model reads only text. Work from the text that this tool and other tools return.";
+
 export interface AppServerNotification {
   method: string;
   params: unknown;
@@ -69,6 +74,7 @@ export interface AppServerRequest {
   detachAfterMs?: number;
   subagent?: true;
   answerBeforeMs?: number;
+  timedOut?: AbortSignal;
 }
 
 export const PROVIDER_STOPPED_WAITING = "provider-stopped-waiting";
@@ -76,6 +82,13 @@ export const PROVIDER_STOPPED_WAITING = "provider-stopped-waiting";
 export const CLAUDE_API_KEY_ACCOUNT_TYPE = "claude-api-key";
 
 export const CLAUDE_CLI_API_KEY_ACCOUNT_TYPE = "claude-cli-api-key";
+
+export const CREDENTIAL_REFUSAL_KINDS = ["sign-in", "saved-key", "variable"] as const;
+
+export interface CredentialRefusal {
+  readonly kind: (typeof CREDENTIAL_REFUSAL_KINDS)[number];
+  readonly reason: string;
+}
 
 export const CODEX_MODEL_PROVIDER_ACCOUNT_TYPE = "codex-model-provider";
 
@@ -89,6 +102,7 @@ export interface AccountReadResult {
     email?: string | null | undefined;
     planType?: string | null | undefined;
     organization?: string | null | undefined;
+    apiHost?: string | undefined;
   };
   requiresOpenaiAuth: boolean;
 }
@@ -149,7 +163,9 @@ export interface AccountRateLimitGroupResult {
 export interface AccountRateLimitsReadResult {
   rateLimits?: AccountRateLimitResult | null | undefined;
   groups?: AccountRateLimitGroupResult[] | undefined;
+  modelWindows?: AccountRateLimitGroupResult[] | undefined;
   tertiary?: AccountRateLimitWindowResult | undefined;
+  money?: AccountUsageMoney[] | undefined;
   sharedQuotaWith?: AgentProviderId | undefined;
   rateLimitsByLimitId?: Record<string, AccountRateLimitResult | undefined> | null | undefined;
   rateLimitResetCredits?: { availableCount: number } | null | undefined;
@@ -164,19 +180,12 @@ export interface ThreadItem {
   text?: string;
   content?: Array<{ type: string; text?: string }>;
   status?: string;
+  returnedPicture?: boolean;
   [key: string]: unknown;
-}
-
-interface TurnRecord {
-  id: string;
-  status?: string;
-  startedAt?: number;
-  items?: ThreadItem[];
 }
 
 interface ThreadRecord {
   id: string;
-  turns?: TurnRecord[];
 }
 
 export interface ThreadResponse {
@@ -201,7 +210,9 @@ export interface ModelListResponse {
     displayName?: string;
     defaultReasoningEffort?: string;
     supportedReasoningEfforts?: Array<{ reasoningEffort?: string }>;
+    listsNoReasoningEffort?: true;
     reasoningEffortConfigurable?: boolean;
+    reasoningEffortsPending?: boolean;
     hidden?: boolean;
     upgrade?: string;
     serviceTiers?: Array<{ id: string; name?: string }>;
@@ -231,6 +242,7 @@ export function decodeModelListResponse(value: unknown): ModelListResponse {
       ...(isBoolean(item.reasoningEffortConfigurable)
         ? { reasoningEffortConfigurable: item.reasoningEffortConfigurable }
         : {}),
+      ...(item.reasoningEffortsPending === true ? { reasoningEffortsPending: true } : {}),
       ...(Array.isArray(item.serviceTiers)
         ? {
             serviceTiers: item.serviceTiers
@@ -250,6 +262,7 @@ export function decodeModelListResponse(value: unknown): ModelListResponse {
               .flatMap((effort) =>
                 isString(effort.reasoningEffort) ? [{ reasoningEffort: effort.reasoningEffort }] : [],
               ),
+            ...(item.supportedReasoningEfforts.length === 0 ? { listsNoReasoningEffort: true as const } : {}),
           }
         : {}),
     })),
@@ -274,12 +287,14 @@ export function decodeAccountReadResult(value: unknown): AccountReadResult {
   const email = optionalString(accountRecord, "email");
   const planType = optionalString(accountRecord, "planType");
   const organization = optionalString(accountRecord, "organization") ?? optionalString(accountRecord, "workspaceName");
+  const apiHost = optionalString(accountRecord, "apiHost");
   return {
     account: {
       type: requiredString(accountRecord, "type"),
       ...(email === undefined ? {} : { email }),
       ...(planType === undefined ? {} : { planType }),
       ...(organization === undefined ? {} : { organization }),
+      ...(apiHost ? { apiHost } : {}),
     },
     requiresOpenaiAuth: requiresOpenaiAuth === undefined ? false : recordBoolean(record, "requiresOpenaiAuth"),
   };
@@ -331,6 +346,7 @@ export function decodeAccountRateLimitsReadResult(value: unknown): AccountRateLi
   const rateLimitsByLimitId = decodeRateLimitsById(record.rateLimitsByLimitId);
   const rateLimitResetCredits = decodeRateLimitResetCredits(record.rateLimitResetCredits);
   const groups = decodeRateLimitGroups(record.groups);
+  const modelWindows = decodeRateLimitGroups(record.modelWindows);
   const signedInEmail = optionalString(record, "signedInEmail");
   const { sharedQuotaWith } = record;
   if (sharedQuotaWith !== undefined && !isAgentProvider(sharedQuotaWith))
@@ -340,6 +356,7 @@ export function decodeAccountRateLimitsReadResult(value: unknown): AccountRateLi
     ...(tertiary ? { tertiary } : {}),
     ...(rateLimitsByLimitId === undefined ? {} : { rateLimitsByLimitId }),
     ...(groups === undefined ? {} : { groups }),
+    ...(modelWindows === undefined ? {} : { modelWindows }),
     ...(sharedQuotaWith === undefined ? {} : { sharedQuotaWith }),
     ...(rateLimitResetCredits === undefined ? {} : { rateLimitResetCredits }),
     ...(signedInEmail ? { signedInEmail } : {}),
@@ -383,20 +400,7 @@ export function decodeTurnResponse(value: unknown): TurnResponse {
 }
 
 function decodeThreadRecord(value: unknown): ThreadRecord {
-  const record = decodeRecord(value, "thread");
-  const turns = Array.isArray(record.turns) ? record.turns.map(decodeTurnRecord) : undefined;
-  return { id: requiredString(record, "id"), ...(turns ? { turns } : {}) };
-}
-
-function decodeTurnRecord(value: unknown): TurnRecord {
-  const record = decodeRecord(value, "thread turn");
-  const items = Array.isArray(record.items) ? record.items.map(decodeThreadItem) : undefined;
-  const status = optionalString(record, "status");
-  return {
-    id: requiredString(record, "id"),
-    ...(status !== undefined && status !== null ? { status } : {}),
-    ...(items ? { items } : {}),
-  };
+  return { id: requiredString(decodeRecord(value, "thread"), "id") };
 }
 
 export function decodeThreadItem(value: unknown): ThreadItem {
@@ -464,6 +468,7 @@ function decodeRateLimit(value: unknown): AccountRateLimitResult | null | undefi
 
 function decodeRateLimitCredits(value: unknown): AccountRateLimitResult["credits"] {
   if (value === undefined) return value;
+  if (isDynamicRecord(value) && typeof value.available === "boolean") return { available: value.available };
   if (!isDynamicRecord(value) || typeof value.hasCredits !== "boolean" || typeof value.unlimited !== "boolean")
     return null;
   return { available: value.hasCredits || value.unlimited };
@@ -560,7 +565,8 @@ export function getRecord(record: unknown, key: string): DynamicRecord | null {
 
 export function bridgedToolName(item: ThreadItem): string | null {
   const tool = getString(item, "tool") ?? getString(item, "name");
-  if (tool !== "tool_call" && tool !== "mcp__openbot__tool_call") return null;
+  if (tool !== "tool_call" && tool !== "mcp__openbot__tool_call" && piOpenBotToolName(tool) !== "tool_call")
+    return null;
   const args = getRecord(item, "arguments");
   const name = getString(args, "name") ?? getString(args, "tool");
   return name === null ? null : qualifiedToolName(name);

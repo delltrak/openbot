@@ -1,6 +1,6 @@
 import { cx } from "@openbot/ui/utils";
 import { Match, Switch } from "solid-js";
-import { pluginMonogram } from "../../lib/plugins";
+import { pluginMonogram } from "../../lib/plugin-links";
 
 const AAVE_EYES_PATH =
   "M103.39 133.194c10.89-1.768 18.285-12.03 16.518-22.92-1.768-10.89-12.03-18.285-22.92-16.518-10.89 1.768-18.285 12.029-16.518 22.92 1.768 10.89 12.03 18.285 22.92 16.518Zm52.213 0c10.89-1.768 18.285-12.03 16.517-22.92-1.767-10.89-12.029-18.285-22.919-16.518-10.89 1.768-18.286 12.029-16.518 22.92 1.768 10.89 12.029 18.285 22.92 16.518Z";
@@ -86,25 +86,13 @@ export function PluginLogo(props: PluginLogoProps) {
       }
     >
       <Match when={props.slug === "aave"}>
-        <svg
-          class={cx("plugin-logo", props.class)}
-          viewBox="28 31 197 103"
-          fill="currentColor"
-          aria-hidden="true"
-          data-plugin="aave"
-        >
+        <svg class={cx("plugin-logo", props.class)} viewBox="28 31 197 103" fill="currentColor" aria-hidden="true">
           <path d={AAVE_ARC_PATH} />
           <path d={AAVE_EYES_PATH} />
         </svg>
       </Match>
       <Match when={props.slug === "canva"}>
-        <svg
-          class={cx("plugin-logo", props.class)}
-          viewBox="0 0.5 80 25.7"
-          fill="currentColor"
-          aria-hidden="true"
-          data-plugin="canva"
-        >
+        <svg class={cx("plugin-logo", props.class)} viewBox="0 0.5 80 25.7" fill="currentColor" aria-hidden="true">
           <path d={CANVA_PATH} />
         </svg>
       </Match>
@@ -115,7 +103,6 @@ export function PluginLogo(props: PluginLogoProps) {
             viewBox={mark().viewBox}
             fill="currentColor"
             aria-hidden="true"
-            data-plugin={props.slug}
           >
             <path d={mark().d} />
           </svg>

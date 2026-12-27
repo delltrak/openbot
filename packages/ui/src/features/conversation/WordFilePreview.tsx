@@ -1,4 +1,4 @@
-import { Dynamic, type JSX } from "@solidjs/web";
+import { Dynamic, dynamic, type JSX } from "@solidjs/web";
 import { createMemo, For, Show } from "solid-js";
 import { ScrollEdges } from "../../components/ScrollEdges";
 import { useText } from "../../text";
@@ -23,8 +23,6 @@ const BASE64_CHUNK_SIZE = 0x8000;
 
 export interface WordFilePreviewProps {
   bytes: Uint8Array | null;
-  loading?: boolean;
-  error?: string | null;
   onOpenLink?: ((url: string) => void) | undefined;
   class?: string;
 }
@@ -204,17 +202,18 @@ function WordTable(props: {
       <table class="word-document-table" data-borders={props.borders ? "true" : "false"}>
         <tbody>
           <For each={props.rows}>
-            {(row) => (
-              <tr class="word-document-table-row" data-header={row.header ? "true" : undefined}>
-                <For each={row.cells}>
-                  {(cell) => {
-                    const style = cellCss(cell);
-                    const darkFill = cell.darkBackground ? "true" : undefined;
-                    const rowSpan = cell.rowSpan > 1 ? cell.rowSpan : undefined;
-                    const colSpan = cell.columnSpan > 1 ? cell.columnSpan : undefined;
-                    if (row.header) {
+            {(row) => {
+              const Cell = dynamic(() => (row.header ? "th" : "td"));
+              return (
+                <tr class="word-document-table-row" data-header={row.header ? "true" : undefined}>
+                  <For each={row.cells}>
+                    {(cell) => {
+                      const style = cellCss(cell);
+                      const darkFill = cell.darkBackground ? "true" : undefined;
+                      const rowSpan = cell.rowSpan > 1 ? cell.rowSpan : undefined;
+                      const colSpan = cell.columnSpan > 1 ? cell.columnSpan : undefined;
                       return (
-                        <th
+                        <Cell
                           class="word-document-table-cell"
                           colspan={colSpan}
                           rowspan={rowSpan}
@@ -222,24 +221,13 @@ function WordTable(props: {
                           style={style}
                         >
                           <WordCellParagraphs paragraphs={cell.paragraphs} onOpenLink={props.onOpenLink} />
-                        </th>
+                        </Cell>
                       );
-                    }
-                    return (
-                      <td
-                        class="word-document-table-cell"
-                        colspan={colSpan}
-                        rowspan={rowSpan}
-                        data-dark-fill={darkFill}
-                        style={style}
-                      >
-                        <WordCellParagraphs paragraphs={cell.paragraphs} onOpenLink={props.onOpenLink} />
-                      </td>
-                    );
-                  }}
-                </For>
-              </tr>
-            )}
+                    }}
+                  </For>
+                </tr>
+              );
+            }}
           </For>
         </tbody>
       </table>
@@ -248,7 +236,6 @@ function WordTable(props: {
 }
 
 interface ListTreeGroup {
-  level: number;
   ordered: boolean;
   marker: WordListMarker;
   nodes: ListTreeNode[];
@@ -271,7 +258,6 @@ function buildListGroups(
     if (!current || current.level < minLevel) break;
     const groupLevel = current.level;
     const group: ListTreeGroup = {
-      level: groupLevel,
       ordered: current.ordered,
       marker: current.marker,
       nodes: [],
@@ -280,13 +266,8 @@ function buildListGroups(
       const item = items[index];
       if (!item || item.level < groupLevel) break;
       if (item.level > groupLevel) {
-        const parent = group.nodes.at(-1);
         const [nested, nextIndex] = buildListGroups(items, index, item.level);
-        if (parent) {
-          parent.children.push(...nested);
-        } else {
-          groups.push(...nested);
-        }
+        group.nodes.at(-1)?.children.push(...nested);
         index = nextIndex;
         continue;
       }
@@ -294,7 +275,7 @@ function buildListGroups(
       group.nodes.push({ item, children: [] });
       index += 1;
     }
-    if (group.nodes.length > 0) groups.push(group);
+    groups.push(group);
   }
   return [groups, index];
 }
@@ -409,7 +390,7 @@ function WordPageSheet(props: {
 export function WordFilePreview(props: WordFilePreviewProps) {
   const { t } = useText();
   const parsed = createMemo(() => {
-    if (props.loading || props.error || !props.bytes) return null;
+    if (!props.bytes) return null;
     try {
       return parseWordDocument(props.bytes);
     } catch {
@@ -418,8 +399,6 @@ export function WordFilePreview(props: WordFilePreviewProps) {
   });
 
   const status = () => {
-    if (props.loading) return t("common.loading");
-    if (props.error) return props.error;
     if (props.bytes) return t("preview.document.readFailed");
     return t("preview.unavailable");
   };

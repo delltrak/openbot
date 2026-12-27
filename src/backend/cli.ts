@@ -10,23 +10,30 @@ import { isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger } from "@openbot/logging";
 import { Deferred, Effect, Fiber, Option, Result, type Scope } from "effect";
+import { windowsProxyExceptions } from "./codex-proxy-bypass";
 import { providerCheckTimeoutMs } from "./disk-restore";
 import type { SignInRegion } from "./kimi-region";
 import { limitProcessOutputDrain, type ProcessLaunch } from "./process-launch";
 import { launchedProcessOutput } from "./process-launch-output";
 import { type ProviderClientOperationError, providerCall, providerFailure } from "./provider-client-effects";
 import { PROVIDER_PROCESS_GROUP, readProcessGroupOutput } from "./provider-process-group";
-
-export { compareReleases, isVersion, olderVersion } from "@openbot/contracts/cli-version";
+import { isWindowsFileBlock } from "./windows-file-block";
 
 const execFileAsync = promisify(execFile);
 const logger = createOpenBotLogger("provider-runtime");
 const loggedStartFailures = new Set<string>();
+const managedStartFailures = new Map<string, symbol>();
+const windowsBlockedCopies = new Set<string>();
 const MINIMUM_CODEX_VERSION = [0, 156, 0] as const;
 const MINIMUM_CLAUDE_VERSION = [2, 1, 232] as const;
 const MINIMUM_GROK_VERSION = [1, 0, 5] as const;
 const MINIMUM_CLINE_VERSION = [3, 0, 68] as const;
 const MINIMUM_KIMI_VERSION = [1, 52, 0] as const;
+const HERMES_WINDOWS_HANG_SINCE = "0.22.6";
+const HERMES_WINDOWS_HANG_FIXED = "0.23.6";
+const WINDOWS_STORE_FOLDER = /[\\/]WindowsApps[\\/]/iu;
+const VSCODE_COPILOT_LAUNCHER_FOLDER = "copilot-shim";
+const VSCODE_COPILOT_LAUNCHER_NO_CLI_EXIT_CODES: ReadonlySet<unknown> = new Set([10, 127]);
 const OLDEST_CURSOR_ACP_BUILD = "2026.09.28-64d2043";
 
 interface ResolvedCli {
@@ -34,54 +41,16 @@ interface ResolvedCli {
   version: string;
   launchPath?: string;
   incomplete?: true;
+  windowsProxyExceptions?: readonly string[];
 }
 
-export interface CodexCliInfo extends ResolvedCli {
+export interface AgentCliInfo extends ResolvedCli {
+  source?: "system" | "managed";
+}
+
+export interface CodexCliInfo extends AgentCliInfo {
   source: "system" | "managed";
 }
-
-export interface ClaudeCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export interface GrokCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export interface OpencodeCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export interface AntigravityCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export interface CursorCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export interface ClineCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export interface KimiCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export interface HermesCliInfo extends ResolvedCli {
-  source?: "system" | "managed";
-}
-
-export type AgentCliInfo =
-  | CodexCliInfo
-  | ClaudeCliInfo
-  | GrokCliInfo
-  | OpencodeCliInfo
-  | AntigravityCliInfo
-  | CursorCliInfo
-  | ClineCliInfo
-  | KimiCliInfo
-  | HermesCliInfo;
 
 export class CodexCliError extends Error {
   constructor(
@@ -110,7 +79,7 @@ export type BundledProviderExecutables = Partial<Record<AgentProviderId, string 
 export const resolveCodexCli: CliResolver<CodexCliInfo> = Effect.fn("Cli.resolveCodexCli")(
   function* (input: CliResolveInput = {}): Effect.fn.Return<CodexCliInfo, ProviderClientOperationError> {
     const bundledExecutable =
-      input.bundledExecutable === undefined ? bundledCodexExecutable() : input.bundledExecutable;
+      input.bundledExecutable === undefined ? bundledProviderExecutable("codex") : input.bundledExecutable;
     const candidates = yield* cliCandidates("codex", input.systemCandidates, bundledExecutable, input.launchProcess);
     const failures: CodexCliError[] = [];
     let firstFailedSource: "system" | "managed" | undefined;
@@ -128,14 +97,14 @@ export const resolveCodexCli: CliResolver<CodexCliInfo> = Effect.fn("Cli.resolve
             throw new CodexCliError(sourceText("error.provider.codexOutdated", { version }), "outdated");
           }
 
-          return { executable: candidate.executable, version, source: candidate.source, ...launch };
+          const cli: CodexCliInfo = { executable: candidate.executable, version, source: candidate.source, ...launch };
+          yield* refreshCodexProxyExceptions(cli);
+          return cli;
         }).pipe(Effect.catchDefect((cause) => Effect.fail(providerFailure(cause)))),
       );
       if (Result.isSuccess(attempt)) {
         const cli = attempt.success;
-        if (cli.source === "managed" || cli.executable === configured || (yield* hasCodeModeHost(cli.executable))) {
-          return cli;
-        }
+        if (yield* isCompleteCodex(cli, configured)) return cli;
         incomplete ??= { ...cli, incomplete: true };
         continue;
       }
@@ -171,14 +140,6 @@ export const resolveCodexCli: CliResolver<CodexCliInfo> = Effect.fn("Cli.resolve
   },
   Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
 );
-
-function bundledCodexExecutable(
-  platform = process.platform,
-  architecture = process.arch,
-  resourcesPath: string | null | undefined = process.resourcesPath,
-): string | null {
-  return bundledProviderExecutable("codex", platform, architecture, resourcesPath);
-}
 
 const CODEX_LAUNCHER = /^(?:volta-shim|mise|aqua-proxy)(?:\.exe)?$/iu;
 const CODE_MODE_HOST = process.platform === "win32" ? "codex-code-mode-host.exe" : "codex-code-mode-host";
@@ -301,10 +262,17 @@ const hasCodeModeHost = Effect.fn("Cli.hasCodeModeHost")((executable: string) =>
   }).pipe(Effect.orElseSucceed(() => true)),
 );
 
-export const resolveClaudeCli: CliResolver<ClaudeCliInfo> = Effect.fn("Cli.resolveClaudeCli")(
-  function* (input: CliResolveInput = {}): Effect.fn.Return<ClaudeCliInfo, ProviderClientOperationError> {
+export const isCompleteCodex = Effect.fn("Cli.isCompleteCodex")(function* (
+  cli: Pick<AgentCliInfo, "executable" | "source">,
+  configured = configuredCliPath("codex"),
+) {
+  return cli.source === "managed" || cli.executable === configured || (yield* hasCodeModeHost(cli.executable));
+});
+
+export const resolveClaudeCli: CliResolver<AgentCliInfo> = Effect.fn("Cli.resolveClaudeCli")(
+  function* (input: CliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
     const bundledExecutable =
-      input.bundledExecutable === undefined ? bundledClaudeExecutable() : input.bundledExecutable;
+      input.bundledExecutable === undefined ? bundledProviderExecutable("claude") : input.bundledExecutable;
     const candidates = yield* cliCandidates("claude", input.systemCandidates, bundledExecutable, input.launchProcess);
     const failures: CodexCliError[] = [];
     let firstFailedSource: "system" | "managed" | undefined;
@@ -352,17 +320,10 @@ export const resolveClaudeCli: CliResolver<ClaudeCliInfo> = Effect.fn("Cli.resol
   Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
 );
 
-function bundledClaudeExecutable(
-  platform = process.platform,
-  architecture = process.arch,
-  resourcesPath: string | null | undefined = process.resourcesPath,
-): string | null {
-  return bundledProviderExecutable("claude", platform, architecture, resourcesPath);
-}
-
-export const resolveGrokCli: CliResolver<GrokCliInfo> = Effect.fn("Cli.resolveGrokCli")(
-  function* (input: CliResolveInput = {}): Effect.fn.Return<GrokCliInfo, ProviderClientOperationError> {
-    const bundledExecutable = input.bundledExecutable === undefined ? bundledGrokExecutable() : input.bundledExecutable;
+export const resolveGrokCli: CliResolver<AgentCliInfo> = Effect.fn("Cli.resolveGrokCli")(
+  function* (input: CliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
+    const bundledExecutable =
+      input.bundledExecutable === undefined ? bundledProviderExecutable("grok") : input.bundledExecutable;
     const candidates = yield* cliCandidates("grok", input.systemCandidates, bundledExecutable, input.launchProcess);
     const failures: CodexCliError[] = [];
 
@@ -401,10 +362,10 @@ export const resolveGrokCli: CliResolver<GrokCliInfo> = Effect.fn("Cli.resolveGr
   Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
 );
 
-export const resolveOpencodeCli: CliResolver<OpencodeCliInfo> = Effect.fn("Cli.resolveOpencodeCli")(
-  function* (input: CliResolveInput = {}): Effect.fn.Return<OpencodeCliInfo, ProviderClientOperationError> {
+export const resolveOpencodeCli: CliResolver<AgentCliInfo> = Effect.fn("Cli.resolveOpencodeCli")(
+  function* (input: CliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
     const bundledExecutable =
-      input.bundledExecutable === undefined ? bundledOpencodeExecutable() : input.bundledExecutable;
+      input.bundledExecutable === undefined ? bundledProviderExecutable("opencode") : input.bundledExecutable;
     const candidates = yield* cliCandidates("opencode", input.systemCandidates, bundledExecutable, input.launchProcess);
     let found = false;
     for (const candidate of candidates) {
@@ -430,8 +391,8 @@ export const resolveOpencodeCli: CliResolver<OpencodeCliInfo> = Effect.fn("Cli.r
   Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
 );
 
-export const resolveAntigravityCli: CliResolver<AntigravityCliInfo> = Effect.fn("Cli.resolveAntigravityCli")(
-  function* (input: CliResolveInput = {}): Effect.fn.Return<AntigravityCliInfo, ProviderClientOperationError> {
+export const resolveAntigravityCli: CliResolver<AgentCliInfo> = Effect.fn("Cli.resolveAntigravityCli")(
+  function* (input: CliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
     const override = input.systemCandidates ?? [configuredCliPath("antigravity")].filter((path) => path !== null);
     const candidates =
       override.length > 0
@@ -475,27 +436,31 @@ function parseAntigravityVersion(output: string): string {
 
 export const CURSOR_MANIFEST = "cursor-package.json";
 
-export const resolveCursorCli: CliResolver<CursorCliInfo> = Effect.fn("Cli.resolveCursorCli")(
-  function* (input: CliResolveInput = {}): Effect.fn.Return<CursorCliInfo, ProviderClientOperationError> {
+export const resolveCursorCli: CliResolver<AgentCliInfo> = Effect.fn("Cli.resolveCursorCli")(
+  function* (input: CliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
     const candidates = yield* cliCandidates(
       "cursor",
       input.systemCandidates,
       input.bundledExecutable ?? null,
       input.launchProcess,
     );
+    const chosenPath = input.systemCandidates === undefined && configuredCliPath("cursor") !== null;
     let found = false;
     for (const candidate of candidates) {
       if (!(yield* isExecutable(candidate.executable))) continue;
       const attempt = yield* Effect.result(
-        Effect.gen(function* () {
-          const { stdout, launch } = yield* readCliVersion(candidate, "cursor", input.launchProcess);
-          const version = parseCursorVersion(stdout);
-          return { executable: candidate.executable, version, source: candidate.source, ...launch };
-        }).pipe(Effect.catchDefect((cause) => Effect.fail(providerFailure(cause)))),
+        readCliVersion(candidate, "cursor", input.launchProcess).pipe(
+          Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
+        ),
       );
       if (Result.isSuccess(attempt)) {
-        if (olderVersion(attempt.success.version, OLDEST_CURSOR_ACP_BUILD)) continue;
-        return attempt.success;
+        const version = cursorBuildVersion(attempt.success.stdout);
+        if (version === null) {
+          if (candidate.source === "managed" || chosenPath) found = true;
+          continue;
+        }
+        if (olderVersion(version, OLDEST_CURSOR_ACP_BUILD)) continue;
+        return { executable: candidate.executable, version, source: candidate.source, ...attempt.success.launch };
       }
       found = true;
       const error = attempt.failure.cause;
@@ -510,10 +475,11 @@ export const resolveCursorCli: CliResolver<CursorCliInfo> = Effect.fn("Cli.resol
   Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
 );
 
-export const resolveHermesCli: CliResolver<HermesCliInfo, HermesCliResolveInput> = Effect.fn("Cli.resolveHermesCli")(
-  function* (input: HermesCliResolveInput = {}): Effect.fn.Return<HermesCliInfo, ProviderClientOperationError> {
+export const resolveHermesCli: CliResolver<AgentCliInfo, HermesCliResolveInput> = Effect.fn("Cli.resolveHermesCli")(
+  function* (input: HermesCliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
     const candidates = yield* cliCandidates("hermes", input.systemCandidates, null, input.launchProcess);
     let found = false;
+    let hangingVersion: string | null = null;
     for (const candidate of candidates) {
       if (!(yield* isExecutable(candidate.executable))) continue;
       found = true;
@@ -532,10 +498,17 @@ export const resolveHermesCli: CliResolver<HermesCliInfo, HermesCliResolveInput>
         Result.isSuccess(quick) || isCliTimeout(quick.failure.cause)
           ? quick
           : yield* Effect.result(read(["--version"]));
-      if (Result.isSuccess(attempt)) return attempt.success;
+      if (Result.isSuccess(attempt)) {
+        if (!hermesHangsOnWindows(attempt.success)) return attempt.success;
+        hangingVersion ??= attempt.success.version;
+        continue;
+      }
       const error = attempt.failure.cause;
 
       if (isCliTimeout(error)) throw error;
+    }
+    if (hangingVersion !== null) {
+      throw new CodexCliError(sourceText("error.provider.hermesOutdated", { version: hangingVersion }), "outdated");
     }
     throw new CodexCliError(
       found ? sourceText("error.provider.hermesNotStarted") : sourceText("error.provider.hermesMissing"),
@@ -545,15 +518,29 @@ export const resolveHermesCli: CliResolver<HermesCliInfo, HermesCliResolveInput>
   Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
 );
 
+function hermesHangsOnWindows({ executable, version }: AgentCliInfo): boolean {
+  return (
+    process.platform === "win32" &&
+    !WINDOWS_STORE_FOLDER.test(executable) &&
+    !olderVersion(version, HERMES_WINDOWS_HANG_SINCE) &&
+    olderVersion(version, HERMES_WINDOWS_HANG_FIXED)
+  );
+}
+
 function parseHermesVersion(output: string): string {
   const version = output.match(/^(?:Hermes Agent v)?(\d+\.\d+\.\d+)\b/mu)?.[1];
   if (!version) throw new CodexCliError(sourceText("error.provider.hermesVersionUnreadable"), "invalid");
   return version;
 }
 
-function parseCursorVersion(output: string): string {
+function cursorBuildVersion(output: string): string | null {
   const version = output.trim();
-  if (!/^\d{4}\.\d{2}\.\d{2}(?:-\d{2}-\d{2}-\d{2})?-[0-9a-f]{7,40}$/u.test(version)) {
+  return /^\d{4}\.\d{2}\.\d{2}(?:-\d{2}-\d{2}-\d{2})?-[0-9a-f]{7,40}$/u.test(version) ? version : null;
+}
+
+function parseCursorVersion(output: string): string {
+  const version = cursorBuildVersion(output);
+  if (version === null) {
     throw new CodexCliError(sourceText("error.provider.cursorVersionUnreadable"), "invalid");
   }
   return version;
@@ -571,8 +558,8 @@ export function parseCursorManifestVersion(manifest: string): string {
   return parseCursorVersion(version);
 }
 
-export const resolveClineCli: CliResolver<ClineCliInfo> = Effect.fn("Cli.resolveClineCli")(
-  function* (input: CliResolveInput = {}): Effect.fn.Return<ClineCliInfo, ProviderClientOperationError> {
+export const resolveClineCli: CliResolver<AgentCliInfo> = Effect.fn("Cli.resolveClineCli")(
+  function* (input: CliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
     const candidates = yield* cliCandidates(
       "cline",
       input.systemCandidates,
@@ -596,6 +583,7 @@ export const resolveClineCli: CliResolver<ClineCliInfo> = Effect.fn("Cli.resolve
       const error = attempt.failure.cause;
 
       if (isCliTimeout(error)) throw error;
+      if (!(error instanceof CodexCliError)) logStartFailure("cline", candidate, error);
       failures.push(
         error instanceof CodexCliError
           ? error
@@ -611,8 +599,8 @@ export const resolveClineCli: CliResolver<ClineCliInfo> = Effect.fn("Cli.resolve
   Effect.catchDefect((cause) => Effect.fail(providerFailure(cause))),
 );
 
-export const resolveKimiCli: CliResolver<KimiCliInfo> = Effect.fn("Cli.resolveKimiCli")(
-  function* (input: CliResolveInput = {}): Effect.fn.Return<KimiCliInfo, ProviderClientOperationError> {
+export const resolveKimiCli: CliResolver<AgentCliInfo> = Effect.fn("Cli.resolveKimiCli")(
+  function* (input: CliResolveInput = {}): Effect.fn.Return<AgentCliInfo, ProviderClientOperationError> {
     const candidates = yield* cliCandidates(
       "kimi",
       input.systemCandidates,
@@ -694,28 +682,8 @@ export const kimiLoginArgs = Effect.fn("Cli.kimiLoginArgs")(function* (
   );
 });
 
-function bundledOpencodeExecutable(
-  platform = process.platform,
-  architecture = process.arch,
-  resourcesPath: string | null | undefined = process.resourcesPath,
-): string | null {
-  return bundledProviderExecutable("opencode", platform, architecture, resourcesPath);
-}
-
-function bundledGrokExecutable(
-  platform = process.platform,
-  architecture = process.arch,
-  resourcesPath: string | null | undefined = process.resourcesPath,
-): string | null {
-  return bundledProviderExecutable("grok", platform, architecture, resourcesPath);
-}
-
-function bundledProviderExecutable(
-  provider: AgentProviderId,
-  platform: NodeJS.Platform,
-  architecture: string,
-  resourcesPath: string | null | undefined,
-): string | null {
+function bundledProviderExecutable(provider: AgentProviderId): string | null {
+  const { platform, arch: architecture, resourcesPath } = process;
   const targetPlatform =
     platform === "darwin" && (architecture === "arm64" || architecture === "x64")
       ? "mac"
@@ -735,46 +703,58 @@ function bundledProviderExecutable(
   return targetPath.join(resourcesPath, provider, targetPlatform, architecture, "bin", executable);
 }
 
-export function parseCodexVersion(output: string): string {
-  const match = output.match(/(?:codex-cli\s+)?(\d+)\.(\d+)\.(\d+)/i);
-  if (!match) throw new CodexCliError(sourceText("error.provider.codexVersionUnreadable"), "invalid");
+function dottedVersion(match: RegExpMatchArray | null, unreadable: string): string {
+  if (!match) throw new CodexCliError(unreadable, "invalid");
   return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
+}
+
+export function parseCodexVersion(output: string): string {
+  return dottedVersion(
+    output.match(/(?:codex-cli\s+)?(\d+)\.(\d+)\.(\d+)/i),
+    sourceText("error.provider.codexVersionUnreadable"),
+  );
 }
 
 export function parseClaudeVersion(output: string): string {
-  const match = output.match(/(\d+)\.(\d+)\.(\d+)(?:\s+\(Claude Code\))?/i);
-  if (!match) throw new CodexCliError(sourceText("error.provider.claudeVersionUnreadable"), "invalid");
-  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
+  return dottedVersion(
+    output.match(/(\d+)\.(\d+)\.(\d+)(?:\s+\(Claude Code\))?/i),
+    sourceText("error.provider.claudeVersionUnreadable"),
+  );
 }
 
 export function parseGrokVersion(output: string): string {
-  const match = output.match(/(?:grok(?:-cli)?\s+)?v?(\d+)\.(\d+)\.(\d+)/i);
-  if (!match) throw new CodexCliError(sourceText("error.provider.grokVersionUnreadable"), "invalid");
-  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
+  return dottedVersion(
+    output.match(/(?:grok(?:-cli)?\s+)?v?(\d+)\.(\d+)\.(\d+)/i),
+    sourceText("error.provider.grokVersionUnreadable"),
+  );
 }
 
 export function parseOpencodeVersion(output: string): string {
-  const match = output.trim().match(/^(?:opencode\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?$/i);
-  if (!match) throw new CodexCliError(sourceText("error.provider.opencodeVersionUnreadable"), "invalid");
-  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
+  return dottedVersion(
+    output.trim().match(/^(?:opencode\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?$/i),
+    sourceText("error.provider.opencodeVersionUnreadable"),
+  );
 }
 
 export function parseClineVersion(output: string): string {
-  const match = output.trim().match(/^(?:cline\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?$/i);
-  if (!match) throw new CodexCliError(sourceText("error.provider.clineVersionUnreadable"), "invalid");
-  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
+  return dottedVersion(
+    output.trim().match(/^(?:cline\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?$/i),
+    sourceText("error.provider.clineVersionUnreadable"),
+  );
 }
 
 export function parseKimiVersion(output: string): string {
-  const match = output.trim().match(/^(?:kimi,?\s+version\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+.][\w.-]+)?$/i);
-  if (!match) throw new CodexCliError(sourceText("error.provider.kimiVersionUnreadable"), "invalid");
-  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
+  return dottedVersion(
+    output.trim().match(/^(?:kimi,?\s+version\s+)?v?(\d+)\.(\d+)\.(\d+)(?:[-+.][\w.-]+)?$/i),
+    sourceText("error.provider.kimiVersionUnreadable"),
+  );
 }
 
 export function parseBunVersion(output: string): string {
-  const match = output.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?$/);
-  if (!match) throw new CodexCliError(sourceText("error.provider.bunVersionUnreadable"), "invalid");
-  return `${Number(match[1])}.${Number(match[2])}.${Number(match[3])}`;
+  return dottedVersion(
+    output.trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.-]+)?$/),
+    sourceText("error.provider.bunVersionUnreadable"),
+  );
 }
 
 export function claudeRestoresUsageTotals(version: string): boolean {
@@ -789,12 +769,20 @@ export function codexTakesDynamicSubagentTools(version: string): boolean {
   return isMinimumVersion(version, [0, 162, 0]);
 }
 
+export function codexReportsThreadMcpTools(version: string): boolean {
+  return isMinimumVersion(version, [0, 159, 0]);
+}
+
 export function codexTakesMcpToolListChanged(version: string): boolean {
   return isMinimumVersion(version, [0, 164, 0]);
 }
 
 export function codexCompactsInBackground(version: string): boolean {
   return isMinimumVersion(version, [0, 174, 0]);
+}
+
+export function codexTakesMcpMixedOutput(version: string): boolean {
+  return isMinimumVersion(version, [0, 180, 0]);
 }
 
 export function antigravityTakesStateFolders(version: string): boolean {
@@ -807,6 +795,10 @@ export function antigravityReportsUsage(version: string): boolean {
 
 export function antigravityHasUsageCommand(version: string): boolean {
   return isMinimumVersion(version, [1, 5, 22]);
+}
+
+export function kimiRenewsSignInAtStart(version: string): boolean {
+  return isMinimumVersion(version, [2, 10, 0]);
 }
 
 function isMinimumVersion(version: string, minimum: readonly number[]): boolean {
@@ -836,7 +828,6 @@ const resolveNativeCli = Effect.fn("Cli.resolveNativeCli")(function* (
   for (const candidate of candidates) {
     if (provider === "muse" && isWindowsLauncherScript(candidate.executable)) continue;
     if (!(yield* isExecutable(candidate.executable))) continue;
-    found = true;
     const attempt = yield* Effect.result(
       Effect.gen(function* () {
         const { stdout, launch } = yield* readCliVersion(candidate, provider, input.launchProcess);
@@ -848,17 +839,14 @@ const resolveNativeCli = Effect.fn("Cli.resolveNativeCli")(function* (
     );
     if (Result.isSuccess(attempt)) return attempt.success;
     const cause = attempt.failure.cause;
+    if (provider === "copilot" && (yield* vscodeLauncherFoundNoCopilot(candidate.executable, cause))) continue;
+    found = true;
     if (cause instanceof CodexCliError && cause.code === "outdated") outdated = cause;
     else if (isCliTimeout(cause)) return yield* Effect.fail(attempt.failure);
     else {
       failedSource ??= candidate.source;
-      windowsBlocked ||= isWindowsSpawnBlock(cause);
-      const failure = startFailure(cause);
-      const logged = `${candidate.executable}\0${failure.code}\0${failure.signal ?? ""}`;
-      if (!loggedStartFailures.has(logged)) {
-        loggedStartFailures.add(logged);
-        logger.warn("Provider CLI did not start.", { provider, source: candidate.source, ...failure });
-      }
+      windowsBlocked ||= isWindowsFileBlock(cause);
+      logStartFailure(provider, candidate, cause);
     }
   }
   if (outdated) return yield* Effect.fail(providerFailure(outdated));
@@ -876,14 +864,25 @@ const resolveNativeCli = Effect.fn("Cli.resolveNativeCli")(function* (
   );
 });
 
-function isWindowsSpawnBlock(cause: unknown): boolean {
-  return (
-    process.platform === "win32" &&
-    isDynamicRecord(cause) &&
-    cause.code === "UNKNOWN" &&
-    typeof cause.syscall === "string" &&
-    cause.syscall.startsWith("spawn")
-  );
+const vscodeLauncherFoundNoCopilot = Effect.fn("Cli.vscodeLauncherFoundNoCopilot")(function* (
+  executable: string,
+  cause: unknown,
+) {
+  if (!isDynamicRecord(cause) || !VSCODE_COPILOT_LAUNCHER_NO_CLI_EXIT_CODES.has(cause.code)) return false;
+  const program = yield* Effect.promise(() => realpath(executable).catch(() => executable));
+  return basename(dirname(program)).toLowerCase() === VSCODE_COPILOT_LAUNCHER_FOLDER;
+});
+
+function logStartFailure(
+  provider: AgentProviderId,
+  candidate: { readonly executable: string; readonly source: "system" | "managed" },
+  cause: unknown,
+): void {
+  const failure = startFailure(cause);
+  const logged = `${candidate.executable}\0${failure.code}\0${failure.signal ?? ""}`;
+  if (loggedStartFailures.has(logged)) return;
+  loggedStartFailures.add(logged);
+  logger.warn("Provider CLI did not start.", { provider, source: candidate.source, ...failure });
 }
 
 function startFailure(cause: unknown): { code: string | number | null; signal?: string } {
@@ -908,34 +907,13 @@ function parsePiVersion(output: string): string {
 function parseMuseVersion(output: string): string {
   const match = output.match(/\b\d+\.\d+\.\d+-R\d+(?:\.\d+)?\b/u) ?? output.match(/\b\d+\.\d+\.\d+\b/u);
   if (!match)
-    throw new CodexCliError(sourceText("error.provider.nativeVersionUnreadable", { provider: "Muse" }), "invalid");
+    throw new CodexCliError(sourceText("error.provider.nativeVersionUnreadable", { provider: "Muse Code" }), "invalid");
   return match[0];
 }
 
-function parseDevinVersion(output: string): string {
-  const match = output.match(/\bdevin[ \t]+v?(\d+\.\d+\.\d+)\b/iu) ?? output.match(/\b\d+\.\d+\.\d+\b/u);
-  if (!match)
-    throw new CodexCliError(sourceText("error.provider.nativeVersionUnreadable", { provider: "Devin" }), "invalid");
-  return match[1] ?? match[0];
-}
-
-function parseCopilotVersion(output: string): string {
-  const match = output.match(/\bCopilot CLI[ \t]+v?(\d+\.\d+\.\d+)\b/iu) ?? output.match(/\b\d+\.\d+\.\d+\b/u);
-  if (!match)
-    throw new CodexCliError(
-      sourceText("error.provider.nativeVersionUnreadable", { provider: "GitHub Copilot" }),
-      "invalid",
-    );
-  return match[1] ?? match[0];
-}
-
-function parseMistralVersion(output: string): string {
-  const match = output.match(/\bvibe-acp[ \t]+v?(\d+\.\d+\.\d+)\b/iu) ?? output.match(/\b\d+\.\d+\.\d+\b/u);
-  if (!match)
-    throw new CodexCliError(
-      sourceText("error.provider.nativeVersionUnreadable", { provider: "Mistral Vibe" }),
-      "invalid",
-    );
+function namedVersion(output: string, named: RegExp, provider: string): string {
+  const match = output.match(named) ?? output.match(/\b\d+\.\d+\.\d+\b/u);
+  if (!match) throw new CodexCliError(sourceText("error.provider.nativeVersionUnreadable", { provider }), "invalid");
   return match[1] ?? match[0];
 }
 
@@ -953,9 +931,9 @@ type NativeCliProvider = "pi" | "muse" | "devin" | "copilot" | "mistral" | "anti
 export const NATIVE_VERSION_PARSERS: Readonly<Record<NativeCliProvider, (output: string) => string>> = {
   pi: parsePiVersion,
   muse: parseMuseVersion,
-  devin: parseDevinVersion,
-  copilot: parseCopilotVersion,
-  mistral: parseMistralVersion,
+  devin: (output) => namedVersion(output, /\bdevin[ \t]+v?(\d+\.\d+\.\d+)\b/iu, "Devin"),
+  copilot: (output) => namedVersion(output, /\bCopilot CLI[ \t]+v?(\d+\.\d+\.\d+)\b/iu, "GitHub Copilot"),
+  mistral: (output) => namedVersion(output, /\bvibe-acp[ \t]+v?(\d+\.\d+\.\d+)\b/iu, "Mistral Vibe"),
   antigravity: parseAntigravityVersion,
 };
 
@@ -977,6 +955,7 @@ export interface InstalledFirstChoice<Cli> {
     readonly version: string;
     readonly incomplete?: boolean;
   } | null;
+  readonly unusedCopyVersion?: string;
 }
 
 const OPTIONAL_INSTALLED_CLI_WAIT_MS = 20_000;
@@ -1057,7 +1036,11 @@ export function chooseInstalledFirst<Cli extends AgentCliInfo, E>(
     const asNew = installed.version === resolved.version || olderVersion(resolved.version, installed.version);
     if (preferInstalled && (installedChosen || (asNew && !installed.incomplete))) {
       const copyOffered = installed.incomplete || olderVersion(installed.version, resolved.version);
-      return { cli: installed, passedOver: copyOffered ? { source: "managed", version: resolved.version } : null };
+      return {
+        cli: installed,
+        passedOver: copyOffered ? { source: "managed", version: resolved.version } : null,
+        unusedCopyVersion: resolved.version,
+      };
     }
     return {
       cli: resolved,
@@ -1143,6 +1126,7 @@ const WINDOWS_PATH_KEYS = [
   "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
 ];
 
+const WINDOWS_PROXY_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
 const REGISTRY_PATH_REUSE_MS = 5 * 60_000;
 const WINDOWS_LOOKUP_REUSE_MS = 10 * 60_000;
 const WINDOWS_LOOKUP_MISS_REUSE_MS = 60_000;
@@ -1272,8 +1256,23 @@ export const windowsRegistryPathFolders = Effect.fn("Cli.windowsRegistryPathFold
   return yield* Effect.promise(() => read.folders);
 });
 
+export const refreshCodexProxyExceptions = Effect.fn("Cli.refreshCodexProxyExceptions")(function* (cli: ResolvedCli) {
+  if (process.platform !== "win32") return;
+  const read = yield* Effect.result(
+    Effect.tryPromise(() =>
+      execFileAsync(windowsSystemTool("reg.exe"), ["query", WINDOWS_PROXY_KEY], { timeout: 5_000, windowsHide: true }),
+    ),
+  );
+  if (Result.isSuccess(read)) cli.windowsProxyExceptions = windowsProxyExceptions(read.success.stdout);
+  else logger.warn("Could not read the Windows proxy settings.");
+});
+
 function windowsPathKey(folder: string): string {
   return folder.trim().replace(/\\+$/u, "").toLowerCase();
+}
+
+function windowsPathName(environment: NodeJS.ProcessEnv): string {
+  return Object.keys(environment).find((key) => key.toUpperCase() === "PATH") ?? "Path";
 }
 
 function windowsPathValue(environment: NodeJS.ProcessEnv): string {
@@ -1314,15 +1313,12 @@ export function isWindowsRunnable(path: string, pathext: string | undefined): bo
   return windowsPathExtensions(pathext).includes(path.slice(dot).toLowerCase());
 }
 
-function windowsFallbackPaths(
-  provider: AgentProviderId,
-  userHome = homedir(),
-  environment: NodeJS.ProcessEnv = process.env,
-): string[] {
+function windowsFallbackPaths(provider: AgentProviderId): string[] {
   const command = cliCommandName(provider);
+  const userHome = homedir();
   const paths: string[] = [];
-  const appData = environment.APPDATA?.trim();
-  const localAppData = environment.LOCALAPPDATA?.trim();
+  const appData = process.env.APPDATA?.trim();
+  const localAppData = process.env.LOCALAPPDATA?.trim();
 
   if (command === "codex" && localAppData) {
     paths.push(win32.join(localAppData, "Programs", "OpenAI", "Codex", "bin", "codex.exe"));
@@ -1343,7 +1339,7 @@ function windowsFallbackPaths(
   }
   if (command === "kimi") paths.push(win32.join(userHome, ".kimi-code", "bin", "kimi.exe"));
   if (command === "hermes") {
-    const configuredRoot = environment.HERMES_HOME?.trim();
+    const configuredRoot = process.env.HERMES_HOME?.trim();
     const hermesRoots = [
       ...(configuredRoot ? [configuredRoot] : []),
       ...(localAppData ? [win32.join(localAppData, "hermes")] : []),
@@ -1367,12 +1363,9 @@ function windowsFallbackPaths(
 
 const MAC_LOGIN_SHELLS = new Set(["bash", "fish", "ksh", "sh", "zsh"]);
 
-function loginShellCommand(
-  platform: NodeJS.Platform = process.platform,
-  environment: NodeJS.ProcessEnv = process.env,
-): { command: string; args: string[] } {
-  const preferred = environment.SHELL?.trim();
-  if (platform !== "linux") {
+function loginShellCommand(): { command: string; args: string[] } {
+  const preferred = process.env.SHELL?.trim();
+  if (process.platform !== "linux") {
     if (!preferred || !isAbsolute(preferred) || !MAC_LOGIN_SHELLS.has(basename(preferred))) {
       return { command: "/bin/zsh", args: ["-lic"] };
     }
@@ -1395,13 +1388,13 @@ const RECOVERY_SHELL_LIMITS: LoginShellLimits = { timeoutMs: 120_000, terminateG
 
 export function runInLoginShell(
   script: string,
-  shell = loginShellCommand(),
   limits = LOOKUP_SHELL_LIMITS,
 ): Effect.Effect<string, ProviderClientOperationError> {
   return Effect.callback<string, ProviderClientOperationError>((resume) => {
     const resolve = (value: string) => resume(Effect.succeed(value));
     const reject = (cause: unknown) => resume(Effect.fail(providerFailure(cause)));
     let finished = false;
+    const shell = loginShellCommand();
     const child = spawn(shell.command, [...shell.args, script], {
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
@@ -1471,23 +1464,73 @@ export function runInLoginShell(
 }
 
 const LOGIN_PATH_TTL_MS = 60_000;
+const SCHEDULED_LOGIN_PATH_TTL_MS = 60 * 60_000;
 const LOGIN_PATH_RECOVERY_DELAY_MS = 30_000;
 const LOGIN_PATH_RECOVERY_READS = 10;
 
-let loginPath: { value: Deferred.Deferred<readonly string[]>; readAt: number } | null = null;
+export type LoginPathCaller = "start" | "schedule";
+
+interface LoginPathRead {
+  readonly value: Deferred.Deferred<readonly string[]>;
+  readonly readAt: number;
+  profileFiles: string | null;
+  keptPastTtl: boolean;
+}
+
+function newLoginPathRead(): LoginPathRead {
+  return { value: Deferred.makeUnsafe(), readAt: Date.now(), profileFiles: null, keptPastTtl: false };
+}
+
+let loginPath: LoginPathRead | null = null;
 let loginPathRefreshing = false;
 let lastShellPath: string | null = null;
 
+function shellProfileFiles(): string[] {
+  const home = homedir();
+  const zsh = process.env.ZDOTDIR || home;
+  const fish = join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "fish");
+  const zshNames = ["zshenv", "zprofile", "zshrc", "zlogin"];
+  return [
+    ...zshNames.flatMap((name) => [`/etc/${name}`, `/etc/zsh/${name}`, join(home, `.${name}`), join(zsh, `.${name}`)]),
+    ...["profile", "profile.d", "paths", "paths.d", "bashrc", "bash.bashrc", "environment"].map((name) =>
+      join("/etc", name),
+    ),
+    ...[".profile", ".bash_profile", ".bash_login", ".bashrc", ".kshrc"].map((name) => join(home, name)),
+    ...["config.fish", "conf.d", "fish_variables"].map((name) => join(fish, name)),
+  ];
+}
+
+const shellProfileState = Effect.fnUntraced(function* () {
+  const files = [...new Set(shellProfileFiles())];
+  const states = yield* Effect.promise(() =>
+    Promise.all(
+      files.map((file) =>
+        stat(file).then(
+          (info) => [info.size, info.mtimeMs, info.ctimeMs, info.ino, info.dev].join(":"),
+          () => "",
+        ),
+      ),
+    ),
+  );
+  return states.join("\n");
+});
+
 const readShellPath = Effect.fnUntraced(function* (limits: LoginShellLimits) {
-  const stdout = yield* runInLoginShell('printf %s "$PATH"', loginShellCommand(), limits);
+  const stdout = yield* runInLoginShell('printf %s "$PATH"', limits);
   const shellPath = stdout.split(/\r?\n/u).pop()?.trim();
   if (!shellPath) return yield* providerFailure(new Error("The login shell gave an empty PATH."));
   lastShellPath = shellPath;
   return shellPath;
 });
 
-const readLoginPath = (limits = LOOKUP_SHELL_LIMITS): Effect.Effect<readonly string[]> =>
-  readShellPath(limits).pipe(
+const readLoginPath = Effect.fnUntraced(function* (read: LoginPathRead, limits = LOOKUP_SHELL_LIMITS) {
+  const profileFiles = yield* shellProfileState();
+  const shellPath = yield* readShellPath(limits).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        read.profileFiles = profileFiles;
+      }),
+    ),
     Effect.catch(({ cause }) =>
       Effect.sync(() => {
         logger.warn("The login shell did not give its PATH.", {
@@ -1497,16 +1540,14 @@ const readLoginPath = (limits = LOOKUP_SHELL_LIMITS): Effect.Effect<readonly str
         return lastShellPath ?? "";
       }),
     ),
-    Effect.map((shellPath) => [
-      ...new Set([...shellPath.split(delimiter), ...(process.env.PATH ?? "").split(delimiter)].filter(Boolean)),
-    ]),
   );
+  return [...new Set([...shellPath.split(delimiter), ...(process.env.PATH ?? "").split(delimiter)].filter(Boolean))];
+});
 
 const replaceLoginPath = Effect.fnUntraced(function* (limits = LOOKUP_SHELL_LIMITS) {
-  const folders = yield* readLoginPath(limits);
-  const value = Deferred.makeUnsafe<readonly string[]>();
-  yield* Deferred.succeed(value, folders);
-  loginPath = { value, readAt: Date.now() };
+  const read = newLoginPathRead();
+  yield* Deferred.succeed(read.value, yield* readLoginPath(read, limits));
+  loginPath = { ...read, readAt: Date.now() };
 });
 
 const refreshLoginPath = Effect.fn("Cli.refreshLoginPath")(function* () {
@@ -1524,19 +1565,33 @@ const refreshLoginPath = Effect.fn("Cli.refreshLoginPath")(function* () {
   );
 });
 
-export const loginSearchPath = Effect.fn("Cli.loginSearchPath")(function* () {
-  const current = loginPath;
-  if (current) {
-    if (Date.now() - current.readAt >= LOGIN_PATH_TTL_MS && Deferred.isDoneUnsafe(current.value))
-      yield* refreshLoginPath();
-    return yield* Deferred.await(current.value);
-  }
-  const value = Deferred.makeUnsafe<readonly string[]>();
-  loginPath = { value, readAt: Date.now() };
-  const exit = yield* Effect.exit(readLoginPath());
-  yield* Deferred.done(value, exit);
+const keepsLoginPath = Effect.fnUntraced(function* (read: LoginPathRead) {
+  if (read.profileFiles === null || Date.now() - read.readAt >= SCHEDULED_LOGIN_PATH_TTL_MS) return false;
+  return read.profileFiles === (yield* shellProfileState());
+});
+
+const readSharedLoginPath = Effect.fnUntraced(function* () {
+  const read = newLoginPathRead();
+  loginPath = read;
+  const exit = yield* Effect.exit(readLoginPath(read));
+  yield* Deferred.done(read.value, exit);
   return yield* exit;
-}, Effect.uninterruptible);
+});
+
+const searchLoginPath = Effect.fnUntraced(function* (caller: LoginPathCaller) {
+  const current = loginPath;
+  if (!current) return yield* readSharedLoginPath();
+  if (Date.now() - current.readAt >= LOGIN_PATH_TTL_MS && Deferred.isDoneUnsafe(current.value)) {
+    if (caller === "schedule" && (yield* keepsLoginPath(current))) current.keptPastTtl = true;
+    else if (caller === "start" && current.keptPastTtl) return yield* readSharedLoginPath();
+    else yield* refreshLoginPath();
+  }
+  return yield* Deferred.await(current.value);
+});
+
+export const loginSearchPath = Effect.fn("Cli.loginSearchPath")(function* (caller: LoginPathCaller = "start") {
+  return yield* Effect.uninterruptible(searchLoginPath(caller));
+});
 
 export function loginShellUnread(): boolean {
   return loginPath !== null && lastShellPath === null;
@@ -1554,36 +1609,38 @@ export const recoverLoginPath = Effect.fn("Cli.recoverLoginPath")(function* () {
   return lastShellPath !== null;
 });
 
-export const agentLaunchPath = Effect.fn("Cli.agentLaunchPath")(function* (
-  platform: NodeJS.Platform = process.platform,
-) {
-  if (platform === "win32") return null;
-  const folders = (yield* loginSearchPath()).filter((folder) => isAbsolute(folder));
+export const agentLaunchPath = Effect.fn("Cli.agentLaunchPath")(function* (caller: LoginPathCaller = "start") {
+  if (process.platform === "win32") return null;
+  const folders = (yield* loginSearchPath(caller)).filter((folder) => isAbsolute(folder));
   return folders.length > 0 ? folders.join(delimiter) : null;
+});
+
+const CMD_PATH_MAX_LENGTH = 8191;
+
+const windowsLaunchPath = Effect.fn("Cli.windowsLaunchPath")(function* () {
+  const path = windowsPathWithRegistry(process.env, yield* windowsRegistryPathFolders());
+  return path !== null && path.length <= CMD_PATH_MAX_LENGTH ? path : null;
 });
 
 export const cliLaunchPath = Effect.fn("Cli.launchPath")(function* (
   executable: string,
   source: "system" | "managed" | undefined,
-  platform: NodeJS.Platform = process.platform,
 ) {
-  if (platform === "win32") return null;
-  const folders = (yield* agentLaunchPath(platform))?.split(delimiter) ?? [];
+  if (process.platform === "win32") return yield* windowsLaunchPath();
+  const folders = (yield* agentLaunchPath())?.split(delimiter) ?? [];
   const own = dirname(executable);
   if (source === "system" && !folders.includes(own)) folders.push(own);
   return folders.length > 0 ? folders.join(delimiter) : null;
 });
 
 export function cliPathEnvironment(cli: { readonly launchPath?: string }): Record<string, string> {
-  return cli.launchPath ? { PATH: cli.launchPath } : {};
+  if (!cli.launchPath) return {};
+  return { [process.platform === "win32" ? windowsPathName(process.env) : "PATH"]: cli.launchPath };
 }
 
-function posixFallbackPaths(
-  provider: AgentProviderId,
-  userHome = homedir(),
-  platform: NodeJS.Platform = process.platform,
-): string[] {
+function posixFallbackPaths(provider: AgentProviderId): string[] {
   const command = cliCommandName(provider);
+  const userHome = homedir();
   const paths = [posix.join(userHome, ".local", "bin", command)];
   if (command === "claude") paths.push(posix.join(userHome, ".claude", "local", "claude"));
   if (command === "opencode") paths.push(posix.join(userHome, ".opencode", "bin", "opencode"));
@@ -1593,7 +1650,7 @@ function posixFallbackPaths(
     posix.join(userHome, ".npm-global", "bin", command),
     posix.join(userHome, ".volta", "bin", command),
     posix.join(userHome, ".bun", "bin", command),
-    platform === "darwin"
+    process.platform === "darwin"
       ? posix.join(userHome, "Library", "pnpm", command)
       : posix.join(userHome, ".local", "share", "pnpm", command),
     `/opt/homebrew/bin/${command}`,
@@ -1682,6 +1739,7 @@ export function windowsLauncherScriptTarget(script: string, args: readonly strin
 }
 
 const CLI_VERSION_MAX_BUFFER_BYTES = 64 * 1024;
+const STDIN_OPEN_SCRIPT_VERSION_READS: ReadonlySet<AgentProviderId> = new Set(["opencode"]);
 
 interface VersionReadOptions {
   readonly timeout: number;
@@ -1692,12 +1750,14 @@ function launchedVersionOutput(
   launchProcess: ProcessLaunch,
   target: VersionTarget,
   { timeout, env }: VersionReadOptions,
+  keepStdinOpen = false,
 ): Effect.Effect<{ stdout: string }, ProviderClientOperationError> {
   return launchedProcessOutput(launchProcess, {
     ...target,
     env,
     timeoutMs: timeout,
     maxBuffer: CLI_VERSION_MAX_BUFFER_BYTES,
+    keepStdinOpen,
   }).pipe(Effect.mapError((failure) => providerFailure(failure.cause)));
 }
 
@@ -1728,14 +1788,15 @@ function versionOutput(
   launchPath: { launchPath?: string },
   options: VersionReadOptions,
   launchProcess: ProcessLaunch | undefined,
+  scriptKeepsStdinOpen: boolean,
 ): Effect.Effect<{ stdout: string }, ProviderClientOperationError> {
+  const env = { ...options.env, ...cliPathEnvironment(launchPath) };
   if (isWindowsLauncherScript(candidate)) {
     const target = windowsLauncherScriptTarget(candidate, args);
     return launchProcess
-      ? launchedVersionOutput(launchProcess, target, options)
-      : execFileVersionOutput(target, options);
+      ? launchedVersionOutput(launchProcess, target, { ...options, env }, scriptKeepsStdinOpen)
+      : execFileVersionOutput(target, { ...options, env });
   }
-  const env = { ...options.env, ...cliPathEnvironment(launchPath) };
   if (PROVIDER_PROCESS_GROUP) {
     return Effect.tryPromise({
       try: (signal) =>
@@ -1752,6 +1813,20 @@ function versionOutput(
   return launchProcess
     ? launchedVersionOutput(launchProcess, target, { ...options, env })
     : execFileVersionOutput(target, { ...options, env });
+}
+
+export function noteManagedStartFailure(executable: string, windowsBlocked = false): void {
+  managedStartFailures.set(executable, Symbol(executable));
+  if (windowsBlocked) windowsBlockedCopies.add(executable);
+  else windowsBlockedCopies.delete(executable);
+}
+
+export function isWindowsBlockedCopy(executable: string | null | undefined): boolean {
+  return executable != null && windowsBlockedCopies.has(executable);
+}
+
+export function managedStartFailure(executable: string): symbol | null {
+  return managedStartFailures.get(executable) ?? null;
 }
 
 const readCliVersion = Effect.fn("Cli.readVersion")(function* (
@@ -1775,9 +1850,13 @@ const readCliVersion = Effect.fn("Cli.readVersion")(function* (
     launch,
     { timeout, env: { ...process.env, ...providerEnv } },
     launchProcess,
+    STDIN_OPEN_SCRIPT_VERSION_READS.has(provider),
   ).pipe(
     Effect.mapError((failure) => {
-      if (!(isDynamicRecord(failure.cause) && failure.cause.killed === true)) return failure;
+      if (!(isDynamicRecord(failure.cause) && failure.cause.killed === true)) {
+        if (source === "managed") noteManagedStartFailure(candidate, isWindowsFileBlock(failure.cause));
+        return failure;
+      }
       if (slow) slowVersionReads.delete(candidate);
       else slowVersionReads.add(candidate);
       return providerFailure(
@@ -1788,6 +1867,12 @@ const readCliVersion = Effect.fn("Cli.readVersion")(function* (
       );
     }),
   );
+  if (source === "managed") {
+    if (/\d+\.\d+/u.test(output.stdout)) {
+      managedStartFailures.delete(candidate);
+      windowsBlockedCopies.delete(candidate);
+    } else noteManagedStartFailure(candidate);
+  }
   if (keptKey !== null) keepVersionRead(keptKey, output.stdout);
   return { stdout: output.stdout, launch };
 });

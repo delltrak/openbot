@@ -3,6 +3,7 @@ import {
   BROWSER_VIEW_CONTEXT_MENU_QUERY,
   BROWSER_VIEW_CURSOR_QUERY,
   BROWSER_VIEW_DIALOG_QUERY,
+  BROWSER_VIEW_FILE_CHOOSER_QUERY,
   BROWSER_VIEW_FRAME_ACK_QUERY,
   BROWSER_VIEW_FRAME_SIZE_QUERY,
   BROWSER_VIEW_PAGE_COPY_AFTER_INPUT_MS,
@@ -46,6 +47,12 @@ function viewFailure(error: unknown): BrowserViewError {
   });
 }
 
+export function browserViewFailureText(hostText: string): string {
+  return hostText && hostText !== sourceText("error.remote.streamSocketFailed")
+    ? hostText
+    : sourceText("error.backend.browserViewFailed");
+}
+
 export interface RemoteBrowserView {
   input(value: BrowserViewInput): Effect.Effect<void, BrowserViewError>;
   close(): Effect.Effect<void, BrowserViewError>;
@@ -67,15 +74,15 @@ export interface RemoteBrowserViewFeatures {
   viewport: BrowserViewViewport | null;
   pageCopy?: boolean;
   dialog?: boolean;
+  fileChooser?: boolean;
   frameSize?: BrowserViewViewport | null;
 }
-const NO_FEATURES: RemoteBrowserViewFeatures = { cursor: false, contextMenu: false, viewport: null };
 export function createRemoteBrowserView(
   send: (data: string) => Promise<void>,
   request: (method: string, path: string, body?: { tabId: string }) => Promise<unknown>,
   namesFrames: () => boolean,
   clipboard: () => boolean,
-  features: () => RemoteBrowserViewFeatures = () => NO_FEATURES,
+  features: () => RemoteBrowserViewFeatures,
 ) {
   let view: View | null = null;
   let generation = 0;
@@ -88,7 +95,7 @@ export function createRemoteBrowserView(
   const sendFrame = (data: string) => Effect.tryPromise({ try: () => send(data), catch: viewFailure });
   const requestHost = (method: string, path: string, body?: { tabId: string }) =>
     Effect.tryPromise({
-      try: () => (body === undefined ? request(method, path) : request(method, path, body)),
+      try: () => request(method, path, body),
       catch: viewFailure,
     });
   const release = Effect.fn("RemoteBrowserView.release")(function* (target: View) {
@@ -145,6 +152,7 @@ export function createRemoteBrowserView(
     if (asked.contextMenu && message) path.searchParams.set(BROWSER_VIEW_CONTEXT_MENU_QUERY, "1");
     if (asked.pageCopy && message) path.searchParams.set(BROWSER_VIEW_PAGE_COPY_QUERY, "1");
     if (asked.dialog && message) path.searchParams.set(BROWSER_VIEW_DIALOG_QUERY, "1");
+    if (asked.fileChooser && message) path.searchParams.set(BROWSER_VIEW_FILE_CHOOSER_QUERY, "1");
     if (asked.viewport) path.searchParams.set(BROWSER_VIEW_VIEWPORT_QUERY, browserViewViewportQuery(asked.viewport));
     if (asked.frameSize)
       path.searchParams.set(BROWSER_VIEW_FRAME_SIZE_QUERY, browserViewFrameSizeQuery(asked.frameSize));
@@ -211,7 +219,7 @@ export function createRemoteBrowserView(
             current.released = true;
             disconnect(
               control.type === "error"
-                ? control.message || sourceText("error.backend.browserViewFailed")
+                ? browserViewFailureText(control.message)
                 : control.reason ||
                     (control.code !== undefined && control.code !== 1000
                       ? sourceText("error.backend.browserViewFailed")

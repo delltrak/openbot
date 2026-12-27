@@ -1,21 +1,12 @@
 import {
-  type AccountUsage,
-  type AgentMemory,
   type AgentMemorySelectionState,
-  type AgentNotificationLevelsSnapshot,
-  type AgentProviderId,
   type AgentRuntimeSnapshot,
-  type AgentSessionSettings,
-  type AgentStatus,
-  type ArchivedAgentMemory,
-  type ClientAgentModelOption,
   type ClientAgentSummary,
   type DuplicateAgentResult,
   decodeOptionalAgentAnalytics,
   decodeOptionalHostAnalytics,
   decodeProviderUsageResetOutcome,
   decodeProviderUsageResets,
-  type HiddenAgentsSnapshot,
   type HostDefaultProvider,
   type HostProviderAccounts,
   isAccountUsage,
@@ -37,6 +28,7 @@ import {
   isProviderAccountId,
   isProviderAccountPool,
   isProviderAccountStatus,
+  isReasoningEffort,
   isRoutine,
   isRoutineCalendar,
   isRoutineCalendarWorkflow,
@@ -44,35 +36,27 @@ import {
   isRoutineRun,
   isRuntimePrompt,
   isSharedTable,
+  isSharedTablePage,
   isSidebarLayoutSnapshot,
   isSidebarPinsSnapshot,
   isVoiceModelId,
   MAX_PROVIDER_ACCOUNTS,
   type MeetModelSettings,
-  type NotificationRules,
   type ProviderApiKeyState,
   type ProviderCodeLoginStart,
   type ProviderUsageResetOutcome,
   type ProviderUsageResets,
-  type SharedTable,
-  type SidebarLayoutSnapshot,
-  type SidebarPinsSnapshot,
   VOICE_MODEL_IDS,
 } from "@openbot/contracts/ipc";
 import { decodeRecord, guardedDecoder, guardedListDecoder } from "@openbot/contracts/ipc-decoding";
 import { isDynamicRecord, isHttpsUrl, isNumber, isOneOf, isString } from "@openbot/contracts/runtime-values";
+import { isFollowUpControls } from "@openbot/contracts/team-protocol/follow-up-controls-v1";
 import {
-  type FollowUpServerStatus,
-  type FollowUpSnapshot,
-  type FollowUpStatus,
   isFollowUpServerStatus,
   isFollowUpSnapshot,
   isFollowUpStatus,
 } from "@openbot/contracts/team-protocol/follow-ups-v1";
-import {
-  type AssistanceSnapshot,
-  isAssistanceSnapshot,
-} from "@openbot/contracts/team-protocol/proactive-assistance-v1";
+import { isAssistanceSnapshot } from "@openbot/contracts/team-protocol/proactive-assistance-v1";
 
 export const decodeRoutine = guardedDecoder(isRoutine, "routine response");
 export const decodeAgentHostSettingsFromMain = guardedDecoder(isAgentHostSettings, "agent host settings response");
@@ -125,20 +109,14 @@ export function decodeProviderCodeLoginStart(value: unknown): ProviderCodeLoginS
   };
 }
 
-export function decodeAgentStatusFromMain(value: unknown): AgentStatus {
-  if (!isAgentStatus(value)) throw new Error("Invalid agent status response.");
-  return value;
-}
+export const decodeAgentStatusFromMain = guardedDecoder(isAgentStatus, "agent status response");
 
 export function decodeAgentRuntimeSnapshot(value: unknown): AgentRuntimeSnapshot | null {
   if (value !== null && !isAgentRuntimeSnapshot(value)) throw new Error("Invalid agent runtime snapshot response.");
   return value;
 }
 
-export function decodeAccountUsageFromMain(value: unknown): AccountUsage {
-  if (!isAccountUsage(value)) throw new Error("Invalid agent usage response.");
-  return value;
-}
+export const decodeAccountUsageFromMain = guardedDecoder(isAccountUsage, "agent usage response");
 
 export function decodeProviderUsageResetsFromMain(value: unknown): ProviderUsageResets[] {
   const resets = decodeProviderUsageResets(value);
@@ -151,17 +129,20 @@ export function decodeProviderUsageResetOutcomeFromMain(value: unknown): Provide
   return decodeProviderUsageResetOutcome(value);
 }
 
-export function decodeHostDefaultProviderFromMain(value: unknown): HostDefaultProvider {
-  const { preferredProvider, preferredModel } = decodeRecord(value, "default provider");
-  if (preferredProvider !== null && !isAgentProvider(preferredProvider)) throw new Error("Invalid default provider.");
-  if (preferredModel !== null && !isAgentModel(preferredModel)) throw new Error("Invalid default model.");
-  return { preferredProvider, preferredModel };
+export function preferredEffort(value: unknown): Pick<HostDefaultProvider, "preferredReasoningEffort"> {
+  if (value === undefined) return {};
+  if (!isReasoningEffort(value)) throw new Error("Invalid preferredReasoningEffort.");
+  return { preferredReasoningEffort: value };
 }
 
-export function decodeProviderUseFromMain(value: unknown): AgentProviderId[] {
-  if (!Array.isArray(value) || !value.every(isAgentProvider)) throw new Error("Invalid provider use.");
-  return value;
+export function decodeHostDefaultProviderFromMain(value: unknown): HostDefaultProvider {
+  const { preferredProvider, preferredModel, preferredReasoningEffort } = decodeRecord(value, "default provider");
+  if (preferredProvider !== null && !isAgentProvider(preferredProvider)) throw new Error("Invalid default provider.");
+  if (preferredModel !== null && !isAgentModel(preferredModel)) throw new Error("Invalid default model.");
+  return { preferredProvider, preferredModel, ...preferredEffort(preferredReasoningEffort) };
 }
+
+export const decodeProviderUseFromMain = guardedListDecoder(isAgentProvider, "provider use");
 
 export function decodeHostProviderAccountsFromMain(value: unknown): HostProviderAccounts {
   const invalid = () => new Error("Invalid provider accounts response.");
@@ -192,54 +173,20 @@ export function decodeHostProviderAccountsFromMain(value: unknown): HostProvider
   return { providers, pools, agents };
 }
 
-export function decodeAgentModels(value: unknown): ClientAgentModelOption[] {
-  if (!Array.isArray(value) || !value.every(isClientAgentModelOption)) {
-    throw new Error("Invalid agent model response.");
-  }
-  return value;
-}
-
-export function decodeAgent(value: unknown): ClientAgentSummary {
-  if (!isClientAgentSummary(value)) throw new Error("Invalid agent response.");
-  return value;
-}
-
-export function decodeAgents(value: unknown): ClientAgentSummary[] {
-  if (!Array.isArray(value) || !value.every(isClientAgentSummary)) {
-    throw new Error("Invalid agent list response.");
-  }
-  return value;
-}
+export const decodeAgentModels = guardedListDecoder(isClientAgentModelOption, "agent model response");
+export const decodeAgent = guardedDecoder(isClientAgentSummary, "agent response");
+export const decodeAgents = guardedListDecoder(isClientAgentSummary, "agent list response");
 
 export function decodeQuitShortcutHint(value: unknown): ClientAgentSummary[] | null {
   return value === null ? null : decodeAgents(value);
 }
 
-export function decodeMemory(value: unknown): AgentMemory {
-  if (!isAgentMemory(value)) throw new Error("Invalid agent memory response.");
-  return value;
-}
-
-export function decodeTables(value: unknown): SharedTable[] {
-  if (!Array.isArray(value) || !value.every(isSharedTable)) throw new Error("Invalid shared tables response.");
-  return value;
-}
-
-export function decodeMemories(value: unknown): AgentMemory[] {
-  if (!Array.isArray(value) || !value.every(isAgentMemory)) throw new Error("Invalid agent memories response.");
-  return value;
-}
-
-export function decodeArchivedMemories(value: unknown): ArchivedAgentMemory[] {
-  if (!Array.isArray(value) || !value.every(isArchivedAgentMemory))
-    throw new Error("Invalid archived agent memories response.");
-  return value;
-}
-
-export function decodeSidebarLayout(value: unknown): SidebarLayoutSnapshot {
-  if (!isSidebarLayoutSnapshot(value)) throw new Error("Invalid sidebar layout response.");
-  return value;
-}
+export const decodeMemory = guardedDecoder(isAgentMemory, "agent memory response");
+export const decodeTables = guardedListDecoder(isSharedTable, "shared tables response");
+export const decodeTablePage = guardedDecoder(isSharedTablePage, "shared table page response");
+export const decodeMemories = guardedListDecoder(isAgentMemory, "agent memories response");
+export const decodeArchivedMemories = guardedListDecoder(isArchivedAgentMemory, "archived agent memories response");
+export const decodeSidebarLayout = guardedDecoder(isSidebarLayoutSnapshot, "sidebar layout response");
 
 export function decodeDuplicateAgentResultFromMain(value: unknown): DuplicateAgentResult {
   const item = decodeRecord(value, "agent duplication");
@@ -254,10 +201,7 @@ export function decodeHostAnalyticsFromMain(value: unknown) {
   return decodeOptionalHostAnalytics(value);
 }
 
-export function decodeMemorySelection(value: unknown): AgentMemorySelectionState {
-  if (!isAgentMemorySelectionState(value)) throw new Error("Invalid agent memory selection response.");
-  return value;
-}
+export const decodeMemorySelection = guardedDecoder(isAgentMemorySelectionState, "agent memory selection response");
 
 export function decodeOptionalMemorySelection(value: unknown): AgentMemorySelectionState | null {
   return value === null ? null : decodeMemorySelection(value);
@@ -283,47 +227,16 @@ export function decodeMeetModelSettingsFromMain(value: unknown): MeetModelSettin
   return { modelId, defaultModelId, available, serverModelName };
 }
 
-export function decodeAgentSessionSettingsFromMain(value: unknown): AgentSessionSettings {
-  if (!isAgentSessionSettings(value)) throw new Error("Invalid session settings response.");
-  return value;
-}
-
-export function decodeHiddenAgentsFromMain(value: unknown): HiddenAgentsSnapshot {
-  if (!isHiddenAgentsSnapshot(value)) throw new Error("Invalid hidden agents response.");
-  return value;
-}
-
-export function decodeSidebarPinsFromMain(value: unknown): SidebarPinsSnapshot {
-  if (!isSidebarPinsSnapshot(value)) throw new Error("Invalid pinned chats response.");
-  return value;
-}
-
-export function decodeNotificationRulesFromMain(value: unknown): NotificationRules {
-  if (!isNotificationRules(value)) throw new Error("Invalid notification rules response.");
-  return value;
-}
-
-export function decodeFollowUpServerStatusFromMain(value: unknown): FollowUpServerStatus {
-  if (!isFollowUpServerStatus(value)) throw new Error("Invalid follow-up server status.");
-  return value;
-}
-
-export function decodeFollowUpStatusFromMain(value: unknown): FollowUpStatus {
-  if (!isFollowUpStatus(value)) throw new Error("Invalid follow-up status.");
-  return value;
-}
-
-export function decodeAssistanceFromMain(value: unknown): AssistanceSnapshot {
-  if (!isAssistanceSnapshot(value)) throw new Error("Invalid proactive assistance response.");
-  return value;
-}
-
-export function decodeFollowUpsFromMain(value: unknown): FollowUpSnapshot {
-  if (!isFollowUpSnapshot(value)) throw new Error("Invalid follow-ups response.");
-  return value;
-}
-
-export function decodeAgentNotificationLevelsFromMain(value: unknown): AgentNotificationLevelsSnapshot {
-  if (!isAgentNotificationLevelsSnapshot(value)) throw new Error("Invalid agent notification levels response.");
-  return value;
-}
+export const decodeAgentSessionSettingsFromMain = guardedDecoder(isAgentSessionSettings, "session settings response");
+export const decodeHiddenAgentsFromMain = guardedDecoder(isHiddenAgentsSnapshot, "hidden agents response");
+export const decodeSidebarPinsFromMain = guardedDecoder(isSidebarPinsSnapshot, "pinned chats response");
+export const decodeNotificationRulesFromMain = guardedDecoder(isNotificationRules, "notification rules response");
+export const decodeFollowUpServerStatusFromMain = guardedDecoder(isFollowUpServerStatus, "follow-up server status");
+export const decodeFollowUpStatusFromMain = guardedDecoder(isFollowUpStatus, "follow-up status");
+export const decodeFollowUpControlsFromMain = guardedDecoder(isFollowUpControls, "follow-up controls response");
+export const decodeAssistanceFromMain = guardedDecoder(isAssistanceSnapshot, "proactive assistance response");
+export const decodeFollowUpsFromMain = guardedDecoder(isFollowUpSnapshot, "follow-ups response");
+export const decodeAgentNotificationLevelsFromMain = guardedDecoder(
+  isAgentNotificationLevelsSnapshot,
+  "agent notification levels response",
+);

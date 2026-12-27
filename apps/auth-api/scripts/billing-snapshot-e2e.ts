@@ -1,99 +1,25 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { LICENSE_METADATA, LICENSE_METADATA_KIND, licenseLookupKey } from "@openbot/contracts/license";
 import { Effect, Exit, Schema } from "effect";
 import { captureBillingSnapshot } from "../src/server/billing-snapshots";
+import { migratedDatabase } from "../test/sqlite-d1";
+import { createChecks, reportChecks } from "./e2e-checks";
+import { sqliteD1 } from "./sqlite-d1";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const OUT = join(ROOT, ".openbot-build", "billing-snapshot-e2e");
-const MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
 const NOW = Date.UTC(2026, 9, 16, 12);
 const DAY = "2026-10-16";
 const EUR_USD = 1.1;
 const BINDINGS = { STRIPE_SECRET_KEY: "sk_test_e2e", OPENPANEL_CLIENT_ID: "client", OPENPANEL_CLIENT_SECRET: "secret" };
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
-
-function sqliteD1(database: DatabaseSync, queries: string[]): D1Database {
-  const changes = () => Number(database.prepare("SELECT total_changes() AS changes").get()?.changes);
-  const result = <T>(results: T[], changed: number): D1Result<T> => ({
-    success: true,
-    results,
-    meta: {
-      changes: changed,
-      duration: 0,
-      last_row_id: 0,
-      changed_db: changed > 0,
-      size_after: 0,
-      rows_read: 0,
-      rows_written: changed,
-    },
-  });
-  const statement = (query: string, values: SQLInputValue[] = []): D1PreparedStatement => ({
-    bind: (...input: unknown[]) =>
-      statement(
-        query,
-        input.map((value) => {
-          if (value === null || typeof value === "string" || typeof value === "number") return value;
-          throw new Error("Invalid binding");
-        }),
-      ),
-    async first<T>(column?: string): Promise<T | null> {
-      queries.push(query);
-      const row = database.prepare(query).get(...values);
-      return row ? JSON.parse(JSON.stringify(column ? row[column] : row)) : null;
-    },
-    async all<T>(): Promise<D1Result<T>> {
-      queries.push(query);
-      const before = changes();
-      const rows = JSON.parse(JSON.stringify(database.prepare(query).all(...values)));
-      return result<T>(rows, changes() - before);
-    },
-    async run<T>(): Promise<D1Result<T>> {
-      queries.push(query);
-      const before = changes();
-      database.prepare(query).run(...values);
-      return result<T>([], changes() - before);
-    },
-    raw: () => {
-      throw new Error("Unused raw");
-    },
-  });
-  const unused = () => {
-    throw new Error("Unused");
-  };
-  const batch = async <T>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> => {
-    database.exec("BEGIN");
-    try {
-      const results: D1Result<T>[] = [];
-      for (const item of statements) results.push(await item.run<T>());
-      database.exec("COMMIT");
-      return results;
-    } catch (error) {
-      database.exec("ROLLBACK");
-      throw error;
-    }
-  };
-  return {
-    prepare: (query: string) => statement(query),
-    batch,
-    exec: unused,
-    withSession: unused,
-    dump: unused,
-  };
-}
+const { checks, check } = createChecks();
 
 type StoredRow = { id: string; status: string; serverId?: string; licenseUsers?: number };
 
-function migratedDatabase(rows: readonly StoredRow[]): DatabaseSync {
-  const database = new DatabaseSync(":memory:");
-  database.exec("PRAGMA foreign_keys = ON");
-  for (const name of readdirSync(MIGRATIONS).sort()) database.exec(readFileSync(join(MIGRATIONS, name), "utf8"));
+function databaseWith(rows: readonly StoredRow[]): DatabaseSync {
+  const database = migratedDatabase();
   database
     .prepare("INSERT INTO billing_fx_rates(day, currency, source_day, usd_rate) VALUES (?, 'eur', ?, ?)")
     .run(DAY, DAY, EUR_USD);
@@ -131,25 +57,31 @@ function stripeSubscription(
   currency: string,
   amount: number,
   interval: string,
-  quantity = 1,
+  cancelAtPeriodEnd = false,
 ) {
   return {
     id,
     status,
     currency,
-    cancel_at_period_end: false,
-    items: { data: [{ price: { currency, unit_amount: amount, recurring: { interval } }, quantity }] },
+    cancel_at_period_end: cancelAtPeriodEnd,
+    items: { data: [{ price: { currency, unit_amount: amount, recurring: { interval } }, quantity: 1 }] },
     discounts: [],
   };
 }
 
-function stripeLicenseSubscription(id: string, currency: string, users: number) {
+function stripeLicenseSubscription(
+  id: string,
+  currency: string,
+  users: number,
+  status = "active",
+  cancelAtPeriodEnd = false,
+) {
   const plan = { tier: "team", interval: "month", bundle: false } as const;
   return {
     id,
-    status: "active",
+    status,
     currency,
-    cancel_at_period_end: false,
+    cancel_at_period_end: cancelAtPeriodEnd,
     items: {
       data: [
         {
@@ -192,11 +124,18 @@ const SnapshotMetrics = Schema.Struct({
   snapshot_date: Schema.String,
   mrr: Schema.Int,
   arr: Schema.Int,
+  renewing_mrr: Schema.Int,
+  cancel_scheduled_mrr: Schema.Int,
   overdue_mrr: Schema.Int,
+  trial_mrr: Schema.Int,
   paying_accounts: Schema.Int,
   paid_servers: Schema.Int,
   cancellations_scheduled: Schema.Int,
   license_mrr: Schema.Int,
+  license_renewing_mrr: Schema.Int,
+  license_cancel_scheduled_mrr: Schema.Int,
+  license_overdue_mrr: Schema.Int,
+  license_trial_mrr: Schema.Int,
   license_accounts: Schema.Int,
   licensed_users: Schema.Int,
   total_mrr: Schema.Int,
@@ -220,7 +159,7 @@ function storedEvents(database: DatabaseSync): (typeof SnapshotMetrics.Type)[] {
 }
 
 async function snapshotSkipsTerminalAndBadRows() {
-  const database = migratedDatabase([
+  const database = databaseWith([
     { id: "sub_canceled", status: "canceled" },
     { id: "sub_expired", status: "incomplete_expired" },
     { id: "sub_eur_1", status: "active", serverId: "server-1" },
@@ -246,7 +185,10 @@ async function snapshotSkipsTerminalAndBadRows() {
     },
     calls,
   );
-  const bindings = { ...BINDINGS, DB: sqliteD1(database, queries) };
+  const recordQuery = async (query: string) => {
+    queries.push(query);
+  };
+  const bindings = { ...BINDINGS, DB: sqliteD1(database, recordQuery) };
   const exit = await Effect.runPromiseExit(captureBillingSnapshot(bindings, NOW, fetcher));
   check("the snapshot succeeds with bad rows", Exit.isSuccess(exit), exit);
   const read = calls.map((url) => new URL(url).pathname.replace("/v1/subscriptions/", "")).sort();
@@ -265,11 +207,18 @@ async function snapshotSkipsTerminalAndBadRows() {
     snapshot_date: DAY,
     mrr: 1_100 + 2_200 + 1_000,
     arr: (1_100 + 2_200 + 1_000) * 12,
+    renewing_mrr: 1_100 + 2_200,
+    cancel_scheduled_mrr: 0,
     overdue_mrr: 1_000,
+    trial_mrr: 1_100,
     paying_accounts: 3,
     paid_servers: 1,
     cancellations_scheduled: 0,
     license_mrr: 11_000,
+    license_renewing_mrr: 11_000,
+    license_cancel_scheduled_mrr: 0,
+    license_overdue_mrr: 0,
+    license_trial_mrr: 0,
     license_accounts: 1,
     licensed_users: 7,
     total_mrr: 1_100 + 2_200 + 1_000 + 11_000,
@@ -289,8 +238,88 @@ async function snapshotSkipsTerminalAndBadRows() {
   check("a finished snapshot keeps no progress rows", progressRows(database) === 0, progressRows(database));
 }
 
+async function snapshotSplitsMrrByRenewalStatus() {
+  const database = databaseWith([
+    { id: "sub_renews", status: "active" },
+    { id: "sub_cancels", status: "active" },
+    { id: "sub_late", status: "past_due" },
+    { id: "sub_late_cancels", status: "past_due" },
+    { id: "sub_trial", status: "trialing" },
+    { id: "sub_trial_cancels", status: "trialing" },
+    { id: "sub_recovers", status: "active" },
+    { id: "lic_renews", status: "active", licenseUsers: 7 },
+    { id: "lic_cancels", status: "active", licenseUsers: 7 },
+    { id: "lic_late", status: "past_due", licenseUsers: 7 },
+    { id: "lic_trial", status: "trialing", licenseUsers: 7 },
+    { id: "lic_trial_cancels", status: "trialing", licenseUsers: 7 },
+  ]);
+  let recoveryCalls = 0;
+  const calls: string[] = [];
+  const fetcher = stripeFetch(
+    {
+      sub_renews: stripeSubscription("sub_renews", "active", "usd", 1_000, "month"),
+      sub_cancels: stripeSubscription("sub_cancels", "active", "usd", 200, "month", true),
+      sub_late: stripeSubscription("sub_late", "past_due", "usd", 30, "month"),
+      sub_late_cancels: stripeSubscription("sub_late_cancels", "past_due", "usd", 4, "month", true),
+      sub_trial: stripeSubscription("sub_trial", "trialing", "usd", 60_000, "year"),
+      sub_trial_cancels: stripeSubscription("sub_trial_cancels", "trialing", "usd", 700, "month", true),
+      sub_recovers: () => {
+        recoveryCalls += 1;
+        return recoveryCalls === 1 ? 503 : stripeSubscription("sub_recovers", "active", "usd", 10_000, "month");
+      },
+      lic_renews: stripeLicenseSubscription("lic_renews", "eur", 7),
+      lic_cancels: stripeLicenseSubscription("lic_cancels", "eur", 7, "active", true),
+      lic_late: stripeLicenseSubscription("lic_late", "eur", 7, "past_due"),
+      lic_trial: stripeLicenseSubscription("lic_trial", "eur", 7, "trialing"),
+      lic_trial_cancels: stripeLicenseSubscription("lic_trial_cancels", "eur", 7, "trialing", true),
+    },
+    calls,
+  );
+  const bindings = { ...BINDINGS, DB: sqliteD1(database) };
+  const first = await Effect.runPromiseExit(captureBillingSnapshot(bindings, NOW, fetcher));
+  const waiting = storedEvents(database).length === 0 && progressRows(database) === 12;
+  calls.length = 0;
+  const second = await Effect.runPromiseExit(captureBillingSnapshot(bindings, NOW + 5 * 60_000, fetcher));
+  check(
+    "the next tick takes the trials from the saved progress",
+    Exit.isSuccess(first) && waiting && Exit.isSuccess(second) && JSON.stringify(readIds(calls)) === '["sub_recovers"]',
+    { waiting, calls: readIds(calls) },
+  );
+  const [event] = storedEvents(database);
+  const expected = {
+    snapshot_date: DAY,
+    mrr: 11_234,
+    arr: 11_234 * 12,
+    renewing_mrr: 11_000,
+    cancel_scheduled_mrr: 200,
+    overdue_mrr: 34,
+    trial_mrr: 5_000,
+    paying_accounts: 5,
+    paid_servers: 0,
+    cancellations_scheduled: 2,
+    license_mrr: 33_000,
+    license_renewing_mrr: 11_000,
+    license_cancel_scheduled_mrr: 11_000,
+    license_overdue_mrr: 11_000,
+    license_trial_mrr: 11_000,
+    license_accounts: 3,
+    licensed_users: 21,
+    total_mrr: 44_234,
+    total_arr: 44_234 * 12,
+    skipped_subscriptions: 0,
+  };
+  check(
+    "MRR is split by renewal status, and trials stay outside MRR",
+    JSON.stringify(event) === JSON.stringify(expected),
+    {
+      expected,
+      actual: event ?? null,
+    },
+  );
+}
+
 async function transientStripeFailureIsRetriedThenSkipped() {
-  const database = migratedDatabase([
+  const database = databaseWith([
     { id: "sub_ok", status: "active" },
     { id: "sub_recovers", status: "active" },
     { id: "sub_unavailable", status: "active" },
@@ -309,7 +338,7 @@ async function transientStripeFailureIsRetriedThenSkipped() {
     },
     calls,
   );
-  const bindings = { ...BINDINGS, DB: sqliteD1(database, []) };
+  const bindings = { ...BINDINGS, DB: sqliteD1(database) };
   const ticks: { exit: string; calls: string[]; events: number }[] = [];
   for (let tick = 0; tick < 4; tick += 1) {
     calls.length = 0;
@@ -346,7 +375,7 @@ async function transientStripeFailureIsRetriedThenSkipped() {
 
 async function stripeReadsAreBoundedPerTick() {
   const total = 400;
-  const database = migratedDatabase(
+  const database = databaseWith(
     Array.from({ length: total }, (_, index) => ({ id: `sub_${String(index).padStart(4, "0")}`, status: "active" })),
   );
   const subscriptions: Record<string, StripeAnswer> = {};
@@ -356,7 +385,7 @@ async function stripeReadsAreBoundedPerTick() {
   }
   const calls: string[] = [];
   const fetcher = stripeFetch(subscriptions, calls);
-  const bindings = { ...BINDINGS, DB: sqliteD1(database, []) };
+  const bindings = { ...BINDINGS, DB: sqliteD1(database) };
   const perTick: { calls: number; events: number }[] = [];
   const allReads: string[] = [];
   for (let tick = 0; tick < 4; tick += 1) {
@@ -392,10 +421,10 @@ async function stripeReadsAreBoundedPerTick() {
 async function persistentStripeOutageStopsRetrying() {
   const total = 20;
   const rows = Array.from({ length: total }, (_, index) => ({ id: `sub_down_${index}`, status: "active" }));
-  const database = migratedDatabase(rows);
+  const database = databaseWith(rows);
   const calls: string[] = [];
   const fetcher = stripeFetch(Object.fromEntries(rows.map((row) => [row.id, 503])), calls);
-  const bindings = { ...BINDINGS, DB: sqliteD1(database, []) };
+  const bindings = { ...BINDINGS, DB: sqliteD1(database) };
   const perTick: number[] = [];
   let lastExit = "";
   for (let tick = 0; tick < 20; tick += 1) {
@@ -422,14 +451,14 @@ async function persistentStripeOutageStopsRetrying() {
 }
 
 async function allRowsBadFailsTheRun() {
-  const database = migratedDatabase([
+  const database = databaseWith([
     { id: "sub_other_1", status: "active" },
     { id: "sub_other_2", status: "past_due" },
     { id: "sub_closed", status: "canceled" },
   ]);
   const fetcher = stripeFetch({ sub_other_1: 404, sub_other_2: 404 }, []);
   const exit = await Effect.runPromiseExit(
-    captureBillingSnapshot({ ...BINDINGS, DB: sqliteD1(database, []) }, NOW, fetcher),
+    captureBillingSnapshot({ ...BINDINGS, DB: sqliteD1(database) }, NOW, fetcher),
   );
   const code = Exit.isFailure(exit) ? JSON.stringify(exit.cause) : null;
   check(
@@ -440,18 +469,17 @@ async function allRowsBadFailsTheRun() {
   check("a run with every row bad stores no event", storedEvents(database).length === 0);
 }
 
+let completed = false;
 let passed = false;
 try {
   await snapshotSkipsTerminalAndBadRows();
+  await snapshotSplitsMrrByRenewalStatus();
   await transientStripeFailureIsRetriedThenSkipped();
   await stripeReadsAreBoundedPerTick();
   await persistentStripeOutageStopsRetrying();
   await allRowsBadFailsTheRun();
-  passed = checks.every((item) => item.passed);
+  completed = true;
 } finally {
-  await mkdir(OUT, { recursive: true });
-  await writeFile(join(OUT, "report.json"), `${JSON.stringify({ passed, checks }, null, 2)}\n`);
+  passed = await reportChecks(OUT, checks, { completed });
 }
-for (const item of checks) console.log(`${item.passed ? "ok  " : "FAIL"} ${item.name}`);
-console.log(`Report: ${join(OUT, "report.json")}`);
 if (!passed) process.exit(1);

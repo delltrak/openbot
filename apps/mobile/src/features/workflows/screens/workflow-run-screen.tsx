@@ -1,4 +1,4 @@
-import type { WorkflowStep } from "@openbot/contracts/ipc";
+import { type WorkflowStep, workflowGitHubItemUrl, workflowStepTries } from "@openbot/contracts/ipc";
 import { Stack, useLocalSearchParams } from "expo-router";
 import type { NativeStackNavigationProp } from "expo-router/native-stack";
 import { type ParamListBase, useNavigation } from "expo-router/react-navigation";
@@ -15,7 +15,7 @@ import { useWorkflowDetail, useWorkflowGitHubHistory, useWorkflowRun } from "@/f
 import { formatRunDuration } from "@/features/workflows/model/workflow-duration";
 import { useWorkflowEditorView } from "@/features/workflows/model/workflow-editor-view";
 import { flowRows, workflowFlowTree } from "@/features/workflows/model/workflow-flow-tree";
-import { githubItemLabel, githubItemUrl } from "@/features/workflows/model/workflow-github";
+import { githubItemLabel } from "@/features/workflows/model/workflow-github";
 import {
   isActiveRun,
   latestSteps,
@@ -56,6 +56,8 @@ export function WorkflowRunScreen() {
   const githubItem = run ? github.data?.runs.find((entry) => entry.runId === run.id)?.item : undefined;
   const title = run ? t("mobile.workflow.run.title", { number: run.number }) : t("mobile.app.route.workflowRun");
   const latest = latestSteps(runDetail?.steps ?? []);
+  const tries = workflowStepTries(runDetail?.steps ?? []);
+  const triesOf = (nodeId: string) => tries.get(latest.get(nodeId)?.id ?? "");
   const graph = detail.data?.graph;
   const rows = useMemo(() => (graph ? flowRows(workflowFlowTree(graph)) : []), [graph]);
   const byId = new Map(graph?.nodes.map((node) => [node.id, node]) ?? []);
@@ -156,7 +158,7 @@ export function WorkflowRunScreen() {
                 <SettingsRow
                   supportingText={githubItem.repository}
                   accessibilityLabel={t("mobile.workflow.github.openItem", { number: githubItem.number })}
-                  onPress={() => void Linking.openURL(githubItemUrl(githubItem)).catch(() => undefined)}
+                  onPress={() => void Linking.openURL(workflowGitHubItemUrl(githubItem)).catch(() => undefined)}
                 >
                   <Typography.Paragraph numberOfLines={2}>{githubItemLabel(githubItem)}</Typography.Paragraph>
                 </SettingsRow>
@@ -187,6 +189,7 @@ export function WorkflowRunScreen() {
                     <WorkflowRunStepRow
                       node={selectedNode}
                       step={latest.get(selectedNode.id)}
+                      tries={triesOf(selectedNode.id)}
                       agents={serverAgents}
                       busy={busy}
                       onDecide={steps.decide}
@@ -216,6 +219,7 @@ export function WorkflowRunScreen() {
                           key={node.id}
                           node={node}
                           step={latest.get(node.id)}
+                          tries={triesOf(node.id)}
                           agents={serverAgents}
                           busy={busy}
                           onDecide={steps.decide}

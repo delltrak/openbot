@@ -41,7 +41,8 @@ export const messages = {
   "error.voice.speech.failed": "OpenBot не смог прочитать ответ вслух.",
   "error.voice.speech.providerRefused": "{provider} отказался создать аудио: {reason}",
   "error.voice.recordingNotKept": "OpenBot не смог сохранить голосовую запись.",
-  "error.voice.live.timedOut": "Живой голос Codex не запустился вовремя. Попробуйте ещё раз.",
+  "error.voice.live.timedOut":
+    "Живой голос Codex не запустился вовремя. Проверьте подключение к интернету и попробуйте ещё раз или выключите живой голос в Настройках, чтобы говорить голосом.",
   "error.voice.live.failed": "Живой голос остановлен: {reason}",
   "error.voice.live.disconnected": "Живой голос отключён.",
   "error.voice.live.connectionLost": "Живой голос потерял соединение. Включите микрофон, чтобы запустить его снова.",
@@ -56,6 +57,10 @@ export const messages = {
     "OpenAI не удалось запустить живой голос. Проблема на стороне OpenAI. Повторите попытку позже.",
   "error.voice.live.refused":
     "Запуск живого голоса отклонён на стороне OpenAI. Повторите попытку позже или выключите живой голос в Настройках, чтобы говорить голосом.",
+  "error.voice.live.signInRefused":
+    "Вход в Codex не принят для живого голоса. Войдите в Codex снова и проверьте, что тариф ChatGPT включает голос, или выключите живой голос в Настройках, чтобы говорить голосом.",
+  "error.voice.live.limited":
+    "Достигнут лимит живого голоса. Повторите попытку позже или выключите живой голос в Настройках, чтобы говорить голосом.",
   "error.voice.live.off": "Живой голос Codex выключен. Включите его в Настройки → Голос.",
   "error.voice.geminiLive.off": "Живой голос Gemini выключен. Включите его в Настройки → Голос.",
   "error.voice.geminiLive.serverKeyRequired":
@@ -69,4 +74,8 @@ export const messages = {
     "Живой голос Gemini потерял соединение. Включите микрофон, чтобы запустить его снова.",
   "error.voice.server.modelUnsupported":
     "{host} не может распознавать речь с моделью {model}. В Настройки → Голос выберите другую модель диктовки для голосового сервера.",
+  "error.voice.server.speechModelUnsupported":
+    "{host} не может озвучивать ответы с моделью {model}. В Настройки → Голос выберите другую модель озвучивания ответов для голосового сервера.",
+  "error.voice.server.noModels": "{host} не предлагает моделей для диктовки или озвучивания ответов. Проверьте адрес.",
+  "error.voice.server.httpsRequired": "iOS не разрешает подключаться к {host} по http://. Используйте адрес https://.",
 } as const satisfies PartialTranslation<typeof source>;

@@ -59,6 +59,7 @@ interface Target {
   saved: string | null;
   host: RemoteTeamHost;
   hostId: string;
+  userId: string;
   connection: HostConnection;
   capabilities: string[];
   link: ClientBrowserLink;
@@ -89,11 +90,26 @@ const reconnects = createReconnectLoop({
   async connectAgain(hostId, connected) {
     const current = target;
     if (!current || current.hostId !== hostId) return;
-    await current.connection.connect(current.host);
-    if (target === current) connected();
+    const granted = await current.connection.connect(current.host);
+    if (target !== current) return;
+    if (!sameCapabilities(granted, current.capabilities)) {
+      current.link.dispose();
+      current.capabilities = granted;
+      current.link = createClientBrowserLink({
+        request: current.connection.request,
+        hostId: current.hostId,
+        userId: current.userId,
+        capabilities: granted,
+      });
+    }
+    connected();
   },
   fail: () => dropTarget(),
 });
+
+function sameCapabilities(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((entry) => right.includes(entry));
+}
 
 function dropTarget() {
   reconnects.stop();
@@ -118,9 +134,9 @@ async function hostConnection(session: ExtensionSession): Promise<HostConnection
       const current = target;
       if (current?.connection !== value || update.hostId !== current.hostId) return;
       if (update.state === "online") {
-        reconnects.reset();
+        reconnects.online();
         current.link.refresh();
-      } else if (update.state === "offline" && !update.code) void reconnects.reconnect(update.hostId);
+      } else if (update.state === "offline" && !update.code) reconnects.offline(update.hostId);
     },
     sessionEnded: () => {
       if (owned?.value === value) drop();
@@ -152,8 +168,11 @@ async function currentTarget(maxWaitMs = OFFSCREEN_TARGET_RETRY_MAX_MS): Promise
     return null;
   }
   const saved = await readServerId();
-  if (target && owned?.token === session.token && (!saved || saved === target.hostId || saved === target.saved))
-    return target;
+  if (target && owned?.token === session.token && (!saved || saved === target.hostId || saved === target.saved)) {
+    const current = target;
+    await reconnects.retryNow(current.hostId, maxWaitMs);
+    if (target === current) return current;
+  }
   if (sameAttempt(failed, session.token, saved) && stillFailing(failed, maxWaitMs)) throw failed.error;
   dropTarget();
   const connection = await hostConnection(session);
@@ -162,8 +181,10 @@ async function currentTarget(maxWaitMs = OFFSCREEN_TARGET_RETRY_MAX_MS): Promise
     const host = hosts.find((entry) => entry.hostId === saved) ?? hosts[0];
     if (!host) throw new Error(currentText().t("extension.connection.noServers"));
     const capabilities = await connection.connect(host);
-    const link = createClientBrowserLink({ request: connection.request, capabilities });
-    target = { saved, host, hostId: host.hostId, connection, capabilities, link };
+    const { hostId } = host;
+    const userId = session.user.id;
+    const link = createClientBrowserLink({ request: connection.request, hostId, userId, capabilities });
+    target = { saved, host, hostId, userId, connection, capabilities, link };
     failed = null;
     return target;
   } catch (error) {

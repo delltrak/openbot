@@ -111,13 +111,7 @@ export function useAgentThreadReads(serverId: string, agentId: string): Readonly
   const queryScope = useQueryScope();
   const workspace = useMobileWorkspaceReader();
   const enabled = useThreadReadsEnabled(serverId);
-  const reads = useQuery({
-    queryKey: queryKeys.agentThreadReads(queryScope, serverId, agentId),
-    enabled,
-    retry: false,
-    staleTime: 0,
-    queryFn: () => workspace().loadAgentThreadReads(agentId, serverId),
-  }).data;
+  const reads = useQuery({ ...threadReadsQuery(queryScope, workspace, serverId, agentId, enabled), staleTime: 0 }).data;
   return useMemo(() => (reads ? new Map(reads.map((read) => [read.taskId, read])) : NO_READS), [reads]);
 }
 
@@ -186,12 +180,9 @@ export function useServerThreadReads(
     select: readsByTask,
   });
   const perAgent = useQueries({
-    queries: (bulk ? [] : agentIds).map((agentId) => ({
-      queryKey: queryKeys.agentThreadReads(queryScope, serverId, agentId),
-      enabled,
-      retry: false,
-      queryFn: () => workspace().loadAgentThreadReads(agentId, serverId),
-    })),
+    queries: (bulk ? [] : agentIds).map((agentId) =>
+      threadReadsQuery(queryScope, workspace, serverId, agentId, enabled),
+    ),
     combine: (results) => ({
       reads: enabled
         ? new Map(results.flatMap((result) => result.data ?? []).map((read) => [read.taskId, read]))
@@ -264,14 +255,21 @@ export function useThreadOpeningUnread(
   serverId: string,
   agentId: string,
   taskId: string | null,
-): { firstUnread: string | null | undefined; keptUnread: boolean } {
+): string | null | undefined {
   const queryScope = useQueryScope();
   const workspace = useMobileWorkspaceReader();
   const enabled = useThreadReadsEnabled(serverId) && taskId !== null;
   const reads = useQuery({ ...threadReadsQuery(queryScope, workspace, serverId, agentId, enabled), staleTime: 0 });
-  const read = reads.data?.find((entry) => entry.taskId === taskId);
-  const keptUnread = !reads.data || (read?.unreadCount ?? 0) > 0;
-  if (!enabled || reads.isError) return { firstUnread: null, keptUnread: false };
-  if (reads.fetchStatus === "fetching") return { firstUnread: undefined, keptUnread };
-  return { firstUnread: read?.firstUnreadMessageId ?? null, keptUnread };
+  const firstUnreadOf = (states: readonly AgentTaskReadState[]) =>
+    states.find((state) => state.taskId === taskId)?.firstUnreadMessageId ?? null;
+  const bulk = useThreadUnreadInBulk(serverId);
+  const listed = useQuery({
+    ...threadUnreadQuery(queryScope, workspace, serverId, enabled && bulk),
+    staleTime: Number.POSITIVE_INFINITY,
+    select: (data) => firstUnreadOf(data[agentId] ?? NO_READ_LIST),
+  });
+  const listedUnread = listed.isStale || listed.isFetching ? null : listed.data;
+  if (!enabled || reads.isError) return null;
+  if (reads.fetchStatus === "fetching") return listedUnread ?? undefined;
+  return firstUnreadOf(reads.data ?? NO_READ_LIST);
 }

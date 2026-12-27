@@ -1,12 +1,11 @@
 import { X_APP_ID } from "@openbot/ui/features/marketplace/marketplace-model";
-import type { MarketplaceNavigation } from "@openbot/ui/features/marketplace/marketplace-view";
-import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import {
   STORY_MARKETPLACE_AGENTS,
-  STORY_MARKETPLACE_PLUGINS,
   STORY_MARKETPLACE_SKILLS,
-  STORY_MCP_SERVERS,
-} from "../src/preview/fixtures";
+} from "@openbot/ui/features/marketplace/marketplace-story-fixtures";
+import type { MarketplaceNavigation } from "@openbot/ui/features/marketplace/marketplace-view";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { STORY_MARKETPLACE_PLUGINS, STORY_MCP_SERVERS } from "../src/preview/fixtures";
 import { LOCAL_SKILL, MarketplaceStory, type StoryProps } from "./marketplace-story-support";
 import { CONNECT_OUTCOMES } from "./mcp-connect-stage";
 
@@ -41,7 +40,7 @@ const at = (start: (nav: MarketplaceNavigation) => void, props: Omit<StoryProps,
 
 export const Apps: Story = {};
 
-export const Narrow: Story = { parameters: { viewport: { defaultViewport: "marketplaceNarrow" } } };
+export const Narrow: Story = { globals: { viewport: "marketplaceNarrow" } };
 
 export const Agents = at(tab("agents"));
 
@@ -76,13 +75,9 @@ export const PluginAppleAppsConnected = at(plugin("apple-apps"), {
   held: { "apple-apps": "connected" },
 });
 
-export const OnePassword = at((nav) => {
-  nav.go({ kind: "app", id: "onepassword" });
-});
+export const OnePassword = at(plugin("onepassword"));
 
-export const GitHub = at((nav) => {
-  nav.go({ kind: "app", id: "github" });
-});
+export const GitHub = at(plugin("github"));
 
 export const CustomServer = at((nav) => {
   nav.go({ kind: "app", id: `custom:${STORY_MCP_SERVERS[0]?.id ?? ""}` });

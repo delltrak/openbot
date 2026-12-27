@@ -1,3 +1,4 @@
+import { withoutStudioProjects } from "@openbot/contracts/game-studio";
 import type {
   ChannelSummary,
   ClientAgentSummary,
@@ -349,7 +350,6 @@ export function createNotificationRulesModel(options: {
     servers,
     defaults,
     onlyMyAgentsAvailable,
-    keepsNoRules,
     setDefaults,
     setException,
     removeException,
@@ -392,7 +392,7 @@ export function createNotificationRulesStore(options: {
         const port = settingsPort().agent;
         const [rules, agents, channels] = await Promise.all([
           port.getNotificationRules(serverId),
-          port.listAgents(serverId),
+          port.listAgents(serverId).then(withoutStudioProjects),
           port.listChannels(serverId).catch((): ChannelSummary[] => []),
         ]);
         return { rules, agents, channels };

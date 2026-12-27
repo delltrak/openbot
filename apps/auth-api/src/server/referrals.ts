@@ -24,17 +24,7 @@ export interface ReferralInviter {
   firstName: string | null;
 }
 
-export interface ReferralPage {
-  link: string;
-  earned: ReferralMoney[];
-  pending: ReferralMoney[];
-  ready: ReferralMoney[];
-  minimum: ReferralMoney[];
-  counts: Record<ReferralFilter, number>;
-  filter: ReferralFilter;
-  page: number;
-  friends: ReferralFriend[];
-}
+export type ReferralPage = Omit<ReferralState, "available" | "credit">;
 
 interface FriendRow {
   id: string;
@@ -189,7 +179,7 @@ export class Referrals {
     const rows =
       total === 0
         ? []
-        : ((yield* billingCall(() =>
+        : (yield* billingCall(() =>
             this.#database
               .prepare(
                 `SELECT * FROM (${FRIENDS_SQL}) WHERE ?2 = 'all' OR status = ?2
@@ -197,7 +187,7 @@ export class Referrals {
               )
               .bind(userId, request.filter, REFERRAL_PAGE_SIZE, page * REFERRAL_PAGE_SIZE)
               .all<FriendRow>(),
-          )).results ?? []);
+          )).results;
     const credits = new Map<string, { earned: ReferralMoney[]; pending: ReferralMoney[] }>();
     if (rows.length > 0) {
       const creditRows = yield* billingCall(() =>
@@ -213,7 +203,7 @@ export class Referrals {
           .bind(userId, JSON.stringify(rows.map((row) => row.id)))
           .all<FriendCreditRow>(),
       );
-      for (const row of creditRows.results ?? []) {
+      for (const row of creditRows.results) {
         if (!isOneOf(BILLING_CURRENCIES, row.currency) || row.amount <= 0) continue;
         const entry = credits.get(row.id) ?? { earned: [], pending: [] };
         (row.waiting ? entry.pending : entry.earned).push({ currency: row.currency, amountMinor: row.amount });
@@ -304,7 +294,7 @@ function firstName(name: string | null): string | null {
 function shortName(name: string | null): string {
   const words = (name ?? "").trim().split(/\s+/u).filter(Boolean);
   const first = firstName(name) ?? "";
-  const last = words.length > 1 ? words[words.length - 1]?.[0] : undefined;
+  const last = words.length > 1 ? [...(words[words.length - 1] ?? "")][0] : undefined;
   return last ? `${first} ${last.toUpperCase()}.` : first;
 }
 

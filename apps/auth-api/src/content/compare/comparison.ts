@@ -6,7 +6,7 @@ import type { LandingIconName } from "../../components/landing/LandingIcon";
 type ComparisonSide = "openbot" | "rival";
 type MatchupSide = "a" | "b";
 
-type ComparisonRow<Side extends string = ComparisonSide> = {
+export type ComparisonRow<Side extends string = ComparisonSide> = {
   icon: LandingIconName;
   topic: string;
   better?: Side;
@@ -132,7 +132,6 @@ export interface BenchmarkRow {
   score: number;
   costUsd: number;
   minutes: number;
-  note?: string;
 }
 
 export interface Benchmark {

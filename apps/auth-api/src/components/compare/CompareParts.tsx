@@ -1,12 +1,53 @@
 import { AppLogo, ProviderLogo } from "@openbot/brand";
 import type { JSX } from "@solidjs/web";
+import { Link } from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
-import type { ComparePage, OpenBotPlan, RoundupApp } from "../../content/compare/comparison";
-import { formatArticleDate } from "../../lib/content-collection";
+import type { ComparePage, ComparisonRow, OpenBotPlan, RoundupApp } from "../../content/compare/comparison";
+import { type CollectionArticle, type ContentCollection, formatArticleDate } from "../../lib/content-collection";
 import { EXTERNAL_LINK_REL } from "../../lib/landing-links";
+import { ArticleGradient } from "../content/ArticleGradient";
 import { createLandingReveal } from "../landing/createLandingReveal";
 import { LandingIcon } from "../landing/LandingIcon";
-import { RivalMark, type RivalMarkName } from "./RivalMark";
+import { RivalMark } from "./RivalMark";
+import type { RivalMarkName } from "./rival-mark-shapes";
+
+export function appMark(app: Pick<RoundupApp, "mark">) {
+  return app.mark === "openbot" ? undefined : app.mark;
+}
+
+export function CompareHero(props: {
+  collection: ContentCollection;
+  article: CollectionArticle;
+  eyebrow: string;
+  title: JSX.Element;
+  standfirst: string;
+  checkedAt: string;
+  children: JSX.Element;
+}) {
+  return (
+    <header class="compare-hero">
+      <div class="compare-hero-copy" data-enter="post-copy">
+        <Link class="post-article-back" to={props.collection.indexRoute}>
+          {props.collection.backLabel}
+        </Link>
+        <p class="compare-eyebrow">{props.eyebrow}</p>
+        <h1 class="compare-title">{props.title}</h1>
+        <p class="compare-standfirst">{props.standfirst}</p>
+        <CheckedMeta checkedAt={props.checkedAt} />
+      </div>
+
+      <div class="compare-stage" aria-hidden="true">
+        <ArticleGradient
+          title={props.article.title}
+          art={{ collection: props.collection, slug: props.article.slug, shape: "featured" }}
+          mode="live"
+          class="compare-stage-art"
+        />
+        {props.children}
+      </div>
+    </header>
+  );
+}
 
 export function RevealSection(props: {
   class: string;
@@ -34,13 +75,13 @@ export function RevealSection(props: {
   );
 }
 
-export interface SideProps {
-  side: string;
+export interface SideProps<Side extends string = string> {
+  side: Side;
   name: string;
   mark?: RivalMarkName | undefined;
 }
 
-export function SideMark(props: { mark?: RivalMarkName | undefined; class: string; blink?: boolean }) {
+function SideMark(props: { mark?: RivalMarkName | undefined; class: string; blink?: boolean }) {
   return (
     <Show
       when={props.mark}
@@ -67,7 +108,7 @@ export function CompareMarkRow(props: { apps: readonly Pick<RoundupApp, "mark">[
       <For each={props.apps}>
         {(app) => (
           <span class="compare-mark">
-            <SideMark mark={app.mark === "openbot" ? undefined : app.mark} class="compare-mark-logo" />
+            <SideMark mark={appMark(app)} class="compare-mark-logo" />
           </span>
         )}
       </For>
@@ -106,18 +147,68 @@ export function PlanCard(props: { plan: OpenBotPlan; index: number; highlighted?
   );
 }
 
-export function ValueCell(props: { side: string; better: string | undefined; text: string }) {
+function ValueCell(props: { side: string; better: string | undefined; text: string }) {
   const isBetter = () => props.better === props.side;
   return (
     <td data-side={props.side} data-better={isBetter() ? "true" : undefined}>
       <Show when={isBetter()}>
         <span class="compare-better-mark">
           <LandingIcon name="check" class="compare-better-icon" />
-          <span class="landing-visually-hidden">Better: </span>
+          <span class="sr-only">Better: </span>
         </span>
       </Show>
       {props.text}
     </td>
+  );
+}
+
+export function GlanceTable<Side extends string>(props: {
+  sides: readonly [SideProps<Side>, SideProps<Side>];
+  rows: readonly ComparisonRow<Side>[];
+  checkedAt: string;
+}) {
+  return (
+    <div class="compare-table-frame">
+      <table class="compare-table">
+        <caption class="sr-only">
+          {props.sides[0].name} and {props.sides[1].name} compared, as checked on {formatArticleDate(props.checkedAt)}
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">
+              <span class="sr-only">Topic</span>
+            </th>
+            <For each={props.sides}>
+              {(side) => (
+                <th scope="col" data-side={side.side}>
+                  <span class="compare-table-brand">
+                    <SideMark mark={side.mark} class="compare-table-logo" />
+                    {side.name}
+                  </span>
+                </th>
+              )}
+            </For>
+          </tr>
+        </thead>
+        <tbody>
+          <For each={props.rows}>
+            {(row, index) => (
+              <tr style={{ "--compare-index": index() }}>
+                <th scope="row">
+                  <span class="compare-topic">
+                    <LandingIcon name={row.icon} class="compare-topic-icon" />
+                    {row.topic}
+                  </span>
+                </th>
+                <For each={props.sides}>
+                  {(side) => <ValueCell side={side.side} better={row.better} text={row[side.side]} />}
+                </For>
+              </tr>
+            )}
+          </For>
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -130,7 +221,7 @@ function BetterBadge(props: { label: string }) {
   );
 }
 
-export function SideLabel(props: SideProps & { class?: string }) {
+export function SideLabel(props: Omit<SideProps, "side"> & { class?: string }) {
   return (
     <span class="compare-side-label">
       <SideMark mark={props.mark} class={props.class ?? "compare-side-logo"} />
@@ -197,7 +288,7 @@ export function UnbrokenName(props: { text: string; names: readonly string[] }) 
   );
 }
 
-export function CheckedMeta(props: { checkedAt: string }) {
+function CheckedMeta(props: { checkedAt: string }) {
   return (
     <p class="post-meta compare-meta">
       <span>

@@ -7,6 +7,7 @@ import {
   d1RequestReplicaTarget,
   d1RequestShowsClientWrites,
   d1RequestTarget,
+  d1RequestWriteTarget,
 } from "./d1-request-session";
 
 type D1FailureClass = "overloaded" | "constraint" | "schema" | "network" | "other";
@@ -21,13 +22,14 @@ const UNRECOVERED_OVERLOAD_WINDOW_MS = 10_000;
 const READ_ONLY_SQL = /^\s*(SELECT|WITH)\b/i;
 const WRITE_KEYWORD = /\b(INSERT|UPDATE|DELETE|REPLACE|UPSERT)\b/i;
 
-type DatabaseReads = "request" | "replica" | "primary";
+type DatabaseReads = "request" | "replica" | "primary" | "bookmarked-primary";
 
 export type D1ReadSampler = (sql: string, values: readonly unknown[]) => void;
 
 const observedDatabases = new WeakMap<D1Database, D1Database>();
 const replicaDatabases = new WeakMap<D1Database, D1Database>();
 const primaryDatabases = new WeakMap<D1Database, D1Database>();
+const bookmarkedPrimaryDatabases = new WeakMap<D1Database, D1Database>();
 const replicaRoutes = new WeakMap<D1Database, D1Database>();
 const failureObserver = new AsyncLocalStorage<(error: unknown) => void>();
 
@@ -148,6 +150,10 @@ class ObservedStatement implements D1PreparedStatement {
   }
 }
 
+function isReadOnlyBatch(statements: readonly D1PreparedStatement[]): boolean {
+  return statements.every((statement) => statement instanceof ObservedStatement && isReadOnlySql(statement.sql));
+}
+
 function observedBatch<T>(
   target: D1Database | D1DatabaseSession,
   statements: D1PreparedStatement[],
@@ -155,10 +161,7 @@ function observedBatch<T>(
   const sources = statements.map((statement) =>
     statement instanceof ObservedStatement ? statement.source : statement,
   );
-  const readOnly = statements.every(
-    (statement) => statement instanceof ObservedStatement && isReadOnlySql(statement.sql),
-  );
-  return observedCall("batch", readOnly, () => target.batch<T>(sources));
+  return observedCall("batch", isReadOnlyBatch(statements), () => target.batch<T>(sources));
 }
 
 class ObservedSession implements D1DatabaseSession {
@@ -187,8 +190,11 @@ class ObservedDatabase implements D1Database {
     readonly sampler?: D1ReadSampler,
   ) {}
 
-  #target(): D1Database | D1DatabaseSession {
-    if (this.reads === "primary") return this.source;
+  #target(readOnly: boolean): D1Database | D1DatabaseSession {
+    if (this.reads === "primary") return (readOnly ? null : d1RequestWriteTarget(this.source)) ?? this.source;
+    if (this.reads === "bookmarked-primary") {
+      return d1RequestWriteTarget(this.source) ?? this.source.withSession("first-primary");
+    }
     if (this.reads === "replica") {
       return d1RequestReplicaTarget(this.source) ?? this.source.withSession("first-unconstrained");
     }
@@ -196,11 +202,11 @@ class ObservedDatabase implements D1Database {
   }
 
   prepare(query: string): D1PreparedStatement {
-    return new ObservedStatement(this.#target().prepare(query), query, this.sampler);
+    return new ObservedStatement(this.#target(isReadOnlySql(query)).prepare(query), query, this.sampler);
   }
 
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
-    return observedBatch(this.#target(), statements);
+    return observedBatch(this.#target(isReadOnlyBatch(statements)), statements);
   }
 
   exec(query: string): Promise<D1ExecResult> {
@@ -232,7 +238,7 @@ function sampledView(database: D1Database, reads: DatabaseReads, sampler: D1Read
   sampledViews.set(database, views);
   const existing = views.get(reads);
   if (existing) return existing;
-  const view = new ObservedDatabase(sourceOf(database), reads, sampler);
+  const view = new ObservedDatabase(d1Source(database), reads, sampler);
   views.set(reads, view);
   return view;
 }
@@ -241,18 +247,14 @@ function samplerOf(database: D1Database): D1ReadSampler | undefined {
   return database instanceof ObservedDatabase ? database.sampler : undefined;
 }
 
-function sourceOf(database: D1Database): D1Database {
-  return database instanceof ObservedDatabase ? database.source : database;
-}
-
 export function d1Source(database: D1Database): D1Database {
-  return sourceOf(database);
+  return database instanceof ObservedDatabase ? database.source : database;
 }
 
 function observedWith(database: D1Database, reads: DatabaseReads, known: WeakMap<D1Database, D1Database>): D1Database {
   const sampler = samplerOf(database);
   if (sampler) return sampledView(database, reads, sampler);
-  const source = sourceOf(database);
+  const source = d1Source(database);
   const existing = known.get(source);
   if (existing) return existing;
   const observed = new ObservedDatabase(source, reads);
@@ -261,7 +263,7 @@ function observedWith(database: D1Database, reads: DatabaseReads, known: WeakMap
 }
 
 export function sampledD1(database: D1Database, sampler: D1ReadSampler): D1Database {
-  return new ObservedDatabase(sourceOf(database), "request", sampler);
+  return new ObservedDatabase(d1Source(database), "request", sampler);
 }
 
 export function setReplicaRoute(database: D1Database, replica: D1Database): void {
@@ -276,31 +278,35 @@ export function primaryD1(database: D1Database): D1Database {
   return observedWith(database, "primary", primaryDatabases);
 }
 
+export function bookmarkedPrimaryD1(database: D1Database): D1Database {
+  return observedWith(database, "bookmarked-primary", bookmarkedPrimaryDatabases);
+}
+
 export function requestRechecksOnPrimary(database: D1Database): boolean {
-  return d1RequestRechecks(sourceOf(database));
+  return d1RequestRechecks(d1Source(database));
 }
 
 export function replicaShowsClientWrites(database: D1Database): boolean {
-  return d1RequestShowsClientWrites(sourceOf(database));
+  return d1RequestShowsClientWrites(d1Source(database));
 }
 
 export function observedD1Session(
   database: D1Database,
   constraintOrBookmark: D1SessionBookmark | D1SessionConstraint,
 ): D1DatabaseSession {
-  return new ObservedSession(sourceOf(database).withSession(constraintOrBookmark), samplerOf(database));
+  return new ObservedSession(d1Source(database).withSession(constraintOrBookmark), samplerOf(database));
 }
 
 export function clientBookmarkD1(database: D1Database): D1SessionBookmark | null {
-  return d1RequestClientBookmark(sourceOf(database));
+  return d1RequestClientBookmark(d1Source(database));
 }
 
 export function requestBookmarkD1(database: D1Database): D1SessionBookmark | null {
-  return d1RequestLatestBookmark(sourceOf(database));
+  return d1RequestLatestBookmark(d1Source(database));
 }
 
 export function clientReplicaD1(database: D1Database): D1DatabaseSession | null {
-  const target = d1RequestClientReplicaTarget(sourceOf(database));
+  const target = d1RequestClientReplicaTarget(d1Source(database));
   return target ? new ObservedSession(target, samplerOf(database)) : null;
 }
 

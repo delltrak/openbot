@@ -20,11 +20,19 @@ import {
   withModelSources,
 } from "@openbot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
+import type { AgentTaskConversationChangeEvent } from "@openbot/contracts/team-protocol/agent-task-conversation-changes-v1";
+import { AGENT_TASKS_ROUTES } from "@openbot/contracts/team-protocol/agent-tasks-v1";
 import { AGENT_USAGE_LIMIT_ROUTES, type AgentUsageLimits } from "@openbot/contracts/team-protocol/agent-usage-limit-v1";
 import { AGENT_WAITS_ROUTES, decodeAgentWaitsResponse } from "@openbot/contracts/team-protocol/agent-waits-v1";
 import { PROVIDER_MODEL_SOURCE_ROUTES } from "@openbot/contracts/team-protocol/provider-model-source-v1";
+import { type AgentTaskConversationRead, AgentTaskConversations } from "@openbot/team-client/agent-task-conversations";
 import { Clock, Deferred, Duration, Effect, Result } from "effect";
-import { decodeAgentSummaries, decodeQueueSnapshot, decodeRemoteAgentUsageLimits } from "./remote-agent-decoding";
+import {
+  decodeAgentSummaries,
+  decodeQueueSnapshot,
+  decodeRemoteAgentUsageLimits,
+  decodeRemoteTaskConversation,
+} from "./remote-agent-decoding";
 import { decodeConversationPageFromHost } from "./remote-conversation-decoding";
 import type { RemoteRequestFn } from "./remote-server-client";
 import { addRemotePreviewUrls, pageQuery } from "./remote-server-urls";
@@ -52,13 +60,13 @@ export interface RemoteEventRefreshOptions {
   request: RemoteRequestFn;
   hasServer: (serverId: string) => boolean;
   emit: (serverId: string, event: AgentEvent, bufferedLive?: boolean) => void;
-  onReceivedRuntimeSnapshot?: (serverId: string, snapshot: AgentRuntimeSnapshot) => void;
-  onMemberChatColors?: (serverId: string) => void;
-  hasUsageLimits?: (serverId: string) => boolean;
-  hasModelSources?: (serverId: string) => boolean;
-  hasAgentWaits?: (serverId: string) => boolean;
-  hasSyncedQueue?: (serverId: string, agentId: string) => boolean;
-  hasSyncedConversation?: (serverId: string, agentId: string) => boolean;
+  onReceivedRuntimeSnapshot: (serverId: string, snapshot: AgentRuntimeSnapshot) => void;
+  onMemberChatColors: (serverId: string) => void;
+  hasUsageLimits: (serverId: string) => boolean;
+  hasModelSources: (serverId: string) => boolean;
+  hasAgentWaits: (serverId: string) => boolean;
+  hasSyncedQueue: (serverId: string, agentId: string) => boolean;
+  hasSyncedConversation: (serverId: string, agentId: string) => boolean;
 }
 
 export class RemoteEventRefresh {
@@ -94,34 +102,41 @@ export class RemoteEventRefresh {
   readonly #statuses = new Map<string, AgentStatus>();
   readonly #modelSources = new Map<string, ProviderModelSourceEntry[]>();
   readonly #modelSourceReads = new Map<string, QueueRefresh>();
+  readonly #taskConversations = new Map<string, AgentTaskConversations>();
 
   constructor(options: RemoteEventRefreshOptions) {
     this.#request = options.request;
     this.#hasServer = options.hasServer;
     this.#emit = options.emit;
-    this.#onReceivedRuntimeSnapshot = options.onReceivedRuntimeSnapshot ?? (() => undefined);
-    this.#onMemberChatColors = options.onMemberChatColors ?? (() => undefined);
-    this.#hasUsageLimits = options.hasUsageLimits ?? (() => false);
-    this.#hasModelSources = options.hasModelSources ?? (() => false);
-    this.#hasAgentWaits = options.hasAgentWaits ?? (() => false);
-    this.#hasSyncedQueue = options.hasSyncedQueue ?? (() => false);
-    this.#hasSyncedConversation = options.hasSyncedConversation ?? (() => false);
+    this.#onReceivedRuntimeSnapshot = options.onReceivedRuntimeSnapshot;
+    this.#onMemberChatColors = options.onMemberChatColors;
+    this.#hasUsageLimits = options.hasUsageLimits;
+    this.#hasModelSources = options.hasModelSources;
+    this.#hasAgentWaits = options.hasAgentWaits;
+    this.#hasSyncedQueue = options.hasSyncedQueue;
+    this.#hasSyncedConversation = options.hasSyncedConversation;
   }
 
   readonly forward = Effect.fn("RemoteEvents.forward")(function* (
     this: RemoteEventRefresh,
     serverId: string,
-    event: AgentEvent,
+    received: AgentEvent | AgentTaskConversationChangeEvent,
     bufferedLive = false,
   ) {
     this.#advance(serverId);
+    const { event, read } = this.#taskConversationsOf(serverId).receive<AgentEvent>(received);
+    if (read) yield* this.#readTaskConversation(serverId, read);
+    if (!event) return;
     if (event.type === "runtime-snapshot") this.#onReceivedRuntimeSnapshot(serverId, event.snapshot);
     if (event.type === "agents-changed") this.#rosterLoads.delete(serverId);
     if (event.type === "conversation-invalidated") {
       if (!this.#hasSyncedConversation(serverId, event.agentId))
-        yield* this.#refreshConversationPage(serverId, event.agentId, event.revision);
+        yield* this.refreshConversationPage(serverId, event.agentId, event.revision);
     } else if (event.type === "queue-invalidated") {
       yield* this.#refreshQueue(serverId, event.agentId);
+    } else if (event.type === "waits-invalidated") {
+      if (this.#hasAgentWaits(serverId))
+        yield* this.#refreshWaits(serverId, event.agentId, bufferedLive ? 0 : WAITS_READ_INTERVAL_MS);
     } else if (event.type === "agent-colors-changed") {
       this.rememberAgentColors(serverId, event);
     } else if (event.type === "chat-colors-changed") {
@@ -183,6 +198,42 @@ export class RemoteEventRefresh {
     }
   }).bind(this);
 
+  #taskConversationsOf(serverId: string): AgentTaskConversations {
+    const known = this.#taskConversations.get(serverId);
+    if (known) return known;
+    const conversations = new AgentTaskConversations();
+    this.#taskConversations.set(serverId, conversations);
+    return conversations;
+  }
+
+  readonly #readTaskConversation = Effect.fn("RemoteEvents.readTaskConversation")(function* (
+    this: RemoteEventRefresh,
+    serverId: string,
+    read: AgentTaskConversationRead,
+  ) {
+    const { agentId, taskId } = read;
+    yield* this.#taskConversationsOf(serverId).recover(
+      read,
+      this.#request(serverId, AGENT_TASKS_ROUTES.read, decodeRemoteTaskConversation, {
+        method: "POST",
+        body: { agentId, taskId },
+      }),
+      (event) =>
+        Effect.sync(() => {
+          if (this.#hasServer(serverId)) this.#emit(serverId, addRemotePreviewUrls(event, serverId));
+        }),
+    );
+  });
+
+  resetTaskConversations(serverId: string): void {
+    this.#taskConversations.get(serverId)?.reset();
+  }
+
+  forgetTaskConversations(serverId: string): void {
+    this.#taskConversations.get(serverId)?.clear();
+    this.#taskConversations.delete(serverId);
+  }
+
   #withBrowserHolds(
     serverId: string,
     state: { tabs: BrowserTab[]; activeTabId: string | null },
@@ -223,8 +274,7 @@ export class RemoteEventRefresh {
     serverId: string,
   ) {
     const generation = this.#advance(serverId);
-    const request = { request: this.#request };
-    const agents = yield* request.request(serverId, TEAM_API_ROUTES.agents.all, decodeAgentSummaries);
+    const agents = yield* this.#request(serverId, TEAM_API_ROUTES.agents.all, decodeAgentSummaries);
     if (this.#generations.get(serverId) !== generation) return;
     this.#emitRoster(serverId, agents);
     yield* Effect.forEach(
@@ -234,7 +284,7 @@ export class RemoteEventRefresh {
           const [page, queue] = yield* Effect.all(
             [
               this.#conversationPageEffect(serverId, agent.id, FALLBACK_CONVERSATION_LIMIT),
-              request.request(serverId, TEAM_API_ROUTES.agent.queue(agent.id), decodeQueueSnapshot),
+              this.#request(serverId, TEAM_API_ROUTES.agent.queue(agent.id), decodeQueueSnapshot),
             ],
             { concurrency: "unbounded" },
           );
@@ -436,6 +486,7 @@ export class RemoteEventRefresh {
   }
 
   forget(serverId: string): void {
+    this.forgetTaskConversations(serverId);
     this.#rosterLoads.delete(serverId);
     this.#agentColors.delete(serverId);
     this.#agentRosters.delete(serverId);
@@ -446,6 +497,7 @@ export class RemoteEventRefresh {
     this.#browserPageStates.delete(serverId);
     this.#browserPermissions.delete(serverId);
     this.#browserHttpSignIns.delete(serverId);
+    this.#browserElementNotes.delete(serverId);
     this.#browserStates.delete(serverId);
     this.#runtimeSnapshots.delete(serverId);
     this.#usageLimits.delete(serverId);
@@ -466,6 +518,7 @@ export class RemoteEventRefresh {
   }
 
   clear(): void {
+    for (const serverId of [...this.#taskConversations.keys()]) this.forgetTaskConversations(serverId);
     this.#rosterLoads.clear();
     this.#agentColors.clear();
     this.#agentRosters.clear();
@@ -476,10 +529,13 @@ export class RemoteEventRefresh {
     this.#browserPageStates.clear();
     this.#browserPermissions.clear();
     this.#browserHttpSignIns.clear();
+    this.#browserElementNotes.clear();
     this.#browserStates.clear();
     this.#runtimeSnapshots.clear();
     this.#usageLimits.clear();
     this.#usageLimitReads.clear();
+    this.#statuses.clear();
+    this.#modelSources.clear();
     this.#modelSourceReads.clear();
     this.#generations.clear();
     this.#conversations.clear();
@@ -487,7 +543,7 @@ export class RemoteEventRefresh {
     this.#waitReads.clear();
   }
 
-  readonly #refreshConversationPage = Effect.fn("RemoteEvents.refreshConversationPage")(function* (
+  readonly refreshConversationPage = Effect.fn("RemoteEvents.refreshConversationPage")(function* (
     this: RemoteEventRefresh,
     serverId: string,
     agentId: string,

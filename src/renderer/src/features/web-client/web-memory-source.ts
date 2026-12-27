@@ -1,10 +1,9 @@
 import { type AgentEvent, agentMemoryAppConfig, type TeamRealtimeEvent } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
-import { runTeamEffect } from "@openbot/team-client";
+import { runTeamRequest } from "@openbot/team-client";
 import {
   readAgentMemorySource,
   saveMcpServer,
-  type TeamAdminRequestError,
   testMcpServer,
   updateAgentMemorySource,
 } from "@openbot/team-client/team-admin-requests";
@@ -14,7 +13,6 @@ import type {
   AgentMemorySourceRelay,
   SelfHostedMemorySourceConnection,
 } from "@openbot/ui/features/conversation/AgentMemorySource";
-import { Effect } from "effect";
 import { memorySourceChanges } from "../conversation/memory-source-port";
 import { webMcpRelay } from "./web-mcp-relay";
 
@@ -22,12 +20,10 @@ type HostEvents = (listener: (event: AgentEvent | TeamRealtimeEvent) => void) =>
 
 export function webMemorySourceApi(
   request: () => TeamApiRequest,
-  onHostEvent?: HostEvents,
-  hostedReturn?: () => boolean,
-  selfHosted?: () => boolean,
+  onHostEvent: HostEvents,
+  hostedReturn: () => boolean,
+  selfHosted: () => boolean,
 ): AgentMemorySourceApi {
-  const run = <T>(effect: Effect.Effect<T, TeamAdminRequestError>) =>
-    runTeamEffect(effect.pipe(Effect.mapError((error) => error.cause)));
   const waiting = new Map<string, (relay: AgentMemorySourceRelay | null) => void>();
   const relay = webMcpRelay((url, page) => {
     waiting.get(url)?.(
@@ -51,15 +47,15 @@ export function webMemorySourceApi(
       apiKey: connection.apiKey,
     });
     if (connection.keepApiKey) return config.id;
-    const result = await run(testMcpServer(request(), { config }));
+    const result = await runTeamRequest(testMcpServer(request(), { config }));
     if (connection.isCancelled?.()) return config.id;
     if (result.error) throw new Error(result.error);
-    await run(saveMcpServer(request(), { config }));
+    await runTeamRequest(saveMcpServer(request(), { config }));
     return config.id;
   };
   return {
-    read: (agentId) => run(readAgentMemorySource(request(), agentId)),
-    update: (input) => run(updateAgentMemorySource(request(), input)),
+    read: (agentId) => runTeamRequest(readAgentMemorySource(request(), agentId)),
+    update: (input) => runTeamRequest(updateAgentMemorySource(request(), input)),
     signIn: async (app, agentId, onRelay) => {
       const config = agentMemoryAppConfig(app, agentId);
       const show = onRelay ?? (() => undefined);
@@ -72,22 +68,18 @@ export function webMemorySourceApi(
         if (waiting.get(config.url) === show) waiting.delete(config.url);
         show(null);
       }
-      await run(saveMcpServer(request(), { config }));
+      await runTeamRequest(saveMcpServer(request(), { config }));
       return config.id;
     },
     get connectSelfHosted() {
-      return selfHosted?.() === true ? connectSelfHosted : undefined;
+      return selfHosted() ? connectSelfHosted : undefined;
     },
     cancelSignIn: (app, agentId) => relay.cancel(agentMemoryAppConfig(app, agentId).url),
-    ...(onHostEvent
-      ? {
-          subscribe: (agentId: string, listener: () => void) => {
-            const changed = memorySourceChanges(agentId, listener);
-            return onHostEvent((event) => {
-              if (event.type === "agents-changed") changed(event.agents);
-            });
-          },
-        }
-      : {}),
+    subscribe: (agentId, listener) => {
+      const changed = memorySourceChanges(agentId, listener);
+      return onHostEvent((event) => {
+        if (event.type === "agents-changed") changed(event.agents);
+      });
+    },
   };
 }

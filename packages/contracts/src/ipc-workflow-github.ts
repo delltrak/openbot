@@ -41,6 +41,10 @@ export const WORKFLOW_GITHUB_PULL_REQUEST_ACTIONS = [
   "review.changes",
 ] as const satisfies readonly WorkflowGitHubAction[];
 
+export function isWorkflowGitHubPullRequestAction(action: WorkflowGitHubAction): boolean {
+  return WORKFLOW_GITHUB_PULL_REQUEST_ACTIONS.some((value) => value === action);
+}
+
 export const WORKFLOW_GITHUB_CLOSE_REASONS = ["completed", "notPlanned"] as const;
 export type WorkflowGitHubCloseReason = (typeof WORKFLOW_GITHUB_CLOSE_REASONS)[number];
 
@@ -94,6 +98,18 @@ export interface WorkflowGitHubItem {
   title: string;
 }
 
+export function workflowGitHubItemUrl(item: WorkflowGitHubItem): string {
+  return `https://github.com/${item.repository}/${item.pullRequest ? "pull" : "issues"}/${item.number}`;
+}
+
+export function sameWorkflowGitHubItem(left: WorkflowGitHubItem, right: WorkflowGitHubItem): boolean {
+  return left.number === right.number && left.repository.toLowerCase() === right.repository.toLowerCase();
+}
+
+export function withChosenValues(options: readonly string[], values: readonly string[]): string[] {
+  return [...values.filter((value) => !options.includes(value)), ...options];
+}
+
 export const WORKFLOW_GITHUB_DELIVERY_OUTCOMES = ["started", "waiting", "skipped"] as const;
 export type WorkflowGitHubDeliveryOutcome = (typeof WORKFLOW_GITHUB_DELIVERY_OUTCOMES)[number];
 
@@ -126,6 +142,7 @@ export interface WorkflowGitHubRepository {
   private: boolean;
   canWrite: boolean;
   events: boolean;
+  receiving?: boolean;
 }
 
 export interface WorkflowGitHubCatalog {
@@ -209,7 +226,8 @@ export function isWorkflowGitHubCatalog(value: unknown): value is WorkflowGitHub
         isGitHubRepositoryName(repository.fullName) &&
         isBoolean(repository.private) &&
         isBoolean(repository.canWrite) &&
-        isBoolean(repository.events),
+        isBoolean(repository.events) &&
+        (repository.receiving === undefined || isBoolean(repository.receiving)),
     )
   );
 }

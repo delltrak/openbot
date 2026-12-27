@@ -8,7 +8,6 @@ import type {
 } from "@openbot/contracts/ipc";
 import type { OpenBotDatabase } from "./openbot-database";
 import {
-  type DueRoutine,
   type ImportedRoutineRun,
   type OwnedRoutine,
   type OwnedRoutineRun,
@@ -18,13 +17,6 @@ import {
   type WebhookReceiveResult,
 } from "./routine-store";
 import { ROUTINE_TABLES } from "./routine-tables";
-
-export interface DueChannelRoutine {
-  routine: ChannelRoutine;
-  triggerId: string;
-  nextRunAt: string;
-  schedule: DueRoutine["schedule"];
-}
 
 export class ChannelRoutineStore extends RoutineStore {
   constructor(database: OpenBotDatabase) {
@@ -45,7 +37,7 @@ export class ChannelRoutineStore extends RoutineStore {
     return toChannelRoutine(this.createRoutine(channelId, fields, now));
   }
 
-  update(input: UpdateChannelRoutineInput, now = new Date()): ChannelRoutine {
+  update(input: UpdateChannelRoutineInput & { timezone?: string }, now = new Date()): ChannelRoutine {
     const { channelId, ...fields } = input;
     return toChannelRoutine(this.updateRoutine(channelId, fields, now));
   }
@@ -66,13 +58,8 @@ export class ChannelRoutineStore extends RoutineStore {
     return this.activeRunRows(channelId, routineId).map(toChannelRun);
   }
 
-  due(now = new Date(), excludedChannelIds: ReadonlySet<string> = new Set()): DueChannelRoutine[] {
-    return this.dueRoutines(now, excludedChannelIds).map((entry) => ({
-      routine: toChannelRoutine(entry.routine),
-      triggerId: entry.triggerId,
-      nextRunAt: entry.nextRunAt,
-      schedule: entry.schedule,
-    }));
+  due(now = new Date(), excludedChannelIds: ReadonlySet<string> = new Set()): ChannelRoutine[] {
+    return this.dueRoutines(now, excludedChannelIds).map(toChannelRoutine);
   }
 
   createRun(

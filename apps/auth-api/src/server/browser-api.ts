@@ -641,7 +641,7 @@ const handleBilling = Effect.fn("BrowserApi.handleBilling")(function* (
   if (path === "v1/me/license/renewal") {
     const input = parseLicenseRenewalRequest(body);
     if (!input) return failure(400, "invalid_billing_request", "The billing request is invalid.");
-    return json(yield* billing.license.setRenewal(user.id, input.cancel));
+    return json(yield* billing.license.setRenewal(user.id, input.cancel, input.feedback));
   }
   return null;
 }, refuseWith(BillingError));
@@ -718,7 +718,7 @@ const handleHosting = Effect.fn("BrowserApi.handleHosting")(function* (
   if (action === "lifecycle" && request.method === "POST") {
     const body = yield* readJsonObject(request);
     const input = parseHostedServerLifecycleInput({ ...body, serverId });
-    if (!input) return json({ error: "invalid_request", message: sourceText("error.billing.invalidRequest") }, 400);
+    if (!input) return failure(400, "invalid_request", sourceText("error.billing.invalidRequest"));
     yield* services.hosting().lifecycle(user, serverId, input);
     return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
   }

@@ -5,7 +5,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { createInviteUrl, parseInviteUrl } from "@openbot/contracts/invite-links";
 import {
   CHANNEL_CHATS_CAPABILITY,
   CHANNEL_DELETE_CAPABILITY,
@@ -16,12 +15,6 @@ import {
 } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
-import {
-  TEAM_APP_VERSION_HEADER,
-  TEAM_CAPABILITIES_HEADER,
-  TEAM_PROTOCOL_V1_WEBSOCKET,
-  TEAM_PROTOCOL_VERSION_HEADER,
-} from "@openbot/contracts/team-protocol";
 import { AGENT_HIDDEN_CAPABILITY } from "@openbot/contracts/team-protocol/agent-hidden-v1";
 import {
   AGENT_THREAD_PAGES_CAPABILITY,
@@ -29,13 +22,18 @@ import {
 } from "@openbot/contracts/team-protocol/agent-thread-pages-v1";
 import { CHANNEL_ROUTES } from "@openbot/contracts/team-protocol/channels-v1";
 import {
-  encodeTeamCapabilitiesV10,
+  TEAM_CHANNEL_ATTENTION_CAPABILITY,
   TEAM_CONVERSATION_UNREAD_CAPABILITY,
   TEAM_HISTORY_EXTENT_CAPABILITY,
 } from "@openbot/contracts/team-protocol/current";
 import { teamHttpCodec } from "@openbot/contracts/team-protocol/http-codecs";
 import { MESSAGE_DELETE_CAPABILITY, MESSAGE_DELETE_ROUTES } from "@openbot/contracts/team-protocol/message-delete-v1";
-import { SYNC_SNAPSHOT_KEY, type SyncLogSpec } from "@openbot/contracts/team-protocol/sync-collections";
+import { TEAM_REPLY_STEPS_CAPABILITY } from "@openbot/contracts/team-protocol/reply-steps-v1";
+import {
+  CHANNELS_SYNC_COLLECTION,
+  SYNC_SNAPSHOT_KEY,
+  type SyncLogSpec,
+} from "@openbot/contracts/team-protocol/sync-collections";
 import { SYNC_LOG_META_CAPABILITY } from "@openbot/contracts/team-protocol/sync-log-meta-v1";
 import {
   AGENT_MESSAGES_SYNC_LOG,
@@ -44,7 +42,6 @@ import {
   CONVERSATION_PAGE_META_SYNC_COLLECTION,
 } from "@openbot/contracts/team-protocol/sync-logs";
 import {
-  decodeSyncServerMessage,
   SYNC_CAPABILITY,
   SYNC_LIMITS,
   type SyncClientMessage,
@@ -53,11 +50,10 @@ import {
   syncName,
 } from "@openbot/contracts/team-protocol/sync-v1";
 import { TEAM_OPEN_PROVIDERS_CAPABILITY } from "@openbot/contracts/team-protocol/v8";
-import { TEAM_ABSENT_CAPABILITIES_HEADER, TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
+import { TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
 import { createSyncClient, type SyncClient, type SyncLog } from "@openbot/team-client/sync-client";
 import { channelPageFromSync, conversationPageFromSync } from "@openbot/team-client/sync-pages";
 import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
 import { AgentThreadStore } from "../src/backend/agent-threads/agent-thread-store";
@@ -65,10 +61,12 @@ import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
-import type { AgentAccessState } from "../src/main/agent-access-store";
-import type { TeamApiAgentAccess, TeamApiBrowser, TeamApiOptions } from "../src/main/team-api/dependencies";
 import { TeamApiServer } from "../src/main/team-api-server";
 import { TeamStore } from "../src/main/team-store";
+import { type E2eStep, makeStep } from "./e2e-report";
+import { idleAgentBrowser, idleTeamBrowser } from "./provider-fakes/host";
+import { createAgentAccess, inviteCreator, joinMember, openSyncSocket, type SyncQueueSocket } from "./sync-e2e-support";
+import { createTeamApiCall, login, record, text } from "./team-api-test-client";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/sync");
 const HOST_VERSION = "0.0.0-e2e";
@@ -92,116 +90,13 @@ const BASE_TIME = Date.UTC(2026, 10, 25, 10, 0, 0);
 const CHANNEL_SEED = 102;
 const BULK_CHANGES = 1_001;
 
-interface Step {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-  error?: string;
-}
-
-const report: { passed: boolean; steps: Step[] } = { passed: false, steps: [] };
-
-async function step<T>(name: string, run: () => Promise<T>, summarize: (value: T) => unknown = (value) => value) {
-  process.stdout.write(`- ${name}\n`);
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const value = await Promise.race([
-      run(),
-      new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`No result within ${STEP_DEADLINE_MS} ms.`)), STEP_DEADLINE_MS);
-      }),
-    ]);
-    report.steps.push({ name, passed: true, detail: summarize(value) });
-    return value;
-  } catch (error) {
-    report.steps.push({ name, passed: false, error: error instanceof Error ? error.message : String(error) });
-    throw error;
-  } finally {
-    clearTimeout(deadline);
-  }
-}
-
-function record(value: unknown, label: string): DynamicRecord {
-  assert.ok(isDynamicRecord(value), `${label} is not an object.`);
-  return value;
-}
-
-function text(value: unknown, label: string): string {
-  assert.equal(typeof value, "string", `${label} is not text.`);
-  return String(value);
-}
+const report: { passed: boolean; steps: E2eStep[] } = { passed: false, steps: [] };
+const step = makeStep(report.steps, { deadlineMs: STEP_DEADLINE_MS });
 
 function list(value: unknown, label: string): unknown[] {
   assert.ok(Array.isArray(value), `${label} is not a list.`);
   return value.map((item: unknown) => item);
 }
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-
-const agentBrowser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-const teamBrowser: TeamApiBrowser = {
-  listTabs: () => [],
-  getControlState: () => ({ sessions: [] }),
-  open: unused,
-  activate: unused,
-  navigate: unused,
-  reload: unused,
-  stop: unused,
-  answerPermission: unused,
-  takeUserControl: unused,
-  startTeach: unused,
-  stopTeach: () => [],
-  releaseUserControl: () => {},
-  releaseUserControlHeldBy: () => {},
-  releaseUserControlRefused: () => {},
-  close: unused,
-  capturePreview: unused,
-  setVisible: unused,
-  getDisplayState: () => ({ tabs: [], activeTabId: null }),
-  loadUrl: unused,
-  isPrivate: () => false,
-  startView: unused,
-  dispatchViewInput: unused,
-  copyViewSelection: unused,
-  answerViewDialog: unused,
-  importSignIn: unused,
-  answerHttpSignIn: unused,
-  changeElementNotes: unused,
-  takeElementNotes: unused,
-};
-
-let accessLevels: AgentAccessState = { revision: 0, everyone: {}, roles: [] };
-const accessListeners = new Set<(serverId: string, state: AgentAccessState) => void>();
-const agentAccess: TeamApiAgentAccess = {
-  get: () => accessLevels,
-  levels: () => accessLevels,
-  subscribe: (listener) => {
-    accessListeners.add(listener);
-    return () => accessListeners.delete(listener);
-  },
-  set: () => Effect.die(new Error("Not used by this check.")),
-  copyAgent: () => Effect.die(new Error("Not used by this check.")),
-};
 
 const root = await mkdtemp(join(tmpdir(), "openbot-sync-log-"));
 const userData = join(root, "user-data");
@@ -210,6 +105,7 @@ const agentStore = new AgentStore(userData, join(root, "home"), database);
 const mailbox = new MailboxStore(userData, agentStore.sharedRoot, agentStore.database);
 const sidebar = new SidebarLayoutStore(join(userData, "sidebar-layout.json"));
 const team = new TeamStore(join(userData, "openbot-team-server-v2.json"));
+const { agentAccess, setAccess } = createAgentAccess(team);
 const sockets: WebSocket[] = [];
 let server: TeamApiServer | null = null;
 let agents: AgentService | null = null;
@@ -219,14 +115,10 @@ let port = 0;
 type LogChanges = Extract<SyncServerMessage, { type: "sync-log-changes" }>;
 type LogPage = Extract<SyncServerMessage, { type: "sync-log-page" }>;
 type Unavailable = Extract<SyncServerMessage, { type: "sync-unavailable" }>;
-type Barrier = Extract<SyncServerMessage, { type: "sync-barrier" }>;
 type Changes = Extract<SyncServerMessage, { type: "sync-changes" }>;
 
-interface LogSocket {
-  send(value: unknown): void;
-  next<T extends SyncServerMessage>(match: (message: SyncServerMessage) => message is T): Promise<T>;
+interface LogSocket extends Pick<SyncQueueSocket, "send" | "next" | "barrier"> {
   take<T extends SyncServerMessage>(match: (message: SyncServerMessage) => message is T): T[];
-  barrier(): Promise<void>;
 }
 
 interface LogWindow {
@@ -245,49 +137,15 @@ async function openSync(
   onSync?: (message: SyncServerMessage) => void,
   capabilities: readonly string[] = SYNC_CAPABILITIES,
 ): Promise<LogSocket> {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${TEAM_API_ROUTES.events}`, [
-    TEAM_PROTOCOL_V1_WEBSOCKET,
-    `openbot-token.${token}`,
-  ]);
-  sockets.push(socket);
-  const queue: SyncServerMessage[] = [];
-  const waiters = new Set<() => void>();
-  socket.addEventListener("message", (message) => {
-    const sync = decodeSyncServerMessage(JSON.parse(String(message.data)));
-    if (sync && onSync) onSync(sync);
-    else if (sync) queue.push(sync);
-    for (const wake of [...waiters]) wake();
-  });
-  await new Promise<void>((resolveOpen, reject) => {
-    socket.addEventListener("open", () => resolveOpen(), { once: true });
-    socket.addEventListener("error", () => reject(new Error("The event socket did not open.")), { once: true });
-  });
-  socket.send(JSON.stringify({ type: "agent-event-scope", includeConversations: false, capabilities }));
-  const next = <T extends SyncServerMessage>(match: (message: SyncServerMessage) => message is T): Promise<T> =>
-    new Promise<T>((resolveNext) => {
-      const take = () => {
-        const found = queue.find(match);
-        if (!found) return false;
-        queue.splice(queue.indexOf(found), 1);
-        waiters.delete(wake);
-        resolveNext(found);
-        return true;
-      };
-      const wake = () => void take();
-      if (!take()) waiters.add(wake);
-    });
+  const { queue, send, next, barrier } = await openSyncSocket({ port, token, capabilities, sockets, onSync });
   return {
-    send: (value) => socket.send(JSON.stringify(value)),
+    send,
     next,
+    barrier,
     take(match) {
       const found = queue.filter(match);
       for (const message of found) queue.splice(queue.indexOf(message), 1);
       return found;
-    },
-    async barrier() {
-      const id = randomUUID();
-      socket.send(JSON.stringify({ type: "sync-barrier", id }));
-      await next((message): message is Barrier => message.type === "sync-barrier" && message.id === id);
     },
   };
 }
@@ -448,29 +306,12 @@ function sameAsHttp<Entity>(spec: SyncLogSpec<Entity>, rows: readonly SyncLogRow
   );
 }
 
-async function call(
-  method: string,
-  path: string,
-  input: { token?: string; body?: unknown; capabilities?: string[] } = {},
-): Promise<{ status: number; body: unknown }> {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    [TEAM_PROTOCOL_VERSION_HEADER]: String(TEAM_PROTOCOL_V10),
-    [TEAM_APP_VERSION_HEADER]: HOST_VERSION,
-  };
-  const lists = encodeTeamCapabilitiesV10(input.capabilities ?? CAPABILITIES);
-  headers[TEAM_CAPABILITIES_HEADER] = lists.capabilities.join(",");
-  if (lists.absent.length) headers[TEAM_ABSENT_CAPABILITIES_HEADER] = lists.absent.join(",");
-  if (input.body !== undefined) headers["Content-Type"] = "application/json";
-  if (input.token) headers.Authorization = `Bearer ${input.token}`;
-  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-    method,
-    headers,
-    body: input.body === undefined ? null : JSON.stringify(input.body),
-  });
-  const body = await response.text();
-  return { status: response.status, body: body ? JSON.parse(body) : null };
-}
+const call = createTeamApiCall({
+  port: () => port,
+  version: HOST_VERSION,
+  protocol: TEAM_PROTOCOL_V10,
+  capabilities: CAPABILITIES,
+});
 
 async function ok(method: string, path: string, token: string, body?: unknown): Promise<DynamicRecord | null> {
   const response = await call(method, path, { token, body });
@@ -479,12 +320,6 @@ async function ok(method: string, path: string, token: string, body?: unknown): 
     `${method} ${path} returned ${response.status}: ${JSON.stringify(response.body)}`,
   );
   return response.body === null ? null : record(response.body, `${method} ${path}`);
-}
-
-async function login(credentials: { username: string; password: string }): Promise<string> {
-  const response = await call("POST", TEAM_API_ROUTES.auth.login, { body: credentials });
-  assert.equal(response.status, 200, `Sign-in returned ${response.status}.`);
-  return text(record(response.body, "login").sessionToken, "session token");
 }
 
 async function agentPage(
@@ -537,11 +372,6 @@ async function saveChannel(token: string, channelId: string, members: string[]):
       leadAgentId: null,
     },
   });
-}
-
-function setAccess(state: AgentAccessState): void {
-  accessLevels = state;
-  for (const listener of accessListeners) listener(team.getIdentity()?.serverId ?? "", accessLevels);
 }
 
 function at(second: number): string {
@@ -603,47 +433,24 @@ try {
   const historyAgent = await createAgent("History");
   const bulkAgent = await createAgent("Bulk");
   const queueAgent = await createAgent("Queue");
-  const service = new AgentService({ store: agentStore, mailbox, browser: agentBrowser, sidebarLayout: sidebar });
+  const stepsAgent = await createAgent("Steps");
+  const service = new AgentService({ store: agentStore, mailbox, browser: idleAgentBrowser, sidebarLayout: sidebar });
   agents = service;
-  const createInvite: TeamApiOptions["createInvite"] = (input) =>
-    Effect.gen(function* () {
-      const identity = team.getIdentity();
-      assert.ok(identity, "The host has no identity.");
-      const invite = yield* team.createInvite(input.role, input.email, {});
-      return {
-        id: invite.id,
-        role: input.role,
-        expiresAt: invite.expiresAt,
-        usedAt: null,
-        inviteUrl: createInviteUrl(
-          {
-            apiUrl: `http://localhost:${port}`,
-            serverId: identity.serverId,
-            fingerprint: identity.fingerprint,
-            token: invite.token,
-          },
-          { allowLocalDevelopmentApiUrl: true },
-        ),
-        email: invite.email,
-        permanent: invite.permanent,
-        useCount: invite.useCount,
-      };
-    });
   server = new TeamApiServer({
     store: team,
     agents: service,
     agentTasks: service,
     mailbox,
-    browser: teamBrowser,
+    browser: idleTeamBrowser,
     sidebarLayout: sidebar,
     appVersion: HOST_VERSION,
-    createInvite,
+    createInvite: inviteCreator(team, () => port),
     agentAccess,
     channels: service.channels,
     hiddenAgents: service,
   });
   port = await Effect.runPromise(server.start());
-  const ownerToken = await login(OWNER);
+  const ownerToken = await login(call, OWNER);
 
   const writeAgentMessages = (agentId: string, changedMessages: ConversationMessage[]) => {
     const threadId = agentStore.ensureThreadIdNow(agentId);
@@ -660,6 +467,20 @@ try {
       revision: database.readConversationRevision(agentId, threadId),
     });
   };
+  const setTurn = (activeTurnId: string | null) => {
+    const threadId = agentStore.ensureThreadIdNow(visibleAgent.id);
+    database.persistConversationChanges({
+      agentId: visibleAgent.id,
+      threadId,
+      activeTurnId,
+      changedMessages: [],
+      eventType: "conversation.sync-log-e2e",
+    });
+    return { agentId: visibleAgent.id, threadId };
+  };
+  const startTurn = (turnId: string) => service.emit("event", { type: "turn-started", ...setTurn(turnId), turnId });
+  const endTurn = (turnId: string) =>
+    service.emit("event", { type: "turn-completed", ...setTurn(null), turnId, status: "completed" });
   const captureChannelMessages = (channelId: string, entries: readonly { id: string; body: string }[]) => {
     const store = service.channels.store;
     for (const entry of entries) {
@@ -683,13 +504,7 @@ try {
   const memberToken = await step(
     "setup: a member joins; the visible agent has three turns; a channel has 102 messages",
     async () => {
-      const created = await call("POST", TEAM_API_ROUTES.team.invites, { token: ownerToken, body: { role: "member" } });
-      assert.equal(created.status, 201, `Invite creation returned ${created.status}.`);
-      const link = parseInviteUrl(text(record(created.body, "invite").inviteUrl, "invite link"), {
-        allowLocalDevelopmentApiUrl: true,
-      });
-      const joined = await call("POST", TEAM_API_ROUTES.join.server, { body: { inviteToken: link.token, ...MEMBER } });
-      assert.equal(joined.status, 201, `Join returned ${joined.status}.`);
+      await joinMember(call, ownerToken, MEMBER);
       await saveChannel(ownerToken, "channel-visible", [visibleAgent.id]);
       await saveChannel(ownerToken, "channel-hidden", [hiddenAgent.id]);
       writeAgentMessages(visibleAgent.id, [
@@ -707,7 +522,7 @@ try {
         "channel-visible",
         Array.from({ length: CHANNEL_SEED }, (_, index) => ({ id: `c${index}`, body: `Channel message ${index}.` })),
       );
-      return login(MEMBER);
+      return login(call, MEMBER);
     },
     () => ({ agentMessages: 6, channelMessages: CHANNEL_SEED }),
   );
@@ -831,6 +646,26 @@ try {
     assert.notEqual(window.olderCursor, null, "The channel window has no older cursor.");
     channelView.apply(window);
     return { rows: window.rows.length, olderCursor: window.olderCursor };
+  });
+
+  await step("A released client gets the agent context of a channel thread in the row of its channel.", async () => {
+    const socket = await openSync(memberToken, undefined, [...SYNC_CAPABILITIES, TEAM_CHANNEL_ATTENTION_CAPABILITY]);
+    const collection = CHANNELS_SYNC_COLLECTION.name;
+    const channelChanges = (incoming: SyncServerMessage): incoming is Changes =>
+      incoming.type === "sync-changes" && incoming.collection === collection;
+    socket.send({ type: "sync-subscribe", collection, have: [], more: false });
+    while (!(await socket.next(channelChanges)).synced);
+    const store = service.channels.store;
+    const thread = store.createThread(randomUUID(), store.get("channel-visible"), "Side");
+    store.update(thread);
+    const { threadId } = store.context(thread.id, visibleAgent.id);
+    service.emit("event", { type: "channels-changed", channelId: thread.id, revision: thread.revision });
+    const change = await socket.next(channelChanges);
+    const keys = change.upserts.map((entry) => entry.key);
+    assert.deepEqual(keys, ["channel-visible"]);
+    assert.ok(JSON.stringify(change.upserts).includes(threadId), "The channel row does not name the thread's context.");
+    await runCauseEffect(service.channels.deleteChannel(thread.id));
+    return { keys };
   });
 
   await step("older: each agent page equals the HTTP page, and the last page has olderCursor null", async () => {
@@ -1212,10 +1047,12 @@ try {
     const meta = agentMeta.get(SYNC_SNAPSHOT_KEY);
     if (!meta) return null;
     const rows = agentRows.rows().map((entry) => entry.entity);
-    return conversationPageFromSync(rows.slice(0, rows.length - newer), meta, agentRows.references(), {
-      olderCursor: agentRows.olderCursor(),
-      newerCount: newer,
-    });
+    return conversationPageFromSync(
+      rows.slice(0, rows.length - newer),
+      { ...meta, messageCount: meta.messageCount - newer },
+      agentRows.references(),
+      { olderCursor: agentRows.olderCursor() },
+    );
   };
   const rebuiltChannelPage = () => {
     const meta = channelMeta.get(SYNC_SNAPSHOT_KEY);
@@ -1305,28 +1142,11 @@ try {
   });
 
   await step("page: activeTurnId follows a turn start and a turn end", async () => {
-    const threadId = agentStore.ensureThreadIdNow(visibleAgent.id);
-    const setTurn = (activeTurnId: string | null) =>
-      database.persistConversationChanges({
-        agentId: visibleAgent.id,
-        threadId,
-        activeTurnId,
-        changedMessages: [],
-        eventType: "conversation.sync-log-e2e",
-      });
-    setTurn("turn-6");
-    service.emit("event", { type: "turn-started", agentId: visibleAgent.id, threadId, turnId: "turn-6" });
+    startTurn("turn-6");
     await until(agentMeta, () => agentMeta.get(SYNC_SNAPSHOT_KEY)?.activeTurnId === "turn-6");
     await until(inlineAgentRows, () => inlineAgentRows.meta()?.activeTurnId === "turn-6");
     const started = await pagesMatch("turn start");
-    setTurn(null);
-    service.emit("event", {
-      type: "turn-completed",
-      agentId: visibleAgent.id,
-      threadId,
-      turnId: "turn-6",
-      status: "completed",
-    });
+    endTurn("turn-6");
     await until(agentMeta, () => agentMeta.get(SYNC_SNAPSHOT_KEY)?.activeTurnId === null);
     await until(inlineAgentRows, () => inlineAgentRows.meta()?.activeTurnId === null);
     return { started, ended: await pagesMatch("turn end") };
@@ -1464,16 +1284,8 @@ try {
   const peerToken = await step(
     "setup: a second member joins with the same role, capabilities and hidden agents",
     async () => {
-      const created = await call("POST", TEAM_API_ROUTES.team.invites, { token: ownerToken, body: { role: "member" } });
-      assert.equal(created.status, 201, `Invite creation returned ${created.status}.`);
-      const link = parseInviteUrl(text(record(created.body, "invite").inviteUrl, "invite link"), {
-        allowLocalDevelopmentApiUrl: true,
-      });
-      const joined = await call("POST", TEAM_API_ROUTES.join.server, {
-        body: { inviteToken: link.token, ...PEER_MEMBER },
-      });
-      assert.equal(joined.status, 201, `Join returned ${joined.status}.`);
-      return login(PEER_MEMBER);
+      await joinMember(call, ownerToken, PEER_MEMBER);
+      return login(call, PEER_MEMBER);
     },
     () => ({ role: "member" }),
   );
@@ -1488,27 +1300,10 @@ try {
   }
 
   await step("meta: a turn start and a turn end send rows [], deletes [] and the new meta only", async () => {
-    const threadId = agentStore.ensureThreadIdNow(visibleAgent.id);
-    const setTurn = (activeTurnId: string | null) =>
-      database.persistConversationChanges({
-        agentId: visibleAgent.id,
-        threadId,
-        activeTurnId,
-        changedMessages: [],
-        eventType: "conversation.sync-log-e2e",
-      });
-    setTurn("turn-meta");
-    service.emit("event", { type: "turn-started", agentId: visibleAgent.id, threadId, turnId: "turn-meta" });
+    startTurn("turn-meta");
     const started = await metaChange(metaSocket, agentLog, (meta) => meta.activeTurnId === "turn-meta");
     await noLogChanges(legacySocket, agentLog);
-    setTurn(null);
-    service.emit("event", {
-      type: "turn-completed",
-      agentId: visibleAgent.id,
-      threadId,
-      turnId: "turn-meta",
-      status: "completed",
-    });
+    endTurn("turn-meta");
     const ended = await metaChange(metaSocket, agentLog, (meta) => meta.activeTurnId === null);
     for (const message of [...started, ...ended]) {
       assert.deepEqual(message.rows, [], "A meta change sent rows.");
@@ -1586,6 +1381,77 @@ try {
     assert.notEqual(secondMember, "u7", "The second member got the readState of the other member.");
     return { member, secondMember };
   });
+
+  await step(
+    "reply steps: HTTP, a side thread and a sync row carry the same steps, and no command or cost",
+    async () => {
+      const agentId = stepsAgent.id;
+      const times = { startedAt: at(1), endedAt: at(2) };
+      const shown = { id: "read", kind: "tool" as const, text: "Reading the notes", ...times };
+      const reply = (id: string): ConversationMessage => ({
+        ...message(id, "assistant", 2, "Done.", "turn-steps"),
+        trace: {
+          ...times,
+          tokens: 987_654,
+          costUsd: 0.4242,
+          steps: [
+            { ...shown, toolName: "PrivateTool", command: "cat private.txt", recipientAgentIds: [spareAgent.id] },
+          ],
+        },
+      });
+      const expected = { ...times, steps: [shown] };
+      writeAgentMessages(agentId, [message("steps-q", "user", 1, "Read my notes.", "turn-steps"), reply("steps-a")]);
+      const { taskId, threadId } = new AgentThreadStore(database).create({
+        agentId,
+        origin: "user",
+        title: "Steps",
+        titleSource: "auto",
+      });
+      database.persistConversationChanges({
+        agentId,
+        threadId,
+        activeTurnId: null,
+        eventType: "conversation.sync-log-e2e",
+        changedMessages: [reply("steps-thread"), message("steps-last", "user", 3, "Thanks.")],
+      });
+      const read = async (capabilities: string[]) => {
+        const http = await call("GET", TEAM_API_ROUTES.agent.conversationPage(agentId), {
+          token: memberToken,
+          capabilities,
+        });
+        const thread = await call("POST", AGENT_THREAD_PAGES_ROUTES.readOlder, {
+          token: memberToken,
+          capabilities,
+          body: { agentId, taskId, beforeMessageId: "steps-last", limit: 5 },
+        });
+        assert.deepEqual([http.status, thread.status], [200, 200]);
+        const socket = await openSync(memberToken, undefined, [...capabilities, SYNC_CAPABILITY]);
+        const window = await subscribeLog(socket, syncName(AGENT_MESSAGES_SYNC_LOG.name, agentId), 100);
+        const page = record(http.body, "conversation page");
+        const messages = list(page.messages, "conversation page messages");
+        sameAsHttp(AGENT_MESSAGES_SYNC_LOG, window.rows, messages);
+        const older = record(record(thread.body, "thread page").conversation, "thread conversation");
+        const sent = JSON.stringify([http.body, thread.body, window.rows]);
+        for (const secret of ["PrivateTool", "private.txt", "987654", "0.4242"])
+          assert.ok(!sent.includes(secret), `The member got "${secret}".`);
+        const traceIn = (values: readonly unknown[], id: string) =>
+          values.map((value) => record(value, "message")).find((value) => value.id === id)?.trace ?? null;
+        return {
+          http: traceIn(messages, "steps-a"),
+          thread: traceIn(list(older.messages, "thread messages"), "steps-thread"),
+          sync: traceIn(
+            window.rows.map((row) => row.value),
+            "steps-a",
+          ),
+        };
+      };
+      const current = await read([...CAPABILITIES, TEAM_REPLY_STEPS_CAPABILITY]);
+      const older = await read(CAPABILITIES);
+      assert.deepEqual(current, { http: expected, thread: expected, sync: expected });
+      assert.deepEqual(older, { http: null, thread: null, sync: null });
+      return { current, older };
+    },
+  );
 
   report.passed = true;
 } catch (error) {

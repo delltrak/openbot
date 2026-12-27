@@ -13,6 +13,7 @@ import { currentText } from "@openbot/ui/text";
 import { createEffect, createMemo, createSignal, flush, onSettled, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
 import { FALLBACK_HOST_STATUS } from "../../app-defaults";
+import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
 import { sameData } from "../agents/agent-runtime-snapshot";
 import {
@@ -22,6 +23,7 @@ import {
   serverSupportsCapability,
 } from "./server-capabilities";
 import { checkServerUpdate, offerServerUpdate, type ServerUpdateTarget } from "./server-update-flow";
+import { claimServerVersionNotice } from "./server-version-notices";
 import { serversPort } from "./servers-port";
 
 const LOCAL_SERVER_HIDDEN_STORAGE_KEY = "openbot:local-server-hidden";
@@ -46,6 +48,7 @@ function readLocalServerHidden(): boolean {
 const Servers = createSimpleContext({
   name: "Servers",
   init: () => {
+    const { secondaryWindow } = usePlatform();
     const [serversLoaded, setServersLoaded] = createSignal(false);
     const [serversLoadFailed, setServersLoadFailed] = createSignal(false);
     const [servers, writeServers] = createSignal<ServerSummary[]>([]);
@@ -98,9 +101,7 @@ const Servers = createSimpleContext({
     }
 
     const activeServer = createMemo(() => servers().find((server) => server.active));
-    const activeServerId: () => string = createMemo(
-      (): string => activeServer()?.id ?? (serversLoaded() ? "" : "local"),
-    );
+    const activeServerId = createMemo((): string => activeServer()?.id ?? (serversLoaded() ? "" : "local"));
 
     function activeServerSupportsCapability(capability: TeamCurrentCapability): boolean {
       const server = activeServer();
@@ -160,20 +161,31 @@ const Servers = createSimpleContext({
       };
     }
 
-    function applyServerSummaries(value: ServerSummary[]): void {
-      setServersLoaded(true);
-      setServersLoadFailed(false);
-      const previous = new Map(servers().map((server) => [server.id, server]));
-      for (const server of value) {
-        const sequence = server.connectionSequence ?? 0;
-        const previousSequence = previous.get(server.id)?.connectionSequence ?? 0;
+    let versionNoticesHeld = true;
+    function holdVersionNotices(held: boolean): void {
+      versionNoticesHeld = held;
+      showVersionNotices(untrack(servers));
+    }
+
+    function showVersionNotices(list: readonly ServerSummary[]): void {
+      if (versionNoticesHeld || secondaryWindow) return;
+      const serverIds = new Set(list.map((server) => server.id));
+      for (const server of list) {
         const compatibility = server.compatibility;
         const canUpdate = remoteUpdateServer(server);
         if (
           server.kind === "remote" &&
-          sequence > previousSequence &&
+          server.state === "online" &&
           compatibility?.hostAppVersion &&
-          compatibility.hostAppVersion !== compatibility.localAppVersion
+          compatibility.hostAppVersion !== compatibility.localAppVersion &&
+          claimServerVersionNotice(
+            {
+              serverId: server.id,
+              clientVersion: compatibility.localAppVersion,
+              hostVersion: compatibility.hostAppVersion,
+            },
+            serverIds,
+          )
         ) {
           const { t } = currentText();
           const opener = openHostUpdate;
@@ -187,27 +199,36 @@ const Servers = createSimpleContext({
           };
           const offerUpdate = opener && canUpdate && older !== "client";
           toast.warning(t("server.compatibility.versionMismatchTitle", { name: server.name }), {
-            ...{
-              description:
-                older === "host"
-                  ? t("server.compatibility.versionMismatchUpdateHostDescription", descriptionParams)
-                  : older === "client"
-                    ? t("server.compatibility.versionMismatchUpdateClientDescription", descriptionParams)
-                    : t("server.compatibility.versionMismatchDescription", descriptionParams),
-              action:
-                opener && offerUpdate
-                  ? { label: t("server.update.hostAction"), onClick: () => opener(serverId) }
-                  : undefined,
-            },
+            description:
+              older === "host"
+                ? t("server.compatibility.versionMismatchUpdateHostDescription", descriptionParams)
+                : older === "client"
+                  ? t("server.compatibility.versionMismatchUpdateClientDescription", descriptionParams)
+                  : t("server.compatibility.versionMismatchDescription", descriptionParams),
+            action:
+              opener && offerUpdate
+                ? { label: t("server.update.hostAction"), onClick: () => opener(serverId) }
+                : undefined,
             report: { operation: "team", source: "system", cause_code: "unknown" },
           });
         }
+      }
+    }
+
+    function applyServerSummaries(value: ServerSummary[]): void {
+      setServersLoaded(true);
+      setServersLoadFailed(false);
+      const previous = new Map(servers().map((server) => [server.id, server]));
+      for (const server of value) {
+        const sequence = server.connectionSequence ?? 0;
+        const canUpdate = remoteUpdateServer(server);
         if (canUpdate && server.state === "online" && updateChecks.get(server.id) !== sequence) {
           updateChecks.set(server.id, sequence);
           if (!server.active || (entry?.id === server.id && entry.offered))
             void checkServerUpdate(updateTarget(server));
         }
       }
+      showVersionNotices(value);
       setServers(value);
       if (previous.has(LOCAL_SERVER_ID) !== value.some((server) => server.kind === "local")) refreshRecovery();
       if (!value.some((server) => server.kind === "remote") && untrack(localServerHidden)) setLocalServerHidden(false);
@@ -433,6 +454,7 @@ const Servers = createSimpleContext({
       refreshServers,
       setServers,
       setHostUpdateOpener,
+      holdVersionNotices,
       activeServer,
       activeServerId,
       activeServerSupportsCapability,

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { accessSync, copyFileSync, mkdirSync, realpathSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import {
   type BundledLibrary,
   bundledLibraryLicense,
@@ -43,6 +43,12 @@ const LINUX_BUNDLED_LIBRARIES: Readonly<Record<string, string>> = {
   "libminiupnpc.so.17": "libminiupnpc17",
 };
 
+const MOONLIGHT_VIEWER_ENTRIES = ["stream.js", "styles/index.js", "stream/pipeline/worker.js"];
+const MOONLIGHT_PIPELINE_WORKER = "stream/pipeline/worker.js";
+const MOONLIGHT_WORKER_URL = 'new URL("worker.js", import.meta.url)';
+const MSVC_TRAILING_FLAGS_VARIABLE = "_CL_";
+const MSVC_STATIC_RUNTIME_FLAG = "-MT";
+
 const lock = await loadNativeRuntimeLock();
 const outputRoot = resolve("build/remote-desktop-runtime", platform, architecture);
 const workRoot = await mkdtemp(join(tmpdir(), "openbot-remote-desktop-build-"));
@@ -70,6 +76,7 @@ try {
   await packageCorrespondingSource(sunshineSource, moonlightSource, lock);
   buildSunshine(sunshineSource, lock.remoteDesktop.sunshine.version, lock.remoteDesktop.sunshine.commit);
   buildMoonlight(moonlightSource);
+  await bundleMoonlightViewer(join(moonlightSource, "dist"));
 
   const sunshineBinary = findSunshineBinary(sunshineSource);
   const executableSuffix = platform === "win32" ? ".exe" : "";
@@ -321,14 +328,77 @@ function buildMoonlight(source: string): void {
   });
 }
 
+async function bundleMoonlightViewer(dist: string): Promise<void> {
+  const bundles = await Promise.all(
+    MOONLIGHT_VIEWER_ENTRIES.map(async (entry) => ({ entry, code: await bundleMoonlightViewerEntry(dist, entry) })),
+  );
+  await Promise.all(bundles.map(({ entry, code }) => writeFile(join(dist, entry), code)));
+}
+
+async function bundleMoonlightViewerEntry(dist: string, entry: string): Promise<string> {
+  const outputDirectory = dirname(join(dist, entry));
+  const fromOutput = (path: string) => {
+    const relativePath = relative(outputDirectory, join(dist, path)).split(sep).join("/");
+    return relativePath.startsWith(".") ? relativePath : `./${relativePath}`;
+  };
+  const result = await Bun.build({
+    entrypoints: [join(dist, entry)],
+    target: "browser",
+    format: "esm",
+    splitting: false,
+    minify: { whitespace: true, syntax: true, identifiers: false, keepNames: true },
+    throw: true,
+    plugins: [
+      {
+        name: "openbot-moonlight-viewer",
+        setup(build) {
+          build.onResolve({ filter: /^\.{1,2}\/(\.\.\/)*config\.js$/ }, ({ path, importer }) =>
+            realpathSync.native(resolve(dirname(importer), dirname(path))) === realpathSync.native(dist)
+              ? { path: fromOutput("config.js"), external: true }
+              : undefined,
+          );
+          build.onResolve({ filter: /libopenh264\/decoder\.js$/ }, () => ({
+            path: fromOutput("libopenh264/decoder.js"),
+            external: true,
+          }));
+          build.onLoad({ filter: /stream[\\/]pipeline[\\/]worker_pipe\.js$/ }, async ({ path }) => {
+            const code = await readFile(path, "utf8");
+            if (!code.includes(MOONLIGHT_WORKER_URL)) {
+              throw new Error("The Moonlight viewer no longer starts its pipeline worker from worker.js.");
+            }
+            const workerUrl = `new URL(${JSON.stringify(fromOutput(MOONLIGHT_PIPELINE_WORKER))}, import.meta.url)`;
+            return { contents: code.replace(MOONLIGHT_WORKER_URL, workerUrl), loader: "js" };
+          });
+        },
+      },
+    ],
+  });
+  const [output] = result.outputs;
+  if (result.outputs.length !== 1 || !output)
+    throw new Error(`The Moonlight viewer bundle for ${entry} is not one file.`);
+  return (await output.text()).replace(/^\/\/ .*[\\/]dist[\\/]/gm, "// ");
+}
+
 function moonlightCargoEnvironment(): NodeJS.ProcessEnv {
+  if (platform === "win32") {
+    return {
+      ...process.env,
+      ...withAppendedFlag("CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS", "-C target-feature=+crt-static"),
+      ...withAppendedFlag(MSVC_TRAILING_FLAGS_VARIABLE, MSVC_STATIC_RUNTIME_FLAG),
+    };
+  }
   if (platform !== "darwin" || architecture !== "x64") return process.env;
   const resourceDirectory = execFileSync("xcrun", ["clang", "-print-resource-dir"], { encoding: "utf8" }).trim();
   const runtimeLibrary = join(resourceDirectory, "lib", "darwin", "libclang_rt.osx.a");
   accessSync(runtimeLibrary);
-  const variable = "CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS";
-  const flags = [process.env[variable], `-C link-arg=${runtimeLibrary}`].filter(Boolean).join(" ");
-  return { ...process.env, [variable]: flags };
+  return {
+    ...process.env,
+    ...withAppendedFlag("CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS", `-C link-arg=${runtimeLibrary}`),
+  };
+}
+
+function withAppendedFlag(variable: string, flag: string): Record<string, string> {
+  return { [variable]: [process.env[variable], flag].filter(Boolean).join(" ") };
 }
 
 async function applyOpenBotPatch(source: string, entry: { path: string; sha256: string }): Promise<void> {

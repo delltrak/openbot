@@ -186,6 +186,10 @@ export function redactSecrets(value: string): string {
   return redact(value, false, "keepPastScanBound");
 }
 
+export function redactSecretsKeepingUnscanned(value: string): string {
+  return redact(value, false, "keep");
+}
+
 export function containsSecret(value: string): boolean {
   return redact(value, true, "keep") !== value;
 }
@@ -329,20 +333,28 @@ function applyKeyFormatRules(value: string): string {
   return redactKeyFormatsAfterLabels(redactKeyFormatsBeforeLabels(value));
 }
 
+const BEARER_HINT = /bearer\s/iu;
+const KNOWN_SECRET_PREFIX_HINT =
+  /sk-|sk_|xai-|gh[pours]_|github_pat_|AKIA|ASIA|xox[abeoprs]-|xapp-|glpat-|rk_(?:live|test)_|whsec_|AIza|(?:npm|hf|gsk)_|ya29\.|oba1\.|1\/\/0|GOCSPX-|\d{6}:/;
+
 function redactKeyFormatsBeforeLabels(value: string): string {
-  return value
-    .replace(PEM_PRIVATE_KEY, "[redacted]")
-    .replace(COOKIE_HEADER, "$1[redacted]")
-    .replace(AUTH_HEADER_SECRET, "$1[redacted]")
-    .replace(BEARER_SECRET, "[redacted]");
+  let result = value;
+  if (result.includes("-----BEGIN ")) result = result.replace(PEM_PRIVATE_KEY, "[redacted]");
+  if (result.includes(":") && result.includes("=")) result = result.replace(COOKIE_HEADER, "$1[redacted]");
+  if (result.includes(":") || result.includes("=")) result = result.replace(AUTH_HEADER_SECRET, "$1[redacted]");
+  if (BEARER_HINT.test(result)) result = result.replace(BEARER_SECRET, "[redacted]");
+  return result;
 }
 
 function redactKeyFormatsAfterLabels(value: string): string {
-  return value
-    .replace(URL_PASSWORD, "$1[redacted]")
-    .replace(WEBHOOK_URL_SECRET, "$1[redacted]")
-    .replace(KNOWN_SECRET_PREFIXES, "$1[redacted]")
-    .replace(JSON_WEB_TOKEN, "$1[redacted]");
+  let result = value;
+  if (result.includes("://")) {
+    if (result.includes("@")) result = result.replace(URL_PASSWORD, "$1[redacted]");
+    result = result.replace(WEBHOOK_URL_SECRET, "$1[redacted]");
+  }
+  if (KNOWN_SECRET_PREFIX_HINT.test(result)) result = result.replace(KNOWN_SECRET_PREFIXES, "$1[redacted]");
+  if (result.includes("eyJ")) result = result.replace(JSON_WEB_TOKEN, "$1[redacted]");
+  return result;
 }
 
 function applyTextRules(value: string, emails: boolean): string {
@@ -528,10 +540,6 @@ function redactSerializedJson(value: string, emails: boolean): string | null {
   return parseRedacted(trimmed, emails);
 }
 
-export function redactValue(value: LogValue): LogValue {
-  return convertSafely(value);
-}
-
 export function toLogValue(value: unknown): LogValue {
   return convertSafely(value);
 }
@@ -627,7 +635,7 @@ function formatParam(param: LogValue): string {
     const redacted = redactText(param);
     return redacted.length > MAX_PARAM_LENGTH ? `${redacted.slice(0, MAX_PARAM_LENGTH)}…` : redacted;
   }
-  const serialized = JSON.stringify(redactValue(param)) ?? "undefined";
+  const serialized = JSON.stringify(toLogValue(param)) ?? "undefined";
   return serialized.length > MAX_PARAM_LENGTH ? `${serialized.slice(0, MAX_PARAM_LENGTH)}…` : serialized;
 }
 
@@ -637,11 +645,11 @@ function formatLine(level: string, prefix: string, message: LogValue, params: Lo
   return `${new Date().toISOString()} ${level} [${prefix}]${head ? ` ${head}` : ""}${tail ? ` ${tail}` : ""}`;
 }
 
-export function resolveLogLevel(raw: string | undefined, fallback: LogLevel = "info"): LogLevel {
+export function resolveLogLevel(raw: string | undefined): LogLevel {
   for (const level of LOG_LEVELS) {
     if (level === raw) return level;
   }
-  return fallback;
+  return "info";
 }
 
 interface LogTee {

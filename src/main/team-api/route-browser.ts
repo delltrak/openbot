@@ -41,6 +41,11 @@ import {
   decodeBrowserSignInImport,
 } from "@openbot/contracts/team-protocol/browser-sign-in-v1";
 import {
+  BROWSER_SITE_DATA_CAPABILITY,
+  BROWSER_SITE_DATA_ROUTES,
+  decodeBrowserSiteDataClear,
+} from "@openbot/contracts/team-protocol/browser-site-data-v1";
+import {
   BROWSER_TEACH_CAPABILITY,
   BROWSER_TEACH_MAX_STEPS,
   BROWSER_TEACH_ROUTES,
@@ -54,7 +59,14 @@ import { runCauseEffect } from "../../backend/effect-boundary";
 import type { TeamApiBrowser, TeamApiBrowserView } from "./dependencies";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
-import { nullableString, parseBrowserBounds, pathIdentifier, readJson, stringField } from "./request-helpers";
+import {
+  nullableString,
+  parseBrowserBounds,
+  pathIdentifier,
+  readJson,
+  stringField,
+  validInput,
+} from "./request-helpers";
 
 export interface BrowserRouteDependencies {
   browser: TeamApiBrowser;
@@ -255,6 +267,16 @@ export async function routeBrowser(
     });
   }
 
+  if (method === "POST" && url.pathname === BROWSER_SITE_DATA_ROUTES.clear) {
+    if (!capabilities.has(BROWSER_SITE_DATA_CAPABILITY))
+      throw new HttpError(400, sourceText("error.backend.browserSiteDataUnsupported"));
+    const body = await readJson(request);
+    const id = tabId(body);
+    const clear = validInput(decodeBrowserSiteDataClear, { ...body, tabId: id }, "Invalid browser site data request.");
+    await runCauseEffect(browser.clearSiteData(clear.tabId, clear.origin));
+    return json(200, {});
+  }
+
   if (method === "POST" && Object.values(BROWSER_PERMISSIONS_ROUTES).some((path) => path === url.pathname)) {
     if (!capabilities.has(BROWSER_PERMISSIONS_CAPABILITY))
       throw new HttpError(400, sourceText("error.backend.browserPermissionsUnsupported"));
@@ -276,12 +298,11 @@ export async function routeBrowser(
     const body = await readJson(request);
     if (url.pathname === BROWSER_HTTP_SIGN_IN_ROUTES.answer) {
       const id = tabId(body);
-      let answer: ReturnType<typeof decodeBrowserHttpSignInAnswer>;
-      try {
-        answer = decodeBrowserHttpSignInAnswer({ ...body, tabId: id });
-      } catch {
-        throw new HttpError(400, "Invalid browser HTTP sign-in answer.");
-      }
+      const answer = validInput(
+        decodeBrowserHttpSignInAnswer,
+        { ...body, tabId: id },
+        "Invalid browser HTTP sign-in answer.",
+      );
       await runCauseEffect(browser.answerHttpSignIn(answer));
     }
     return json(200, { tabs: browserHttpSignInPrompts(browser.listTabs().filter((tab) => !hidden(tab.id))) });
@@ -293,22 +314,20 @@ export async function routeBrowser(
     const body = await readJson(request);
     if (url.pathname === BROWSER_ELEMENT_NOTES_ROUTES.take) {
       const id = tabId(body);
-      let take: ReturnType<typeof decodeBrowserElementNotesTakeRequest>;
-      try {
-        take = decodeBrowserElementNotesTakeRequest({ ...body, tabId: id });
-      } catch {
-        throw new HttpError(400, "Invalid browser element notes request.");
-      }
+      const take = validInput(
+        decodeBrowserElementNotesTakeRequest,
+        { ...body, tabId: id },
+        "Invalid browser element notes request.",
+      );
       return json(200, { notes: await runCauseEffect(browser.takeElementNotes(take.tabId)) });
     }
     if (url.pathname === BROWSER_ELEMENT_NOTES_ROUTES.change) {
       const id = tabId(body);
-      let change: ReturnType<typeof decodeBrowserElementNotesChange>;
-      try {
-        change = decodeBrowserElementNotesChange({ ...body, tabId: id });
-      } catch {
-        throw new HttpError(400, "Invalid browser element notes request.");
-      }
+      const change = validInput(
+        decodeBrowserElementNotesChange,
+        { ...body, tabId: id },
+        "Invalid browser element notes request.",
+      );
       await runCauseEffect(browser.changeElementNotes(change));
     }
     return json(200, { tabs: browserElementNotes(browser.listTabs().filter((tab) => !hidden(tab.id))) });

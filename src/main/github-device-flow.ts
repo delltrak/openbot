@@ -7,6 +7,7 @@ const GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code";
 const GITHUB_ACCESS_TOKEN_URL = "https://github.com/login/oauth/access_token";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const SLOW_DOWN_MS = 5_000;
+const REFUSED_REFRESH_TOKEN_ERRORS = new Set(["bad_refresh_token", "incorrect_client_credentials"]);
 export const GITHUB_REQUEST_TIMEOUT_MS = 30_000;
 
 const text = z.string().min(1).optional().catch(undefined);
@@ -76,7 +77,7 @@ export class GitHubDeviceFlowError extends Schema.TaggedError<GitHubDeviceFlowEr
 export interface GitHubDeviceFlowOptions {
   clientId: string;
   fetch: GitHubFetch;
-  now?: () => number;
+  now: () => number;
 }
 
 export interface PollGitHubDeviceTokenOptions extends GitHubDeviceFlowOptions {
@@ -87,7 +88,6 @@ export interface PollGitHubDeviceTokenOptions extends GitHubDeviceFlowOptions {
 export const requestGitHubDeviceCode = Effect.fn("GitHub.requestDeviceCode")(function* (
   options: GitHubDeviceFlowOptions & { signal: AbortSignal },
 ): Effect.fn.Return<GitHubDeviceCode, GitHubOperationError> {
-  const now = options.now ?? Date.now;
   const body = yield* postFormEffect(
     options.fetch,
     GITHUB_DEVICE_CODE_URL,
@@ -108,7 +108,7 @@ export const requestGitHubDeviceCode = Effect.fn("GitHub.requestDeviceCode")(fun
     deviceCode,
     userCode,
     verificationUri,
-    expiresAt: now() + expiresIn * 1_000,
+    expiresAt: options.now() + expiresIn * 1_000,
     intervalMs: Math.max(1, body.interval ?? 5) * 1_000,
   };
 });
@@ -116,11 +116,10 @@ export const requestGitHubDeviceCode = Effect.fn("GitHub.requestDeviceCode")(fun
 export const pollGitHubDeviceToken = Effect.fn("GitHub.pollDeviceToken")(function* (
   options: PollGitHubDeviceTokenOptions,
 ): Effect.fn.Return<GitHubTokenSet, GitHubOperationError> {
-  const now = options.now ?? Date.now;
   let intervalMs = options.device.intervalMs;
   for (;;) {
     yield* waitForEffect(intervalMs, options.signal);
-    if (now() >= options.device.expiresAt)
+    if (options.now() >= options.device.expiresAt)
       return yield* new GitHubOperationError({ cause: flowError("expired_token", null) });
     const result = yield* postFormEffect(
       options.fetch,
@@ -141,21 +140,22 @@ export const pollGitHubDeviceToken = Effect.fn("GitHub.pollDeviceToken")(functio
       continue;
     }
     if (body.error) return yield* new GitHubOperationError({ cause: flowError(body.error, body) });
-    return yield* githubDecode(() => tokenSet(body, now()));
+    return yield* githubDecode(() => tokenSet(body, options.now()));
   }
 });
 
 export const refreshGitHubToken = Effect.fn("GitHub.refreshToken")(function* (
   options: GitHubDeviceFlowOptions & { refreshToken: string },
 ): Effect.fn.Return<GitHubTokenSet, GitHubOperationError> {
-  const now = options.now ?? Date.now;
   const body = yield* postFormEffect(options.fetch, GITHUB_ACCESS_TOKEN_URL, {
     client_id: options.clientId,
     grant_type: "refresh_token",
     refresh_token: options.refreshToken,
   });
+  if (body.error && REFUSED_REFRESH_TOKEN_ERRORS.has(body.error))
+    return yield* new GitHubOperationError({ cause: refreshRejected() });
   if (body.error) return yield* new GitHubOperationError({ cause: flowError(body.error, body) });
-  return yield* githubDecode(() => tokenSet(body, now()));
+  return yield* githubDecode(() => tokenSet(body, options.now()));
 });
 
 function tokenSet(body: OAuthAnswer, now: number): GitHubTokenSet {
@@ -199,6 +199,10 @@ const postFormEffect = Effect.fn("GitHub.postForm")(function* (
   return answer.data;
 });
 
+function refreshRejected(): GitHubDeviceFlowError {
+  return new GitHubDeviceFlowError("refresh_rejected", sourceText("error.connector.githubExpired"));
+}
+
 function flowError(code: string, body: OAuthAnswer | null): GitHubDeviceFlowError {
   switch (code) {
     case "access_denied":
@@ -211,14 +215,11 @@ function flowError(code: string, body: OAuthAnswer | null): GitHubDeviceFlowErro
     case "incorrect_client_credentials":
     case "unauthorized_client":
       return new GitHubDeviceFlowError("client_unknown", sourceText("error.connector.githubClientUnknown"));
-    case "bad_refresh_token":
-      return new GitHubDeviceFlowError("refresh_rejected", sourceText("error.connector.githubExpired"));
     default:
       return unexpected([code, body?.error_description].filter(Boolean).join(": "));
   }
 }
 
-/** Codes that say the request never got to GitHub: no name lookup, no route, or no connection. */
 const NETWORK_CODES = new Set([
   "ENOTFOUND",
   "EAI_AGAIN",
@@ -244,11 +245,6 @@ const NETWORK_CODES = new Set([
   "ERR_TUNNEL_CONNECTION_FAILED",
 ]);
 
-/**
- * A request that got no answer. Node rejects it with a bare "fetch failed", and the reason (DNS, a
- * refused connection) is only on its `cause`, sometimes in an `AggregateError`. A network reason
- * gets a sentence that says what to check; any other failure names its innermost reason.
- */
 export function githubUnreachable(error: unknown): GitHubDeviceFlowError {
   let detail = error instanceof Error ? error.message : String(error);
   let current: unknown = error;

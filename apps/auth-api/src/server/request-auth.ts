@@ -52,6 +52,7 @@ import { GitHubInstallationTokens, GitHubInstallationTokensError } from "./githu
 import { edgeGitHubResponseCache } from "./github-response-cache";
 import { type GoogleAppsCreditsRoute, GoogleAppsCreditsService } from "./google-apps-credits";
 import { hostD1, hostD1Rows, hostD1WriteTruth } from "./host-d1";
+import { HOST_TRUTH_UNAVAILABLE_RETRY_S } from "./host-truth-source";
 import { createHostedBilling } from "./hosted-billing";
 import { type HostedServerService, HostedServerServiceError } from "./hosted-server-service";
 import { HostedSiteInputError } from "./hosted-site-contract";
@@ -81,7 +82,6 @@ import { Referrals } from "./referrals";
 import {
   deliverPendingRemoteAuthEvents,
   HOST_TRUTH_UNAVAILABLE,
-  HOST_TRUTH_UNAVAILABLE_RETRY_AFTER_S,
   inRequestAuthEventLeases,
   notifyAccountProfileChanged,
   RemoteControlPlane,
@@ -95,7 +95,7 @@ import { sessionTruth } from "./session-truth";
 import { signinStore } from "./signin-d1";
 import { SkillMarketplace, SkillMarketplaceError } from "./skill-marketplace";
 import { SlackAppError, SlackAppService } from "./slack-app";
-import { SOURCE_IP_RETRY_AFTER_SECONDS, sourceIpAllowances } from "./source-ip-rate-limit";
+import { extensionTicketAllowance, SOURCE_IP_RETRY_AFTER_SECONDS, sourceIpAllowances } from "./source-ip-rate-limit";
 import { tokenOwnerReadsOn } from "./token-owner-reads";
 import { truthAddBackCuts } from "./truth-add-back-cuts";
 import {
@@ -169,6 +169,7 @@ export function requestAccountDeletion(): AccountDeletion {
     repository: authRepository(bindings),
     remote: lazyRemoteControlPlane(bindings),
     avatars: bindings.AVATARS,
+    templates: requestAgentTemplates(),
     profileChanged: (userId) => notifyAccountProfileChanged(bindings, userId, schedule),
   });
 }
@@ -383,7 +384,6 @@ export function requestNearIntentsRelay(): NearIntentsRelay {
   return new NearIntentsRelay({
     database: bindings.DB,
     partnerKey: bindings.NEAR_INTENTS_PARTNER_KEY,
-    upstream: bindings.NEAR_INTENTS_AGENT_API_URL,
     ownerLimiter: bindings.NEAR_RELAY_RATE_LIMITER,
     createLimiter: bindings.NEAR_CREATE_RATE_LIMITER,
   });
@@ -504,20 +504,20 @@ export const enforceGitHubTokenRateLimit = Effect.fn("GitHub.enforceTokenRateLim
   }
 });
 
-export const enforceFeedbackSearchRateLimit = Effect.fn("GitHub.enforceFeedbackSearchRateLimit")(function* (
+export const enforceFeedbackChangeRateLimit = Effect.fn("GitHub.enforceFeedbackChangeRateLimit")(function* (
+  change: "follow-up" | "withdraw",
   userId: string,
-  operation: "search" | "follow-up" = "search",
 ) {
   const limiter = requireWorkerBindings(env).FEEDBACK_RATE_LIMITER;
   const unavailable = () =>
     new GitHubInstallationTokensError(503, "feedback_unavailable", "Feedback is not available.");
   if (!limiter) return yield* unavailable();
   const result = yield* Effect.tryPromise({
-    try: () => limiter.limit({ key: `${operation}:${userId}` }),
+    try: () => limiter.limit({ key: `${change}:${userId}` }),
     catch: unavailable,
   });
   if (!result.success) {
-    return yield* new GitHubInstallationTokensError(429, "rate_limited", "Too many searches. Try again later.");
+    return yield* new GitHubInstallationTokensError(429, "rate_limited", "Too many requests. Try again later.");
   }
 });
 
@@ -536,22 +536,6 @@ export function requestFeedbackWithdrawnRepository(): string | null {
   const owner = (name: string) => name.split("/")[0]?.toLowerCase();
   return owner(repository) === owner(FEEDBACK_REPOSITORY) ? repository : null;
 }
-
-export const enforceFeedbackWithdrawRateLimit = Effect.fn("GitHub.enforceFeedbackWithdrawRateLimit")(function* (
-  userId: string,
-) {
-  const limiter = requireWorkerBindings(env).FEEDBACK_RATE_LIMITER;
-  const unavailable = () =>
-    new GitHubInstallationTokensError(503, "feedback_unavailable", "Feedback is not available.");
-  if (!limiter) return yield* unavailable();
-  const result = yield* Effect.tryPromise({
-    try: () => limiter.limit({ key: `withdraw:${userId}` }),
-    catch: unavailable,
-  });
-  if (!result.success) {
-    return yield* new GitHubInstallationTokensError(429, "rate_limited", "Too many requests. Try again later.");
-  }
-});
 
 export const enforceFeedbackRateLimit = Effect.fn("GitHub.enforceFeedbackRateLimit")(function* (userId: string) {
   const bindings = requireWorkerBindings(env);
@@ -727,6 +711,20 @@ export const enforceInvitePreviewRateLimit = Effect.fn("RemoteInvites.enforcePre
   );
 });
 
+export const enforceExtensionTicketRateLimit = Effect.fn("RemoteSessionTicket.enforceExtensionRateLimit")(function* (
+  request: Request,
+  sessionId: string,
+) {
+  if (!request.headers.get("Origin")?.startsWith("chrome-extension://")) return;
+  if (yield* extensionTicketAllowance(requireWorkerBindings(env))(`extension-ticket:${sessionId}`)) return;
+  return yield* new AuthServiceError(
+    429,
+    "rate_limited",
+    "Too many requests. Try again later.",
+    SOURCE_IP_RETRY_AFTER_SECONDS,
+  );
+});
+
 export function requestContactMessageServices(): ContactMessageServices {
   const bindings = requireWorkerBindings(env);
   return {
@@ -838,7 +836,9 @@ export function remoteControlPlaneErrorResponse(error: unknown): Response {
   if (!(error instanceof RemoteControlPlaneError)) return authErrorResponse(error);
   const response = apiError(error.status, error.code, error.message);
   if (error.code === HOST_TRUTH_UNAVAILABLE) {
-    response.headers.set("Retry-After", String(HOST_TRUTH_UNAVAILABLE_RETRY_AFTER_S));
+    response.headers.set("Retry-After", String(HOST_TRUTH_UNAVAILABLE_RETRY_S));
+  } else if (error.retryAfterSeconds !== undefined) {
+    response.headers.set("Retry-After", String(error.retryAfterSeconds));
   }
   return response;
 }

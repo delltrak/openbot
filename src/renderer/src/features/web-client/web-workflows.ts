@@ -92,6 +92,7 @@ import {
   WORKFLOWS_SUNRA_CAPABILITY,
   WORKFLOWS_SUNRA_ROUTES,
 } from "@openbot/contracts/team-protocol/workflows-sunra-v1";
+import { WORKFLOWS_TELEGRAM_DIRECT_CAPABILITY } from "@openbot/contracts/team-protocol/workflows-telegram-direct-v1";
 import { WORKFLOWS_CAPABILITY, WORKFLOWS_ROUTES } from "@openbot/contracts/team-protocol/workflows-v1";
 import { runTeamEffect } from "@openbot/team-client";
 import { base64ToBytes } from "@openbot/team-client/base64";
@@ -149,9 +150,10 @@ import { currentText } from "@openbot/ui/text";
 import { Effect } from "effect";
 import { createSignal } from "solid-js";
 import type { GitHubConnectorPort } from "../connectors/github-connector-port";
-import { isTaskEvent } from "../tasks/tasks-port";
+import { workflowPlaces, workflowSlackWorkspaces, workflowTelegramChats } from "../workflows/workflow-option-lists";
 import {
   checkPicture,
+  isWorkflowBuilderEvent,
   keptPicture,
   libraryPictures,
   type WorkflowHost,
@@ -165,7 +167,6 @@ export interface WebWorkflowHostOptions {
   request: () => TeamApiRequest;
   capabilities: () => readonly string[];
   admin: () => boolean;
-  hostName: () => string | undefined;
   onHostEvent: (listener: (event: AgentEvent | TeamRealtimeEvent) => void) => () => void;
   onReconnect: (listener: () => void) => () => void;
   setSpot: (input: WorkflowSpotInput) => void;
@@ -206,23 +207,15 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
   const tooOld = () => new Error(currentText().t("error.workflow.serverTooOld"));
   const [unloaded, setUnloaded] = createSignal<ReadonlySet<string>>(new Set());
   options.onReconnect(() => setUnloaded(new Set()));
-  const loaded = (
-    media: AttachmentMediaSource,
-    attachmentId: string,
-    kind: WorkflowFileMediaKind,
-    size: "thumbnail" | "generated",
-    key: string,
-  ) => {
+  const loaded = (media: AttachmentMediaSource, attachmentId: string, kind: WorkflowFileMediaKind, key: string) => {
     if (unloaded().has(key)) return null;
-    void media.load(mediaSummary(attachmentId, kind), size).then((shown) => {
+    void media.load(mediaSummary(attachmentId, kind), "thumbnail").then((shown) => {
       if (!shown) setUnloaded((keys) => new Set(keys).add(key));
     });
     return media.url(attachmentId);
   };
-  const mediaUrl = (attachmentId: string, kind: WorkflowFileMediaKind) => {
-    const media = options.attachmentMedia;
-    return media ? loaded(media, attachmentId, kind, "thumbnail", `file:${attachmentId}`) : undefined;
-  };
+  const mediaUrl = (attachmentId: string, kind: WorkflowFileMediaKind) =>
+    loaded(options.attachmentMedia, attachmentId, kind, `file:${attachmentId}`);
 
   const post = async <T>(path: string, decode: (value: unknown) => T, body: unknown): Promise<T> => {
     if (!has(WORKFLOWS_CAPABILITY)) throw tooOld();
@@ -358,7 +351,6 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
       retryStep: (input) => post(WORKFLOWS_ROUTES.retryStep, decodeRemoteWorkflowStep, input),
       decide: (input) => post(WORKFLOWS_ROUTES.decide, empty, input),
       runs: (input) => post(WORKFLOWS_ROUTES.runs, decodeRemoteWorkflowRunPage, input),
-      run: (runId) => post(WORKFLOWS_ROUTES.run, decodeRemoteWorkflowRunDetail, { runId }),
       queue: (input) => postConcurrency(WORKFLOWS_CONCURRENCY_ROUTES.queue, decodeRemoteWorkflowQueuePage, input),
       runQueued: (input) =>
         postConcurrency(WORKFLOWS_CONCURRENCY_ROUTES.runQueued, decodeRemoteWorkflowRunDetail, input),
@@ -377,7 +369,6 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
         postGitHub(WORKFLOWS_GITHUB_ROUTES.history, decodeRemoteWorkflowGitHubHistory, { workflowId }),
       githubRunLastEvent: (input) =>
         postGitHub(WORKFLOWS_GITHUB_ROUTES.runLastEvent, decodeRemoteWorkflowRunDetail, input),
-      keepPicture: (draftId) => postMedia(WORKFLOWS_MEDIA_ROUTES.keepPicture, decodeRemoteWorkflowPicture, { draftId }),
       mediaProviders: async () => ({
         ...(await serviceProviders()),
         ...(has(WORKFLOWS_CREDIT_MEDIA_CAPABILITY) ? { openbot: true } : {}),
@@ -414,9 +405,6 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
           : has(WORKFLOWS_MEDIA_CATALOG_CAPABILITY)
             ? post(WORKFLOWS_MEDIA_CATALOG_ROUTES.price, decodeRemoteWorkflowMediaPrice, input)
             : { credits: null },
-      folders,
-      folderAction,
-      setSpot: async (input) => setSpot(input),
       builderOpen: (input) => postBuilder(WORKFLOW_BUILDER_ROUTES.open, decoded(isWorkflowBuilderSession), input),
       builderSend: (input) => postBuilder(WORKFLOW_BUILDER_ROUTES.send, decoded(isAgentTask), input),
       builderRuntime: (input) => postBuilder(WORKFLOW_BUILDER_ROUTES.runtime, decoded(isWorkflowBuilderSession), input),
@@ -436,7 +424,7 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
         const events = options.onHostEvent((event) => {
           if (event.type === "agent-task-conversation")
             apply({ ...event, snapshot: withoutPreviewUrls(event.snapshot) });
-          else if (isTaskEvent(event)) apply(event);
+          else if (isWorkflowBuilderEvent(event)) apply(event);
         });
         const reconnect = options.onReconnect(reload);
         return () => {
@@ -492,17 +480,7 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
       }),
     async places() {
       if (!placesSupported()) return [];
-      const connections = await connectionOptions();
-      return connections.flatMap((connection) =>
-        connection.places.map((place) => ({
-          connectionId: connection.connectionId,
-          placeId: place.id,
-          label: `${connection.connectionName} · ${place.name}`,
-          platform: connection.platform,
-          connection: connection.connectionName,
-          name: place.name,
-        })),
-      );
+      return workflowPlaces(await connectionOptions());
     },
     async channels() {
       if (!channelsSupported()) return [];
@@ -514,19 +492,11 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
     },
     async telegramChats() {
       if (!chatsSupported()) return [];
-      return (await connectionOptions())
-        .filter((option) => option.platform === "telegram")
-        .map((option) => ({ connectionId: option.connectionId, name: option.connectionName }));
+      return workflowTelegramChats(await connectionOptions());
     },
     async slackWorkspaces() {
       if (!chatsSupported()) return [];
-      return (await connectionOptions())
-        .filter((option) => option.platform === "slack")
-        .map((option) => ({
-          connectionId: option.connectionId,
-          name: option.connectionName,
-          channels: option.places.map((place) => ({ id: place.id, name: place.name.replace(/^#/u, "") })),
-        }));
+      return workflowSlackWorkspaces(await connectionOptions());
     },
     async emailMailboxes() {
       if (!options.admin() || !has(WORKFLOWS_EMAIL_CAPABILITY)) return [];
@@ -582,6 +552,7 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
     mediaSizeSupported: () => has(WORKFLOWS_MEDIA_CAPABILITY) && has(WORKFLOWS_MEDIA_SIZE_CAPABILITY),
     agentFilesSupported: () => has(WORKFLOWS_AGENT_FILES_CAPABILITY),
     answersSupported: () => has(WORKFLOWS_ANSWERS_CAPABILITY),
+    telegramDirectSupported: () => has(WORKFLOWS_TELEGRAM_DIRECT_CAPABILITY),
     stepSettingsSupported: () => has(WORKFLOWS_STEP_SETTINGS_CAPABILITY),
     pauseSupported: () => has(WORKFLOWS_PAUSE_CAPABILITY),
     concurrencySupported: () => has(WORKFLOWS_CONCURRENCY_CAPABILITY),
@@ -595,10 +566,9 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
       if (!previews || !has(ATTACHMENT_PREVIEW_CAPABILITY) || unloaded().has(key)) {
         return mediaUrl(attachmentId, "image");
       }
-      return loaded(previews, attachmentId, "image", "thumbnail", key);
+      return loaded(previews, attachmentId, "image", key);
     },
     githubConnector: options.githubConnector,
-    hostName: options.hostName,
     remote: () => true,
     openUrl: openWebLink,
   };

@@ -13,8 +13,11 @@ export const messages = {
   "error.import.leadNotMember": "{name}: หัวหน้าไม่ใช่สมาชิก ช่องนี้จึงไม่มีหัวหน้า",
   "error.import.routineLimit": "{name}: นำเข้าเฉพาะงานประจำ {limit} รายการแรกเท่านั้น",
   "error.import.routineInvalid": "{name}: ข้ามงานประจำ “{routine}” เนื่องจากชื่อ ข้อความ หรือกำหนดเวลาไม่ถูกต้อง",
-  "error.import.memoriesSkipped": "{name}: ข้ามความจำ {skipped} รายการ เนื่องจากว่างเปล่าหรือยาวเกิน {limit} อักขระ",
+  "error.import.memoriesSkipped": {
+    other: "{name}: ข้ามความจำ {count} รายการ เนื่องจากว่างเปล่าหรือยาวเกิน {limit} อักขระ",
+  },
   "error.import.memoryLimit": "{name}: นำเข้าเฉพาะความจำ {limit} รายการแรกเท่านั้น",
+  "error.import.memoryInclusionReset": "{name}: OpenBot กู้คืนความจำที่ใช้ในทุกแชทไม่ได้ จึงเลือกใหม่",
   "error.import.manifestMissing": "ไฟล์ส่งออกต้องมี {manifest}",
   "error.import.skillFolderMissing": "{name}: โฟลเดอร์สกิล {skill} ไม่มี SKILL.md",
   "error.import.avatarSkipped": "{name}: ข้ามรูปโปรไฟล์ เนื่องจากไม่ใช่ PNG, JPEG หรือ WebP ที่เล็กกว่า 512 KB",
@@ -35,7 +38,19 @@ export const messages = {
   "error.import.remoteExpandedTooLarge": "ไฟล์ส่งออกเมื่อแตกไฟล์ต้องมีขนาดไม่ถึง 500 MB และไม่เกิน {limit} ไฟล์",
   "error.import.zipInvalid": "ไฟล์ที่เลือกไม่ใช่ .zip ที่ถูกต้อง หาก Grok Bot ยังบันทึกไฟล์อยู่ ให้รอแล้วเลือกอีกครั้ง",
   "error.import.entryDamaged": "ไฟล์ในไฟล์ส่งออกเสียหาย",
-  "error.import.foldersSkipped": "ไม่รวมไฟล์ {number} ไฟล์ในโฟลเดอร์ .git และ node_modules เครื่องมือสามารถสร้างไฟล์เหล่านี้ใหม่ได้",
+  "error.import.foldersSkipped": {
+    other: "ไม่รวมไฟล์ {count} ไฟล์ในโฟลเดอร์ .git และ node_modules เครื่องมือสามารถสร้างไฟล์เหล่านี้ใหม่ได้",
+  },
+  "error.import.fullPathsSkipped": {
+    other: "ไม่รวมไฟล์ {count} ไฟล์ เพราะชื่อไฟล์เป็นพาธแบบเต็มของคอมพิวเตอร์",
+  },
+  "error.import.fullPathSkillsSkipped": {
+    other: "{name}: ไม่รวมสกิล {count} รายการ เพราะชื่อโฟลเดอร์เป็นพาธแบบเต็มของคอมพิวเตอร์",
+  },
+  "error.import.onlyFullPaths":
+    "ชื่อไฟล์ทั้งหมดในไฟล์ส่งออกเป็นพาธแบบเต็มของคอมพิวเตอร์ จึงนำเข้าอะไรไม่ได้ ส่งออกใหม่อีกครั้งด้วยเอเจนต์ส่งออกของ OpenBot",
+  "error.import.transferChannelThreadsLeftOut": "ไม่ย้ายเธรดของ {name} ย้ายเฉพาะแชทหลัก",
+  "error.import.transferFoldersLeftOut": "ไม่รวมโฟลเดอร์อย่าง node_modules, .venv และ .git ในไฟล์เวิร์กสเปซ",
   "error.import.empty": "ไฟล์ส่งออกว่างเปล่า",
   "error.import.remoteZipTooLarge": "หากต้องการนำเข้าไปยังเซิร์ฟเวอร์ที่เข้าร่วม ไฟล์ส่งออกต้องเป็น .zip ที่เล็กกว่า 100 MB",
   "error.import.hostBusy": "เซิร์ฟเวอร์กำลังอ่านไฟล์ส่งออกอื่น ลองอีกครั้งในอีกไม่กี่นาที",
@@ -68,12 +83,17 @@ export const messages = {
   "error.import.transferSettingsInvalid": "การตั้งค่าแอปในไฟล์ไม่ถูกต้อง จึงไม่ได้นำเข้า",
   "error.import.transferModelMissing":
     "{name}: โมเดล “{model}” ยังไม่มีให้ใช้ที่นี่ เอเจนต์จึงใช้โมเดลเริ่มต้น เลือกโมเดลอีกครั้งเมื่อผู้ให้บริการพร้อม",
+  "error.import.transferModelWaits": "{name}: เอเจนต์ยังคงใช้โมเดล “{model}” เชื่อมต่อ {provider} เพื่อใช้เอเจนต์",
   "error.import.transferAgentSettingSkipped": "{name}: การตั้งค่าหนึ่งของเอเจนต์ไม่ถูกนำไปใช้ {reason}",
   "error.import.transferChannelInstructionsCut":
     "{name}: ไฟล์มีเฉพาะ {limit} อักขระแรกของคำสั่งช่อง เนื่องจากช่องใหม่มีได้ {limit} อักขระ",
   "error.import.transferSettingSkipped": "ไม่ได้นำเข้า {name} {reason}",
+  "error.import.transferRoutineModelMissing":
+    "{name}: โมเดล “{model}” ของงานประจำ “{routine}” ยังใช้ที่นี่ไม่ได้ งานประจำจึงใช้โมเดลของเอเจนต์",
   "error.import.transferRunsSkipped": "{name}: ไม่ได้นำเข้าประวัติการทำงานของงานประจำ “{routine}”",
   "error.import.transferSharedSkillsSkipped": "อ่านสกิลที่แชร์ไม่สำเร็จ จึงไม่มีอยู่ในไฟล์",
+  "error.import.transferThreadModelMissing":
+    "{name}: โมเดล “{model}” ของเธรด “{thread}” ยังใช้ที่นี่ไม่ได้ เธรดจึงใช้โมเดลของเอเจนต์",
   "error.import.transferSharedSkillsNotAdded": "เพิ่มสกิลที่แชร์ในไฟล์ลงในเซิร์ฟเวอร์นี้ไม่สำเร็จ",
   "error.import.transferMemberPreferencesSkipped": {
     other: "บันทึกตัวเลือกของสมาชิก {count} คนไม่สำเร็จ",
@@ -85,16 +105,26 @@ export const messages = {
   "error.import.transferRoutineFlowSkipped": "การนำเข้าข้ามโฟลว์ของงานประจำหนึ่งรายการ {reason}",
   "error.import.transferCustomAgentCommand":
     "{name}: ไม่นำเข้าเอเจนต์แบบกำหนดเอง เนื่องจากเอเจนต์เหล่านี้เรียกใช้คำสั่ง ตรวจสอบคำสั่ง “{command}” แล้วเพิ่มเอเจนต์อีกครั้งในการตั้งค่า",
+  "error.import.transferOlderSkillLimit": "OpenBot เวอร์ชันเก่านำเข้าเฉพาะ {limit} สกิลแรกของแต่ละเอเจนต์",
   "error.import.transferSkillLimit":
     "{name}: ไฟล์มีเฉพาะ {limit} สกิลแรกจากทั้งหมด {total} สกิล เนื่องจากเอเจนต์มีสกิลได้ {limit} รายการ",
-  "error.import.transferFilesGone": "ไฟล์ {number} ไฟล์ถูกลบระหว่างการส่งออก จึงไม่มีอยู่ในไฟล์",
+  "error.import.transferFilesGone": {
+    other: "ไฟล์ {count} ไฟล์ถูกลบระหว่างการส่งออก จึงไม่มีอยู่ในไฟล์",
+  },
+  "error.import.transferFileBusy": "โปรแกรมอื่นกำลังใช้ “{item}” การส่งออกจึงอ่านไม่ได้ ปิดโปรแกรมนั้นแล้วลองอีกครั้ง",
+  "error.import.transferFileNoAccess": "OpenBot ไม่มีสิทธิ์อ่าน “{item}” เปลี่ยนสิทธิ์แล้วลองอีกครั้ง",
+  "error.import.transferFilePathLong":
+    "พาธของ “{item}” ยาวเกินไป การส่งออกจึงอ่านไม่ได้ ย้ายหรือเปลี่ยนชื่อเพื่อให้พาธสั้นลง แล้วลองอีกครั้ง",
+  "error.import.transferFileUnreadable": "การส่งออกอ่าน “{item}” ไม่ได้ ปิดโปรแกรมที่ใช้อยู่ หรือย้ายออกจากโฟลเดอร์นี้ แล้วลองอีกครั้ง",
   "error.import.transferProviderKey": "{name}: ป้อนคีย์ API อีกครั้งในการตั้งค่า",
   "error.import.transferAgentEnv": "{name}: ป้อนค่าของ {names} อีกครั้งในการตั้งค่า",
   "error.import.transferMcpValues":
     "{name}: เพิ่มเซิร์ฟเวอร์ MCP ในสถานะปิด ตรวจสอบคำสั่ง ป้อนค่าและที่อยู่เต็มอีกครั้ง แล้วเปิดใช้ใน มาร์เก็ตเพลส, แอป",
   "error.import.transferMcpSignIn": "{name}: เพิ่มแอปในสถานะปิด เชื่อมต่ออีกครั้งแล้วเปิดใช้ใน มาร์เก็ตเพลส, แอป",
   "error.import.transferValuesCleared": "{name}: ลบค่าที่อาจมีข้อมูลลับออกจากอาร์กิวเมนต์หรือที่อยู่แล้ว ป้อนค่าเหล่านั้นอีกครั้งในการตั้งค่า",
-  "error.import.transferSharedKept": "ไฟล์ {number} ไฟล์ในโฟลเดอร์ Shared มีอยู่ที่นี่แล้ว จึงเก็บไว้ตามเดิม",
+  "error.import.transferSharedKept": {
+    other: "ไฟล์ {count} ไฟล์ในโฟลเดอร์ Shared มีอยู่ที่นี่แล้ว จึงเก็บไว้ตามเดิม",
+  },
   "error.import.transferPartSkipped": "นำเข้าบางส่วนของไฟล์ไม่สำเร็จ ส่วนอื่นอยู่บนเซิร์ฟเวอร์นี้แล้ว อย่านำเข้าไฟล์ซ้ำ",
   "error.import.transferChannelInvalid": "ช่องที่ {number} ในไฟล์ไม่ถูกต้อง จึงถูกข้าม",
   "error.import.transferChannelLimit": "ไฟล์มีเฉพาะ {limit} ช่องแรกเท่านั้น",
@@ -117,11 +147,15 @@ export const messages = {
     "{name}: เอเจนต์นี้เปิด “เอเจนต์เริ่มแชทใหม่” ไว้ เปิดอีกครั้งในการตั้งค่าของเอเจนต์หากคุณเชื่อถือไฟล์นี้",
   "error.import.transferAlwaysAllow":
     "{name}: คุณอนุญาตเอเจนต์นี้เสมอบนคอมพิวเตอร์อีกเครื่อง ที่นี่เอเจนต์จะถามก่อนจนกว่าคุณจะอนุญาตอีกครั้ง",
-  "error.import.transferFolders":
-    "{name}: เอเจนต์ใช้โฟลเดอร์ {number} โฟลเดอร์นอกเวิร์กสเปซ เพิ่มอีกครั้งในการตั้งค่าของเอเจนต์ ที่หัวข้อโฟลเดอร์",
+  "error.import.transferFolders": {
+    other: "{name}: เอเจนต์ใช้โฟลเดอร์ {count} โฟลเดอร์นอกเวิร์กสเปซ เพิ่มอีกครั้งในการตั้งค่าของเอเจนต์ ที่หัวข้อโฟลเดอร์",
+  },
   "error.import.transferPartsClosed": "การย้ายข้อมูลกับเซิร์ฟเวอร์หยุดลง ลองอีกครั้ง",
   "error.import.transferPartInvalid": "บางส่วนของไฟล์ย้ายข้อมูลมาถึงไม่ถูกต้อง ลองอีกครั้ง",
   "error.import.transferStalled": "การอัปโหลดหยุดลงเพราะเซิร์ฟเวอร์ไม่ตอบกลับ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง",
   "error.import.transferStepFailed": "เซิร์ฟเวอร์นี้ไม่ได้บันทึกรายการนี้",
   "error.import.transferNoSpace": "พื้นที่ดิสก์ว่างบนเซิร์ฟเวอร์ไม่พอสำหรับไฟล์ย้ายข้อมูลนี้",
+  "error.import.transferDiskFull": "พื้นที่ดิสก์ว่างบนเซิร์ฟเวอร์ไม่พอสำหรับไฟล์ย้าย เพิ่มพื้นที่ว่างบนเซิร์ฟเวอร์ แล้วลองอีกครั้ง",
+  "error.import.transferQuotaReached": "เซิร์ฟเวอร์ใช้พื้นที่จัดเก็บถึงขีดจำกัดแล้ว จึงบันทึกไฟล์ย้ายไม่ได้ เพิ่มพื้นที่ว่างบนเซิร์ฟเวอร์ แล้วลองอีกครั้ง",
+  "error.import.transferStillPreparing": "เซิร์ฟเวอร์ยังเตรียมไฟล์อยู่ รอสักครู่ แล้วลองอีกครั้งด้วยตัวเลือกเดิม",
 } as const satisfies PartialTranslation<typeof source>;

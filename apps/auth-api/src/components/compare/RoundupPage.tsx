@@ -1,17 +1,24 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
-import { type RoundupApp, type RoundupComparison, roundupAppAnchor } from "../../content/compare/comparison";
+import { type RoundupComparison, roundupAppAnchor } from "../../content/compare/comparison";
 import {
   type CollectionArticle,
   type ContentCollection,
   findArticle,
   formatArticleDate,
 } from "../../lib/content-collection";
-import { ArticleGradient } from "../content/ArticleGradient";
 import { DataArticleFrame } from "../content/DataArticleFrame";
 import { LandingIcon } from "../landing/LandingIcon";
 import { CompareBenchmark } from "./CompareBenchmark";
-import { CheckedMeta, CompareFaq, CompareMarkRow, CompareSources, RevealSection, SideLabel } from "./CompareParts";
+import {
+  appMark,
+  CompareFaq,
+  CompareHero,
+  CompareMarkRow,
+  CompareSources,
+  RevealSection,
+  SideLabel,
+} from "./CompareParts";
 
 export interface RoundupPageProps {
   collection: ContentCollection<"compare">;
@@ -19,34 +26,19 @@ export interface RoundupPageProps {
   roundup: RoundupComparison;
 }
 
-function appMark(app: RoundupApp) {
-  return app.mark === "openbot" ? undefined : app.mark;
-}
-
 export function RoundupPage(props: RoundupPageProps) {
   return (
     <DataArticleFrame collection={props.collection} article={props.article}>
-      <header class="compare-hero">
-        <div class="compare-hero-copy" data-enter="post-copy">
-          <Link class="post-article-back" to={props.collection.indexRoute}>
-            {props.collection.backLabel}
-          </Link>
-          <p class="compare-eyebrow">Roundup</p>
-          <h1 class="compare-title">{props.article.title}</h1>
-          <p class="compare-standfirst">{props.article.description}</p>
-          <CheckedMeta checkedAt={props.roundup.checkedAt} />
-        </div>
-
-        <div class="compare-stage" aria-hidden="true">
-          <ArticleGradient
-            title={props.article.title}
-            art={{ collection: props.collection, slug: props.article.slug, shape: "featured" }}
-            mode="live"
-            class="compare-stage-art"
-          />
-          <CompareMarkRow apps={props.roundup.apps} />
-        </div>
-      </header>
+      <CompareHero
+        collection={props.collection}
+        article={props.article}
+        eyebrow="Roundup"
+        title={props.article.title}
+        standfirst={props.article.description}
+        checkedAt={props.roundup.checkedAt}
+      >
+        <CompareMarkRow apps={props.roundup.apps} />
+      </CompareHero>
 
       <RevealSection class="compare-answer" titleId="compare-answer-title" title="The short answer">
         <p class="compare-answer-text">{props.roundup.answer}</p>
@@ -58,7 +50,7 @@ export function RoundupPage(props: RoundupPageProps) {
       <RevealSection class="compare-glance" titleId="compare-glance-title" title="At a glance">
         <div class="compare-table-frame">
           <table class="compare-table compare-roundup-table">
-            <caption class="landing-visually-hidden">
+            <caption class="sr-only">
               AI agent apps compared, as checked on {formatArticleDate(props.roundup.checkedAt)}
             </caption>
             <thead>
@@ -75,7 +67,7 @@ export function RoundupPage(props: RoundupPageProps) {
                 {(app, index) => (
                   <tr style={{ "--compare-index": index() }}>
                     <th scope="row">
-                      <SideLabel side={app.mark} name={app.name} mark={appMark(app)} class="compare-table-logo" />
+                      <SideLabel name={app.name} mark={appMark(app)} class="compare-table-logo" />
                     </th>
                     <td>{app.bestFor}</td>
                     <td>{app.runsOn}</td>
@@ -100,7 +92,7 @@ export function RoundupPage(props: RoundupPageProps) {
               <li id={roundupAppAnchor(app)} class="compare-card" style={{ "--compare-index": index() }}>
                 <h3 class="compare-card-title">
                   <span class="compare-roundup-rank">{index() + 1}.</span>
-                  <SideLabel side={app.mark} name={app.name} mark={appMark(app)} />
+                  <SideLabel name={app.name} mark={appMark(app)} />
                 </h3>
                 <p class="compare-roundup-best">Best for: {app.bestFor}</p>
                 <p class="compare-card-text">{app.summary}</p>

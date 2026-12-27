@@ -86,6 +86,10 @@
     animation: app-loading-pulse 1.4s var(--openbot-ease-in-out) infinite alternate;
   }
 
+  .app-loading[data-phase="fade"] .app-loading-stage {
+    animation-play-state: paused;
+  }
+
   .app-loading-line {
     animation: app-loading-line-in 280ms var(--openbot-ease-out);
   }

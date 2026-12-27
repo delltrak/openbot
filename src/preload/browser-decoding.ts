@@ -32,6 +32,7 @@ import {
   decodeList,
   decodeRecord,
   nullableString,
+  parsedDecoder,
   requiredBoolean,
   requiredNumber,
   requiredString,
@@ -108,6 +109,21 @@ export function decodeBrowserLiveViewEvent(value: unknown): BrowserLiveViewEvent
         dialog: { id: requiredString(dialog, "id"), type: dialog.type, message: requiredString(dialog, "message") },
       };
     }
+    case "fileChooser": {
+      const failed = requiredBoolean(event, "failed");
+      if (event.chooser === null) return { type: "fileChooser", tabId, chooser: null, failed };
+      const chooser = decodeRecord(event.chooser, "browser live view file chooser");
+      return {
+        type: "fileChooser",
+        tabId,
+        chooser: {
+          id: requiredString(chooser, "id"),
+          multiple: requiredBoolean(chooser, "multiple"),
+          accept: requiredString(chooser, "accept"),
+        },
+        failed,
+      };
+    }
     default:
       throw new Error("Invalid browser live view event type.");
   }
@@ -148,11 +164,7 @@ export function decodeBrowserWindowModel(value: unknown): BrowserWindowModel | n
   };
 }
 
-export function decodeBrowserWindowModelUpdate(value: unknown): BrowserWindowModel {
-  const model = decodeBrowserWindowModel(value);
-  if (!model) throw new Error("Invalid browser window model.");
-  return model;
-}
+export const decodeBrowserWindowModelUpdate = parsedDecoder(decodeBrowserWindowModel, "browser window model");
 
 export function decodeBrowserWindowEvent(value: unknown): BrowserWindowEvent {
   const event = decodeRecord(value, "browser window event");

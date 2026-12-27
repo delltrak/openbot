@@ -1,12 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AgentSummary, MarketplaceSkillDetail } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger } from "@openbot/logging";
 import { Effect, Result, Schema, Semaphore } from "effect";
-import { zipSync } from "fflate";
 import { parse as parseYaml } from "yaml";
 import type { LocalSkillListing, UnreadableLocalSkill } from "../backend/agent/skill-tools";
 import { isHeldTargetError } from "../backend/atomic-json-file";
@@ -15,13 +14,31 @@ import { MANAGED_SKILL_SLUGS } from "./managed-skill-service";
 import {
   archiveDirectory,
   inspectArchive,
-  normalizedFiles,
+  inspectSkillFile,
+  numberedSkillBundle,
+  quotedSkillMarkdown,
   readSkillArchive,
   SKILL_FRONTMATTER,
-  skillZippable,
+  sameSkillFiles,
+  withQuotedFrontmatter,
 } from "./skill-package";
 
 const logger = createOpenBotLogger("local-skill-library");
+const LIST_CONCURRENCY = 4;
+const ICON_FILE = "assets/icon.png";
+const TEMPLATE_ORIGIN_FILE = "template-origin";
+
+export interface ImportedLocalSkill {
+  skill: MarketplaceSkillDetail;
+  published: boolean;
+  renamedFrom: string | null;
+}
+
+interface ImportSkillOptions {
+  installedRevision: (skillId: string) => Effect.Effect<number | null>;
+  previous?: { id: string; revise: boolean } | undefined;
+  newestOnly?: boolean;
+}
 
 export class LocalSkillLibrary {
   readonly #writes = Semaphore.makeUnsafe(1);
@@ -45,7 +62,7 @@ export class LocalSkillLibrary {
         if (revisions.some((name) => /^[1-9]\d*$/u.test(name))) published.push(entry.name);
       }
       const results = yield* Effect.forEach(published, (id) => Effect.result(this.get(id)), {
-        concurrency: "unbounded",
+        concurrency: LIST_CONCURRENCY,
       });
       const skills: MarketplaceSkillDetail[] = [];
       const unreadable: UnreadableLocalSkill[] = [];
@@ -66,6 +83,14 @@ export class LocalSkillLibrary {
         unreadable,
       };
     });
+  }
+
+  isAbsent(id: string): Effect.Effect<boolean> {
+    return localSync(() => this.directory(id)).pipe(
+      Effect.flatMap((directory) => localIO(() => pathExists(directory))),
+      Effect.map((exists) => !exists),
+      Effect.orElseSucceed(() => false),
+    );
   }
 
   private directory(id: string): string {
@@ -112,7 +137,12 @@ export class LocalSkillLibrary {
       const directory = yield* localSync(() => this.directory(id));
       const path = join(directory, String(yield* this.revision(id, revision)), "bundle.zip");
       yield* rejectLinks(this.root, path);
-      return new Uint8Array(yield* localIO(() => readFile(path)));
+      const bytes = new Uint8Array(yield* localIO(() => readFile(path)));
+      if (hasNoData(bytes))
+        return yield* new LocalSkillFailure({
+          cause: new Error(sourceText("error.skill.localRevisionDamaged", { revision: String(revision) })),
+        });
+      return bytes;
     });
   }
 
@@ -120,15 +150,19 @@ export class LocalSkillLibrary {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<MarketplaceSkillDetail, LocalSkillFailure> {
       const revision = yield* this.revision(id, requested);
       const bytes = yield* this.bundle(id, revision);
-      const readable = yield* localSync(() => withQuotedFrontmatter(bytes));
-      const info = yield* localSync(() => inspectArchive(readable));
-      const files = yield* localSync(() => normalizedFiles(readable));
-      const text = new TextDecoder().decode(files["SKILL.md"]);
+      const { files, names } = yield* localSync(() =>
+        readSkillArchive(bytes, (name) => name === "SKILL.md" || name === ICON_FILE),
+      );
+      const savedSkillFile = files["SKILL.md"];
+      const skillFile =
+        savedSkillFile && (yield* localSync(() => quotedSkillMarkdown(savedSkillFile) ?? savedSkillFile));
+      const info = yield* localSync(() => inspectSkillFile(skillFile, names));
+      const text = new TextDecoder().decode(skillFile);
       const match = text.match(SKILL_FRONTMATTER);
       const metadata = yield* localSync(() => parseYaml(match?.[1] ?? ""));
       const example =
         isDynamicRecord(metadata) && isString(metadata["example-prompt"]) ? metadata["example-prompt"].trim() : "";
-      const icon = files["assets/icon.png"];
+      const icon = files[ICON_FILE];
       const iconUrl =
         icon && icon.byteLength <= 512 * 1024 && Buffer.from(icon.subarray(0, 8)).toString("hex") === "89504e470d0a1a0a"
           ? `data:image/png;base64,${Buffer.from(icon).toString("base64")}`
@@ -151,10 +185,14 @@ export class LocalSkillLibrary {
     });
   }
 
-  create(agentId: string, sourcePath: string): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
+  create(
+    agentId: string,
+    sourcePath: string,
+    templateOrigin?: string,
+  ): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
     return this.serialize(
       Effect.gen({ self: this }, function* () {
-        return yield* this.publishNew(yield* this.sourceEffect(agentId, sourcePath));
+        return yield* this.publishNew(yield* this.sourceEffect(agentId, sourcePath), templateOrigin);
       }),
     );
   }
@@ -168,11 +206,12 @@ export class LocalSkillLibrary {
     id: string,
     expectedRevision: number,
     sourcePath: string,
+    templateOrigin?: string,
   ): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
     return this.serialize(
       Effect.gen({ self: this }, function* () {
         const current = yield* this.currentAt(id, expectedRevision);
-        return yield* this.publishNext(current, yield* this.sourceEffect(agentId, sourcePath));
+        return yield* this.publishNext(current, yield* this.sourceEffect(agentId, sourcePath), templateOrigin);
       }),
     );
   }
@@ -189,7 +228,70 @@ export class LocalSkillLibrary {
     );
   }
 
-  private publishNew(bytes: Uint8Array): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
+  importSkill(
+    agentId: string,
+    sourcePath: string,
+    { installedRevision, previous, newestOnly = false }: ImportSkillOptions,
+  ): Effect.Effect<ImportedLocalSkill, LocalSkillFailure> {
+    return this.serialize(
+      Effect.gen({ self: this }, function* () {
+        const bytes = yield* this.sourceEffect(agentId, sourcePath);
+        const skills = yield* this.list();
+        const original = yield* localSync(() => inspectArchive(bytes));
+        const numbered = Effect.fn("LocalSkill.numbered")(function* (number: number) {
+          const candidate = number === 1 ? bytes : yield* localSync(() => numberedSkillBundle(bytes, number));
+          const { slug } = yield* localSync(() => inspectArchive(candidate));
+          return { candidate, slug, renamedFrom: number === 1 ? null : original.name };
+        });
+        const kept = skills.find((skill) => skill.id === previous?.id);
+        const keptNumber = kept?.slug === original.slug ? 1 : Number(/ (\d+)$/u.exec(kept?.name ?? "")?.[1] ?? 0);
+        if (kept && keptNumber > 0) {
+          const { candidate, slug, renamedFrom } = yield* numbered(keptNumber);
+          if (slug === kept.slug) {
+            if ((yield* this.sameRevision(kept.id, candidate)) === kept.version)
+              return { skill: kept, published: false, renamedFrom };
+            if (previous?.revise)
+              return { skill: yield* this.publishNext(kept, candidate), published: true, renamedFrom };
+          }
+        }
+        for (let number = 1; number <= skills.length + 2; number += 1) {
+          const { candidate, slug, renamedFrom } = yield* numbered(number);
+          const current = skills.find((skill) => skill.slug === slug);
+          if (!current) return { skill: yield* this.publishNew(candidate), published: true, renamedFrom };
+          const same = yield* this.sameRevision(current.id, candidate);
+          const installed = yield* installedRevision(current.id);
+          const reusable = newestOnly ? same === current.version : same !== null;
+          if (same !== null && reusable && (installed === null || installed === same))
+            return { skill: yield* this.get(current.id, same), published: false, renamedFrom };
+        }
+        return yield* new LocalSkillFailure({ cause: new Error(sourceText("error.skill.localNameTaken")) });
+      }),
+    );
+  }
+
+  private sameRevision(id: string, bytes: Uint8Array): Effect.Effect<number | null, LocalSkillFailure> {
+    return Effect.gen({ self: this }, function* () {
+      const incoming = yield* localSync(() => readSkillArchive(bytes).files);
+      for (const revision of (yield* this.revisions(id)).sort((a, b) => b - a)) {
+        const stored = yield* Effect.result(
+          this.bundle(id, revision).pipe(
+            Effect.flatMap((saved) => localSync(() => readSkillArchive(withQuotedFrontmatter(saved)).files)),
+          ),
+        );
+        if (Result.isFailure(stored)) {
+          logger.warn(`OpenBot skipped revision ${revision} of local skill ${id}: it could not be read.`);
+          continue;
+        }
+        if (sameSkillFiles(incoming, stored.success)) return revision;
+      }
+      return null;
+    });
+  }
+
+  private publishNew(
+    bytes: Uint8Array,
+    templateOrigin?: string,
+  ): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
     return Effect.gen({ self: this }, function* () {
       const info = yield* localSync(() => inspectArchive(bytes));
       if (MANAGED_SKILL_SLUGS.has(info.slug))
@@ -206,19 +308,19 @@ export class LocalSkillLibrary {
           ),
         });
       const id = `local-skill-${randomUUID()}`;
-      yield* this.publishEffect(id, 1, bytes);
+      yield* this.publishEffect(id, 1, bytes, templateOrigin);
       return yield* this.get(id, 1);
     });
   }
 
   private currentAt(id: string, expectedRevision: number): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
     return Effect.gen({ self: this }, function* () {
-      const current = yield* this.get(id);
-      if (current.version === expectedRevision) return current;
-      const revisions = { revision: String(expectedRevision), latest: String(current.version) };
+      const latest = yield* this.revision(id);
+      if (latest === expectedRevision) return { ...(yield* this.newestReadable(id, latest)), version: latest };
+      const revisions = { revision: String(expectedRevision), latest: String(latest) };
       return yield* new LocalSkillFailure({
         cause: new Error(
-          expectedRevision > current.version
+          expectedRevision > latest
             ? sourceText("error.skill.localRevisionAhead", revisions)
             : sourceText("error.skill.localRevisionChanged", revisions),
         ),
@@ -226,14 +328,32 @@ export class LocalSkillLibrary {
     });
   }
 
+  private newestReadable(id: string, latest: number): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
+    return Effect.gen({ self: this }, function* () {
+      const newest = yield* Effect.result(this.get(id, latest));
+      if (Result.isSuccess(newest)) return newest.success;
+      logger.warn(`OpenBot could not read revision ${latest} of local skill ${id}.`);
+      const older = (yield* this.revisions(id)).filter((revision) => revision < latest).sort((a, b) => b - a);
+      for (const revision of older) {
+        const readable = yield* Effect.result(this.get(id, revision));
+        if (Result.isFailure(readable)) continue;
+        if ((yield* this.list()).some((skill) => skill.slug === readable.success.slug))
+          return yield* new LocalSkillFailure({ cause: new Error(sourceText("error.skill.localNameTaken")) });
+        return readable.success;
+      }
+      return yield* newest.failure;
+    });
+  }
+
   private publishNext(
     current: MarketplaceSkillDetail,
     bytes: Uint8Array,
+    templateOrigin?: string,
   ): Effect.Effect<MarketplaceSkillDetail, LocalSkillFailure> {
     return Effect.gen({ self: this }, function* () {
       if ((yield* localSync(() => inspectArchive(bytes))).slug !== current.slug)
         return yield* new LocalSkillFailure({ cause: new Error(sourceText("error.skill.localKeepName")) });
-      yield* this.publishEffect(current.id, current.version + 1, bytes);
+      yield* this.publishEffect(current.id, current.version + 1, bytes, templateOrigin);
       return yield* this.get(current.id, current.version + 1);
     });
   }
@@ -247,6 +367,19 @@ export class LocalSkillLibrary {
         yield* localIO(() => rm(directory, { recursive: true, force: true }));
       }),
     );
+  }
+
+  templateOrigin(id: string, revision: number): Effect.Effect<string | null, LocalSkillFailure> {
+    return Effect.gen({ self: this }, function* (): Effect.fn.Return<string | null, LocalSkillFailure> {
+      const directory = yield* localSync(() => this.directory(id));
+      const folder = join(directory, String(yield* this.revision(id, revision)));
+      yield* rejectLinks(this.root, folder);
+      const read = yield* Effect.result(localIO(() => readFile(join(folder, TEMPLATE_ORIGIN_FILE), "utf8")));
+      if (Result.isSuccess(read)) return read.success;
+      const error = read.failure.cause;
+      if (isDynamicRecord(error) && error.code === "ENOENT") return null;
+      return yield* read.failure;
+    });
   }
 
   withdraw(id: string, revision: number): Effect.Effect<void, LocalSkillFailure> {
@@ -291,7 +424,12 @@ export class LocalSkillLibrary {
     });
   }
 
-  private publishEffect(id: string, revision: number, bytes: Uint8Array): Effect.Effect<void, LocalSkillFailure> {
+  private publishEffect(
+    id: string,
+    revision: number,
+    bytes: Uint8Array,
+    templateOrigin?: string,
+  ): Effect.Effect<void, LocalSkillFailure> {
     return Effect.gen({ self: this }, function* (): Effect.fn.Return<void, LocalSkillFailure> {
       yield* localIO(() => mkdir(this.root, { recursive: true, mode: 0o700 }));
       const directory = yield* localSync(() => this.directory(id));
@@ -301,13 +439,13 @@ export class LocalSkillLibrary {
       const target = join(directory, String(revision));
       yield* Effect.gen(function* () {
         yield* localIO(() => mkdir(stage, { mode: 0o700 }));
-        yield* writeBundle(stage, bytes);
+        yield* writeRevision(stage, bytes, templateOrigin);
         const moved = yield* Effect.result(renameHeldFolder(stage, target));
-        if (Result.isSuccess(moved)) return;
+        if (Result.isSuccess(moved)) return yield* flushFolder(directory);
         if (!isHeldTargetError(moved.failure.cause)) return yield* moved.failure;
         const made = yield* Effect.result(localIO(() => mkdir(target, { mode: 0o700 })));
         if (Result.isFailure(made)) return yield* moved.failure;
-        const written = yield* Effect.result(writeBundle(target, bytes));
+        const written = yield* Effect.result(writeRevision(target, bytes, templateOrigin));
         if (Result.isSuccess(written)) return;
         yield* localIO(() => rm(target, { recursive: true, force: true, maxRetries: 5 })).pipe(Effect.ignore);
         return yield* moved.failure;
@@ -323,48 +461,12 @@ export class LocalSkillLibrary {
   }
 }
 
-const TOP_LEVEL_VALUE = /^([A-Za-z][\w-]*):[ \t]+(\S.*)$/u;
-const NOT_PLAIN = /^["'|>[{&*!%@`#]/u;
-
-function parsesAsYaml(text: string): boolean {
-  try {
-    parseYaml(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function withQuotedFrontmatter(bytes: Uint8Array): Uint8Array {
-  const { files, executable } = readSkillArchive(bytes);
-  const skillFile = files["SKILL.md"];
-  if (!skillFile) return bytes;
-  const quoted = quotedSkillMarkdown(skillFile);
-  return quoted ? zipSync(skillZippable({ ...files, "SKILL.md": quoted }, executable), { level: 6 }) : bytes;
-}
-
 export function isLocalSkillId(id: string): boolean {
   return /^local-skill-[\da-f-]{36}$/u.test(id);
 }
 
-export function quotedSkillMarkdown(skillFile: Uint8Array): Uint8Array | null {
-  const text = new TextDecoder("utf-8", { fatal: true }).decode(skillFile);
-  const match = SKILL_FRONTMATTER.exec(text);
-  const frontmatter = match?.[1];
-  if (!match || frontmatter === undefined || parsesAsYaml(frontmatter)) return null;
-  const quoted = frontmatter
-    .split("\n")
-    .map((line) => {
-      const value = TOP_LEVEL_VALUE.exec(line.trimEnd());
-      const key = value?.[1];
-      const plain = value?.[2];
-      if (key === undefined || plain === undefined || NOT_PLAIN.test(plain) || !/:(?:\s|$)/u.test(plain)) return line;
-      return `${key}: ${JSON.stringify(plain)}`;
-    })
-    .join("\n");
-  if (!parsesAsYaml(quoted)) return null;
-  const head = match[0].replace(frontmatter, () => quoted);
-  return new TextEncoder().encode(`${head}${text.slice(match[0].length)}`);
+function hasNoData(bytes: Uint8Array): boolean {
+  return bytes.every((byte) => byte === 0);
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -389,8 +491,18 @@ const renameHeldFolder = Effect.fn("LocalSkill.renameHeldFolder")(function* (fro
   }
 });
 
-const writeBundle = (folder: string, bytes: Uint8Array) =>
-  localIO(() => writeFile(join(folder, "bundle.zip"), bytes, { mode: 0o600, flag: "wx" }));
+const writeRevision = (folder: string, bytes: Uint8Array, templateOrigin: string | undefined) =>
+  localIO(async () => {
+    const options = { mode: 0o600, flag: "wx", flush: true };
+    if (templateOrigin !== undefined) await writeFile(join(folder, TEMPLATE_ORIGIN_FILE), templateOrigin, options);
+    await writeFile(join(folder, "bundle.zip"), bytes, options);
+  });
+
+const flushFolder = (folder: string) =>
+  localIO(async () => {
+    const handle = await open(folder, "r");
+    await handle.sync().finally(() => handle.close());
+  }).pipe(Effect.ignore);
 
 const removeUnpublishedSkill = Effect.fn("LocalSkill.removeUnpublished")(
   function* (directory: string) {

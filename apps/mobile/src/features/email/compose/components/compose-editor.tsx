@@ -8,6 +8,7 @@ import {
   type EmailSignatureCardEntry,
   type EmailSuggestedReply,
   type EmailSuggestInput,
+  type EmailTemplateDesign,
   emailDomainOf,
 } from "@openbot/contracts/ipc";
 import { useQueryClient } from "@tanstack/react-query";
@@ -20,6 +21,7 @@ import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller
 import Animated, { LinearTransition, useAnimatedStyle } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
+import { EMAIL_DESIGN_KEYS } from "@/features/email/accounts/email-account-text";
 import { usePictureUri } from "@/features/email/accounts/email-pictures";
 import { EmailCardPreview, EmailTemplatePreview } from "@/features/email/accounts/email-template-preview";
 import { useEmailAccess } from "@/features/email/hooks/use-email-access";
@@ -40,7 +42,7 @@ import { useOpenFocus } from "../hooks/use-open-focus";
 import { otherAddress } from "../model/compose-reply";
 import { reopenCompose } from "../model/compose-restore";
 import type { ComposeSnapshot, ComposeSource } from "../model/compose-state";
-import { COMPOSE_DESIGN_NAMES, type ComposeTemplate, chosenTemplateName } from "../model/compose-templates";
+import { type ComposeTemplate, chosenTemplateName } from "../model/compose-templates";
 import {
   addressList,
   bodyBeforeSignature,
@@ -439,7 +441,6 @@ export function ComposeEditor({
   const canUndo = lastRewrite !== undefined && lastRewrite.after === body;
 
   const bridgeValue = {
-    serverId,
     hasText: () => withoutSignature(textRef.current, signatureRef.current).trim().length > 0,
     suggest: (request: { instruction: string; fresh: boolean }) =>
       suggest({ instruction: request.instruction, draft: "", rewrite: null }, request.fresh),
@@ -450,7 +451,6 @@ export function ComposeEditor({
   bridgeRef.current = bridgeValue;
   useEffect(() => {
     bridge.current = {
-      serverId,
       hasText: () => bridgeRef.current.hasText(),
       suggest: (request) => bridgeRef.current.suggest(request),
       pickReply: (reply) => bridgeRef.current.pickReply(reply),
@@ -459,7 +459,7 @@ export function ComposeEditor({
     return () => {
       bridge.current = null;
     };
-  }, [bridge, serverId]);
+  }, [bridge]);
 
   const pickTemplate = (choice: ComposeTemplate | null, filled: { subject: string; text: string } | null) => {
     setTemplate(choice);
@@ -555,8 +555,8 @@ export function ComposeEditor({
     setFrom(address);
     setOther(null);
   };
-  const changeOther = (next: string | null) => {
-    if (next !== null && catchAllAccount && catchAllAccount.id !== accountId) setAccountId(catchAllAccount.id);
+  const changeOther = (next: string) => {
+    if (catchAllAccount && catchAllAccount.id !== accountId) setAccountId(catchAllAccount.id);
     setOther(next);
   };
   useEffect(() => {
@@ -584,7 +584,7 @@ export function ComposeEditor({
     setCcShown(next.length > 0);
   };
 
-  const designName = (design: keyof typeof COMPOSE_DESIGN_NAMES) => t(COMPOSE_DESIGN_NAMES[design]);
+  const designName = (design: EmailTemplateDesign) => t(EMAIL_DESIGN_KEYS[design]);
   const templateName = templatesOn ? chosenTemplateName(library, template, designName) : null;
   const signatureName = library.signatures.find((entry) => entry.id === signatureId)?.name ?? null;
   const errors = checked

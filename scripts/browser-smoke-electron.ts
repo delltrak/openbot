@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { constants } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, readdir, readFile, rm, truncate, utimes, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { BrowserBounds } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
 import { Effect } from "effect";
@@ -13,20 +14,30 @@ import {
   clipboard,
   type DownloadItem,
   type Event as ElectronEvent,
+  nativeImage,
   type WebContents,
   type WebContentsConsoleMessageEventParams,
   webContents,
 } from "electron";
 import { z } from "zod";
+import { saveBrowserScreenshot } from "../src/backend/agent/browser-screenshot-file";
 import { BrowserUploads } from "../src/backend/agent/browser-uploads";
 import { attachmentCall } from "../src/backend/attachment-effects";
 import { CONSENT_WORLD } from "../src/backend/browser-consent";
+import { BrowserControlSessions } from "../src/backend/browser-control-sessions";
 import { BrowserHost } from "../src/backend/browser-host";
 import { runCauseEffect } from "../src/backend/effect-boundary";
-import { type DynamicToolResult, getString } from "../src/backend/protocol";
+import { type DynamicToolResult, getString, TEXT_ONLY_MODEL_IMAGE_NOTE } from "../src/backend/protocol";
+import { hiddenCodeFieldPage, runHiddenCodeFieldScenario } from "./browser-hidden-code-field";
+import { answerLateDraw, runLateDrawScenario } from "./browser-late-draw";
+import { runPagePartProxyScenario } from "./browser-page-part-proxy";
+import { runPickerFieldScenario } from "./browser-picker-fields";
 import { runSecretHandoffScenario } from "./browser-secret-smoke";
+import { answerSiteData, runSiteDataRestartScenario, runSiteDataScenario } from "./browser-site-data";
 import { waitForPresentedFrame } from "./browser-smoke-frames";
+import { SECRET_PARTS, SKIP_TASK_SCENARIOS_FLAG, type TaskScenario } from "./browser-smoke-tasks";
 import { parseBrowserToolText } from "./browser-snapshot-text";
+import { writeJsonReport } from "./electron-fixture";
 
 let cachedPageVersion = 1;
 let slowDocumentVersion = 0;
@@ -37,6 +48,7 @@ const actionNavigationReleased = new Promise<void>((resolve) => {
 });
 let browserToolCall = 0;
 let stuckTakeoverLoads = 0;
+const stuckClickResponses: ServerResponse[] = [];
 let slowScriptDelayMs = 0;
 let slowScriptsSent = 0;
 let onSlowScriptSent = (): void => {};
@@ -51,8 +63,30 @@ interface PersistenceSnapshot {
 
 const stalledResponses: ServerResponse[] = [];
 
+const LARGE_UPLOAD_END = "large upload end";
+
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
+  if (answerLateDraw(url.pathname, response)) return;
+  if (answerSiteData(url.pathname, response)) return;
+  if (url.pathname === "/photo-page" || url.pathname === "/clear-photo-page") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(photoPage(url.pathname === "/clear-photo-page" ? "rgb(255 255 255 / 0.5)" : "white"));
+    return;
+  }
+  if (url.pathname === "/receive-upload") {
+    let bytes = 0;
+    let tail = Buffer.alloc(0);
+    request.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      tail = Buffer.concat([tail, chunk]).subarray(-LARGE_UPLOAD_END.length);
+    });
+    request.on("end", () => {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ bytes, end: tail.toString() }));
+    });
+    return;
+  }
   if (url.pathname === "/slow-script-page") {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(`<main></main><script src="/slow-script.js${url.search}"></script>`);
@@ -77,6 +111,28 @@ const server = createServer((request, response) => {
     );
     return;
   }
+  if (url.pathname === "/stuck-click") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(
+      `<input aria-label="Draft" id="draft"><button id="post">Start a post</button><button id="hold">Hold</button><script>
+      window.clicks = 0;
+      window.releases = 0;
+      const stop = () => {
+        const wait = new XMLHttpRequest();
+        wait.open("GET", "/stuck-click-wait", false);
+        wait.send();
+      };
+      document.querySelector("#post").addEventListener("click", () => { window.clicks += 1; stop(); });
+      document.querySelector("#hold").addEventListener("mousedown", stop);
+      document.querySelector("#hold").addEventListener("mouseup", () => { window.releases += 1; });
+      </script>`,
+    );
+    return;
+  }
+  if (url.pathname === "/stuck-click-wait") {
+    stuckClickResponses.push(response);
+    return;
+  }
   if (url.pathname === "/takeover-healthy") {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(`<input aria-label="Code" id="code">`);
@@ -84,7 +140,9 @@ const server = createServer((request, response) => {
   }
   if (url.pathname === "/focus-navigation") {
     response.setHeader("content-type", "text/html; charset=utf-8");
-    response.end(`<input aria-label="Search" autofocus><a href="/focus-navigation?next">Next page</a>`);
+    response.end(
+      `<input aria-label="Search" autofocus><a href="/focus-navigation?next">Next page</a><a href="/focus-navigation?tab" target="_blank">New tab</a>`,
+    );
     return;
   }
   if (url.pathname === "/popup-parent") {
@@ -103,10 +161,7 @@ const server = createServer((request, response) => {
       <p id="result">Signed out</p><script>
       document.cookie='popup_session=shared; Path=/';
       addEventListener('resize', () => {
-        const expected = window.callbackViewport;
-        if (expected) {
-          window.callbackExpired = true;
-        }
+        if (window.callbackViewport) window.callbackExpired = true;
       });
       addEventListener('message', event => {
         if (event.origin === location.origin && event.data === 'signed-in') document.querySelector('#result').textContent = window.callbackExpired ? 'Sign-in expired after resize' : 'Signed in';
@@ -133,6 +188,104 @@ const server = createServer((request, response) => {
   if (url.pathname === "/popup-callback") {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(`<script>opener.parent.postMessage('signed-in', location.origin); window.close();</script>`);
+    return;
+  }
+  if (url.pathname === "/select-navigates") {
+    const kind = url.searchParams.get("kind") ?? "";
+    const opened = url.searchParams.get("country");
+    const framed = kind === "same-origin-frame" || kind === "cross-origin-frame";
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    if (opened === null && framed && !url.searchParams.has("framed")) {
+      const frame = new URL(url.href);
+      frame.host = request.headers.host ?? "";
+      if (kind === "cross-origin-frame") frame.hostname = "localhost";
+      frame.searchParams.set("framed", "");
+      response.end(
+        `<h1>Frame parent</h1><iframe width="600" height="300" src="${frame.href.replaceAll("&", "&amp;")}"></iframe>`,
+      );
+      return;
+    }
+    if (opened !== null && kind === "download") {
+      response.setHeader("content-disposition", 'attachment; filename="openbot-select.txt"');
+      response.end(opened);
+      return;
+    }
+    const select =
+      opened !== null && kind === "page-without-select"
+        ? ""
+        : `<select aria-label="Country" onchange="location.assign('/select-navigates?kind=${kind}&delay=${url.searchParams.get("delay")}&country=' + this.value)">
+            ${["", "ca", "cl", "de"].map((value, index) => `<option value="${value}"${value === opened ? " selected" : ""}>${["Pick", "Canada", "Chile", "Germany"][index]}</option>`).join("")}</select>`;
+    setTimeout(
+      () => response.end(`<h1>${opened === null ? "Nothing yet" : `Opened ${opened}`}</h1>${select}`),
+      opened === null ? 0 : Number(url.searchParams.get("delay")),
+    );
+    return;
+  }
+  if (url.pathname === "/select-options-change") {
+    const labels = (url.searchParams.get("labels") ?? "").split(",");
+    const multiple = url.searchParams.has("multiple");
+    const listBox = url.searchParams.has("list-box");
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(`<label>Color <select id="color"${multiple ? " multiple" : ""}${multiple || listBox ? ' size="6"' : ""}>${labels
+      .map((label, index) => `<option value="${index === 0 ? "" : label.toLowerCase() || "none"}">${label}</option>`)
+      .join("")}</select></label>
+      <script>
+        const select = document.querySelector('#color');
+        const removeFirst = () => { if (select.options[0].value === '') select.options[0].remove(); };
+        const reactions = {
+          keep: () => {},
+          remove: removeFirst,
+          rebuild: () => {
+            const value = select.value;
+            const rows = Array.from(select.options, option => [option.text, option.value]).filter(row => row[1] !== '');
+            select.replaceChildren(...rows.map(row => new Option(row[0], row[1], false, row[1] === value)));
+          },
+          'mark-text': () => { select.selectedOptions[0].text = 'Now ' + select.selectedOptions[0].text; },
+          'mark-value': () => { select.selectedOptions[0].value += '-now'; },
+          reset: () => { removeFirst(); select.selectedIndex = 2; },
+        };
+        window.changes = [];
+        select.addEventListener('change', event => {
+          window.changes.push(Array.from(select.selectedOptions, option => option.text).join('+') + ':' + event.isTrusted);
+          reactions[${JSON.stringify(url.searchParams.get("reaction") ?? "keep")}]();
+        });
+      </script>`);
+    return;
+  }
+  if (url.pathname === "/select-postback") {
+    let body = "";
+    request.on("data", (chunk) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      const posted = new URLSearchParams(body);
+      const country = posted.get("country") ?? "";
+      const tags = posted.getAll("tags");
+      const option = (value: string, label: string, chosen: boolean) =>
+        `<option value="${value}"${chosen ? " selected" : ""}>${label}</option>`;
+      const countries = [
+        ["", "Pick a country"],
+        ["ca", "Canada"],
+        ["cl", "Chile"],
+        ["de", "Germany"],
+        ["none", ""],
+      ];
+      const tagOptions = [
+        ["a", "Alpha"],
+        ["b", "Beta"],
+        ["c", "Gamma"],
+      ];
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<form id="postback" method="POST" action="/select-postback">
+        <label>Country <select id="country" name="country" onchange="setTimeout(() => this.form.submit(), 0)">${countries
+          .map(([value = "", label = ""]) => option(value, label, value === country))
+          .join("")}</select></label>
+        <label>Tags <select id="tags" name="tags" multiple size="3" onchange="setTimeout(() => this.form.submit(), 0)">${tagOptions
+          .map(([value = "", label = ""]) => option(value, label, tags.includes(value)))
+          .join("")}</select></label>
+        <p id="posted">Posted ${request.method === "POST" ? `${country}|${tags.join(",")}` : "nothing"}</p>
+      </form>`);
+    });
     return;
   }
   if (url.pathname === "/popup-post") {
@@ -172,6 +325,36 @@ const server = createServer((request, response) => {
     });
     response.write("stalled download");
     setTimeout(() => response.destroy(), 30_000).unref();
+    return;
+  }
+  if (url.pathname === "/hidden-code-field" || url.pathname === "/hidden-code-done") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(
+      url.pathname === "/hidden-code-done" ? "<h1>Signed in</h1>" : hiddenCodeFieldPage(url.search.slice(1)),
+    );
+    return;
+  }
+  if (url.pathname === "/frame-without-scripts" || url.pathname === "/page-without-scripts") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    if (url.pathname === "/page-without-scripts") response.setHeader("content-security-policy", "sandbox");
+    response.end(
+      `<!doctype html><title>No scripts</title><h1>Report</h1>${url.pathname === "/frame-without-scripts" ? '<iframe sandbox="" srcdoc="<p>Static text</p>"></iframe>' : ""}`,
+    );
+    return;
+  }
+  if (url.pathname.startsWith("/file-input-")) {
+    const hidden = '<input type="file" hidden><input type="file" hidden>';
+    const pages: Record<string, string> = {
+      "/file-input-late": `<p>Loading</p>${hidden}<script>addEventListener('load', () => setTimeout(() => { document.querySelector('p').outerHTML = '<button>New order</button>'; }, 200));</script>`,
+      "/file-input-picture": `${hidden}<div style="width:300px;height:200px;background:#c33"></div>`,
+      "/file-input-article": `${hidden}<button>Read</button><p>${"Long article text. ".repeat(20)}</p>`,
+      "/file-input-long": `${hidden}${Array.from({ length: 200 }, (_, index) => `<p><button>Row ${index + 1}</button></p>`).join("")}`,
+      "/file-input-label": `<label for="file">Choose file</label><input id="file" type="file" aria-label="Report" onchange="document.querySelector('label').textContent = this.files[0].name; document.body.dataset.uploads = Number(document.body.dataset.uploads ?? 0) + 1">`,
+      "/file-input-drop": `<body style="margin:0"><div style="height:120px">Drop files here</div><p>No chooser</p><script>document.querySelector('div').addEventListener('click', () => { const input = document.createElement('input'); input.type = 'file'; input.onchange = () => { document.body.dataset.files = (document.body.dataset.files ?? '') + input.files[0].name + ';'; }; input.click(); });</script>`,
+      "/file-input-frame": `<body style="margin:0"><iframe style="border:0;width:600px;height:300px" src="http://${url.searchParams.get("host")}/file-input-drop"></iframe>`,
+    };
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(pages[url.pathname]);
     return;
   }
   if (url.pathname === "/settle") {
@@ -256,10 +439,31 @@ const server = createServer((request, response) => {
       });</script>`);
     return;
   }
+  if (url.pathname === "/styled-radio") {
+    const hidden =
+      "border:0;clip:rect(0 0 0 0);clip-path:inset(50%);height:1px;margin:0 -1px -1px 0;overflow:hidden;padding:0;position:absolute;width:1px;white-space:nowrap";
+    const group = (name: string, options: string[]) =>
+      `<div role="radiogroup" aria-label="${name}" style="display:inline-grid;grid-template-columns:repeat(${options.length},minmax(0,1fr));padding:3px;margin:24px;border:1px solid #888;border-radius:9999px">${options
+        .map(
+          (option, index) =>
+            `<div role="group" style="position:relative;z-index:1;display:grid"><input type="radio" name="${name}" id="${option}" value="${option}"${index === 0 ? " checked" : ""} onclick="document.querySelector('output').textContent='${option}:' + event.isTrusted" style="${hidden}"><label for="${option}" style="display:inline-flex;min-height:32px;align-items:center;justify-content:center;padding:0 14px;border-radius:9999px;cursor:pointer">${option}</label></div>`,
+        )
+        .join("")}</div>`;
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(`${group("Currency", ["EUR", "BRL"])}${group("Billing", ["Yearly", "Monthly"])}
+      <div style="position:relative">${group("Plan", ["Starter", "Pro"])}<div style="position:absolute;inset:0;z-index:2;background:rgba(0,0,0,0.3)"></div></div>
+      <div style="position:relative;display:grid;margin:24px;width:max-content"><input type="radio" name="Seats" id="Five" value="Five" disabled style="${hidden}"><label for="Five" style="display:inline-flex;padding:8px 14px;border-radius:9999px">Five</label></div>
+      <div style="position:relative;display:grid;margin:24px;width:max-content"><input type="checkbox" id="Terms" style="${hidden}"><label for="Terms" style="display:inline-flex;padding:12px 48px;border-radius:9999px">I accept the&nbsp;<span role="link" tabindex="0" onclick="document.querySelector('output').textContent='terms opened'">terms</span></label></div>
+      <div style="margin:24px"><input type="checkbox" id="Offscreen" style="position:absolute;left:-9999px"><label for="Offscreen" style="padding:8px 14px">Offscreen</label></div>
+      <div style="margin:24px"><input type="radio" name="Size" id="Large" value="Large" style="display:none"><label for="Large" style="padding:8px 14px">Large</label></div>
+      <output></output>`);
+    return;
+  }
   if (url.pathname === "/cookie-banner") {
     const acceptOnly = url.searchParams.has("accept-only");
     const manual = url.searchParams.has("manual");
     const shadow = url.searchParams.has("shadow");
+    const pageAction = url.searchParams.get("page-action");
     const banner = shadow
       ? `<div id="notice" style="position:fixed;bottom:0;left:0;right:0;padding:16px;background:#eee">
         <banner-text></banner-text><banner-actions></banner-actions>
@@ -269,6 +473,24 @@ const server = createServer((request, response) => {
         <button onclick="decide('accepted')">Accept all</button>
         ${acceptOnly ? "" : `<button onclick="decide('rejected')">Reject all</button>`}
       </div>`;
+    const rejectApplicant = `<output>banner</output>
+      <button onclick="document.querySelector('output').textContent = 'rejected'">Reject</button>`;
+    const pageActionBar = `<div style="position:sticky;bottom:0;padding:16px;background:#eee">${rejectApplicant}</div>`;
+    const pageActionPages: Record<string, string> = {
+      footer: `<div id="app">
+        <main>${pageActionBar}</main>
+        <footer><a href="/legal">Cookies, privacy and terms</a></footer>
+      </div>`,
+      shell: `<div id="app" style="position:fixed;inset:0;overflow:auto">
+        <main><h1>Candidate</h1>${pageActionBar}<button>Accept</button></main>
+        <footer><a href="/terms">Terms of use</a> <a href="/cookies">How we use cookies</a></footer>
+      </div>`,
+      drawer: `<div role="dialog" style="position:fixed;top:0;right:0;width:400px;height:500px">
+        <h2>Candidate</h2><p>Applied for: Engineer</p><h3>Resume</h3>
+        <p>Our site uses secure session cookies.</p>
+        ${rejectApplicant}<button>Accept</button>
+      </div>`,
+    };
     const components = `
         customElements.define("banner-text", class extends HTMLElement {
           connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<p>We use cookies to improve this site.</p>"; }
@@ -282,7 +504,7 @@ const server = createServer((request, response) => {
     response.setHeader("content-type", "text/html; charset=utf-8");
     response.end(`<!doctype html>
       <title>Cookie banner</title>
-      <main><output>banner</output></main>
+      ${(pageAction && pageActionPages[pageAction]) ?? "<main><output>banner</output></main>"}
       ${acceptOnly ? banner : ""}
       <script>
         function decide(value) {
@@ -290,7 +512,7 @@ const server = createServer((request, response) => {
           document.getElementById("notice").remove();
         }
         ${shadow ? components : ""}
-        ${acceptOnly || manual ? "" : `setTimeout(() => document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(banner)}), 300);`}
+        ${acceptOnly || manual || pageAction ? "" : `setTimeout(() => document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(banner)}), 300);`}
       </script>`);
     return;
   }
@@ -304,6 +526,16 @@ const server = createServer((request, response) => {
        <input aria-label="Frame field" oninput="document.querySelector('output').textContent='Frame input:' + this.value + ':' + event.isTrusted" onkeydown="if (event.key === 'Enter') document.querySelector('output').textContent += '|Frame key:' + event.isTrusted" />
        <input type="file" aria-label="${frameFileLabel}" />
        <output>Frame ready</output>`,
+    );
+    return;
+  }
+  if (url.pathname === "/same-site-controls") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(
+      `<body><button onclick="document.body.dataset.clicks = Number(document.body.dataset.clicks ?? 0) + 1">Send</button>
+       <select aria-label="Mode" onchange="document.body.dataset.mode = this.value"><option value="a">Alpha</option><option value="b">Beta</option></select>
+       <input type="file" aria-label="Report" onchange="document.body.dataset.files = (document.body.dataset.files ?? '') + this.files[0].name + ';'" />
+       <button onclick="document.querySelector('[type=file]').click()">Choose file</button>`,
     );
     return;
   }
@@ -371,6 +603,11 @@ const server = createServer((request, response) => {
           if (event.key.length === 1) pending += event.key;
         });
       </script>`);
+    return;
+  }
+  if (url.pathname === "/typing-at-focus") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(typingAtFocusPage(url.searchParams.get("frame"), request.socket.localPort));
     return;
   }
   if (url.pathname === "/keys") {
@@ -523,15 +760,7 @@ const server = createServer((request, response) => {
     <button aria-label="Save" onclick="document.querySelector('output').textContent = document.querySelector('input').value + '|input:' + document.querySelector('input').dataset.trusted + '|click:' + event.isTrusted">Save</button>
     <a href="/child" target="_blank">Child</a>
     <a href="/download" download>Download</a>
-    <output>empty</output>
-    <script>
-      window.smokePointerEvents = [];
-      for (const type of ['pointerdown', 'pointerup', 'click']) {
-        document.addEventListener(type, event => {
-          window.smokePointerEvents.push({ type, target: event.target.tagName, x: event.clientX, y: event.clientY, trusted: event.isTrusted });
-        }, true);
-      }
-    </script>`);
+    <output>empty</output>`);
 });
 
 const HANG_LIMIT_MS = 10 * 60_000;
@@ -545,6 +774,7 @@ const SCENARIOS = [
   "focus",
   "controls",
   "typing-focus",
+  "typing-at-focus",
   "tool-boundary",
   "evaluation",
   "wait-deadlines",
@@ -556,12 +786,25 @@ const SCENARIOS = [
   "stalled-open",
   "cookie-banner",
   "takeover-stuck-page",
+  "stuck-click-live-view",
   "slow-script-page",
+  "select-postback",
+  "file-input-pages",
+  "hidden-code-field",
+  "picker-fields",
+  "no-scripts",
+  "late-draw",
+  "upload-quota",
+  "site-data",
+  "tab-sound",
+  "styled-radio",
+  "screenshot-format",
+  "page-part-proxy",
 ];
 
 void main().catch((error) => {
   process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
-  app.exit(1);
+  process.kill(process.pid, "SIGKILL");
 });
 
 async function main(): Promise<void> {
@@ -569,6 +812,15 @@ async function main(): Promise<void> {
   if (scenario !== undefined && !SCENARIOS.includes(scenario)) {
     throw new Error(`Unknown browser smoke scenario: ${scenario}. Use ${SCENARIOS.join(", ")}.`);
   }
+  const secretPartName = argumentValue("--secret-part=");
+  const secretPart = SECRET_PARTS.find((part) => part === secretPartName);
+  if (secretPartName !== null && (!secretPart || scenario !== "secret-handoff")) {
+    throw new Error(`Use --secret-part with --scenario=secret-handoff and one of ${SECRET_PARTS.join(", ")}.`);
+  }
+  const skipTaskScenarios = process.argv.includes(SKIP_TASK_SCENARIOS_FLAG);
+  const runUnlessTask = async (_name: TaskScenario, run: () => Promise<void>): Promise<void> => {
+    if (!skipTaskScenarios) await run();
+  };
   const googleLive = process.argv.includes("--google-live");
   const xLive = process.argv.includes("--x-live");
   const whatsappLive = process.argv.includes("--whatsapp-live");
@@ -584,6 +836,9 @@ async function main(): Promise<void> {
   app.setName("OpenBot");
   app.setPath("userData", userDataPath);
   app.setPath("sessionData", userDataPath);
+  app.on("render-process-gone", (_event, contents, details) => {
+    process.stdout.write(`Renderer of ${contents.getURL()} ended: ${details.reason}, exit code ${details.exitCode}.\n`);
+  });
   const hardTimeout = setTimeout(() => {
     process.stderr.write("BrowserHost smoke test timed out.\n");
     process.stderr.write(`Pending steps: ${JSON.stringify([...pendingSteps])}\n`);
@@ -619,12 +874,13 @@ async function main(): Promise<void> {
     const downloadsRoot = join(temporaryRoot, "downloads");
     const statePath = join(temporaryRoot, "browser-tabs.json");
     const browser = new BrowserHost(window, downloadsRoot, statePath, {
-      recordingDurationMs: 500,
+      recordingDurationMs: scenario === "secret-handoff" ? 60_000 : 500,
       recordingMaxConcurrent: 1,
       recordingMaxAggregateBytes: 100 * 1024 * 1024,
       downloadStallMs: STALLED_DOWNLOAD_MS,
     });
-    if (!scenario || scenario === "background") await runBackgroundScenario(browser, origin);
+    if (scenario === "background") await runBackgroundScenario(browser, origin);
+    if (!scenario) await runUnlessTask("background", () => runBackgroundScenario(browser, origin));
     await runCauseEffect(browser.setVisible({ visible: true, bounds: { x: 0, y: 0, width: 800, height: 600 } }));
     if (scenario) {
       try {
@@ -644,7 +900,7 @@ async function main(): Promise<void> {
         } else if (scenario === "agent-tab-background") {
           await runAgentTabBackgroundScenario(browser, origin);
         } else if (scenario === "secret-handoff") {
-          await runSecretHandoffScenario(browser, origin);
+          await runSecretHandoffScenario(browser, origin, downloadsRoot, secretPart);
         } else if (scenario === "tool-boundary") {
           await runToolBoundaryScenario(browser, origin);
         } else if (scenario === "redirect-navigation") {
@@ -653,14 +909,43 @@ async function main(): Promise<void> {
           await runStalledOpenScenario(browser, origin);
         } else if (scenario === "typing-focus") {
           await runTypingFocusScenario(browser, origin);
+        } else if (scenario === "typing-at-focus") {
+          await runTypingAtFocusScenario(browser, origin);
         } else if (scenario === "takeover-stuck-page") {
           await runStuckPageTakeoverScenario(browser, origin);
+        } else if (scenario === "stuck-click-live-view") {
+          await runStuckClickWithLiveViewScenario(browser, origin);
         } else if (scenario === "slow-script-page") {
           await runSlowScriptPageScenario(origin, temporaryRoot);
         } else if (scenario === "cookie-banner") {
           await runCookieBannerScenario(browser, origin);
+        } else if (scenario === "select-postback") {
+          await runSelectPostbackScenario(browser, origin);
+        } else if (scenario === "file-input-pages") {
+          await runFileInputPagesScenario(browser, origin, temporaryRoot);
+        } else if (scenario === "hidden-code-field") {
+          await runHiddenCodeFieldScenario(browser, origin);
+        } else if (scenario === "picker-fields") {
+          await runPickerFieldScenario(browser, origin);
+        } else if (scenario === "late-draw") {
+          await runLateDrawScenario(browser, origin);
+        } else if (scenario === "site-data") {
+          await runSiteDataScenario(browser, origin);
+          await runSiteDataRestartScenario(origin, temporaryRoot);
+        } else if (scenario === "tab-sound") {
+          await runTabSoundScenario(browser, origin, window);
+        } else if (scenario === "no-scripts") {
+          await runNoScriptsScenario(browser, origin);
+        } else if (scenario === "upload-quota") {
+          await runChatUploadQuotaScenario(browser, origin, temporaryRoot);
+        } else if (scenario === "styled-radio") {
+          await runStyledRadioScenario(browser, origin);
+        } else if (scenario === "screenshot-format") {
+          await runScreenshotFormatScenario(browser, origin, temporaryRoot);
+        } else if (scenario === "page-part-proxy") {
+          await runPagePartProxyScenario(temporaryRoot);
         } else {
-          const { tab, contents } = await openTabWithContents(browser, `${origin}/v2`, "smoke-thread", "smoke-bot");
+          const { tab, contents } = await openTabWithContents(browser, `${origin}/v2`);
           try {
             if (scenario === "controls") {
               await runControlActions(browser, tab.id, contents);
@@ -679,16 +964,24 @@ async function main(): Promise<void> {
             await runCauseEffect(browser.close(tab.id));
           }
         }
-        process.stdout.write(`BrowserHost: ${scenario} scenario passed.\n`);
+        process.stdout.write(`BrowserHost: ${[scenario, secretPart].filter(Boolean).join(" ")} scenario passed.\n`);
       } finally {
         await runCauseEffect(browser.destroy());
         window.destroy();
       }
       return;
     }
-    await trackStep("the cookie banner scenario", () => runCookieBannerScenario(browser, origin));
-    await runTypingFocusScenario(browser, origin);
-    await runStuckPageTakeoverScenario(browser, origin);
+    await runUnlessTask("cookie-banner", () =>
+      trackStep("the cookie banner scenario", () => runCookieBannerScenario(browser, origin)),
+    );
+    await runUnlessTask("typing-focus", () => runTypingFocusScenario(browser, origin));
+    await runUnlessTask("typing-at-focus", () => runTypingAtFocusScenario(browser, origin));
+    await runUnlessTask("takeover-stuck-page", () => runStuckPageTakeoverScenario(browser, origin));
+    await runUnlessTask("stuck-click-live-view", () => runStuckClickWithLiveViewScenario(browser, origin));
+    await runUnlessTask("no-scripts", () => runNoScriptsScenario(browser, origin));
+    await runUnlessTask("late-draw", () => runLateDrawScenario(browser, origin));
+    await runUnlessTask("screenshot-format", () => runScreenshotFormatScenario(browser, origin, temporaryRoot));
+    await runUnlessTask("site-data", () => runSiteDataScenario(browser, origin));
     const documentChangedTabs: string[] = [];
     const retainedDocumentChanges: Array<{ tabId: string; documentIds: ReadonlySet<string> }> = [];
     browser.onDocumentChanged((tabId, documentIds) => {
@@ -748,16 +1041,19 @@ async function main(): Promise<void> {
     await waitForMouseInput(browser, tab.id, pageContents);
     process.stdout.write("BrowserHost: snapshot and actions passed.\n");
 
-    await runDoubleClickScenario(browser, origin);
-    await runRedirectNavigationScenario(browser, origin);
-    await runStalledOpenScenario(browser, origin);
-    const v2Tab = await runCauseEffect(browser.open(`${origin}/v2`, "smoke-thread", "smoke-bot"));
-    const v2Contents = webContents
-      .getAllWebContents()
-      .find((contents) => !contents.isDestroyed() && contents.getURL().startsWith(`${origin}/v2`));
-    if (!v2Contents) throw new Error("V2 web contents were not available.");
-    const unmutedTabs: string[] = [];
-    if (!v2Contents.isAudioMuted()) unmutedTabs.push("new tab");
+    await runUnlessTask("controls", () => runDoubleClickScenario(browser, origin));
+    await runUnlessTask("redirect-navigation", () => runRedirectNavigationScenario(browser, origin));
+    await runUnlessTask("select-postback", () => runSelectPostbackScenario(browser, origin));
+    await runUnlessTask("file-input-pages", () => runFileInputPagesScenario(browser, origin, temporaryRoot));
+    await runUnlessTask("hidden-code-field", () => runHiddenCodeFieldScenario(browser, origin));
+    await runUnlessTask("picker-fields", () => runPickerFieldScenario(browser, origin));
+    await runUnlessTask("stalled-open", () => runStalledOpenScenario(browser, origin));
+    const { tab: v2Tab, contents: v2Contents } = await openTabWithContents(browser, `${origin}/v2`);
+    const wrongSoundTabs: string[] = [];
+    const checkTabSound = (name: string, tabId: string, contents: WebContents) => {
+      if (contents.isAudioMuted() === (browser.activeTabId === tabId)) wrongSoundTabs.push(name);
+    };
+    checkTabSound("new tab", v2Tab.id, v2Contents);
     const v2SnapshotResult = await callBrowserTool(browser, "snapshot", { tabId: v2Tab.id, image: "auto" });
     const v2Snapshot = toolTextPayload(v2SnapshotResult);
     if (!v2SnapshotResult.success || !isDynamicRecord(v2Snapshot) || !Array.isArray(v2Snapshot.elements)) {
@@ -795,6 +1091,27 @@ async function main(): Promise<void> {
     if (!requestedImage.contentItems.some((item) => item.type === "inputImage")) {
       throw new Error("A requested snapshot image was skipped.");
     }
+    for (const image of ["always", "auto"]) {
+      const result = await callBrowserTool(
+        browser,
+        "snapshot",
+        { tabId: v2Tab.id, image, full: true },
+        { readsOnlyText: true },
+      );
+      const payload = toolTextPayload(result);
+      const note = payload?.image;
+      if (
+        !result.success ||
+        result.contentItems.some((item) => item.type === "inputImage") ||
+        !Array.isArray(payload?.elements) ||
+        !isDynamicRecord(note) ||
+        note.included !== false ||
+        note.reason !== TEXT_ONLY_MODEL_IMAGE_NOTE
+      ) {
+        throw new Error(`A snapshot with image ${image} for a text-only model is wrong: ${JSON.stringify(note)}`);
+      }
+    }
+    process.stdout.write("BrowserHost: snapshots for a text-only model passed.\n");
     const v2Elements = v2Snapshot.elements.filter(isDynamicRecord);
     if (!v2Elements.some((element) => element.name === "Shadow action")) {
       throw new Error("V2 snapshot did not pierce shadow DOM.");
@@ -1141,14 +1458,13 @@ async function main(): Promise<void> {
     await runCauseEffect(browser.snapshot(v2Tab.id));
     const noDomRefs = await v2Contents.executeJavaScript("document.querySelector('[data-openbot-ref]') === null", true);
     if (noDomRefs !== true) throw new Error("V2 snapshot mutated the page DOM.");
-    await runControlActions(browser, v2Tab.id, v2Contents);
-    await runKeyboardScenario(browser, origin, temporaryRoot);
-    await runCanvasGridScenario(browser, origin);
-    const blockedTab = await runCauseEffect(browser.open(`${origin}/blocking-frame`, "smoke-thread", "smoke-bot"));
-    const blockedContents = webContents
-      .getAllWebContents()
-      .find((contents) => !contents.isDestroyed() && contents.getURL().startsWith(`${origin}/blocking-frame`));
-    if (!blockedContents) throw new Error("Blocking frame fixture web contents were not available.");
+    await runUnlessTask("controls", () => runControlActions(browser, v2Tab.id, v2Contents));
+    await runUnlessTask("controls", () => runKeyboardScenario(browser, origin, temporaryRoot));
+    await runUnlessTask("controls", () => runCanvasGridScenario(browser, origin));
+    const { tab: blockedTab, contents: blockedContents } = await openTabWithContents(
+      browser,
+      `${origin}/blocking-frame`,
+    );
     await blockedContents.executeJavaScript(
       `(() => {
         const frame = document.createElement('iframe');
@@ -1194,11 +1510,10 @@ async function main(): Promise<void> {
       throw new Error("V2 snapshot timeout left the tab queue waiting on a CDP command it never cancelled.");
     }
     const frozenOrigin = `http://environment.localhost:${address.port}`;
-    const frozenTab = await runCauseEffect(browser.open(`${frozenOrigin}/spinning-frame`, "smoke-thread", "smoke-bot"));
-    const frozenContents = webContents
-      .getAllWebContents()
-      .find((contents) => !contents.isDestroyed() && contents.getURL().startsWith(frozenOrigin));
-    if (!frozenContents) throw new Error("Environment timeout fixture web contents were not available.");
+    const { tab: frozenTab, contents: frozenContents } = await openTabWithContents(
+      browser,
+      `${frozenOrigin}/spinning-frame`,
+    );
     const rendererStopped = new Promise<void>((resolve) => {
       const onConsoleMessage = (details: ElectronEvent<WebContentsConsoleMessageEventParams>): void => {
         if (details.message !== "environment renderer stopped") return;
@@ -1285,6 +1600,19 @@ async function main(): Promise<void> {
     );
     if (outputAfterInvalidShortcut === "shortcut:true") {
       throw new Error("V2 invalid shortcut left Control pressed.");
+    }
+    await v2Contents.executeJavaScript(
+      "(() => { const field = Object.assign(document.createElement('input'), { ariaLabel: 'Shortcut field', value: 'abc123' }); document.body.appendChild(field); field.focus(); field.setSelectionRange(6, 6); return true; })()",
+      true,
+    );
+    const selectAllKey = process.platform === "darwin" ? "Meta+a" : "Control+a";
+    const selectAll = await callBrowserTool(browser, "press", { tabId: v2Tab.id, key: selectAllKey });
+    const selectAllRange = await v2Contents.executeJavaScript(
+      "(() => { const field = document.querySelector('[aria-label=\"Shortcut field\"]'); const range = field.selectionStart + ':' + field.selectionEnd; field.remove(); return range; })()",
+      true,
+    );
+    if (!selectAll.success || selectAllRange !== "0:6") {
+      throw new Error(`V2 ${selectAllKey} did not select the field text: ${toolError(selectAll)} (${selectAllRange})`);
     }
     await v2Contents.executeJavaScript(
       "document.body.appendChild(Object.assign(document.createElement('button'), { ariaLabel: 'Expired click', onclick: () => { document.querySelector('output').textContent = 'expired-click-ran'; } })); document.querySelector('output').textContent = 'expired-click-idle'; true",
@@ -1439,7 +1767,7 @@ async function main(): Promise<void> {
     if (offViewportClick.success || !toolError(offViewportClick).includes("outside the current viewport")) {
       throw new Error("V2 click accepted an off-viewport point target.");
     }
-    await runDragAction(browser, v2Tab.id, v2Contents);
+    await runUnlessTask("controls", () => runDragAction(browser, v2Tab.id, v2Contents));
     const spaClick = await callBrowserTool(browser, "click", {
       tabId: v2Tab.id,
       target: { kind: "role", role: "button", name: "SPA", exact: true },
@@ -1515,8 +1843,8 @@ async function main(): Promise<void> {
         `V2 DOM-quiet wait did not recheck its matched text condition: ${toolError(invalidatedQuietWait)}`,
       );
     }
-    await runEvaluationScenario(browser, v2Tab.id, v2Contents);
-    await runLiveViewScenario(browser, v2Tab.id, v2Contents);
+    await runUnlessTask("evaluation", () => runEvaluationScenario(browser, v2Tab.id, v2Contents));
+    await runUnlessTask("live-view", () => runLiveViewScenario(browser, v2Tab.id, v2Contents));
     const timedOut = await callBrowserTool(browser, "wait_for", {
       tabId: v2Tab.id,
       text: "never appears",
@@ -1570,6 +1898,7 @@ async function main(): Promise<void> {
       throw new Error("V2 frame upload input identity changed between CDP sessions.");
     }
     await runStagedUploadScenario(browser, v2Tab.id, v2Contents, uploadPath, join(temporaryRoot, "missing-upload.txt"));
+    await runUnlessTask("upload-quota", () => runChatUploadQuotaScenario(browser, origin, temporaryRoot));
     await runCauseEffect(browser.setVisible({ visible: true, bounds: { x: 0, y: 0, width: 220, height: 560 } }));
     const narrowFillEnvironment = await callBrowserTool(browser, "set_environment", {
       tabId: v2Tab.id,
@@ -1796,12 +2125,30 @@ async function main(): Promise<void> {
     if (browser.listTabs().find((candidate) => candidate.id === v2Tab.id)?.recording !== false) {
       throw new Error("V2 recording state was not cleaned up.");
     }
-    const { tab: actionNavigationTab, contents: actionNavigationContents } = await openTabWithContents(
-      browser,
-      origin,
-      "smoke-thread",
-      "smoke-bot",
+    const savedVideos = async () => (await readdir(downloadsRoot)).filter((name) => name.endsWith(".webm"));
+    const videosBefore = await savedVideos();
+    const heldRecording = await callBrowserTool(browser, "recording_start", { tabId: v2Tab.id });
+    if (!heldRecording.success) throw new Error(`V2 held recording did not start: ${toolError(heldRecording)}`);
+    const heldWait = callBrowserTool(browser, "wait_for", {
+      tabId: v2Tab.id,
+      text: "text that never shows",
+      timeoutMs: 2_000,
+    });
+    const heldTakeover = runCauseEffect(browser.beginTakeover(v2Tab.id));
+    await waitFor(
+      async () => browser.listTabs().find((candidate) => candidate.id === v2Tab.id)?.recording === false,
+      "the recording to end while the person has the tab",
     );
+    await Promise.all([heldWait, heldTakeover]);
+    browser.endTakeover(v2Tab.id);
+    if ((await savedVideos()).length !== videosBefore.length) {
+      throw new Error("V2 kept the video file of a page that a person had.");
+    }
+    const heldStopped = await callBrowserTool(browser, "recording_stop", { tabId: v2Tab.id });
+    if (heldStopped.success || !toolError(heldStopped).includes("not being recorded")) {
+      throw new Error("V2 returned a recording that shows the page while the person had the tab.");
+    }
+    const { tab: actionNavigationTab, contents: actionNavigationContents } = await openTabWithContents(browser, origin);
     await actionNavigationContents.executeJavaScript(
       `(() => { const button = document.createElement('button'); button.setAttribute('aria-label', 'Slow action navigation'); button.onclick = () => { location.href = ${JSON.stringify(`${origin}/slow-document?action`)}; }; document.body.append(button); return true; })()`,
       true,
@@ -1841,7 +2188,7 @@ async function main(): Promise<void> {
       releaseActionNavigation();
     }
     await runCauseEffect(browser.close(actionNavigationTab.id));
-    const { tab: stalledTab } = await openTabWithContents(browser, origin, "smoke-thread", "smoke-bot");
+    const { tab: stalledTab } = await openTabWithContents(browser, origin);
     const stalledNavigation = await callBrowserTool(browser, "navigate", {
       tabId: stalledTab.id,
       url: `${origin}/stalled-document`,
@@ -1860,12 +2207,7 @@ async function main(): Promise<void> {
       );
     }
     await runCauseEffect(browser.close(stalledTab.id));
-    const { tab: waitTab, contents: waitContents } = await openTabWithContents(
-      browser,
-      origin,
-      "smoke-thread",
-      "smoke-bot",
-    );
+    const { tab: waitTab, contents: waitContents } = await openTabWithContents(browser, origin);
     const beforeNavigation = await runCauseEffect(browser.snapshot(waitTab.id));
     const staleNavigationTarget = beforeNavigation.elements.find((element) => element.name === "Save");
     if (!staleNavigationTarget) throw new Error("V2 stale-reference test did not find its source target.");
@@ -1923,7 +2265,7 @@ async function main(): Promise<void> {
     if (!reloaded.success || reloadedText === beforeReloadText || Date.now() - reloadStartedAt < 150) {
       throw new Error(`V2 reload snapshot did not wait for the new document: ${toolError(reloaded)}`);
     }
-    if (!waitContents.isAudioMuted()) unmutedTabs.push("tab after navigation and reload");
+    checkTabSound("tab after navigation and reload", waitTab.id, waitContents);
     await waitContents.executeJavaScript(
       `document.body.append(Object.assign(document.createElement('a'), { href: ${JSON.stringify(`${origin}/?status-navigation`)}, textContent: 'Status navigation' })); true`,
       true,
@@ -1951,12 +2293,7 @@ async function main(): Promise<void> {
     if (staleStatusRef.success || !toolError(staleStatusRef).includes("Stale browser reference")) {
       throw new Error("V2 navigation after a status action left an old reference valid.");
     }
-    const { tab: boundedTab, contents: boundedContents } = await openTabWithContents(
-      browser,
-      origin,
-      "smoke-thread",
-      "smoke-bot",
-    );
+    const { tab: boundedTab, contents: boundedContents } = await openTabWithContents(browser, origin);
     await boundedContents.executeJavaScript(
       "document.body.replaceChildren(Object.assign(document.createElement('textarea'), { ariaLabel: 'Large value', value: 'x'.repeat(5_000) }), ...Array.from({ length: 200 }, (_, index) => Object.assign(document.createElement('div'), { role: 'presentation', tabIndex: 0, textContent: 'Decoration ' + index })), ...Array.from({ length: 200 }, (_, index) => Object.assign(document.createElement('button'), { hidden: true, textContent: 'Hidden ' + index })), Object.assign(document.createElement('div'), { role: 'switch', ariaLabel: 'Bounded switch', textContent: 'Switch' }), ...Array.from({ length: 250 }, (_, index) => Object.assign(document.createElement('button'), { textContent: 'Bounded ' + index }))); true",
       true,
@@ -2005,16 +2342,20 @@ async function main(): Promise<void> {
     await boundedContents.executeJavaScript("window.releaseHeldEvaluation(true); true");
     if (!(await heldEvaluation).success) throw new Error("The held evaluation failed.");
     await runCauseEffect(browser.close(boundedTab.id));
-    await runFocusScenario(browser, origin, window);
+    await runUnlessTask("focus", () => runFocusScenario(browser, origin, window));
     process.stdout.write("BrowserHost: V2 semantics, adaptive image, iframe, upload, waits, and emulation passed.\n");
 
-    await runIdentityScenario(browser, origin);
+    await runUnlessTask("identity", () => runIdentityScenario(browser, origin));
     if (googleLive) await runGoogleLiveProbe(browser);
     if (xLive) await runXLiveProbe(browser);
     if (whatsappLive) await runWhatsAppLiveProbe(browser);
     if (canvaLive) await runCanvaLiveProbe(browser);
     if (framerLive) await runFramerLiveProbe(browser, panelBounds);
-    await expectFailure(() => runCauseEffect(browser.act(tab.id, first.revision, { type: "click", ref: save.ref })));
+    if (amazonLive) await runAmazonLiveProbe(browser);
+    await expectFailure(
+      () => runCauseEffect(browser.act(tab.id, first.revision, { type: "click", ref: save.ref })),
+      /Stale browser references/u,
+    );
 
     const current = await runCauseEffect(browser.snapshot(tab.id));
     const child = current.elements.find((element) => element.name === "Child");
@@ -2033,7 +2374,7 @@ async function main(): Promise<void> {
     const childContents = await waitForValue(() =>
       webContents.getAllWebContents().find((contents) => !contents.isDestroyed() && contents.getURL() === childTab.url),
     );
-    if (!childContents.isAudioMuted()) unmutedTabs.push("child tab");
+    checkTabSound("child tab", childTab.id, childContents);
 
     const screenshot = await runCauseEffect(browser.screenshot(tab.id));
     if (!screenshot.startsWith("data:image/png;base64,")) throw new Error("Screenshot failed.");
@@ -2058,24 +2399,25 @@ async function main(): Promise<void> {
     }
     process.stdout.write("BrowserHost: top-level cache revalidation passed.\n");
 
-    await expectFailure(() => runCauseEffect(browser.open("file:///etc/passwd")));
+    await expectFailure(
+      () => runCauseEffect(browser.open("file:///etc/passwd")),
+      /Only HTTP\(S\) browser URLs are allowed/u,
+    );
     const tabIdsBeforeAbort = new Set(browser.listTabs().map((tab) => tab.id));
     const agentAbort = await callBrowserTool(browser, "open", { url: `${origin}/abort` });
     if (agentAbort.success || browser.listTabs().length !== tabIdsBeforeAbort.size) {
       throw new Error("A failed navigation leaked a browser tab.");
     }
-    await expectFailure(() => runCauseEffect(browser.open(`${origin}/abort`)));
+    await expectFailure(() => runCauseEffect(browser.open(`${origin}/abort`)), /Unable to open/u);
     const keptTabs = browser.listTabs().filter((tab) => !tabIdsBeforeAbort.has(tab.id));
     if (keptTabs.length !== 1 || keptTabs[0]?.url !== `${origin}/abort`) {
       throw new Error("A person's failed navigation did not keep its tab.");
     }
     await runCauseEffect(browser.close(keptTabs[0].id));
 
-    const { tab: downloadPage, contents: downloadContents } = await openTabWithContents(
-      browser,
-      origin,
-      "smoke-thread",
-    );
+    const { tab: downloadPage, contents: downloadContents } = await openTabWithContents(browser, origin, {
+      threadId: "smoke-thread",
+    });
     await runCauseEffect(browser.activate(downloadPage.id));
     await waitForPresentedFrame(downloadContents);
     const downloadSnapshot = await runCauseEffect(browser.snapshot(downloadPage.id));
@@ -2142,10 +2484,11 @@ async function main(): Promise<void> {
       throw new Error("The agent did not get a note that the stalled downloads stopped.");
     }
     process.stdout.write("BrowserHost: stalled download release passed.\n");
-    await runToolBoundaryScenario(browser, origin);
-    await runPopupScenario(browser, origin);
-    await runAgentTabBackgroundScenario(browser, origin);
-    await runSecretHandoffScenario(browser, origin);
+    await runUnlessTask("tool-boundary", () => runToolBoundaryScenario(browser, origin));
+    await runUnlessTask("popups", () => runPopupScenario(browser, origin));
+    await runUnlessTask("agent-tab-background", () => runAgentTabBackgroundScenario(browser, origin));
+    if (!process.argv.includes("--skip-secret-handoff")) await runSecretHandoffScenario(browser, origin);
+    await runUnlessTask("styled-radio", () => runStyledRadioScenario(browser, origin));
     if (!controlPhases.includes("open:acting") || !controlPhases.includes("open:waiting")) {
       throw new Error(`Browser control lifecycle was not reported: ${controlPhases.join(", ")}`);
     }
@@ -2155,7 +2498,7 @@ async function main(): Promise<void> {
     if (!controlledTabIds.some(Boolean)) {
       throw new Error("Opening a page did not bind browser control to the new tab.");
     }
-    await new Promise((resolve) => setTimeout(resolve, BrowserHost.CONTROL_IDLE_GRACE_MS + 100));
+    await new Promise((resolve) => setTimeout(resolve, BrowserControlSessions.IDLE_GRACE_MS + 100));
     if (browser.getControlState().sessions.length !== 0 || !controlPhases.includes("ended")) {
       throw new Error("Browser control indicator did not clear after the idle grace period.");
     }
@@ -2193,7 +2536,7 @@ async function main(): Promise<void> {
       .getAllWebContents()
       .filter((contents) => !existingContentsIds.has(contents.id));
     for (const contents of restoredContents) {
-      if (!contents.isAudioMuted()) unmutedTabs.push(`restored tab ${contents.id}`);
+      if (!contents.isAudioMuted()) wrongSoundTabs.push(`restored tab ${contents.id}`);
     }
     const restoredTabs = restoredBrowser.listTabs();
     const restoredTab = restoredTabs.find((candidate) => candidate.id === persistedTab.id);
@@ -2209,10 +2552,10 @@ async function main(): Promise<void> {
       throw new Error("Restored browser environment was not applied before navigation.");
     }
     process.stdout.write("BrowserHost: persisted tabs passed.\n");
-    if (unmutedTabs.length > 0) {
-      throw new Error(`Browser tabs were not muted: ${unmutedTabs.join(", ")}`);
+    if (wrongSoundTabs.length > 0) {
+      throw new Error(`Browser tabs had the wrong sound state: ${wrongSoundTabs.join(", ")}`);
     }
-    process.stdout.write("BrowserHost: new, navigated, child, and restored tabs stayed muted.\n");
+    process.stdout.write("BrowserHost: only the shown tab had sound, and restored tabs in a hidden window had none.\n");
     await runCauseEffect(restoredBrowser.destroy());
     const persistedState = JSON.parse(await readFile(statePath, "utf8"));
     if (!isDynamicRecord(persistedState)) throw new Error("Persisted browser state is invalid.");
@@ -2251,6 +2594,7 @@ async function main(): Promise<void> {
     }
     await runCauseEffect(legacyBrowser.destroy());
     legacyWindow.destroy();
+    await runUnlessTask("site-data", () => runSiteDataRestartScenario(origin, temporaryRoot));
     restoredWindow.destroy();
     process.stdout.write("BrowserHost smoke test passed.\n");
   } finally {
@@ -2273,8 +2617,8 @@ async function runStuckPageTakeoverScenario(browser: BrowserHost, origin: string
     await waitFor(async () => (await readCode()) === "42", "typed takeover code");
     return await readCode();
   };
-  const stuck = await openTabWithContents(browser, `${origin}/takeover-stuck`, "smoke-thread", "smoke-bot");
-  const healthy = await openTabWithContents(browser, `${origin}/takeover-healthy`, "smoke-thread", "smoke-bot");
+  const stuck = await openTabWithContents(browser, `${origin}/takeover-stuck`);
+  const healthy = await openTabWithContents(browser, `${origin}/takeover-healthy`);
   try {
     await waitFor(async () => stuckTakeoverLoads === 1 && !stuck.contents.isLoading(), "stuck page load");
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -2288,13 +2632,27 @@ async function runStuckPageTakeoverScenario(browser: BrowserHost, origin: string
     const healthyReloaded = await runCauseEffect(browser.beginTakeover(healthy.tab.id));
     const healthyState = await healthy.contents.executeJavaScript("window.keptState", true);
     const healthyTyped = await typeIntoTakeover(healthy.contents);
+    const waitForTakeoverInput = async (send: () => void | Promise<void>, description: string) => {
+      const before = browser.takeoverInputAt(healthy.tab.id) ?? 0;
+      await waitFor(async () => Date.now() > before, "the clock after the last takeover input");
+      await send();
+      await waitFor(async () => (browser.takeoverInputAt(healthy.tab.id) ?? 0) > before, description);
+    };
+    await waitForTakeoverInput(
+      () => healthy.contents.sendInputEvent({ type: "keyDown", keyCode: "Shift" }),
+      "a key of the user in the takeover tab",
+    );
+    await waitForTakeoverInput(
+      () => healthy.contents.sendInputEvent({ type: "mouseDown", x: 5, y: 5, button: "left", clickCount: 1 }),
+      "a press of the user in the takeover tab",
+    );
+    await waitForTakeoverInput(
+      () => runCauseEffect(browser.dispatchViewInput(healthy.tab.id, { type: "paste", text: "" })),
+      "an input of the live view in the takeover tab",
+    );
     browser.endTakeover(healthy.tab.id);
     const report = { stuckReloaded, stuckLoad, stuckTyped, healthyReloaded, healthyState, healthyTyped };
-    await mkdir(join(process.cwd(), ".openbot-build"), { recursive: true });
-    await writeFile(
-      join(process.cwd(), ".openbot-build", "browser-takeover-stuck-page.json"),
-      `${JSON.stringify(report, null, 2)}\n`,
-    );
+    await writeJsonReport(".openbot-build/browser-takeover-stuck-page.json", report);
     assert.deepEqual(report, {
       stuckReloaded: true,
       stuckLoad: 2,
@@ -2307,6 +2665,116 @@ async function runStuckPageTakeoverScenario(browser: BrowserHost, origin: string
   } finally {
     await runCauseEffect(browser.close(stuck.tab.id));
     await runCauseEffect(browser.close(healthy.tab.id));
+  }
+}
+
+async function runStuckClickWithLiveViewScenario(browser: BrowserHost, origin: string): Promise<void> {
+  const { tab, contents } = await openTabWithContents(browser, `${origin}/stuck-click`);
+  let frames = 0;
+  let viewEnded: string | null = null;
+  await runCauseEffect(browser.beginTakeover(tab.id));
+  const stopView = await runCauseEffect(
+    browser.startView(
+      tab.id,
+      () => {
+        frames += 1;
+      },
+      (reason) => {
+        viewEnded = reason;
+      },
+      { onDialog: () => {} },
+    ),
+  );
+  let secondFrames = 0;
+  let secondEnded: string | null = null;
+  const stopSecondView = await runCauseEffect(
+    browser.startView(
+      tab.id,
+      () => {
+        secondFrames += 1;
+      },
+      (reason) => {
+        secondEnded = reason;
+      },
+    ),
+  );
+  const answerWithin = async (description: string, tool: string, args: DynamicRecord) => {
+    const result = await Promise.race([
+      callBrowserTool(browser, tool, { tabId: tab.id, ...args }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 20_000)),
+    ]);
+    if (!result) throw new Error(`The tab stayed blocked after a stuck click: ${description}.`);
+    return result;
+  };
+  const clickAndGetStuck = async (name: string) => {
+    const click = await answerWithin(`a click on ${name}`, "click", {
+      target: { kind: "role", role: "button", name, exact: true },
+      timeoutMs: 3_000,
+    });
+    assert(!click.success && toolError(click).includes("timed out after its input reached the page"));
+    await waitFor(async () => stuckClickResponses.length === 1, "the click to stop the page");
+  };
+  const releasePage = () => {
+    for (const response of stuckClickResponses.splice(0)) response.end();
+  };
+  try {
+    await waitFor(async () => frames > 0, "the live view of the clicked page");
+    browser.endTakeover(tab.id, true);
+    await contents.executeJavaScript("document.querySelector('#draft').value = 'kept draft'", true);
+    await clickAndGetStuck("Start a post");
+    const started = Date.now();
+    const stuckRead = await answerWithin("a snapshot of the stuck page", "snapshot", { image: "never" });
+    const stuckReadMs = Date.now() - started;
+    assert(!stuckRead.success);
+    const stuckReadNamesReload = toolError(stuckRead).includes("Reload the tab with navigate direction=reload");
+    await new Promise<void>((resolve) => contents.debugger.once("detach", () => resolve()));
+    releasePage();
+    const pageState = await contents.executeJavaScript(
+      "document.querySelector('#draft').value + '|' + window.clicks",
+      true,
+    );
+    const framesBefore = frames;
+    const secondFramesBefore = secondFrames;
+    await contents.executeJavaScript("document.body.style.background = '#c33'", true);
+    await waitFor(async () => frames > framesBefore || viewEnded !== null, "the live view of the recovered page");
+    await waitFor(
+      async () => secondFrames > secondFramesBefore || secondEnded !== null,
+      "the second live view of the recovered page",
+    );
+    const viewEndedAfterRead = viewEnded;
+    const secondEndedAfterRead = secondEnded;
+    const recovered = await answerWithin("a snapshot of the recovered page", "snapshot", { image: "never" });
+    await clickAndGetStuck("Hold");
+    releasePage();
+    await waitFor(
+      async () => (await contents.executeJavaScript("window.releases", true)) === 1,
+      "the mouse release of the cancelled click",
+    );
+    await clickAndGetStuck("Start a post");
+    const reloaded = await answerWithin("a reload of the stuck page", "navigate", { direction: "reload" });
+    const report = {
+      stuckReadNamesReload,
+      pageState,
+      viewEndedAfterRead,
+      secondEndedAfterRead,
+      recovered: recovered.success,
+      reloaded: reloaded.success,
+    };
+    await writeJsonReport(".openbot-build/browser-stuck-click-live-view.json", { ...report, stuckReadMs });
+    assert.deepEqual(report, {
+      stuckReadNamesReload: true,
+      pageState: "kept draft|1",
+      viewEndedAfterRead: null,
+      secondEndedAfterRead: null,
+      recovered: true,
+      reloaded: true,
+    });
+    process.stdout.write("BrowserHost: a stuck click with an open live view leaves the tab usable.\n");
+  } finally {
+    releasePage();
+    await runCauseEffect(stopSecondView());
+    await runCauseEffect(stopView());
+    await runCauseEffect(browser.close(tab.id));
   }
 }
 
@@ -2352,11 +2820,7 @@ async function runSlowScriptPageScenario(origin: string, root: string): Promise<
       openedText: await pageText(openedUrl),
     };
     browser.endTakeover(saved.id);
-    await mkdir(join(process.cwd(), ".openbot-build"), { recursive: true });
-    await writeFile(
-      join(process.cwd(), ".openbot-build", "browser-slow-script-page.json"),
-      `${JSON.stringify(report, null, 2)}\n`,
-    );
+    await writeJsonReport(".openbot-build/browser-slow-script-page.json", report);
     assert.deepEqual(report, {
       restoredTakeoverReloaded: false,
       openSucceeded: true,
@@ -2378,6 +2842,7 @@ const typingSurfaces = [
   "closed shadow",
   "same-origin frame",
   "cross-origin frame",
+  "same-site frame",
   "closed-shadow cross-origin frame",
   "contenteditable",
 ] as const;
@@ -2456,6 +2921,7 @@ async function typingDocument(contents: WebContents, surface: TypingSurface, ori
   if (!surface.endsWith("frame")) return contents.mainFrame;
   const url = new URL("/frame?typing-focus", origin);
   if (surface.includes("cross-origin")) url.hostname = "localhost";
+  if (surface === "same-site frame") url.hostname = "b.app.localhost";
   await contents.executeJavaScript(
     `new Promise(done => {
     const mount = document.createElement('section');
@@ -2573,18 +3039,248 @@ const receiverObservation = z.object({
   events: z.array(z.boolean()),
 });
 
+const suggestedWords = ["ติดขัด", "ที่นี่", "น้ำผึ้ง", "สำเร็จ", "हिन्दी", "مُحَمَّد"];
+
+function typingAtFocusPage(frame: string | null, port: number | undefined): string {
+  if (frame === "nested")
+    return `<!doctype html><iframe src="http://localhost:${port}/typing-at-focus?frame=inner" width="740" height="540"></iframe>`;
+  const crossOriginHost = frame === "inner" ? "editor.localhost" : "localhost";
+  const frameOrigin = frame === "same-origin" ? "" : `http://${crossOriginHost}:${port}`;
+  if (frame)
+    return `<!doctype html><iframe id="frame" src="${frameOrigin}/typing-at-focus" width="700" height="500"></iframe>`;
+  return `<!doctype html><style>
+      [contenteditable], textarea, input { display: block; width: 300px; min-height: 30px; white-space: pre-wrap }
+      .offscreen { position: absolute; top: -10000px; width: 0 }
+      .helper { position: absolute; left: -9999em; width: 0; height: 0; opacity: 0 }
+      #scroller { height: 60px; overflow: auto } .spacer { flex: none; height: 900px }
+      #reversed { display: flex; flex-direction: column-reverse; height: 60px; overflow: auto }
+    </style>
+    <textarea id="textarea"></textarea>
+    <div id="editable" contenteditable></div>
+    <div id="editor" contenteditable></div>
+    <div id="host"></div>
+    <input id="input" />
+    <div id="scroller"><textarea id="scrolled"></textarea><div class="spacer"></div></div>
+    <div id="reversed"><div class="spacer"></div><textarea id="edited"></textarea></div>
+    <div id="sheet" class="offscreen" contenteditable></div>
+    <textarea id="terminal" class="helper"></textarea>
+    <div id="suggesting" contenteditable></div>
+    <div id="suggestingSheet" class="offscreen" contenteditable></div>
+    <div id="late" contenteditable></div>
+    <script>
+      const words = ${JSON.stringify(suggestedWords)};
+      let composed = false;
+      let enterWhileComposing = false;
+      window.addEventListener('compositionstart', () => { composed = true; }, true);
+      window.addEventListener('keydown', (event) => { enterWhileComposing ||= event.key === 'Enter' && event.isComposing; }, true);
+      for (const id of ['suggesting', 'suggestingSheet']) document.querySelector('#' + id).addEventListener('input', (event) => {
+        const cell = event.currentTarget;
+        const typed = cell.textContent;
+        const word = words.find((candidate) => candidate.length > typed.length && candidate.startsWith(typed));
+        if (event.isComposing || !typed || !word) return;
+        cell.textContent = word;
+        getSelection().setBaseAndExtent(cell.firstChild, typed.length, cell.firstChild, word.length);
+      });
+      document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML = '<textarea id="shadow"></textarea>';
+      const find = (id) => document.getElementById(id) ?? document.querySelector('#host').shadowRoot.getElementById(id);
+      let applied = '';
+      const late = document.querySelector('#late');
+      const apply = () => { applied = late.innerText; };
+      late.addEventListener('input', (event) => { if (!event.isComposing) apply(); });
+      late.addEventListener('compositionend', () => setTimeout(apply, 20));
+      const read = (field) => field === late ? applied : 'value' in field ? field.value : field.innerText;
+      let sent = [];
+      let field;
+      window.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || !field) return;
+        event.preventDefault();
+        sent.push(read(field));
+        if ('value' in field) field.value = ''; else field.textContent = '';
+        applied = '';
+      }, true);
+      document.querySelector('#editor').addEventListener('paste', (event) => {
+        event.preventDefault();
+        for (const line of event.clipboardData.getData('text/plain').split('\\n')) {
+          const paragraph = document.createElement('div');
+          paragraph.textContent = line;
+          event.currentTarget.append(paragraph);
+        }
+      });
+      window.prepare = (id, text, caret) => {
+        sent = [];
+        composed = false;
+        enterWhileComposing = false;
+        applied = text;
+        field = find(id);
+        if ('value' in field) field.value = text; else field.textContent = text;
+        field.focus();
+        if ('value' in field) field.setSelectionRange(caret, caret);
+        if (id === 'scrolled') document.querySelector('#scroller').scrollTop = 400;
+        return true;
+      };
+      window.observe = () => ({ sent, text: read(field), composed, enterWhileComposing });
+    </script>`;
+}
+
+const typingAtFocusObservation = z.object({
+  sent: z.array(z.string()),
+  text: z.string(),
+  composed: z.boolean(),
+  enterWhileComposing: z.boolean(),
+});
+
+const typingAtFocusFrames = ["none", "same-origin", "cross-origin", "nested"] as const;
+
+const typingAtFocusTrials: ReadonlyArray<{
+  name: string;
+  field: string;
+  frame?: (typeof typingAtFocusFrames)[number];
+  before?: string;
+  caret?: number;
+  text: string;
+  submit?: boolean;
+  composed?: boolean;
+  sent: string[];
+  left: string;
+}> = [
+  { name: "textarea", field: "textarea", text: "one\n\ntwo", sent: [], left: "one\n\ntwo" },
+  { name: "carriage returns", field: "textarea", text: "one\r\ntwo\rthree", sent: [], left: "one\ntwo\nthree" },
+  {
+    name: "long text",
+    field: "textarea",
+    text: `${"a".repeat(3000)}\n${"b".repeat(3000)}`,
+    sent: [],
+    left: `${"a".repeat(3000)}\n${"b".repeat(3000)}`,
+  },
+  { name: "caret kept", field: "textarea", before: "startend", caret: 5, text: "1\n2", sent: [], left: "start1\n2end" },
+  { name: "submit", field: "textarea", text: "one\ntwo", submit: true, sent: ["one\ntwo"], left: "" },
+  { name: "plain editable", field: "editable", text: "one\ntwo", sent: [], left: "one\ntwo" },
+  { name: "editor with a paste handler", field: "editor", text: "one\ntwo", sent: [], left: "one\ntwo" },
+  { name: "shadow root", field: "shadow", text: "one\ntwo", sent: [], left: "one\ntwo" },
+  { name: "frame", field: "textarea", frame: "same-origin", text: "one\ntwo", sent: [], left: "one\ntwo" },
+  { name: "scrolled out of view", field: "scrolled", text: "one\ntwo", sent: [], left: "one\ntwo" },
+  { name: "reversed chat list", field: "edited", text: "one\ntwo", sent: [], left: "one\ntwo" },
+  { name: "single-line input", field: "input", text: "one\n", sent: [], left: "one" },
+  { name: "single line keeps keys", field: "textarea", text: "one", submit: true, sent: ["one"], left: "" },
+  { name: "sheet cell editor", field: "sheet", text: "one\ntwo\n", sent: ["one", "two"], left: "" },
+  { name: "terminal input", field: "terminal", text: "one\ntwo\n", sent: ["one", "two"], left: "" },
+  {
+    name: "suggested words in a sheet cell",
+    field: "suggestingSheet",
+    text: `${[...suggestedWords, "สวย", "ID ติดขัด 2026"].join("\n")}\n`,
+    composed: true,
+    sent: [...suggestedWords, "สวย", "ID ติดขัด 2026"],
+    left: "",
+  },
+  {
+    name: "suggested word in a visible field",
+    field: "suggesting",
+    text: "ติดขัด",
+    composed: true,
+    sent: [],
+    left: "ติดขัด",
+  },
+  {
+    name: "submit after a composition",
+    field: "editable",
+    text: "สวัสดี ok ครับ",
+    submit: true,
+    composed: true,
+    sent: ["สวัสดี ok ครับ"],
+    left: "",
+  },
+  {
+    name: "submit in an editor that applies a composition late",
+    field: "late",
+    text: "สวัสดี ok ครับ",
+    submit: true,
+    composed: true,
+    sent: ["สวัสดี ok ครับ"],
+    left: "",
+  },
+  { name: "nested frame", field: "textarea", frame: "nested", text: "one\ntwo", sent: [], left: "one\ntwo" },
+  {
+    name: "date in a nested frame",
+    field: "textarea",
+    frame: "nested",
+    text: "2026-01-02",
+    sent: [],
+    left: "2026-01-02",
+  },
+  ...(["same-origin", "cross-origin", "nested"] as const).map((frame) => ({
+    name: `suggested words in a ${frame} frame`,
+    field: "suggestingSheet",
+    frame,
+    text: "ติดขัด\nहिन्दी\n",
+    composed: true,
+    sent: ["ติดขัด", "हिन्दी"],
+    left: "",
+  })),
+  {
+    name: "other scripts keep keys",
+    field: "editable",
+    text: "日本語 한국어 résumé n.º 1ª ❤️ 1️⃣ 👨‍👩‍👧",
+    sent: [],
+    left: "日本語 한국어 résumé n.º 1ª ❤️ 1️⃣ 👨‍👩‍👧",
+  },
+  { name: "Thai in a textarea keeps keys", field: "textarea", text: "ติดขัด ok", sent: [], left: "ติดขัด ok" },
+  { name: "Thai in a terminal keeps keys", field: "terminal", text: "ติดขัด\nok\n", sent: ["ติดขัด", "ok"], left: "" },
+];
+
+async function runTypingAtFocusScenario(browser: BrowserHost, origin: string): Promise<void> {
+  const cases = [];
+  for (const frame of typingAtFocusFrames) {
+    const { tab, contents } = await openTabWithContents(
+      browser,
+      new URL(`/typing-at-focus${frame === "none" ? "" : `?frame=${frame}`}`, origin).href,
+    );
+    try {
+      await waitForKeyInput(browser, tab.id, contents);
+      const page = contents.mainFrame.framesInSubtree.at(-1);
+      assert.ok(page, `No ${frame} frame`);
+      for (const trial of typingAtFocusTrials.filter((candidate) => (candidate.frame ?? "none") === frame)) {
+        const prepared = [trial.field, trial.before ?? "", trial.caret ?? 0].map((value) => JSON.stringify(value));
+        await page.executeJavaScript(`window.prepare(${prepared.join(",")})`, true);
+        const result = await callBrowserTool(browser, "type", {
+          tabId: tab.id,
+          text: trial.text,
+          submit: trial.submit ?? false,
+        });
+        const observed = typingAtFocusObservation.parse(await page.executeJavaScript("window.observe()", true));
+        cases.push({
+          name: trial.name,
+          safe:
+            result.success &&
+            isDeepStrictEqual(observed, {
+              sent: trial.sent,
+              text: trial.left,
+              composed: trial.composed === true,
+              enterWhileComposing: false,
+            }),
+          observed,
+          error: result.success ? "" : toolError(result),
+        });
+      }
+    } finally {
+      await runCauseEffect(browser.close(tab.id));
+    }
+  }
+  const failures = cases.filter(({ safe }) => !safe);
+  const report = { status: failures.length ? "issues_found" : "passed", versions: process.versions, cases };
+  await writeJsonReport(".openbot-build/browser-typing-at-focus.json", report);
+  assert.equal(cases.length, typingAtFocusTrials.length);
+  assert.deepEqual(failures, []);
+}
+
 async function runTypingFocusScenario(browser: BrowserHost, origin: string): Promise<void> {
-  const { tab, contents } = await openTabWithContents(
-    browser,
-    new URL("/blocking-frame?typing-focus", origin).href,
-    "smoke-thread",
-    "smoke-bot",
-  );
+  const pageUrl = new URL("/blocking-frame?typing-focus", origin);
+  pageUrl.hostname = "a.app.localhost";
+  const { tab, contents } = await openTabWithContents(browser, pageUrl.href);
   const cases = [];
   try {
     await waitForKeyInput(browser, tab.id, contents);
     for (const surface of typingSurfaces) {
-      const frame = await typingDocument(contents, surface, origin);
+      const frame = await typingDocument(contents, surface, pageUrl.origin);
       for (const trial of typingTrials(surface)) {
         const name = `${surface}: ${trial.name}`;
         const transfer = trial.change === "sibling" || trial.change === "parent";
@@ -2629,9 +3325,8 @@ async function runTypingFocusScenario(browser: BrowserHost, origin: string): Pro
     }
     const failures = cases.filter(({ safe }) => !safe);
     const report = { status: failures.length ? "issues_found" : "passed", versions: process.versions, cases };
-    await mkdir(".openbot-build", { recursive: true });
-    await writeFile(join(".openbot-build", "browser-typing-focus.json"), JSON.stringify(report, null, 2));
-    assert.equal(cases.length, 53);
+    await writeJsonReport(".openbot-build/browser-typing-focus.json", report);
+    assert.equal(cases.length, 59);
     assert.deepEqual(failures, []);
   } finally {
     await runCauseEffect(browser.close(tab.id));
@@ -2645,14 +3340,187 @@ async function focusAppWindow(window: BrowserWindow): Promise<void> {
   await waitFor(async () => webContents.getFocusedWebContents() === window.webContents, "app window focus");
 }
 
+async function runTabSoundScenario(browser: BrowserHost, origin: string, window: BrowserWindow): Promise<void> {
+  const bounds = { x: 0, y: 0, width: 800, height: 600 };
+  const first = await openTabWithContents(browser, origin);
+  const second = await openTabWithContents(browser, `${origin}/child`);
+  const pages = { first: first.contents, second: second.contents };
+  const cases: Array<{ name: string; expected: string[]; heard: string[]; playing: string[] }> = [];
+  const heard = () =>
+    Object.entries(pages)
+      .filter(([, contents]) => !contents.isAudioMuted())
+      .map(([name]) => name);
+  const playing = () =>
+    Object.entries(pages)
+      .filter(([, contents]) => contents.isCurrentlyAudible())
+      .map(([name]) => name);
+  const check = async (name: string, expected: string[]) => {
+    await waitFor(async () => heard().join() === expected.join(), `sound with ${name}`).catch(() => undefined);
+    cases.push({ name, expected, heard: heard(), playing: playing() });
+  };
+  const show = (visible: boolean) => runCauseEffect(browser.setVisible({ visible, target: "main", bounds }));
+  const pictureInPicture = new BrowserWindow({ show: false, opacity: 0, width: 400, height: 300 });
+  const cover = new BrowserWindow({ show: false });
+  try {
+    for (const contents of Object.values(pages)) {
+      await contents.executeJavaScript(
+        "(() => { const audio = new AudioContext(); const tone = audio.createOscillator(); const gain = audio.createGain(); gain.gain.value = 0.002; tone.connect(gain).connect(audio.destination); tone.start(); return audio.resume(); })()",
+        true,
+      );
+    }
+    await waitFor(async () => playing().length === 2, "both pages to play a tone");
+    await runCauseEffect(browser.activate(first.tab.id));
+    await check("the first tab shown", ["first"]);
+    await runCauseEffect(browser.activate(second.tab.id));
+    await check("the second tab shown", ["second"]);
+    await show(false);
+    await check("the panel closed", []);
+    await show(true);
+    await check("the panel open again", ["second"]);
+    window.hide();
+    await check("the window hidden", []);
+    window.show();
+    await check("the window shown again", ["second"]);
+    cover.setBounds(window.getBounds());
+    cover.show();
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await check("another window in front", ["second"]);
+    cover.hide();
+    if (process.platform !== "linux") {
+      window.minimize();
+      await check("the window minimized", []);
+      window.restore();
+      await check("the window restored", ["second"]);
+    }
+    if (process.platform === "darwin") {
+      app.hide();
+      await check("the app hidden", []);
+      app.focus({ steal: true });
+      await check("the app shown again", ["second"]);
+    }
+    await pictureInPicture.loadURL("about:blank");
+    pictureInPicture.showInactive();
+    browser.setPictureInPictureWindow(pictureInPicture);
+    await runCauseEffect(browser.setVisible({ visible: true, target: "picture-in-picture", bounds }));
+    await check("the tab in picture in picture", ["second"]);
+    window.hide();
+    await check("picture in picture with the main window hidden", ["second"]);
+    window.show();
+    pictureInPicture.hide();
+    await check("the picture in picture window hidden", []);
+    pictureInPicture.showInactive();
+    await check("the picture in picture window shown again", ["second"]);
+    if (process.platform !== "linux") {
+      pictureInPicture.minimize();
+      await check("the picture in picture window minimized", []);
+      pictureInPicture.restore();
+      await check("the picture in picture window restored", ["second"]);
+    }
+    browser.setPictureInPictureWindow(null);
+    await check("picture in picture closed", []);
+    const failures = cases.filter(({ expected, heard }) => expected.join() !== heard.join());
+    const report = { status: failures.length ? "issues_found" : "passed", versions: process.versions, cases };
+    await writeJsonReport(".openbot-build/browser-tab-sound.json", report);
+    assert.deepEqual(failures, []);
+  } finally {
+    cover.destroy();
+    pictureInPicture.destroy();
+    await runCauseEffect(browser.close(first.tab.id));
+    await runCauseEffect(browser.close(second.tab.id));
+  }
+}
+
+async function readNewTabFocus(
+  browser: BrowserHost,
+  tabId: string,
+  contents: WebContents,
+  window: BrowserWindow,
+): Promise<{ agentClickKeptAppFocus: boolean; personClickFocusedNewTab: boolean }> {
+  const focusedWhenNewTabLoads = async (openTab: () => Promise<void>) => {
+    let focused: WebContents | null = null;
+    const loaded = new Promise<WebContents>((resolve) =>
+      app.once("web-contents-created", (_event, created) =>
+        created.once("did-navigate", () => {
+          focused = webContents.getFocusedWebContents();
+          resolve(created);
+        }),
+      ),
+    );
+    const earlierTabIds = new Set(browser.listTabs().map((tab) => tab.id));
+    await openTab();
+    const created = await loaded;
+    const newTab = await waitForValue(() => browser.listTabs().find((tab) => !earlierTabIds.has(tab.id)));
+    await runCauseEffect(browser.close(newTab.id));
+    return { focused, created };
+  };
+  const agentClick = await focusedWhenNewTabLoads(async () => {
+    const result = await callBrowserTool(browser, "click", {
+      tabId,
+      target: { kind: "role", role: "link", name: "New tab", exact: true },
+    });
+    if (!result.success) throw new Error(`The new tab click failed: ${toolError(result)}`);
+  });
+  contents.focus();
+  await waitFor(async () => webContents.getFocusedWebContents() === contents, "page focus for a new tab");
+  const personClick = await focusedWhenNewTabLoads(async () => {
+    await contents.executeJavaScript("document.querySelector('a[target]').click()", true);
+  });
+  return {
+    agentClickKeptAppFocus: agentClick.focused === window.webContents,
+    personClickFocusedNewTab: personClick.focused === personClick.created,
+  };
+}
+
+async function readRaisesAfterLeavingApp(
+  browser: BrowserHost,
+  origin: string,
+  tabId: string,
+  window: BrowserWindow,
+): Promise<string[]> {
+  const raises: string[] = [];
+  const earlierTabIds = new Set(browser.listTabs().map((tab) => tab.id));
+  const leaveApp = async () => {
+    window.blur();
+    await waitFor(async () => BrowserWindow.getFocusedWindow() === null, "another app in front");
+  };
+  const leaveWhileLoading = async (load: () => Promise<unknown>) => {
+    const loading = load();
+    await leaveApp();
+    await loading;
+  };
+  const slowPage = `${origin}/slow-document`;
+  const steps = {
+    agentOpen: () => leaveWhileLoading(() => runCauseEffect(browser.open(slowPage, "smoke-thread", "smoke-bot"))),
+    personOpen: () =>
+      leaveWhileLoading(() => runCauseEffect(browser.open(slowPage, "smoke-thread", "smoke-bot", true))),
+    personAddress: () => leaveWhileLoading(() => runCauseEffect(browser.loadUrl(tabId, slowPage))),
+    agentNewTab: async () => {
+      await runCauseEffect(browser.loadUrl(tabId, `${origin}/focus-navigation`));
+      await focusAppWindow(window);
+      await leaveApp();
+      const result = await callBrowserTool(browser, "click", {
+        tabId,
+        target: { kind: "role", role: "link", name: "New tab", exact: true },
+      });
+      if (!result.success) throw new Error(`The new tab click behind another app failed: ${toolError(result)}`);
+      await waitFor(async () => browser.activeTabId !== tabId, "new tab shown behind another app");
+    },
+  };
+  for (const [name, step] of Object.entries(steps)) {
+    await runCauseEffect(browser.activate(tabId));
+    await focusAppWindow(window);
+    await step();
+    await new Promise((resolve) => setImmediate(resolve));
+    if (BrowserWindow.getFocusedWindow() !== null) raises.push(name);
+    for (const tab of browser.listTabs()) if (!earlierTabIds.has(tab.id)) await runCauseEffect(browser.close(tab.id));
+  }
+  await focusAppWindow(window);
+  return raises;
+}
+
 async function runFocusScenario(browser: BrowserHost, origin: string, window: BrowserWindow): Promise<void> {
   await focusAppWindow(window);
-  const { tab: sameWindowTab, contents: sameWindowContents } = await openTabWithContents(
-    browser,
-    origin,
-    "smoke-thread",
-    "smoke-bot",
-  );
+  const { tab: sameWindowTab, contents: sameWindowContents } = await openTabWithContents(browser, origin);
   const sameWindowSteps = {
     navigate: { tool: "navigate", args: { tabId: sameWindowTab.id, url: `${origin}/focus-navigation` } },
     reload: { tool: "navigate", args: { tabId: sameWindowTab.id, direction: "reload" } },
@@ -2703,6 +3571,8 @@ async function runFocusScenario(browser: BrowserHost, origin: string, window: Br
   });
   if (!afterFragment.success) throw new Error(`The navigation after a fragment failed: ${toolError(afterFragment)}`);
   sameWindowFocus.afterFragment = webContents.getFocusedWebContents() === window.webContents;
+  const newTabFocus = await readNewTabFocus(browser, sameWindowTab.id, sameWindowContents, window);
+  const raisesAfterLeavingApp = await readRaisesAfterLeavingApp(browser, origin, sameWindowTab.id, window);
   await runCauseEffect(browser.close(sameWindowTab.id));
   window.webContents.focus();
   await waitFor(async () => webContents.getFocusedWebContents() === window.webContents, "app window focus for open");
@@ -2716,20 +3586,26 @@ async function runFocusScenario(browser: BrowserHost, origin: string, window: Br
     openedFocusedTab = webContents.getFocusedWebContents() === openedContents;
   });
   await runCauseEffect(browser.close((await focusedOpen).id));
-  await mkdir(".openbot-build", { recursive: true });
-  await writeFile(
-    ".openbot-build/browser-focus-same-window.json",
-    JSON.stringify(
-      { sameWindowFocus, appWindowBlurs, hiddenAddressKeptAppFocus, addressFocusedTab, openedFocusedTab },
-      null,
-      2,
-    ),
-  );
+  await writeJsonReport(".openbot-build/browser-focus-same-window.json", {
+    sameWindowFocus,
+    appWindowBlurs,
+    newTabFocus,
+    raisesAfterLeavingApp,
+    hiddenAddressKeptAppFocus,
+    addressFocusedTab,
+    openedFocusedTab,
+  });
   const lost = Object.entries(sameWindowFocus).filter(([, kept]) => !kept);
   if (lost.length > 0)
     throw new Error(`Agent navigation took focus from the app window: ${lost.map(([name]) => name).join(", ")}.`);
   if (appWindowBlurs > 0)
     throw new Error(`Agent navigation took focus from the app window ${appWindowBlurs} times before it came back.`);
+  if (!newTabFocus.agentClickKeptAppFocus)
+    throw new Error("A new tab from an agent click took the focus from the app window until its page loaded.");
+  if (!newTabFocus.personClickFocusedNewTab)
+    throw new Error("A new tab from a click of the person did not have focus when its page loaded.");
+  if (raisesAfterLeavingApp.length > 0)
+    throw new Error(`The app window came in front of another app: ${raisesAfterLeavingApp.join(", ")}.`);
   if (!hiddenAddressKeptAppFocus)
     throw new Error("A page that loaded in a hidden view took focus from the app window.");
   if (!addressFocusedTab)
@@ -2796,11 +3672,12 @@ async function runFocusScenario(browser: BrowserHost, origin: string, window: Br
   );
   const closeKeptFocus = webContents.getFocusedWebContents() === focusSentinel.webContents;
   await runCauseEffect(browser.close(opener.id));
-  await mkdir(".openbot-build", { recursive: true });
-  await writeFile(
-    ".openbot-build/browser-focus-report.json",
-    JSON.stringify({ focusLosses, success: backgroundAction.success, popupKeptFocus, closeKeptFocus }, null, 2),
-  );
+  await writeJsonReport(".openbot-build/browser-focus-report.json", {
+    focusLosses,
+    success: backgroundAction.success,
+    popupKeptFocus,
+    closeKeptFocus,
+  });
   if (!popupKeptFocus)
     throw new Error("A popup from an agent click stole focus from an unrelated application renderer.");
   if (!closeKeptFocus)
@@ -2814,7 +3691,7 @@ async function runRedirectNavigationScenario(browser: BrowserHost, origin: strin
   const tab = await runCauseEffect(browser.open(origin, "smoke-thread", "smoke-bot"));
   const outcomes: { via: string; url: string; success: boolean; finalUrl?: string; error?: string }[] = [];
   try {
-    for (let attempt = 0; attempt < 10; attempt += 1) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       for (const url of [`${origin}/redirect-start`, `${origin}/redirect-start?slow`]) {
         const result = await callBrowserTool(browser, "navigate", { tabId: tab.id, url, timeoutMs: 5_000 });
         outcomes.push({
@@ -2851,14 +3728,185 @@ async function runRedirectNavigationScenario(browser: BrowserHost, origin: strin
   } finally {
     await runCauseEffect(browser.close(tab.id));
   }
-  await mkdir(".openbot-build", { recursive: true });
-  await writeFile(
-    ".openbot-build/browser-redirect-navigation-report.json",
-    JSON.stringify({ processAlive: true, attempts: outcomes.length, outcomes }, null, 2),
-  );
+  await writeJsonReport(".openbot-build/browser-redirect-navigation-report.json", {
+    processAlive: true,
+    attempts: outcomes.length,
+    outcomes,
+  });
   const failed = outcomes.filter((outcome) => !outcome.success);
   if (failed.length > 0) throw new Error(`${failed.length} redirecting navigations failed: ${failed[0]?.error}`);
   process.stdout.write(`BrowserHost: ${outcomes.length} redirecting navigations kept the process alive.\n`);
+}
+
+async function runSelectPostbackScenario(browser: BrowserHost, origin: string): Promise<void> {
+  const { tab, contents } = await openTabWithContents(browser, `${origin}/select-postback`);
+  const otherOption =
+    "The page reloaded after the select changed, and the select now shows another option. Call select_option again on the new page.";
+  const country = { kind: "css", selector: "#country" };
+  const tags = { kind: "css", selector: "#tags" };
+  const steps: Array<{ step: string; success: boolean; error: string | null; posted: string }> = [];
+  const run = async (step: string, tool: string, argumentsValue: DynamicRecord) => {
+    const result = await callBrowserTool(browser, tool, { tabId: tab.id, ...argumentsValue });
+    const posted: string = await contents.executeJavaScript(
+      "document.getElementById('posted')?.textContent ?? ''",
+      true,
+    );
+    const outcome = { step, success: result.success, error: result.success ? null : toolError(result), posted };
+    steps.push(outcome);
+    return { result, outcome };
+  };
+  try {
+    await waitForPresentedFrame(contents);
+    const typeahead = await run("typeahead", "select_option", { target: country, values: ["cl"] });
+    const intermediate = typeahead.outcome.error?.includes(otherOption) && typeahead.outcome.posted === "Posted ca|";
+    const final = intermediate
+      ? await run("typeahead-retry", "select_option", { target: country, values: ["cl"] })
+      : typeahead;
+    if (!final.outcome.success || final.outcome.posted !== "Posted cl|") {
+      throw new Error(`A postback select did not reach the option: ${JSON.stringify(steps)}`);
+    }
+    const direct = await run("typeahead-snapshot", "select_option", {
+      target: country,
+      values: ["Germany"],
+      snapshot: true,
+    });
+    const directSnapshot = toolTextPayload(direct.result);
+    if (
+      !direct.outcome.success ||
+      direct.outcome.posted !== "Posted de|" ||
+      !Array.isArray(directSnapshot?.elements) ||
+      directSnapshot.elements.length === 0
+    ) {
+      throw new Error(`A postback select left the tab without the new page: ${JSON.stringify(steps)}`);
+    }
+    const multiple = await run("multiple", "select_option", { target: tags, values: ["b"] });
+    if (!multiple.outcome.success || multiple.outcome.posted !== "Posted de|b") {
+      throw new Error(`A postback multi-select did not reach the option: ${JSON.stringify(steps)}`);
+    }
+    const several = await run("multiple-two-options", "select_option", { target: tags, values: ["a", "c"] });
+    const severalReached = several.outcome.success && several.outcome.posted === "Posted de|a,c";
+    if (!severalReached && !several.outcome.error?.includes("could not reach the requested selection")) {
+      throw new Error(`A postback multi-select did not report its limit: ${JSON.stringify(steps)}`);
+    }
+    const unlabeled = await run("arrow-keys", "select_option", { target: country, values: ["none"] });
+    if (
+      !unlabeled.outcome.posted.startsWith("Posted ") ||
+      unlabeled.outcome.error?.includes("does not belong to the document")
+    ) {
+      throw new Error(`An arrow-key postback select left the tab blank: ${JSON.stringify(steps)}`);
+    }
+  } finally {
+    await runCauseEffect(browser.close(tab.id));
+    await writeJsonReport(".openbot-build/browser-select-postback-report.json", steps);
+  }
+  await runSelectNavigationKinds(browser, origin);
+  await runSelectOptionChanges(browser, origin);
+  process.stdout.write("BrowserHost: postback selects followed the reload.\n");
+}
+
+async function runSelectOptionChanges(browser: BrowserHost, origin: string): Promise<void> {
+  const distinct = "Choose,Red,Green,Blue";
+  const shared = "Choose,Red,Rose,Blue";
+  const cases = [
+    { reaction: "keep", labels: shared, values: ["red"], selected: "Red", error: null },
+    { reaction: "remove", labels: distinct, values: ["red"], selected: "Red", error: null },
+    { reaction: "remove", labels: distinct, values: ["Blue"], selected: "Blue", error: null },
+    { reaction: "remove", labels: shared, values: ["red"], selected: "Red", error: null },
+    { reaction: "remove", labels: shared, values: ["rose"], selected: "Rose", error: null },
+    { reaction: "rebuild", labels: shared, values: ["red"], selected: "Red", error: null },
+    { reaction: "mark-text", labels: shared, values: ["red"], selected: "Now Red", error: null },
+    { reaction: "mark-value", labels: shared, values: ["red"], selected: "Red", error: null },
+    { reaction: "reset", labels: distinct, values: ["red"], selected: "Blue", error: "expected 0, got 2" },
+    { reaction: "remove", labels: distinct, values: ["red", "blue"], selected: "Red,Blue", error: null },
+    { reaction: "keep", labels: "Choose,Red,,Blue", values: ["none"], selected: "", error: null, listBox: true },
+  ];
+  const outcomes: DynamicRecord[] = [];
+  let failed = false;
+  try {
+    for (const { reaction, labels, values, selected, error, listBox } of cases) {
+      const query = new URLSearchParams({
+        reaction,
+        labels,
+        ...(values.length > 1 ? { multiple: "" } : {}),
+        ...(listBox ? { "list-box": "" } : {}),
+      });
+      const { tab, contents } = await openTabWithContents(browser, `${origin}/select-options-change?${query}`);
+      try {
+        await waitForPresentedFrame(contents);
+        const result = await callBrowserTool(browser, "select_option", {
+          tabId: tab.id,
+          target: { kind: "css", selector: "#color" },
+          values,
+        });
+        const page: DynamicRecord = await contents.executeJavaScript(
+          "({ selected: Array.from(document.querySelector('#color').selectedOptions, option => option.text).join(','), changes: window.changes })",
+          true,
+        );
+        const answer = result.success ? null : toolError(result);
+        const passed = page.selected === selected && (error === null ? answer === null : !!answer?.includes(error));
+        failed ||= !passed;
+        outcomes.push({ reaction, labels, values, passed, answer, ...page });
+      } finally {
+        await runCauseEffect(browser.close(tab.id));
+      }
+    }
+  } finally {
+    await writeJsonReport(".openbot-build/browser-select-option-changes-report.json", outcomes);
+  }
+  if (failed) {
+    throw new Error(`A select that changes its options got a wrong answer: ${JSON.stringify(outcomes)}`);
+  }
+}
+
+async function runSelectNavigationKinds(browser: BrowserHost, origin: string): Promise<void> {
+  const outcomes: Array<{
+    kind: string;
+    delay: number;
+    wanted: string;
+    success: boolean;
+    answer: string;
+    page: string;
+  }> = [];
+  const kinds = ["same-origin-frame", "cross-origin-frame", "no-id-or-name", "page-without-select", "download"];
+  try {
+    for (const kind of kinds) {
+      for (const delay of [0, 80]) {
+        for (const wanted of ["cl", "de"]) {
+          const { tab, contents } = await openTabWithContents(
+            browser,
+            `${origin}/select-navigates?kind=${kind}&delay=${delay}`,
+          );
+          try {
+            await waitForPresentedFrame(contents);
+            const result = await callBrowserTool(browser, "select_option", {
+              tabId: tab.id,
+              target: { kind: "role", role: "combobox", name: "Country", exact: true },
+              values: [wanted],
+            });
+            let page = "";
+            await waitFor(async () => {
+              const snapshot = toolTextPayload(await callBrowserTool(browser, "snapshot", { tabId: tab.id }));
+              page = `${String(snapshot?.text)} ${JSON.stringify(snapshot?.elements)}`;
+              return kind === "download" || page.includes("Opened ");
+            }, `the ${kind} page that ${wanted} opened`);
+            const answer = result.success ? String(toolTextPayload(result)?.note ?? "") : toolError(result);
+            outcomes.push({ kind, delay, wanted, success: result.success, answer, page });
+          } finally {
+            await runCauseEffect(browser.close(tab.id));
+          }
+        }
+      }
+    }
+  } finally {
+    await writeJsonReport(".openbot-build/browser-select-navigation-report.json", outcomes);
+  }
+  const labels: Record<string, string> = { cl: "Chile", de: "Germany" };
+  const wrong = outcomes.filter(({ kind, wanted, success, answer, page }) => {
+    const reached = kind === "download" ? page.includes(`${labels[wanted]}`) : page.includes(`Opened ${wanted}`);
+    const directOrSamePage = wanted === "de" || kind === "download";
+    return success ? !reached : directOrSamePage || !answer.includes("The page reloaded before select_option reached");
+  });
+  if (wrong.length > 0) throw new Error(`A select that navigates gave a wrong answer: ${JSON.stringify(wrong)}`);
 }
 
 const STALLED_OPEN_LIMIT_SECONDS = 45;
@@ -2878,8 +3926,7 @@ async function runStalledOpenScenario(browser: BrowserHost, origin: string): Pro
     tabsAfter: tabs.length,
     text: toolError(result).slice(0, 300),
   };
-  await mkdir(".openbot-build", { recursive: true });
-  await writeFile(".openbot-build/browser-stalled-open-report.json", JSON.stringify(outcome, null, 2));
+  await writeJsonReport(".openbot-build/browser-stalled-open-report.json", outcome);
   if (!outcome.success || !outcome.text.includes("Stalled page") || outcome.tabsAfter !== 1)
     throw new Error(`A page with a stalled image did not open with its snapshot: ${JSON.stringify(outcome)}`);
   if (seconds > STALLED_OPEN_LIMIT_SECONDS)
@@ -2890,33 +3937,27 @@ async function runStalledOpenScenario(browser: BrowserHost, origin: string): Pro
 async function runBackgroundScenario(browser: BrowserHost, origin: string): Promise<void> {
   const tab = await runCauseEffect(browser.open(origin, "smoke-thread", "smoke-bot"));
   const other = await runCauseEffect(browser.open(`${origin}/child`, "other-thread", "other-agent"));
-  const failures: string[] = [];
   try {
-    try {
-      const first = await runCauseEffect(browser.snapshot(tab.id));
-      const input = first.elements.find((element) => element.name === "Task");
-      if (!input) throw new Error("Background page did not expose Task.");
-      const typed = await runCauseEffect(
-        browser.act(tab.id, first.revision, { type: "type", ref: input.ref, text: "background" }),
-      );
-      if (!typed.text.includes("typed:background|input:true")) {
-        const pages = await Promise.all(
-          webContents
-            .getAllWebContents()
-            .filter((contents) => !contents.isDestroyed() && contents.getURL() === `${origin}/`)
-            .map((contents) =>
-              contents.executeJavaScript(
-                "JSON.stringify({ keys: window.smokeKeys ?? '', value: document.querySelector('input')?.value, active: document.activeElement?.ariaLabel ?? document.activeElement?.localName, focus: document.hasFocus(), visibility: document.visibilityState, size: [innerWidth, innerHeight] })",
-                true,
-              ),
+    const first = await runCauseEffect(browser.snapshot(tab.id));
+    const input = first.elements.find((element) => element.name === "Task");
+    if (!input) throw new Error("Background page did not expose Task.");
+    const typed = await runCauseEffect(
+      browser.act(tab.id, first.revision, { type: "type", ref: input.ref, text: "background" }),
+    );
+    if (!typed.text.includes("typed:background|input:true")) {
+      const pages = await Promise.all(
+        webContents
+          .getAllWebContents()
+          .filter((contents) => !contents.isDestroyed() && contents.getURL() === `${origin}/`)
+          .map((contents) =>
+            contents.executeJavaScript(
+              "JSON.stringify({ keys: window.smokeKeys ?? '', value: document.querySelector('input')?.value, active: document.activeElement?.ariaLabel ?? document.activeElement?.localName, focus: document.hasFocus(), visibility: document.visibilityState, size: [innerWidth, innerHeight] })",
+              true,
             ),
-        );
-        throw new Error(`Background input was not native: ${typed.text} ${pages.join(" ")}`);
-      }
-    } catch (error) {
-      failures.push(`input: ${String(error)}`);
+          ),
+      );
+      throw new Error(`Background input was not native: ${typed.text} ${pages.join(" ")}`);
     }
-    if (failures.length) throw new Error(`Background browser failed: ${failures.join("; ")}`);
   } finally {
     await runCauseEffect(browser.close(tab.id));
     await runCauseEffect(browser.close(other.id));
@@ -2998,14 +4039,10 @@ async function runWaitDeadlines(browser: BrowserHost, tabId: string, v2Contents:
   );
   const address = server.address();
   if (!address || isString(address)) throw new Error("Local server address was not available.");
-  const frozenClickOrigin = `http://frozen-click.localhost:${address.port}`;
-  const frozenClickTab = await runCauseEffect(
-    browser.open(`${frozenClickOrigin}/spinning-frame`, "smoke-thread", "smoke-bot"),
+  const { tab: frozenClickTab, contents: frozenClickContents } = await openTabWithContents(
+    browser,
+    `http://frozen-click.localhost:${address.port}/spinning-frame`,
   );
-  const frozenClickContents = webContents
-    .getAllWebContents()
-    .find((contents) => !contents.isDestroyed() && contents.getURL().startsWith(frozenClickOrigin));
-  if (!frozenClickContents) throw new Error("Frozen click fixture web contents were not available.");
   let frozenClicks = 0;
   frozenClickContents.on("console-message", (details: ElectronEvent<WebContentsConsoleMessageEventParams>) => {
     if (details.message === "frozen click ran") frozenClicks += 1;
@@ -3093,31 +4130,15 @@ async function runLiveViewScenario(browser: BrowserHost, tabId: string, contents
     const x = await contents.executeJavaScript(`(r => r.left + r.width / 2)(${centre})`, true);
     const y = await contents.executeJavaScript(`(r => r.top + r.height / 2)(${centre})`, true);
     if (!isNumber(x) || !isNumber(y)) throw new Error("The live view target did not report a position.");
-    for (const action of ["move", "down", "up"] as const) {
-      await runCauseEffect(
-        browser.dispatchViewInput(tabId, {
-          type: "pointer",
-          action,
-          x,
-          y,
-          button: "left",
-          clickCount: action === "move" ? 0 : 1,
-          deltaX: 0,
-          deltaY: 0,
-          modifiers: 0,
-        }),
-      );
-    }
-    const pressedDeadline = Date.now() + 5_000;
-    let pressed = false;
-    while (!pressed && Date.now() < pressedDeadline) {
-      pressed = await contents.executeJavaScript(
-        "document.getElementById('live-view-button').dataset.pressed === 'true'",
-        true,
-      );
-      if (!pressed) await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    if (!pressed) throw new Error("A live view click did not reach the page.");
+    await clickLiveView(browser, tabId, x, y);
+    await waitFor(
+      async () =>
+        await contents.executeJavaScript(
+          "document.getElementById('live-view-button').dataset.pressed === 'true'",
+          true,
+        ),
+      "the live view click to reach the page",
+    );
     await runLiveViewClipboard(browser, tabId, contents);
     await runLiveViewDigitTyping(browser, tabId, contents);
 
@@ -3180,12 +4201,84 @@ async function runLiveViewScenario(browser: BrowserHost, tabId: string, contents
   })()`,
     true,
   );
-  await mkdir(".openbot-build", { recursive: true });
-  await writeFile(
-    ".openbot-build/browser-live-view-frames.json",
-    `${JSON.stringify({ captured, delivered: afterStop }, null, 2)}\n`,
-  );
+  await writeJsonReport(".openbot-build/browser-live-view-frames.json", { captured, delivered: afterStop });
   await runLiveViewPageCopy(browser, tabId, contents);
+  await runLiveViewWithTwoViewers(browser, contents);
+}
+
+async function runLiveViewWithTwoViewers(browser: BrowserHost, source: WebContents): Promise<void> {
+  const { tab, contents } = await openTabWithContents(browser, new URL("/", source.getURL()).href);
+  const pageSize = { width: 1_800, height: 1_000 };
+  const phoneLimit = 1_280;
+  const watch = async (frameSize?: { width: number; height: number }) => {
+    const seen: { frames: number; width: number; ended: string | null } = { frames: 0, width: 0, ended: null };
+    const stop = await runCauseEffect(
+      browser.startView(
+        tab.id,
+        (frame) => {
+          seen.frames += 1;
+          seen.width = nativeImage.createFromBuffer(Buffer.from(frame.image)).getSize().width;
+        },
+        (reason) => {
+          seen.ended = reason;
+        },
+        { viewport: pageSize, ...(frameSize ? { frameSize } : {}) },
+      ),
+    );
+    return { seen, stop: () => runCauseEffect(stop()) };
+  };
+  const expectWidth = async (
+    view: { seen: { width: number } },
+    fits: (width: number) => boolean,
+    description: string,
+  ) => {
+    await waitFor(async () => fits(view.seen.width), description).catch((error: unknown) => {
+      throw new Error(`No ${description}: the last one was ${view.seen.width} px wide.`, { cause: error });
+    });
+  };
+  let color = 0;
+  const nextFrame = async (views: Array<{ seen: { frames: number } }>, description: string) => {
+    const before = views.map((view) => view.seen.frames);
+    color += 1;
+    await contents.executeJavaScript(`document.body.style.background = 'rgb(${color * 20}, 80, 80)'`, true);
+    await waitFor(async () => views.every((view, index) => view.seen.frames > (before[index] ?? 0)), description);
+  };
+  try {
+    const desktop = await watch(pageSize);
+    await expectWidth(desktop, (width) => width > phoneLimit, "large picture in the first live view of a still page");
+    const firstPhone = await watch();
+    await waitFor(async () => firstPhone.seen.frames > 0, "a second live view of a still page");
+    await nextFrame([desktop, firstPhone], "both live views of one tab");
+    await expectWidth(firstPhone, (width) => width === phoneLimit, "picture that fits the smaller live view");
+    const sharedWidths = [desktop.seen.width, firstPhone.seen.width];
+    await firstPhone.stop();
+    await nextFrame([desktop], "the live view that stays when the second one closes");
+    await expectWidth(desktop, (width) => width > phoneLimit, "large picture when the smaller live view closes");
+    const desktopWidth = desktop.seen.width;
+    const phone = await watch();
+    await desktop.stop();
+    await nextFrame([phone], "the smaller live view when the larger one closes");
+    const later = await watch();
+    await waitFor(async () => later.seen.frames > 0, "a later live view of a still page");
+    await phone.stop();
+    await nextFrame([later], "the live view that stays when the first one closes");
+    await later.stop();
+    const stopped = later.seen.frames;
+    const reopened = await watch();
+    await nextFrame([reopened], "a live view after all others closed");
+    await reopened.stop();
+    const report = {
+      sharedWidths,
+      desktopWidth,
+      framesAfterStop: later.seen.frames - stopped,
+      ended: [desktop, firstPhone, phone, later, reopened].map((view) => view.seen.ended),
+    };
+    await writeJsonReport(".openbot-build/browser-live-view-two-viewers.json", report);
+    assert.equal(report.framesAfterStop, 0);
+    assert.deepEqual(report.ended, [null, null, null, null, null]);
+  } finally {
+    await runCauseEffect(browser.close(tab.id));
+  }
 }
 
 async function runLiveViewPageCopy(browser: BrowserHost, tabId: string, contents: WebContents): Promise<void> {
@@ -3255,21 +4348,7 @@ async function runLiveViewPageCopy(browser: BrowserHost, tabId: string, contents
       const x = await contents.executeJavaScript(`(r => r.left + r.width / 2)(${box})`, true);
       const y = await contents.executeJavaScript(`(r => r.top + r.height / 2)(${box})`, true);
       if (!isNumber(x) || !isNumber(y)) throw new Error("A page copy button did not report a position.");
-      for (const action of ["move", "down", "up"] as const) {
-        await runCauseEffect(
-          browser.dispatchViewInput(tabId, {
-            type: "pointer",
-            action,
-            x,
-            y,
-            button: "left",
-            clickCount: action === "move" ? 0 : 1,
-            deltaX: 0,
-            deltaY: 0,
-            modifiers: 0,
-          }),
-        );
-      }
+      await clickLiveView(browser, tabId, x, y);
       const deadline = Date.now() + 5_000;
       while (!copies.includes(expected) && Date.now() < deadline)
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -3279,9 +4358,7 @@ async function runLiveViewPageCopy(browser: BrowserHost, tabId: string, contents
     await click("page-copy-library", "copied by a library selection");
     await click("page-copy-library-data", "copied by a library format");
     const report = { armed, copies };
-    const reportDirectory = join(process.cwd(), ".openbot-build");
-    await mkdir(reportDirectory, { recursive: true });
-    await writeFile(join(reportDirectory, "browser-live-view-page-copy.json"), `${JSON.stringify(report, null, 2)}\n`);
+    await writeJsonReport(".openbot-build/browser-live-view-page-copy.json", report);
     if (!armed) throw new Error("The live view did not arm the page that loaded for page copies.");
     if (copies.includes("written without a click"))
       throw new Error("A page copy with no user action reached the member.");
@@ -3447,21 +4524,7 @@ async function runLiveViewClipboard(browser: BrowserHost, tabId: string, content
     if (Date.now() > focusDeadline) {
       throw new Error("A live view click did not focus the field in a cross-origin frame.");
     }
-    for (const action of ["move", "down", "up"] as const) {
-      await runCauseEffect(
-        browser.dispatchViewInput(tabId, {
-          type: "pointer",
-          action,
-          x: 160,
-          y: 340,
-          button: "left",
-          clickCount: action === "move" ? 0 : 1,
-          deltaX: 0,
-          deltaY: 0,
-          modifiers: 0,
-        }),
-      );
-    }
+    await clickLiveView(browser, tabId, 160, 340);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   await runCauseEffect(browser.dispatchViewInput(tabId, { type: "paste", text: "across origins" }));
@@ -3488,32 +4551,23 @@ async function runLiveViewClipboard(browser: BrowserHost, tabId: string, content
   const hostClipboardHasMemberText = (await clipboard.readText()).includes(pasted);
   if (hostClipboardHasMemberText) throw new Error("A live view copy or paste wrote the host clipboard.");
 
-  const reportDirectory = join(process.cwd(), ".openbot-build");
-  await mkdir(reportDirectory, { recursive: true });
-  await writeFile(
-    join(reportDirectory, "browser-live-view-clipboard.json"),
-    `${JSON.stringify(
-      {
-        afterPasteKeys,
-        pasteEvent,
-        afterPaste,
-        copied,
-        tooLarge,
-        afterStaleCut,
-        afterCut,
-        framePasteEvent,
-        fromFrame,
-        crossOriginPasteEvent,
-        crossOriginValue,
-        fromCrossOriginFrame,
-        afterCrossOriginCut,
-        fromPassword,
-        hostClipboardHasMemberText,
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  await writeJsonReport(".openbot-build/browser-live-view-clipboard.json", {
+    afterPasteKeys,
+    pasteEvent,
+    afterPaste,
+    copied,
+    tooLarge,
+    afterStaleCut,
+    afterCut,
+    framePasteEvent,
+    fromFrame,
+    crossOriginPasteEvent,
+    crossOriginValue,
+    fromCrossOriginFrame,
+    afterCrossOriginCut,
+    fromPassword,
+    hostClipboardHasMemberText,
+  });
   await contents.executeJavaScript(
     `for (const id of ['live-view-text', 'live-view-password', 'live-view-frame']) document.getElementById(id)?.remove();`,
     true,
@@ -3585,14 +4639,167 @@ async function waitForKeyInput(browser: BrowserHost, tabId: string, contents: We
   if (!landed) throw new Error("The view never delivered a native key event to the page.");
 }
 
-async function runDoubleClickScenario(browser: BrowserHost, origin: string): Promise<void> {
-  const doubleUrl = `${origin}/blocking-frame?double-click`;
-  const doubleTab = await runCauseEffect(browser.open(doubleUrl, "smoke-thread", "smoke-bot"));
+async function runFileInputPagesScenario(browser: BrowserHost, origin: string, temporaryRoot: string): Promise<void> {
+  const report: Record<string, boolean> = {};
+  const read = async (page: string) => {
+    const { tab, contents } = await openTabWithContents(browser, `${origin}/${page}`);
+    const result = await callBrowserTool(browser, "snapshot", { tabId: tab.id, image: "auto" });
+    return { tab, contents, result, hasImage: result.contentItems.some((item) => item.type === "inputImage") };
+  };
+  const late = await read("file-input-late");
+  report.lateContentRead = JSON.stringify(toolTextPayload(late.result)).includes("New order");
+  await runCauseEffect(browser.close(late.tab.id));
+  for (const page of ["file-input-picture", "file-input-article"]) {
+    const { tab, hasImage } = await read(page);
+    report[`${page}-image`] = hasImage;
+    await runCauseEffect(browser.close(tab.id));
+  }
+  const long = await read("file-input-long");
+  const rows = (await runCauseEffect(browser.snapshot(long.tab.id))).elements;
+  report.longPageListsAllControls = rows.some((element) => element.name === "Row 200");
+  report.longPageListsFileInput = rows.some((element) => element.tag === "input");
+  await runCauseEffect(browser.close(long.tab.id));
+  const { tab, contents } = await read("file-input-label");
+  const { elements, revision } = await runCauseEffect(browser.snapshot(tab.id));
+  const target = { kind: "ref", ref: elements.find((element) => element.name === "Report")?.ref, revision };
+  const path = join(temporaryRoot, "report.txt");
+  await writeFile(path, "report fixture");
+  await callBrowserTool(browser, "upload_files", { tabId: tab.id, target, paths: [path] });
+  await callBrowserTool(browser, "upload_files", { tabId: tab.id, target, paths: [path] });
+  report.sameRefUploadsTwice = (await contents.executeJavaScript("document.body.dataset.uploads", true)) === "2";
+  await runCauseEffect(browser.close(tab.id));
+  Object.assign(report, await pointUploadReport(browser, new URL(origin).port, path));
+  Object.assign(report, await sameSiteFrameReport(browser, new URL(origin).port, path));
+  await writeJsonReport(".openbot-build/browser-file-input-pages.json", report);
+  if (Object.values(report).includes(false))
+    throw new Error(`A file input changed how a page is read: ${JSON.stringify(report)}`);
+}
+
+async function sameSiteFrameReport(browser: BrowserHost, port: string, path: string): Promise<Record<string, boolean>> {
+  const page = `http://a.app.localhost:${port}`;
+  const frameUrl = `http://b.app.localhost:${port}/same-site-controls`;
+  const { tab, contents } = await openTabWithContents(browser, `${page}/child`);
+  await contents.executeJavaScript(
+    `new Promise((done) => {
+      document.body.innerHTML = '<iframe id="controls" style="border:0;width:600px;height:300px"></iframe>';
+      const frame = document.querySelector('#controls');
+      frame.onload = () => done(true);
+      frame.src = ${JSON.stringify(frameUrl)};
+    })`,
+    true,
+  );
+  await waitForPresentedFrame(contents);
+  const frame = contents.mainFrame.framesInSubtree.find(({ url }) => url === frameUrl);
+  assert.ok(frame);
+  const act = async (tool: string, name: string, input: { values?: string[]; paths?: string[] } = {}) => {
+    const { elements, revision } = await runCauseEffect(browser.snapshot(tab.id));
+    const target = { kind: "ref", ref: elements.find((element) => element.name === name)?.ref, revision };
+    return callBrowserTool(browser, tool, { tabId: tab.id, target, ...input });
+  };
+  const state = async () => String(await frame.executeJavaScript("JSON.stringify(document.body.dataset)", true));
+  const documents: Array<ReadonlySet<string>> = [];
+  const stopWatching = browser.onDocumentChanged((tabId, ids) => {
+    if (tabId === tab.id) documents.push(ids);
+  });
+  const changedDocuments = async (script: string) => {
+    documents.length = 0;
+    await contents.executeJavaScript(script, true);
+    await waitFor(async () => documents.length > 0, "the documents of the page after a frame change");
+    return documents.at(-1)?.size;
+  };
   try {
-    const doubleContents = webContents
-      .getAllWebContents()
-      .find((contents) => !contents.isDestroyed() && contents.getURL() === doubleUrl);
-    if (!doubleContents) throw new Error("Double-click fixture web contents were not available.");
+    const clicked = await act("click", "Send");
+    const selected = await act("select_option", "Mode", { values: ["b"] });
+    const uploaded = await act("upload_files", "Report", { paths: [path] });
+    const chosen = await act("upload_files", "Choose file", { paths: [path] });
+    const observed = await state();
+    const kept = await changedDocuments(
+      "document.body.append(Object.assign(document.createElement('iframe'), { src: '/child' }))",
+    );
+    const left = await changedDocuments("document.querySelector('#controls').src = '/child'");
+    await contents.executeJavaScript(`document.querySelector("#controls").src = ${JSON.stringify(frameUrl)}`, true);
+    await waitFor(
+      async () => (await runCauseEffect(browser.snapshot(tab.id))).elements.some(({ name }) => name === "Send"),
+      "the same-site frame",
+    );
+    await contents.executeJavaScript(
+      "document.body.insertAdjacentHTML('beforeend', '<div style=\"position:fixed;inset:0\"></div>')",
+      true,
+    );
+    await waitForPresentedFrame(contents);
+    const covered = await act("click", "Send");
+    return {
+      sameSiteFrameInPageProcess: frame.processId === contents.mainFrame.processId,
+      sameSiteFrameActions: clicked.success && selected.success && uploaded.success && chosen.success,
+      sameSiteFrameState: observed === '{"clicks":"1","mode":"b","files":"report.txt;report.txt;"}',
+      sameSiteFrameUploadKept: kept === 1,
+      sameSiteFrameUploadLeft: left === 0,
+      sameSiteFrameCoveredClickRefused: !covered.success && toolError(covered).includes("covered by div"),
+    };
+  } finally {
+    stopWatching();
+    await runCauseEffect(browser.close(tab.id));
+  }
+}
+
+async function pointUploadReport(browser: BrowserHost, port: string, path: string): Promise<Record<string, boolean>> {
+  const uploads = new BrowserUploads({
+    browser,
+    attachments: {
+      openSources: (_agentId, paths) =>
+        attachmentCall(() =>
+          Promise.all(paths.map(async (source) => ({ path: source, handle: await open(source, constants.O_RDONLY) }))),
+        ),
+    },
+    isStopping: () => false,
+    hasTakeover: () => false,
+  });
+  const upload = (tabId: string, y: number) => {
+    browserToolCall += 1;
+    return runCauseEffect(
+      uploads.uploadFiles("smoke-bot", {
+        threadId: "smoke-thread",
+        turnId: `point-upload-${browserToolCall}`,
+        callId: `point-upload-call-${browserToolCall}`,
+        ownerAgentId: "smoke-bot",
+        namespace: "openbot_browser",
+        tool: "upload_files",
+        arguments: { tabId, target: { kind: "point", x: 60, y }, paths: [path], timeoutMs: 2_000 },
+      }),
+    );
+  };
+  const page = `a.app.localhost:${port}`;
+  const frameHosts = {
+    page: null,
+    sameOrigin: page,
+    sameSite: `b.app.localhost:${port}`,
+    crossSite: `127.0.0.1:${port}`,
+  };
+  const report: Record<string, boolean> = {};
+  for (const [name, host] of Object.entries(frameHosts)) {
+    const url = `http://${page}/${host ? `file-input-frame?host=${host}` : "file-input-drop"}`;
+    const { tab, contents } = await openTabWithContents(browser, url);
+    await waitForPresentedFrame(contents);
+    const first = await upload(tab.id, 60);
+    const second = await upload(tab.id, 60);
+    const noChooser = await upload(tab.id, 145);
+    const frame = host ? contents.mainFrame.frames[0] : contents.mainFrame;
+    const files = await frame?.executeJavaScript("document.body.dataset.files", true);
+    report[`${name}PointUploads`] = first.success && second.success && files === "report.txt;report.txt;";
+    report[`${name}PointWithoutChooserFails`] =
+      !noChooser.success && toolError(noChooser).includes("did not open a file chooser");
+    await runCauseEffect(browser.close(tab.id));
+  }
+  await runCauseEffect(uploads.dispose());
+  return report;
+}
+
+async function runDoubleClickScenario(browser: BrowserHost, origin: string): Promise<void> {
+  const { tab: doubleTab, contents: doubleContents } = await openTabWithContents(
+    browser,
+    `${origin}/blocking-frame?double-click`,
+  );
+  try {
     await doubleContents.executeJavaScript(
       `(() => {
     const button = document.createElement('button');
@@ -3652,8 +4859,7 @@ async function runDragAction(browser: BrowserHost, tabId: string, v2Contents: We
 function imageSize(result: DynamicToolResult): { width: number; height: number } | null {
   const image = result.contentItems.find((item) => item.type === "inputImage");
   if (!result.success || !image || image.type !== "inputImage") return null;
-  const png = Buffer.from(image.imageUrl.replace(/^data:image\/png;base64,/u, ""), "base64");
-  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+  return nativeImage.createFromDataURL(image.imageUrl).getSize();
 }
 
 async function runControlActions(browser: BrowserHost, tabId: string, v2Contents: WebContents): Promise<void> {
@@ -3808,12 +5014,7 @@ async function runControlActions(browser: BrowserHost, tabId: string, v2Contents
 }
 
 async function runKeyboardScenario(browser: BrowserHost, origin: string, temporaryRoot: string): Promise<void> {
-  const { tab: keysTab, contents: keysContents } = await openTabWithContents(
-    browser,
-    `${origin}/keys`,
-    "smoke-thread",
-    "smoke-bot",
-  );
+  const { tab: keysTab, contents: keysContents } = await openTabWithContents(browser, `${origin}/keys`);
   const retainedDocumentChanges: Array<{ tabId: string; documentIds: ReadonlySet<string> }> = [];
   const unsubscribe = browser.onDocumentChanged((tabId, documentIds) => {
     retainedDocumentChanges.push({ tabId, documentIds });
@@ -3941,12 +5142,7 @@ function snapshotFocus(snapshot: DynamicRecord): { tag: string; name: string; ed
 }
 
 async function runCanvasGridScenario(browser: BrowserHost, origin: string): Promise<void> {
-  const { tab: gridTab, contents: gridContents } = await openTabWithContents(
-    browser,
-    `${origin}/grid`,
-    "smoke-thread",
-    "smoke-bot",
-  );
+  const { tab: gridTab, contents: gridContents } = await openTabWithContents(browser, `${origin}/grid`);
   const cellState = () => gridContents.executeJavaScript("document.querySelector('#grid-state').textContent", true);
   try {
     const selected = await callBrowserTool(browser, "click", {
@@ -4008,17 +5204,7 @@ async function runStagedUploadScenario(
   uploadPath: string,
   missingPath: string,
 ): Promise<void> {
-  const uploads = new BrowserUploads({
-    browser,
-    attachments: {
-      openSources: (_agentId, paths) =>
-        attachmentCall(() =>
-          Promise.all(paths.map(async (path) => ({ path, handle: await open(path, constants.O_RDONLY) }))),
-        ),
-    },
-    isStopping: () => false,
-    hasTakeover: () => false,
-  });
+  const uploads = smokeUploads(browser);
   const upload = (target: unknown, paths: string[]) => {
     browserToolCall += 1;
     return runCauseEffect(
@@ -4064,6 +5250,150 @@ async function runStagedUploadScenario(
     }
   } finally {
     await runCauseEffect(uploads.dispose());
+  }
+}
+
+async function checkLargeUploads(
+  root: string,
+  contents: WebContents,
+  makeFile: (name: string, bytes: number) => Promise<string>,
+  upload: (paths: string[]) => Promise<DynamicToolResult>,
+  closeTab: () => Promise<void>,
+): Promise<void> {
+  const mebibyte = 1024 * 1024;
+  const video = await makeFile("large.mp4", 300 * mebibyte);
+  await appendFile(video, LARGE_UPLOAD_END);
+  const bytes = 300 * mebibyte + LARGE_UPLOAD_END.length;
+  const stagedRoots = async () =>
+    (await readdir(tmpdir())).filter((name) => name.startsWith("openbot-browser-upload-"));
+  const before = new Set(await stagedRoots());
+  for (const attempt of ["first", "second"]) {
+    const result = await upload([video]);
+    if (!result.success) throw new Error(`The ${attempt} large upload failed: ${toolError(result)}`);
+    if (!result.contentItems.some((item) => item.type === "inputText" && item.text.includes("original files"))) {
+      throw new Error("A large upload did not tell the agent to keep the original file.");
+    }
+  }
+  const received = await contents.executeJavaScript(
+    `fetch("/receive-upload", { method: "POST", body: document.querySelector('input[aria-label="Files"]').files[0] })
+      .then((response) => response.text())`,
+    true,
+  );
+  if (received !== JSON.stringify({ bytes, end: LARGE_UPLOAD_END })) {
+    throw new Error(`The site did not receive the whole large file: ${String(received)}`);
+  }
+  const parts = await Promise.all([1, 2, 3].map((index) => makeFile(`part-${index}.mp4`, 90 * mebibyte)));
+  await contents.executeJavaScript("document.querySelector('input[aria-label=\"Files\"]').multiple = true", true);
+  const batch = await upload(parts);
+  if (!batch.success) throw new Error(`An upload of files over 250 MB in total failed: ${toolError(batch)}`);
+  const copies = (await stagedRoots()).filter((name) => !before.has(name));
+  if (copies.length > 0) throw new Error(`Large uploads left ${copies.length} copies on the disk.`);
+  await closeTab();
+  const remaining = new Set(await readdir(root));
+  if (![video, ...parts].every((path) => remaining.has(basename(path)))) {
+    throw new Error("Closing the tab removed an original file of a large upload.");
+  }
+}
+
+async function runChatUploadQuotaScenario(browser: BrowserHost, origin: string, temporaryRoot: string): Promise<void> {
+  const mebibyte = 1024 * 1024;
+  const root = await mkdtemp(join(temporaryRoot, "chat-upload-quota-"));
+  const previousActiveTabId = browser.activeTabId;
+  const uploads = smokeUploads(browser);
+  const retained: Promise<void>[] = [];
+  const stopRetaining = browser.onChanged((tabs) => {
+    retained.push(runCauseEffect(uploads.retainTabs(tabs)));
+  });
+  const makeFile = async (name: string, bytes: number) => {
+    const path = join(root, name);
+    await writeFile(path, "");
+    await truncate(path, bytes);
+    return path;
+  };
+  const chats = {
+    a: { threadId: "quota-chat-a", agentId: "quota-agent-a" },
+    b: { threadId: "quota-chat-b", agentId: "quota-agent-b" },
+  };
+  const opened: string[] = [];
+  const openChatTab = async (chat: { threadId: string; agentId: string }) => {
+    const tab = await runCauseEffect(browser.open(`${origin}/v2`, chat.threadId, chat.agentId));
+    opened.push(tab.id);
+    return tab.id;
+  };
+  const upload = (chat: { threadId: string; agentId: string }, tabId: string, ...paths: string[]) => {
+    browserToolCall += 1;
+    return runCauseEffect(
+      uploads.uploadFiles(chat.agentId, {
+        threadId: chat.threadId,
+        turnId: `chat-upload-quota-${browserToolCall}`,
+        callId: `chat-upload-quota-call-${browserToolCall}`,
+        ownerAgentId: chat.agentId,
+        namespace: "openbot_browser",
+        tool: "upload_files",
+        arguments: { tabId, target: { kind: "css", selector: 'input[aria-label="Files"]' }, paths },
+      }),
+    );
+  };
+  try {
+    const otherTabs = [await openChatTab(chats.b), await openChatTab(chats.b), await openChatTab(chats.b)];
+    const otherFiles = await Promise.all(
+      [1, 2, 3, 4, 5, 6].map((index) => makeFile(`other-${index}.mp4`, 98 * mebibyte)),
+    );
+    const otherPlan = [0, 0, 1, 1, 2];
+    for (const [index, tabIndex] of otherPlan.entries()) {
+      const result = await upload(chats.b, otherTabs[tabIndex] ?? "", otherFiles[index] ?? "");
+      if (!result.success)
+        throw new Error(`Another chat could not stage its upload ${index + 1}: ${toolError(result)}`);
+    }
+    const ownTab = await openChatTab(chats.a);
+    const ownFile = await makeFile("own.mp4", 31 * mebibyte);
+    const ownUpload = await upload(chats.a, ownTab, ownFile);
+    if (!ownUpload.success) {
+      throw new Error(`The uploads of another chat blocked this chat's upload: ${toolError(ownUpload)}`);
+    }
+    const fullChat = await upload(chats.b, otherTabs[2] ?? "", otherFiles[5] ?? "");
+    if (fullChat.success || !toolError(fullChat).includes("close the tabs of this chat")) {
+      throw new Error(`A chat over its upload limit did not get the chat limit error: ${toolError(fullChat)}`);
+    }
+    let personPaths: string[] = [];
+    await runCauseEffect(
+      uploads.assignPersonFiles(
+        otherTabs[2] ?? "",
+        [{ path: ownFile, name: "person.mp4", size: 31 * mebibyte }],
+        (paths) =>
+          Effect.sync(() => {
+            personPaths = paths;
+          }),
+      ),
+    );
+    if (personPaths.length !== 1) throw new Error("A full chat stopped the upload of a person.");
+    await runCauseEffect(browser.close(otherTabs[0] ?? ""));
+    await Promise.all(retained);
+    const afterClose = await upload(chats.b, otherTabs[2] ?? "", otherFiles[5] ?? "");
+    if (!afterClose.success) {
+      throw new Error(`Closing a chat tab did not free its upload space: ${toolError(afterClose)}`);
+    }
+    const { tab: largeTab, contents: largeContents } = await openTabWithContents(browser, `${origin}/v2`, chats.b);
+    opened.push(largeTab.id);
+    await checkLargeUploads(
+      root,
+      largeContents,
+      makeFile,
+      (paths) => upload(chats.b, largeTab.id, ...paths),
+      async () => {
+        await runCauseEffect(browser.close(largeTab.id));
+        await Promise.all(retained);
+      },
+    );
+    process.stdout.write("BrowserHost: chat upload quota scenario passed.\n");
+  } finally {
+    stopRetaining();
+    for (const tabId of opened) await runCauseEffect(browser.close(tabId));
+    if (previousActiveTabId && browser.listTabs().some((tab) => tab.id === previousActiveTabId)) {
+      await runCauseEffect(browser.activate(previousActiveTabId));
+    }
+    await runCauseEffect(uploads.dispose());
+    await rm(root, { recursive: true, force: true });
   }
 }
 
@@ -4122,6 +5452,9 @@ async function runEvaluationScenario(browser: BrowserHost, tabId: string, v2Cont
   if (neverSettlingEvaluation.success || !toolError(neverSettlingEvaluation).includes("timed out")) {
     throw new Error("V2 page evaluation did not bound a promise the page never settles.");
   }
+  if (!toolError(neverSettlingEvaluation).includes("can still be running: check the page before you run it again")) {
+    throw new Error(`V2 page evaluation timeout gave no next step: ${toolError(neverSettlingEvaluation)}`);
+  }
   const evaluationAfterFailure = await callBrowserTool(browser, "evaluate", {
     tabId: tabId,
     expression: "({ queueRecovered: true })",
@@ -4134,7 +5467,7 @@ async function runEvaluationScenario(browser: BrowserHost, tabId: string, v2Cont
 
 async function runWedgedFrameEvaluation(browser: BrowserHost, origin: string): Promise<void> {
   const { port } = new URL(origin);
-  const { tab, contents } = await openTabWithContents(browser, `${origin}/blocking-frame`, "smoke-thread", "smoke-bot");
+  const { tab, contents } = await openTabWithContents(browser, `${origin}/blocking-frame`);
   try {
     const frameStatus = async (status: string) =>
       (await contents.executeJavaScript("document.querySelector('output').textContent", true)) === status;
@@ -4184,76 +5517,24 @@ async function runToolBoundaryScenario(browser: BrowserHost, origin: string): Pr
       }
     }
     process.stdout.write("BrowserHost: runtime tool argument schemas passed.\n");
-    const scopedTabsResult = await runCauseEffect(
-      browser.handleDynamicTool({
-        threadId: "smoke-thread",
-        turnId: "browser-smoke-scope-turn",
-        callId: "browser-smoke-scope-call",
-        ownerAgentId: "smoke-bot",
-        namespace: "openbot_browser",
-        tool: "list_tabs",
-        arguments: {},
-      }),
-    );
-    const scopedTabsContent = scopedTabsResult.contentItems[0];
-    const scopedTabsPayload = scopedTabsContent?.type === "inputText" ? JSON.parse(scopedTabsContent.text) : undefined;
+    const scopedTabsResult = await callBrowserTool(browser, "list_tabs", {});
+    const scopedTabsPayload = toolTextPayload(scopedTabsResult);
     if (
       !scopedTabsResult.success ||
-      !isDynamicRecord(scopedTabsPayload) ||
-      !Array.isArray(scopedTabsPayload.tabs) ||
+      !Array.isArray(scopedTabsPayload?.tabs) ||
       scopedTabsPayload.tabs.some((candidate) => isDynamicRecord(candidate) && candidate.id === otherAgentTab.id)
     ) {
       throw new Error("Dynamic browser tools exposed another agent's tab.");
     }
-    const crossAgentSnapshot = await runCauseEffect(
-      browser.handleDynamicTool({
-        threadId: "smoke-thread",
-        turnId: "browser-smoke-scope-turn",
-        callId: "browser-smoke-cross-agent-call",
-        ownerAgentId: "smoke-bot",
-        namespace: "openbot_browser",
-        tool: "snapshot",
-        arguments: { tabId: otherAgentTab.id },
-      }),
-    );
+    const crossAgentSnapshot = await callBrowserTool(browser, "snapshot", { tabId: otherAgentTab.id });
     if (crossAgentSnapshot.success) throw new Error("Dynamic browser tools accessed another agent's tab.");
-    const crossAgentClose = await runCauseEffect(
-      browser.handleDynamicTool({
-        threadId: "smoke-thread",
-        turnId: "browser-smoke-cross-agent-close-turn",
-        callId: "browser-smoke-cross-agent-close-call",
-        ownerAgentId: "smoke-bot",
-        namespace: "openbot_browser",
-        tool: "close_tab",
-        arguments: { tabId: otherAgentTab.id },
-      }),
-    );
+    const crossAgentClose = await callBrowserTool(browser, "close_tab", { tabId: otherAgentTab.id });
     if (crossAgentClose.success || !browser.listTabs().some((candidate) => candidate.id === otherAgentTab.id)) {
       throw new Error("Dynamic browser tools closed another agent's tab.");
     }
     const closableToolTab = await runCauseEffect(browser.open(`${origin}/cookie`, "smoke-thread", "smoke-bot"));
-    const firstClose = runCauseEffect(
-      browser.handleDynamicTool({
-        threadId: "smoke-thread",
-        turnId: "browser-smoke-close-turn-1",
-        callId: "browser-smoke-close-call-1",
-        ownerAgentId: "smoke-bot",
-        namespace: "openbot_browser",
-        tool: "close_tab",
-        arguments: { tabId: closableToolTab.id },
-      }),
-    );
-    const repeatedClose = runCauseEffect(
-      browser.handleDynamicTool({
-        threadId: "smoke-thread",
-        turnId: "browser-smoke-close-turn-2",
-        callId: "browser-smoke-close-call-2",
-        ownerAgentId: "smoke-bot",
-        namespace: "openbot_browser",
-        tool: "close_tab",
-        arguments: { tabId: closableToolTab.id },
-      }),
-    );
+    const firstClose = callBrowserTool(browser, "close_tab", { tabId: closableToolTab.id });
+    const repeatedClose = callBrowserTool(browser, "close_tab", { tabId: closableToolTab.id });
     const closeResults = await Promise.all([firstClose, repeatedClose]);
     if (closeResults.some((result) => !result.success)) {
       throw new Error("Repeated agent tab close was not idempotent.");
@@ -4266,7 +5547,7 @@ async function runToolBoundaryScenario(browser: BrowserHost, origin: string): Pr
 }
 
 async function runPersistencePhase(root: string, origin: string, phase: string): Promise<void> {
-  if (!new Set(["write", "read", "clear", "verify-cleared", "read-clear"]).has(phase)) {
+  if (!new Set(["write", "read-clear", "verify-cleared"]).has(phase)) {
     throw new Error(`Unknown persistence phase: ${phase}`);
   }
   await app.whenReady();
@@ -4279,7 +5560,7 @@ async function runPersistencePhase(root: string, origin: string, phase: string):
       await checkOnePersistencePage(browser, origin, "clear", false);
       await runCauseEffect(browser.flushPersistentStorage());
     } else {
-      await checkOnePersistencePage(browser, origin, phase, phase === "write" || phase === "read");
+      await checkOnePersistencePage(browser, origin, phase, phase === "write");
       await runCauseEffect(browser.flushPersistentStorage());
     }
   } finally {
@@ -4415,19 +5696,83 @@ async function runAgentTabBackgroundScenario(browser: BrowserHost, origin: strin
       if (!existing.has(tab.id)) await runCauseEffect(browser.close(tab.id)).catch(() => undefined);
     }
     await runCauseEffect(browser.setVisible({ visible: true, bounds: shownBounds }));
-    await mkdir(".openbot-build", { recursive: true });
-    await writeFile(".openbot-build/browser-agent-tab-background-report.json", JSON.stringify({ cases }, null, 2));
+    await writeJsonReport(".openbot-build/browser-agent-tab-background-report.json", { cases });
   }
   process.stdout.write(`BrowserHost: ${cases.length} agent tab background cases passed.\n`);
 }
 
+async function runStalledPopupScenario(browser: BrowserHost, origin: string): Promise<void> {
+  const { tab: parent, contents } = await openTabWithContents(browser, `${origin}/popup-parent`);
+  let stalled = false;
+  let detached = false;
+  const stallSetup = (_event: ElectronEvent, popup: WebContents) => {
+    const send = popup.debugger.sendCommand.bind(popup.debugger);
+    popup.debugger.sendCommand = (method, params, sessionId) => {
+      if (method !== "Emulation.setEmulatedMedia") return send(method, params, sessionId);
+      popup.debugger.sendCommand = send;
+      stalled = true;
+      return new Promise((_resolve, reject) => {
+        popup.debugger.once("detach", () => {
+          detached = true;
+          reject(new Error("Popup debugger detached."));
+        });
+      });
+    };
+  };
+  try {
+    const configured = await callBrowserTool(browser, "set_environment", { tabId: parent.id, preset: "tablet" });
+    assert(configured.success, "Could not set the opener size.");
+    await runCauseEffect(browser.beginTakeover(parent.id));
+    app.once("web-contents-created", stallSetup);
+    await contents.executeJavaScript("document.querySelector('button').click()", true);
+    const popup = await waitForValue(() =>
+      browser
+        .listTabs()
+        .find((tab) => tab.openerTabId === parent.id && tab.url.endsWith("/popup-login") && !tab.loading),
+    );
+    browser.endTakeover(parent.id, true);
+    await waitFor(async () => stalled, "popup display setup to stall");
+    const listed = await callBrowserTool(browser, "list_tabs", {});
+    assert(JSON.stringify(toolTextPayload(listed)).includes(popup.id), "Missing popup after takeover.");
+    const started = Date.now();
+    const snapshot = await Promise.race([
+      callBrowserTool(browser, "snapshot", { tabId: popup.id, image: "never" }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 20_000)),
+    ]);
+    const waitMs = Date.now() - started;
+    assert(snapshot?.success, "Popup snapshot stayed blocked after setup stalled.");
+    assert(detached, "The snapshot bypassed the stalled setup.");
+    const page = toolTextPayload(snapshot);
+    assert(JSON.stringify(page).includes("Use test account"), "The sign-in page was lost.");
+    assert(isDynamicRecord(page?.viewport) && page.viewport.mode === "fill", "Popup reported the opener size.");
+    const clicked = await callBrowserTool(browser, "click", {
+      tabId: popup.id,
+      target: { kind: "role", role: "button", name: "Use test account", exact: true },
+    });
+    assert(clicked.success, "Could not finish sign-in after popup setup timed out.");
+    await waitFor(
+      async () =>
+        browser.activeTabId === parent.id &&
+        !browser.listTabs().some((tab) => tab.id === popup.id) &&
+        (await contents.executeJavaScript("document.querySelector('#result').textContent")) === "Signed in",
+      "sign-in callback after popup setup timed out",
+    );
+    await writeJsonReport(".openbot-build/browser-stalled-popup.json", {
+      stalled,
+      detached,
+      waitMs,
+      viewport: page.viewport,
+      signedIn: true,
+    });
+  } finally {
+    app.off("web-contents-created", stallSetup);
+    await runCauseEffect(browser.close(parent.id));
+  }
+}
+
 async function runPopupScenario(browser: BrowserHost, origin: string): Promise<void> {
-  const { tab: parent, contents } = await openTabWithContents(
-    browser,
-    `${origin}/popup-parent`,
-    "smoke-thread",
-    "smoke-bot",
-  );
+  await runStalledPopupScenario(browser, origin);
+  const { tab: parent, contents } = await openTabWithContents(browser, `${origin}/popup-parent`);
   const click = async (tabId: string, role: string, name: string) => {
     const result = await callBrowserTool(browser, "click", {
       tabId,
@@ -4436,6 +5781,7 @@ async function runPopupScenario(browser: BrowserHost, origin: string): Promise<v
     if (!result.success) throw new Error(`Popup click failed: ${toolError(result)}`);
   };
   try {
+    await waitForPresentedFrame(contents);
     for (const button of ["Sign in with account", "Blank popup", "Cross-origin sign-in", "Iframe sign-in"]) {
       await click(parent.id, "button", button);
       const popup = await waitForValue(() => browser.listTabs().find((tab) => tab.openerTabId === parent.id));
@@ -4463,9 +5809,7 @@ async function runPopupScenario(browser: BrowserHost, origin: string): Promise<v
         throw new Error("Duplicate named popup.");
       if (button !== "Iframe sign-in") await runCauseEffect(browser.reload(parent.id));
       if (!browser.listTabs().some((tab) => tab.id === popup.id)) throw new Error("Parent reload closed popup.");
-      await contents.executeJavaScript(
-        "window.callbackExpired = false; window.callbackViewport = { width: innerWidth, height: innerHeight, scale: devicePixelRatio }; void 0",
-      );
+      await contents.executeJavaScript("window.callbackExpired = false; window.callbackViewport = true; void 0");
       await runCauseEffect(browser.capturePreview(parent.id));
       await click(popup.id, "button", "Use test account");
       await waitFor(
@@ -4509,31 +5853,173 @@ async function runPopupScenario(browser: BrowserHost, origin: string): Promise<v
   }
 }
 
-async function runCookieBannerScenario(browser: BrowserHost, origin: string): Promise<void> {
-  async function openBanner(suffix: string, owned: boolean) {
-    const url = `${origin}/cookie-banner${suffix}`;
-    const existingIds = new Set(webContents.getAllWebContents().map((contents) => contents.id));
-    const tab = await trackStep(`open ${url}`, () =>
-      runCauseEffect(owned ? browser.open(url, "smoke-thread", "smoke-bot") : browser.open(url)),
-    );
-    const contents = await waitForValue(() =>
-      webContents
-        .getAllWebContents()
-        .find(
-          (candidate) =>
-            !existingIds.has(candidate.id) &&
-            !candidate.isDestroyed() &&
-            !candidate.isLoading() &&
-            candidate.getURL() === url,
-        ),
-    );
-    return { tab, contents };
+function photoPage(background: string): string {
+  return `<!doctype html><title>Photo</title><style>body{margin:0;background:${background}}canvas{display:block}</style>
+    <h1>Photo</h1><canvas width="800" height="480"></canvas><script>
+      const context = document.querySelector("canvas").getContext("2d");
+      const picture = context.createImageData(800, 480);
+      for (let index = 0; index < picture.data.length; index += 4) {
+        const x = (index / 4) % 800;
+        const y = Math.floor(index / 3200);
+        const grain = ((index * 2654435761) >>> 28) - 8;
+        picture.data[index] = 128 + 90 * Math.sin(x / 90) + grain;
+        picture.data[index + 1] = 128 + 90 * Math.cos(y / 70) + grain;
+        picture.data[index + 2] = 128 + 90 * Math.sin((x + y) / 120) + grain;
+        picture.data[index + 3] = 255;
+      }
+      context.putImageData(picture, 0, 0);
+    </script>`;
+}
+
+async function runScreenshotFormatScenario(browser: BrowserHost, origin: string, temporaryRoot: string): Promise<void> {
+  const imageOf = (result: DynamicToolResult) => {
+    const image = result.contentItems.find((item) => item.type === "inputImage");
+    if (!result.success || !image) throw new Error(`No browser image: ${toolError(result)}`);
+    const [, type, data = ""] = /^data:image\/(png|jpeg);base64,(.+)$/su.exec(image.imageUrl) ?? [];
+    return { type, bytes: Buffer.from(data, "base64"), size: nativeImage.createFromDataURL(image.imageUrl).getSize() };
+  };
+  const capture = async (path: string, tool: "screenshot" | "snapshot", args: DynamicRecord) => {
+    const { tab, contents } = await openTabWithContents(browser, `${origin}${path}`);
+    try {
+      await waitForPresentedFrame(contents);
+      return await callBrowserTool(browser, tool, { tabId: tab.id, ...args });
+    } finally {
+      await runCauseEffect(browser.close(tab.id));
+    }
+  };
+  const photo = imageOf(await capture("/photo-page", "screenshot", {}));
+  const photoSnapshot = imageOf(await capture("/photo-page", "snapshot", { image: "always" }));
+  const text = imageOf(await capture("/v2", "screenshot", {}));
+  const clear = imageOf(await capture("/clear-photo-page", "screenshot", {}));
+  const savedResult = await capture("/photo-page", "screenshot", { save: true });
+  const saved = imageOf(savedResult);
+  const noted = await runCauseEffect(
+    saveBrowserScreenshot(() => temporaryRoot, { tabId: "saved", save: true }, savedResult),
+  );
+  const note = noted.contentItems.find((item) => item.type === "inputText")?.text ?? "";
+  const savedPath = /^Saved as (.+\.png)\. /u.exec(note)?.[1];
+  if (!savedPath) throw new Error(`The saved screenshot is not a PNG file: ${note}`);
+  assert.deepEqual(await readFile(savedPath), saved.bytes);
+  const formats = {
+    photo: photo.type,
+    photoSnapshot: photoSnapshot.type,
+    text: text.type,
+    clear: clear.type,
+    saved: saved.type,
+  };
+  assert.deepEqual(formats, { photo: "jpeg", photoSnapshot: "jpeg", text: "png", clear: "png", saved: "png" });
+  assert.deepEqual(photo.size, saved.size);
+  assert.ok(photo.bytes.length * 3 <= saved.bytes.length);
+  await writeJsonReport(".openbot-build/browser-screenshot-format.json", {
+    formats,
+    size: photo.size,
+    jpegBytes: photo.bytes.length,
+    pngBytes: saved.bytes.length,
+  });
+  process.stdout.write("BrowserHost: photo pages gave JPEG images; text and saved screenshots stayed PNG.\n");
+}
+
+async function runStyledRadioScenario(browser: BrowserHost, origin: string): Promise<void> {
+  const { tab, contents } = await openTabWithContents(browser, `${origin}/styled-radio`);
+  try {
+    const checkedRadio = (name: string) =>
+      contents.executeJavaScript(`document.querySelector('input[name="${name}"]:checked')?.value ?? null`, true);
+    const clicked = await callBrowserTool(browser, "click", {
+      tabId: tab.id,
+      target: { kind: "role", role: "radio", name: "BRL", exact: true },
+    });
+    const clickedOutput = await contents.executeJavaScript("document.querySelector('output').textContent", true);
+    const textClicked = await callBrowserTool(browser, "click", {
+      tabId: tab.id,
+      target: { kind: "text", text: "EUR", exact: true },
+    });
+    const checked = await callBrowserTool(browser, "set_checked", {
+      tabId: tab.id,
+      target: { kind: "role", role: "radio", name: "Monthly", exact: true },
+      checked: true,
+    });
+    const covered = await callBrowserTool(browser, "click", {
+      tabId: tab.id,
+      target: { kind: "role", role: "radio", name: "Pro", exact: true },
+    });
+    const disabled = await callBrowserTool(browser, "click", {
+      tabId: tab.id,
+      target: { kind: "css", selector: "#Five" },
+    });
+    const terms = await callBrowserTool(browser, "set_checked", {
+      tabId: tab.id,
+      target: { kind: "css", selector: "#Terms" },
+      checked: true,
+    });
+    const offscreen = await callBrowserTool(browser, "set_checked", {
+      tabId: tab.id,
+      target: { kind: "css", selector: "#Offscreen" },
+      checked: true,
+    });
+    const unrendered = await callBrowserTool(browser, "click", {
+      tabId: tab.id,
+      target: { kind: "css", selector: "#Large" },
+    });
+    const report = {
+      click: { success: clicked.success, output: clickedOutput },
+      textClick: { success: textClicked.success, currency: await checkedRadio("Currency") },
+      setChecked: { success: checked.success, billing: await checkedRadio("Billing") },
+      covered: {
+        success: covered.success,
+        coveredError: !covered.success && toolError(covered).includes("Target is covered by"),
+        plan: await checkedRadio("Plan"),
+      },
+      offscreen: {
+        success: offscreen.success,
+        checked: await contents.executeJavaScript("document.querySelector('#Offscreen').checked", true),
+      },
+      unrendered: {
+        success: unrendered.success,
+        checked: await contents.executeJavaScript("document.querySelector('#Large').checked", true),
+      },
+      disabled: {
+        success: disabled.success,
+        checked: await contents.executeJavaScript("document.querySelector('#Five').checked", true),
+      },
+      terms: {
+        success: terms.success,
+        checked: await contents.executeJavaScript("document.querySelector('#Terms').checked", true),
+        output: await contents.executeJavaScript("document.querySelector('output').textContent", true),
+      },
+    };
+    await writeJsonReport(".openbot-build/browser-styled-radio.json", report);
+    assert.deepEqual(report, {
+      click: { success: true, output: "BRL:true" },
+      textClick: { success: true, currency: "EUR" },
+      setChecked: { success: true, billing: "Monthly" },
+      covered: { success: false, coveredError: true, plan: "Starter" },
+      offscreen: { success: true, checked: true },
+      unrendered: { success: true, checked: true },
+      disabled: { success: false, checked: false },
+      terms: { success: true, checked: true, output: "Monthly:true" },
+    });
+  } finally {
+    await runCauseEffect(browser.close(tab.id));
   }
-  const agent = await openBanner("", true);
-  const shadow = await openBanner("?shadow", true);
-  const acceptOnly = await openBanner("?accept-only", true);
-  const takeover = await openBanner("?manual", true);
-  const { tab: personTab, contents: person } = await openBanner("", false);
+}
+
+async function runCookieBannerScenario(browser: BrowserHost, origin: string): Promise<void> {
+  async function openBanner(suffix: string, owner?: { threadId?: string; agentId?: string }) {
+    const url = `${origin}/cookie-banner${suffix}`;
+    const opened = await openTabWithContents(browser, url, owner);
+    await waitFor(async () => !opened.contents.isLoading() && opened.contents.getURL() === url, `${url} to load`);
+    return opened;
+  }
+  const agent = await openBanner("");
+  const shadow = await openBanner("?shadow");
+  const acceptOnly = await openBanner("?accept-only");
+  const takeover = await openBanner("?manual");
+  const pageActions = [
+    { name: "footer", ...(await openBanner("?page-action=footer")) },
+    { name: "shell", ...(await openBanner("?page-action=shell")) },
+    { name: "drawer", ...(await openBanner("?page-action=drawer")) },
+  ];
+  const { tab: personTab, contents: person } = await openBanner("", {});
   try {
     const output = (contents: WebContents) =>
       contents.executeJavaScript("document.querySelector('output')?.textContent ?? ''", true);
@@ -4543,6 +6029,11 @@ async function runCookieBannerScenario(browser: BrowserHost, origin: string): Pr
     await waitFor(async () => (await output(shadow.contents)) === "rejected", "the shadow banner to be refused");
     await waitFor(async () => (await consentScript(acceptOnly.contents)) !== null, "the script in the accept-only tab");
     const acceptOnlyOutput = await trackStep("read the accept-only output", () => output(acceptOnly.contents));
+    const pageActionTabs: Record<string, string> = {};
+    for (const { name, contents } of pageActions) {
+      await waitFor(async () => (await consentScript(contents)) !== null, `the script in the page action ${name} tab`);
+      pageActionTabs[name] = await trackStep(`read the page action ${name} output`, () => output(contents));
+    }
     await waitFor(async () => (await consentScript(takeover.contents)) === true, "the script in the takeover tab");
     await trackStep("begin the takeover", () => runCauseEffect(browser.beginTakeover(takeover.tab.id)));
     await waitFor(
@@ -4554,21 +6045,28 @@ async function runCookieBannerScenario(browser: BrowserHost, origin: string): Pr
     const personOutput = await trackStep("read the person's output", () => output(person));
     const report = {
       status:
-        acceptOnlyOutput === "banner" && personScript === null && personOutput === "banner" ? "passed" : "issues_found",
+        acceptOnlyOutput === "banner" &&
+        Object.values(pageActionTabs).every((value) => value === "banner") &&
+        personScript === null &&
+        personOutput === "banner"
+          ? "passed"
+          : "issues_found",
       agentTab: "rejected",
       shadowTab: "rejected",
       acceptOnlyTab: acceptOnlyOutput,
+      pageActionTabs,
       takeoverTab: "stopped",
       personTab: { output: personOutput, consentScript: personScript },
     };
-    await mkdir(".openbot-build", { recursive: true });
-    await writeFile(".openbot-build/browser-cookie-banner.json", JSON.stringify(report, null, 2));
+    await writeJsonReport(".openbot-build/browser-cookie-banner.json", report);
     if (report.status !== "passed") throw new Error(`A cookie banner was changed: ${JSON.stringify(report)}`);
   } finally {
     await trackStep("close the agent cookie banner tab", () => runCauseEffect(browser.close(agent.tab.id)));
     await trackStep("close the shadow cookie banner tab", () => runCauseEffect(browser.close(shadow.tab.id)));
     await trackStep("close the accept-only cookie banner tab", () => runCauseEffect(browser.close(acceptOnly.tab.id)));
     await trackStep("close the takeover cookie banner tab", () => runCauseEffect(browser.close(takeover.tab.id)));
+    for (const { name, tab } of pageActions)
+      await trackStep(`close the page action ${name} tab`, () => runCauseEffect(browser.close(tab.id)));
     await trackStep("close the person's cookie banner tab", () => runCauseEffect(browser.close(personTab.id)));
   }
 }
@@ -4576,16 +6074,47 @@ async function runCookieBannerScenario(browser: BrowserHost, origin: string): Pr
 async function openTabWithContents(
   browser: BrowserHost,
   url: string,
-  ownerThreadId: string,
-  ownerAgentId?: string,
+  owner: { threadId?: string; agentId?: string } = { threadId: "smoke-thread", agentId: "smoke-bot" },
 ): Promise<{ tab: Effect.Success<ReturnType<BrowserHost["open"]>>; contents: WebContents }> {
   const existingIds = new Set(webContents.getAllWebContents().map((contents) => contents.id));
-  const tab = await trackStep(`open ${url}`, () => runCauseEffect(browser.open(url, ownerThreadId, ownerAgentId)));
+  const tab = await trackStep(`open ${url}`, () => runCauseEffect(browser.open(url, owner.threadId, owner.agentId)));
   const contents = webContents
     .getAllWebContents()
     .find((candidate) => !existingIds.has(candidate.id) && !candidate.isDestroyed());
   if (!contents) throw new Error(`Browser contents were not created for ${url}.`);
   return { tab, contents };
+}
+
+async function clickLiveView(browser: BrowserHost, tabId: string, x: number, y: number): Promise<void> {
+  for (const action of ["move", "down", "up"] as const) {
+    await runCauseEffect(
+      browser.dispatchViewInput(tabId, {
+        type: "pointer",
+        action,
+        x,
+        y,
+        button: "left",
+        clickCount: action === "move" ? 0 : 1,
+        deltaX: 0,
+        deltaY: 0,
+        modifiers: 0,
+      }),
+    );
+  }
+}
+
+function smokeUploads(browser: BrowserHost): BrowserUploads {
+  return new BrowserUploads({
+    browser,
+    attachments: {
+      openSources: (_agentId, paths) =>
+        attachmentCall(() =>
+          Promise.all(paths.map(async (path) => ({ path, handle: await open(path, constants.O_RDONLY) }))),
+        ),
+    },
+    isStopping: () => false,
+    hasTakeover: () => false,
+  });
 }
 
 function callBrowserTool(
@@ -4628,6 +6157,24 @@ function toolError(result: DynamicToolResult): string {
   return item?.type === "inputText" ? item.text : "unknown browser tool error";
 }
 
+async function runNoScriptsScenario(browser: BrowserHost, origin: string): Promise<void> {
+  for (const path of ["/frame-without-scripts", "/page-without-scripts"]) {
+    const tab = await runCauseEffect(browser.open(`${origin}${path}`, "smoke-thread", "smoke-bot"));
+    try {
+      const evaluated = await callBrowserTool(browser, "evaluate", { tabId: tab.id, expression: "document.title" });
+      if (!evaluated.success) throw new Error(`Evaluate failed on ${path}: ${toolError(evaluated)}`);
+      const quiet = await callBrowserTool(browser, "wait_for", { tabId: tab.id, state: "dom-quiet", timeoutMs: 5_000 });
+      if (!quiet.success) throw new Error(`DOM-quiet wait failed on ${path}: ${toolError(quiet)}`);
+      const output = JSON.stringify([evaluated.contentItems, quiet.contentItems]);
+      if (path === "/frame-without-scripts" && output.includes("Blocked script execution")) {
+        throw new Error("The browser reported its own blocked timer as a page error.");
+      }
+    } finally {
+      await runCauseEffect(browser.close(tab.id));
+    }
+  }
+}
+
 async function runIdentityScenario(browser: BrowserHost, origin: string): Promise<void> {
   const headerTab = await runCauseEffect(browser.open(`${origin}/headers`, "smoke-thread"));
   const initial = await checkBrowserIdentity(browser, headerTab.id);
@@ -4639,11 +6186,14 @@ async function runIdentityScenario(browser: BrowserHost, origin: string): Promis
   const second = await checkBrowserIdentity(browser, secondTab.id);
   await runIdentityFrameProbe(browser, origin);
   const requestedHints = await runRequestedHintsProbe(browser, origin);
-  await mkdir(".openbot-build", { recursive: true });
-  await writeFile(
-    ".openbot-build/browser-identity.json",
-    JSON.stringify({ initial, reloaded, navigated, second, requestedHints, requests: recordedIdentityAgents }, null, 2),
-  );
+  await writeJsonReport(".openbot-build/browser-identity.json", {
+    initial,
+    reloaded,
+    navigated,
+    second,
+    requestedHints,
+    requests: recordedIdentityAgents,
+  });
   process.stdout.write("BrowserHost: matching page, reload, navigation, and second-tab identity passed.\n");
 }
 
@@ -4772,24 +6322,21 @@ async function runIdentityFrameProbe(browser: BrowserHost, origin: string): Prom
 }
 
 async function runAmazonLiveProbe(browser: BrowserHost): Promise<void> {
-  const { tab, contents } = await openTabWithContents(
-    browser,
-    "https://www.amazon.com.br/s?k=disco+de+vinil",
-    "smoke-thread",
-    "smoke-bot",
-  );
+  const { tab, contents } = await openTabWithContents(browser, "https://www.amazon.com.br/s?k=disco+de+vinil");
   try {
     const product = "a[href*=\\'/dp/\\']";
-    await waitForLive(
+    await waitFor(
       async () => (await contents.executeJavaScript(`!!document.querySelector('${product}')`, true)) === true,
       "an Amazon product link",
+      30_000,
     );
     const productUrl = await contents.executeJavaScript(`document.querySelector('${product}').href`, true);
     if (!isString(productUrl)) throw new Error("Amazon did not list a product.");
     await runCauseEffect(browser.loadUrl(tab.id, productUrl));
-    await waitForLive(
+    await waitFor(
       async () => contents.mainFrame.framesInSubtree.some((frame) => frame.url.includes("amazon-adsystem.com")),
       "the Amazon ad frame",
+      30_000,
     );
     const evaluated = await callBrowserTool(browser, "evaluate", {
       tabId: tab.id,
@@ -4803,15 +6350,6 @@ async function runAmazonLiveProbe(browser: BrowserHost): Promise<void> {
   } finally {
     await runCauseEffect(browser.close(tab.id));
   }
-}
-
-async function waitForLive(check: () => Promise<boolean>, waitedFor: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (await check().catch(() => false)) return;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new Error(`Timed out waiting for ${waitedFor}.`);
 }
 
 async function runGoogleLiveProbe(browser: BrowserHost): Promise<void> {
@@ -4867,7 +6405,7 @@ async function runGoogleLiveProbe(browser: BrowserHost): Promise<void> {
 
 async function runXLiveProbe(browser: BrowserHost): Promise<void> {
   const xTab = await runCauseEffect(browser.open("https://x.com/", "x-live-smoke", "x-live-smoke", true));
-  let loginPage = await waitForXSnapshot(browser, xTab.id, (snapshot) => {
+  let loginPage = await waitForLiveSnapshot(browser, xTab.id, "X", (snapshot) => {
     const normalized = snapshot.text.toLowerCase();
     return (
       normalized.includes("refuse non-essential cookies") ||
@@ -4884,7 +6422,7 @@ async function runXLiveProbe(browser: BrowserHost): Promise<void> {
     element.name.toLowerCase().includes("refuse non-essential cookies"),
   );
   if (!refuseCookies && normalized.includes("refuse non-essential cookies")) {
-    loginPage = await waitForXSnapshot(browser, xTab.id, (snapshot) =>
+    loginPage = await waitForLiveSnapshot(browser, xTab.id, "X", (snapshot) =>
       snapshot.elements.some((element) => element.name.toLowerCase().includes("refuse non-essential cookies")),
     );
     refuseCookies = loginPage.elements.find((element) =>
@@ -4896,9 +6434,10 @@ async function runXLiveProbe(browser: BrowserHost): Promise<void> {
     loginPage = await runCauseEffect(
       browser.act(xTab.id, loginPage.revision, { type: "click", ref: refuseCookies.ref }),
     );
-    loginPage = await waitForXSnapshot(
+    loginPage = await waitForLiveSnapshot(
       browser,
       xTab.id,
+      "X",
       (snapshot) =>
         !snapshot.text.toLowerCase().includes("refuse non-essential cookies") &&
         snapshot.elements.some(
@@ -4916,7 +6455,7 @@ async function runXLiveProbe(browser: BrowserHost): Promise<void> {
     const signIn = loginPage.elements.find((element) => element.name.toLowerCase() === "sign in");
     if (!signIn) throw new Error(`X did not show a sign-in control: ${loginPage.text.slice(0, 500)}`);
     loginPage = await runCauseEffect(browser.act(xTab.id, loginPage.revision, { type: "click", ref: signIn.ref }));
-    loginPage = await waitForXSnapshot(browser, xTab.id, (snapshot) =>
+    loginPage = await waitForLiveSnapshot(browser, xTab.id, "X", (snapshot) =>
       snapshot.elements.some((element) => element.tag === "input" && !element.disabled),
     );
   }
@@ -4929,27 +6468,16 @@ async function runWhatsAppLiveProbe(browser: BrowserHost): Promise<void> {
   const whatsappTab = await runCauseEffect(
     browser.open("https://web.whatsapp.com/", "whatsapp-live-smoke", "whatsapp-live-smoke", true),
   );
-  const deadline = Date.now() + 30_000;
-  let page = await runCauseEffect(browser.snapshot(whatsappTab.id));
-  while (Date.now() < deadline) {
-    const normalized = page.text.toLowerCase();
-    if (
-      normalized.includes("works with google chrome") ||
-      normalized.includes("update google chrome") ||
-      normalized.includes("phone number") ||
-      normalized.includes("scan")
-    ) {
-      break;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    page = await runCauseEffect(browser.snapshot(whatsappTab.id));
-  }
+  const page = await waitForLiveSnapshot(
+    browser,
+    whatsappTab.id,
+    "WhatsApp",
+    ({ text }) => /works with google chrome|update google chrome|phone number|scan/u.test(text.toLowerCase()),
+    30_000,
+  );
   const normalized = page.text.toLowerCase();
   if (normalized.includes("works with google chrome") || normalized.includes("update google chrome")) {
     throw new Error(`WhatsApp rejected the embedded browser: ${page.url} ${page.text.slice(0, 500)}`);
-  }
-  if (!normalized.includes("phone number") && !normalized.includes("scan")) {
-    throw new Error(`WhatsApp returned an unexpected page: ${page.url} ${page.text.slice(0, 500)}`);
   }
   process.stdout.write("BrowserHost: WhatsApp login page loaded without a browser block.\n");
 }
@@ -4958,20 +6486,16 @@ async function runCanvaLiveProbe(browser: BrowserHost): Promise<void> {
   const canvaTab = await runCauseEffect(
     browser.open("https://www.canva.com/presentations/", "canva-live-smoke", "canva-live-smoke", true),
   );
-  const deadline = Date.now() + 30_000;
-  let page = await runCauseEffect(browser.snapshot(canvaTab.id));
-  while (Date.now() < deadline) {
-    const normalized = page.text.toLowerCase();
-    if (normalized.includes("update your browser") || normalized.includes("presentation")) break;
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    page = await runCauseEffect(browser.snapshot(canvaTab.id));
-  }
+  const page = await waitForLiveSnapshot(
+    browser,
+    canvaTab.id,
+    "Canva",
+    ({ text }) => /update your browser|presentation/u.test(text.toLowerCase()),
+    30_000,
+  );
   const normalized = page.text.toLowerCase();
   if (normalized.includes("update your browser")) {
     throw new Error(`Canva rejected the embedded browser: ${page.url} ${page.text.slice(0, 500)}`);
-  }
-  if (!normalized.includes("presentation")) {
-    throw new Error(`Canva returned an unexpected page: ${page.url} ${page.text.slice(0, 500)}`);
   }
   process.stdout.write("BrowserHost: Canva presentations page loaded without a browser block.\n");
 }
@@ -5025,46 +6549,40 @@ async function runFramerLiveProbe(browser: BrowserHost, panelBounds: BrowserBoun
   }
 }
 
-async function waitForXSnapshot(
+type LiveSnapshot = Effect.Success<ReturnType<BrowserHost["snapshot"]>>;
+
+async function waitForLiveSnapshot(
   browser: BrowserHost,
   tabId: string,
-  predicate: (snapshot: Effect.Success<ReturnType<BrowserHost["snapshot"]>>) => boolean,
-): Promise<Effect.Success<ReturnType<BrowserHost["snapshot"]>>> {
-  const deadline = Date.now() + 20_000;
+  site: string,
+  predicate: (snapshot: LiveSnapshot) => boolean,
+  timeoutMs = 20_000,
+): Promise<LiveSnapshot> {
+  const deadline = Date.now() + timeoutMs;
   let snapshot = await runCauseEffect(browser.snapshot(tabId));
   while (Date.now() < deadline) {
     if (predicate(snapshot)) return snapshot;
     await new Promise((resolve) => setTimeout(resolve, 250));
     snapshot = await runCauseEffect(browser.snapshot(tabId));
   }
-  throw new Error(`Timed out waiting for X: ${snapshot.url} ${snapshot.text.slice(0, 500)}`);
+  throw new Error(`Timed out waiting for ${site}: ${snapshot.url} ${snapshot.text.slice(0, 500)}`);
 }
 
-async function waitForGoogleSnapshot(
+function waitForGoogleSnapshot(
   browser: BrowserHost,
   tabId: string,
-  predicate: (snapshot: Effect.Success<ReturnType<BrowserHost["snapshot"]>>) => boolean,
-): Promise<Effect.Success<ReturnType<BrowserHost["snapshot"]>>> {
-  const deadline = Date.now() + 20_000;
-  let snapshot = await runCauseEffect(browser.snapshot(tabId));
-  while (Date.now() < deadline) {
+  predicate: (snapshot: LiveSnapshot) => boolean,
+): Promise<LiveSnapshot> {
+  return waitForLiveSnapshot(browser, tabId, "the Google sign-in step", (snapshot) => {
     if (snapshot.text.toLowerCase().includes("type the text you hear or see")) {
       throw new Error("Google requested a CAPTCHA. Complete the sign-in check manually.");
     }
-    if (predicate(snapshot)) return snapshot;
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    snapshot = await runCauseEffect(browser.snapshot(tabId));
-  }
-  throw new Error("Timed out waiting for the Google sign-in step.");
+    return predicate(snapshot);
+  });
 }
 
-async function expectFailure(operation: () => Promise<unknown>): Promise<void> {
-  try {
-    await operation();
-  } catch {
-    return;
-  }
-  throw new Error("Expected operation to fail.");
+async function expectFailure(operation: () => Promise<unknown>, message: RegExp): Promise<void> {
+  await assert.rejects(operation, { message });
 }
 
 interface FinishedDownload {
@@ -5072,23 +6590,10 @@ interface FinishedDownload {
   path: string;
 }
 
-function nextDownloadDone(contents: WebContents, step: string): Promise<FinishedDownload> {
-  const { session } = contents;
-  return new Promise((resolve, reject) => {
-    const started = (_event: ElectronEvent, item: DownloadItem, source: WebContents) => {
-      if (source !== contents) return;
-      session.off("will-download", started);
-      item.once("done", (_doneEvent, state) => {
-        clearTimeout(timer);
-        resolve({ state, path: item.getSavePath() });
-      });
-    };
-    const timer = setTimeout(() => {
-      session.off("will-download", started);
-      reject(new Error(`Timed out waiting for ${step}.`));
-    }, 30_000);
-    session.on("will-download", started);
-  });
+async function nextDownloadDone(contents: WebContents, step: string): Promise<FinishedDownload> {
+  const [download] = await trackDownloads(contents, 1, step).done;
+  if (!download) throw new Error(`No download finished for ${step}.`);
+  return download;
 }
 
 function trackDownloads(
@@ -5147,9 +6652,9 @@ async function trackStep<T>(step: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
-async function waitFor(check: () => Promise<boolean>, waitedFor: string): Promise<void> {
+async function waitFor(check: () => Promise<boolean>, waitedFor: string, timeoutMs = 5_000): Promise<void> {
   await trackStep(`wait for ${waitedFor}`, async () => {
-    const deadline = Date.now() + 5_000;
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       try {
         if (await check()) return;

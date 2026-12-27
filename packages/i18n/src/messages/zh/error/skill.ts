@@ -3,9 +3,9 @@ import type { messages as source } from "../../en/error/skill";
 
 export const messages = {
   "error.skill.symlinks": "技能包里不能带符号链接。",
-  "error.skill.expandedTooLarge": "展开后的技能必须小于 10 MB。",
+  "error.skill.expandedTooLarge": "展开后的技能必须小于 {limit} MB。",
   "error.skill.irregularEntry": "技能包里只能放常规文件和文件夹。",
-  "error.skill.packageTooLarge": "技能包不能超过 10 MB。",
+  "error.skill.packageTooLarge": "技能包不能超过 {limit} MB。",
   "error.skill.missingSkillFile": "技能包的根目录必须包含 SKILL.md。",
   "error.skill.frontmatterMissing": "SKILL.md 必须以 YAML 前置元数据开头。",
   "error.skill.metadataInvalid": "SKILL.md 中的元数据不正确。",
@@ -20,7 +20,6 @@ export const messages = {
   "error.skill.frontmatterInvalid": "SKILL.md 的前置元数据不是有效的 YAML。",
   "error.skill.descriptionLength": "SKILL.md 需要 1 到 {limit} 个字符的描述。",
   "error.skill.nameMismatch": 'SKILL.md 需要包含 "name: {slug}"，与它的文件夹名称相同。',
-  "error.skill.draftExpired": "所选的技能包已过期。请重新选择它。",
   "error.skill.localHasNoVersion": "本地技能还没有发布过任何版本。",
   "error.skill.publishLocalFirst": "发布该助手之前，请先单独发布本地技能。",
   "error.skill.bundleMismatch": "下载的技能与其已签名的目录记录不匹配。",
@@ -29,13 +28,16 @@ export const messages = {
   "error.skill.replaceModified": "该技能有本地更改。请确认替换以继续。",
   "error.skill.removeModified": "该技能有本地更改。请确认移除以删除它们。",
   "error.skill.notFound": "找不到该技能。",
+  "error.skill.folderSkillToggle": "该技能不是由 OpenBot 安装的，因此无法启用或停用。请在 {location} 中编辑或移除。",
   "error.skill.disableModified": "该技能有本地更改。请先保存或协调两个服务商副本，再停用它。",
+  "error.skill.disableDifferentChanges": "该技能有两种不同的修改。请让智能体只保留一个版本，然后再次关闭该技能。",
   "error.skill.disableNeedsRepair": "该技能需要修复后才能停用。",
   "error.skill.enableNeedsRepair": "该技能需要修复后才能启用。",
   "error.skill.providerFolderOccupied": "该技能的服务商文件夹已被占用。请先移动或协调其中的文件，再启用它。",
   "error.skill.chooseLocalAgent": "请先选择一个本地智能体。",
   "error.skill.localLibraryUnavailable": "本地技能库暂时无法使用。",
   "error.skill.lockInvalid": "已安装技能的记录无效。它保持不变。",
+  "error.skill.recordDamaged": "此技能的安装记录已损坏。请修复或移除此技能。",
   "error.skill.installPathSymlink": "技能的安装路径不能包含符号链接。",
   "error.skill.duplicateSlug": "有两项技能都叫“{slug}”。发布之前，请重命名其中一项。",
   "error.skill.publishNeedsRepair": "{name} 有本地更改或需要修复，之后才能发布。",
@@ -43,11 +45,15 @@ export const messages = {
   "error.skill.tooManySkills": "一个助手最多可以有 {limit} 项技能。",
   "error.skill.ownSkillExists":
     "此智能体已有名为 {slug} 的自有技能。请让智能体重命名或删除该技能，然后再次添加此技能。",
+  "error.skill.ownCopyOlder":
+    "此智能体自有的 {slug} 技能是此技能的旧修订版本。请用此修订版本替换其文件，然后再次添加此技能。",
   "error.skill.managedSlug": "OpenBot 会为每个智能体提供自带的 {slug} 技能。请为此技能换一个名称。",
   "error.skill.templateMarkdownTooLarge": "{name}：SKILL.md 超过 64 KB。发布之前请缩短它。",
   "error.skill.localNoRevisions": "本地技能没有已发布的修订。",
   "error.skill.localNotFound": "此本地技能不存在。请在本地技能列表中核对其 ID。",
   "error.skill.localRevisionNotFound": "此本地技能没有修订版本 {revision}。最新的修订版本是 {latest}。",
+  "error.skill.localRevisionDamaged":
+    "此技能的修订版本 {revision} 已损坏。请从技能文件夹重新保存。如果失败，请先复制其文件夹，卸载该技能，然后用副本重新创建。",
   "error.skill.localRevisionAhead":
     "此技能的修订版本 {revision} 还不存在。最新的修订版本是 {latest}。请将 expectedRevision 设为 {latest}。",
   "error.skill.localRevisionChanged":

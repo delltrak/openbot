@@ -21,6 +21,8 @@ import { useVoiceServer, VoiceServerError, voiceServerSpeech } from "./voice-ser
 import { type ElevenLabsVoice, readElevenLabsKey, useVoiceSettings } from "./voice-settings";
 
 const SUPERTONIC_THREADS = 4;
+const SYNTHESIS_LEAD_CHARACTERS = 320;
+const STALLED_PLAYBACK_MS = 30_000;
 
 export type ReplyVoiceFailure =
   | "not-ready"
@@ -58,6 +60,8 @@ export interface ReplyReading {
 
 type ReplyHandlers = {
   onPart: (text: string) => void;
+  onPartDone?: () => void;
+  onCaughtUp?: () => void;
   onDone: () => void;
   onError: (failure: ReplyVoiceFailure, reason: string | null) => void;
 };
@@ -94,13 +98,13 @@ if (speechNative) {
   });
 }
 
-export const canChangeReplySpeed = speechNative?.setSpeed !== undefined;
+export const canChangeReplySpeed = speechNative !== null;
 
 let nativeSpeed: SpeechSpeed = 1;
 function applySpeed({ speed }: { speed: SpeechSpeed }): void {
   if (speed === nativeSpeed) return;
   nativeSpeed = speed;
-  speechNative?.setSpeed?.(speed);
+  speechNative?.setSpeed(speed);
 }
 applySpeed(useVoiceSettings.getState());
 useVoiceSettings.subscribe(applySpeed);
@@ -117,13 +121,27 @@ export function replyReadingActive(): boolean {
   return replaceActive !== null;
 }
 
-export function readReply(markdown: string, handlers: ReplyHandlers, choice?: ReplyVoiceChoice): ReplyReading {
-  const reading = streamReply(handlers, choice);
+export function stopActiveReading(): void {
+  speechNative?.stop();
+  replaceActive?.();
+}
+
+export function readReply(
+  markdown: string,
+  handlers: ReplyHandlers,
+  choice?: ReplyVoiceChoice,
+  knownLanguage?: SpeechLanguage,
+): ReplyReading {
+  const reading = streamReply(handlers, choice, knownLanguage);
   reading.update(markdown, true);
   return reading;
 }
 
-export function streamReply(handlers: ReplyHandlers, choice?: ReplyVoiceChoice): ReplyReading {
+export function streamReply(
+  handlers: ReplyHandlers,
+  choice?: ReplyVoiceChoice,
+  knownLanguage?: SpeechLanguage,
+): ReplyReading {
   const native = speechNative;
   const reading = ++nextReading;
   const abort = new AbortController();
@@ -141,16 +159,17 @@ export function streamReply(handlers: ReplyHandlers, choice?: ReplyVoiceChoice):
     const [owner, index] = id.split(":");
     return owner === String(reading) ? Number(index) : -1;
   };
-  const release = () => {
-    if (replaceActive === replace) replaceActive = null;
-  };
-  const end = (failure?: ReplyVoiceFailure, reason: string | null = null) => {
-    if (ended) return;
+  const close = (): boolean => {
+    if (ended) return false;
     ended = true;
-    release();
+    if (replaceActive === replace) replaceActive = null;
     listeners.delete(listener);
     abort.abort();
     wake?.();
+    return true;
+  };
+  const end = (failure?: ReplyVoiceFailure, reason: string | null = null) => {
+    if (!close()) return;
     if (failure) {
       native?.stop();
       handlers.onError(failure, reason);
@@ -165,29 +184,21 @@ export function streamReply(handlers: ReplyHandlers, choice?: ReplyVoiceChoice):
       const index = indexOf(id);
       if (index < 0) return;
       lastDone = index;
-      if (complete && index === parts.length - 1) end();
+      wake?.();
+      handlers.onPartDone?.();
+      if (ended || index !== parts.length - 1) return;
+      if (complete) end();
+      else if (settledLength === markdownSoFar.length) handlers.onCaughtUp?.();
     },
     error: (id) => {
       if (indexOf(id) >= 0) end("speech");
     },
   };
   const stop = () => {
-    if (ended) return;
-    ended = true;
-    release();
-    listeners.delete(listener);
-    abort.abort();
-    wake?.();
-    native?.stop();
+    if (close()) native?.stop();
   };
   const replace = () => {
-    if (ended) return;
-    ended = true;
-    replaceActive = null;
-    listeners.delete(listener);
-    abort.abort();
-    wake?.();
-    handlers.onDone();
+    if (close()) handlers.onDone();
   };
   const settings = useVoiceSettings.getState();
   const engine = choice?.engine ?? settings.engine;
@@ -203,8 +214,7 @@ export function streamReply(handlers: ReplyHandlers, choice?: ReplyVoiceChoice):
     queueMicrotask(() => end("not-ready"));
     return { stop, update: () => undefined };
   }
-  native.stop();
-  replaceActive?.();
+  stopActiveReading();
   replaceActive = replace;
   listeners.add(listener);
 
@@ -216,6 +226,22 @@ export function streamReply(handlers: ReplyHandlers, choice?: ReplyVoiceChoice):
       });
     }
     return ended ? null : (parts[index] ?? null);
+  }
+
+  async function untilLeadIsShort(index: number): Promise<void> {
+    const leadIsLong = () => parts.slice(lastDone + 2, index).join("").length >= SYNTHESIS_LEAD_CHARACTERS;
+    if (!leadIsLong()) return;
+    let stalled = false;
+    const timer = setTimeout(() => {
+      stalled = true;
+      wake?.();
+    }, STALLED_PLAYBACK_MS);
+    while (!ended && !stalled && leadIsLong()) {
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+    }
+    clearTimeout(timer);
   }
 
   async function playElevenLabs(): Promise<void> {
@@ -253,12 +279,14 @@ export function streamReply(handlers: ReplyHandlers, choice?: ReplyVoiceChoice):
       const part = await nextPart(index);
       if (part === null) return;
       const text = index === 0 ? speechTextFromMarkdown(markdownSoFar) : part;
-      const detected = speechLanguageOf(text, language ?? fallbackLanguage());
-      const scandinavian = detected === "da" || detected === "sv";
+      const detected: SpeechLanguage | null = knownLanguage ?? speechLanguageOf(text, language ?? fallbackLanguage());
+      const scandinavian: boolean = detected === "da" || detected === "sv";
       heard = `${heard} ${text}`;
       norwegian ||= scandinavian && writtenInNorwegian(heard);
       language = norwegian && scandinavian ? "da" : (detected ?? (language === "ja" ? "ja" : null));
       if (!language) return end("language");
+      await untilLeadIsShort(index);
+      if (ended) return;
       native?.speak(idOf(index), part, language, speaker, SUPERTONIC_DENOISING_STEPS);
     }
   }

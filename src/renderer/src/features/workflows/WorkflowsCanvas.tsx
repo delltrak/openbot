@@ -3,6 +3,7 @@ import {
   type ProviderAccountStatus,
   type TeamPresenceMember,
   WORKFLOW_MEDIA_MODELS,
+  WORKFLOW_STEP_THREAD_FORMAT,
   type WorkflowCatalogProvider,
   type WorkflowMediaCatalogModel,
   type WorkflowMediaModel,
@@ -247,6 +248,12 @@ export function WorkflowsCanvas(props: {
     get answers() {
       return props.host.answersSupported();
     },
+    get stepThread() {
+      return hostFormat() >= WORKFLOW_STEP_THREAD_FORMAT;
+    },
+    get telegramDirect() {
+      return props.host.telegramDirectSupported();
+    },
     get stepSettings() {
       return props.host.stepSettingsSupported() ? props.host.workflows.stepSettings : undefined;
     },
@@ -281,9 +288,8 @@ export function WorkflowsCanvas(props: {
       return props.self;
     },
   };
-  const presenceShown = () => props.host.presenceSupported();
   const presence = createMemo((): WorkflowPresence | undefined => {
-    if (!presenceShown()) return undefined;
+    if (!props.host.presenceSupported()) return undefined;
     const self = props.selfMemberId ?? null;
     const spots = workflows.spots();
     return {
@@ -297,6 +303,7 @@ export function WorkflowsCanvas(props: {
       ),
     };
   });
+  const hostFormat = () => workflows.detail()?.hostFormat ?? WORKFLOW_FEATURES_V1.format;
   const features = createMemo<WorkflowFeatures>(() => {
     const github = props.admin && props.host.githubSupported();
     const discord = props.admin && workflows.discord().length > 0;
@@ -322,8 +329,8 @@ export function WorkflowsCanvas(props: {
       clips: props.host.clipsSupported(),
       triggers: [...WORKFLOW_FEATURES_V1.triggers, ...added],
       outputs: [...outputs, ...added],
-      format: workflows.detail()?.hostFormat ?? WORKFLOW_FEATURES_V1.format,
-      presence: presenceShown(),
+      format: hostFormat(),
+      presence: props.host.presenceSupported(),
     };
   });
   const builderShown = () => props.admin && props.host.builderSupported() && !workflows.readOnly();

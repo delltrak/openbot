@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
   AgentDockAction,
+  AgentDockDisplay,
   AgentDockDisplayInfo,
   AgentDockDragPhase,
   AgentDockEdge,
@@ -13,14 +14,16 @@ import type {
 import {
   AGENT_DOCK_LIMITS,
   AGENT_DOCK_SIZE_LIMITS,
+  findAgentDockDisplay,
   IPC_ENDPOINTS,
   sameAgentDockDisplayBounds,
 } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
-import { createOpenBotLogger, type Logger, toLogValue } from "@openbot/logging";
+import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { Deferred, Effect, Schema, Semaphore } from "effect";
 import type { BrowserWindow, Display, Rectangle, Screen } from "electron";
 import { causeHelpers } from "../backend/effect-boundary";
+import { showOverlaysOnAllKwinDesktops } from "./linux-kwin-overlay";
 import { forceActivateX11Window } from "./linux-x11-activation";
 import { setX11InputShape } from "./linux-x11-input-shape";
 import { keepPanelStationary } from "./mac-panel-activation";
@@ -56,7 +59,6 @@ export interface AgentDockWindowControllerOptions {
   sendMessage: (action: AgentDockSendAction) => Effect.Effect<void, AgentDockFailed>;
   pointerForwarding?: PointerForwardingGate | null;
   topmost?: WindowsTopmostKeeper | null;
-  logger?: Logger;
 }
 
 interface DockWindow {
@@ -71,6 +73,14 @@ interface DockWindow {
   inputShapeTimer?: ReturnType<typeof setTimeout> | undefined;
 }
 
+type DisplayChoice = Extract<AgentDockDisplay, { kind: "display" }>;
+
+interface DisplayMatch {
+  id: number;
+  bounds: Rectangle;
+  seenIds: Set<number>;
+}
+
 export class AgentDockWindowController {
   readonly #options: AgentDockWindowControllerOptions;
   #presentation: AgentDockPresentation | null = null;
@@ -79,6 +89,8 @@ export class AgentDockWindowController {
   readonly #sends = new Map<string, Deferred.Deferred<void, AgentDockFailed>>();
   readonly #reconciliation = Semaphore.makeUnsafe(1);
   #offsets = new Map<number, number>();
+  #displayChoice: DisplayChoice | null = null;
+  #displayMatches: DisplayMatch[] = [];
   #drag: { rendererId: number; pointerY: number; windowY: number } | null = null;
   readonly #followedWindows = new WeakSet<BrowserWindow>();
   #reopens: number[] = [];
@@ -149,6 +161,7 @@ export class AgentDockWindowController {
 
   listDisplays(): AgentDockDisplayInfo[] {
     const primary = this.#options.screen.getPrimaryDisplay();
+    const chosen = this.#chosenDisplay();
     return this.#options.screen
       .getAllDisplays()
       .slice(0, AGENT_DOCK_LIMITS.displays)
@@ -157,7 +170,40 @@ export class AgentDockWindowController {
         label: display.label.slice(0, AGENT_DOCK_LIMITS.displayLabel),
         primary: display.id === primary.id,
         internal: display.internal,
+        bounds: { ...display.bounds },
+        ...(display.id === chosen?.id && { savedId: this.#displayChoice?.id }),
       }));
+  }
+
+  #chooseDisplay(choice: DisplayChoice): Display | undefined {
+    if (this.#displayChoice?.id !== choice.id) this.#displayMatches = [];
+    this.#displayChoice = choice;
+    return this.#chosenDisplay();
+  }
+
+  #chosenDisplay(): Display | undefined {
+    const choice = this.#displayChoice;
+    if (!choice) return undefined;
+    const displays = this.#options.screen.getAllDisplays();
+    const connected = (id: number) => displays.find((display) => display.id === id);
+    const saved = connected(choice.id);
+    if (saved) {
+      this.#displayMatches = [];
+      return saved;
+    }
+    const matches = this.#displayMatches;
+    const index = matches.findIndex(({ id }) => connected(id));
+    const current = matches[index];
+    const arrived = current
+      ? displays.filter(({ id }) => !current.seenIds.has(id) && !matches.some((match) => match.id === id))
+      : displays;
+    const found =
+      findAgentDockDisplay({ ...choice, bounds: current?.bounds ?? choice.bounds }, arrived) ??
+      (current && connected(current.id));
+    if (!found) return undefined;
+    const seenIds = new Set([...(current?.seenIds ?? []), ...displays.map(({ id }) => id)]);
+    matches[current ? index : matches.length] = { id: found.id, bounds: { ...found.bounds }, seenIds };
+    return found;
   }
 
   #targetDisplays(): Display[] {
@@ -166,7 +212,7 @@ export class AgentDockWindowController {
     if (choice?.kind === "all") return screen.getAllDisplays().slice(0, AGENT_DOCK_LIMITS.displays);
     if (choice?.kind === "primary") return [screen.getPrimaryDisplay()];
     if (choice?.kind === "display") {
-      const chosen = screen.getAllDisplays().find((display) => display.id === choice.id);
+      const chosen = this.#chooseDisplay(choice);
       if (chosen) return [chosen];
     }
     const main = this.#options.getMainWindow();
@@ -245,7 +291,7 @@ export class AgentDockWindowController {
   }
 
   #scheduleInputShape(entry: DockWindow): void {
-    if (this.#options.windowKind !== "x11" || entry.inputShapeTimer !== undefined) return;
+    if (entry.inputShapeTimer !== undefined) return;
     entry.inputShapeTimer = setTimeout(() => {
       entry.inputShapeTimer = undefined;
       if (!this.#windows.includes(entry)) return;
@@ -435,9 +481,7 @@ export class AgentDockWindowController {
           return Effect.forEach(opens, (display) =>
             this.#openWindow(display).pipe(
               Effect.catch((error) =>
-                Effect.sync(() =>
-                  (this.#options.logger ?? logger).error("Unable to load the agent dock:", toLogValue(error.cause)),
-                ),
+                Effect.sync(() => logger.error("Unable to load the agent dock:", toLogValue(error.cause))),
               ),
             ),
           );
@@ -529,7 +573,9 @@ export class AgentDockWindowController {
 
   #show(window: BrowserWindow): void {
     window.showInactive();
-    if (this.#options.windowKind === "x11") window.setVisibleOnAllWorkspaces(true);
+    if (this.#options.windowKind !== "x11") return;
+    window.setVisibleOnAllWorkspaces(true);
+    showOverlaysOnAllKwinDesktops();
   }
 
   destroy(): void {

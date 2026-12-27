@@ -5,17 +5,16 @@ import {
   type ExportInstanceInput,
   type InstanceTransferPreview,
 } from "@openbot/contracts/ipc";
-import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import {
   INSTANCE_TRANSFER_CHUNK_BYTES,
   INSTANCE_TRANSFER_CHUNKS_ROUTES,
 } from "@openbot/contracts/team-protocol/instance-transfer-chunks-v1";
 import { INSTANCE_TRANSFER_FULL_COPY_ROUTES } from "@openbot/contracts/team-protocol/instance-transfer-full-copy-v1";
 import { INSTANCE_TRANSFER_LARGE_ROUTES } from "@openbot/contracts/team-protocol/instance-transfer-large-v1";
-import { INSTANCE_TRANSFER_REMOTE_BYTES } from "@openbot/contracts/team-protocol/instance-transfer-v1";
 import { sourceText } from "@openbot/i18n/source";
 import {
   decodeInstanceTransferExportState,
+  decodeInstanceTransferUploadState,
   fullCopyExportBody,
   instanceTransferSizeRefusal,
 } from "@openbot/team-client/team-api-requests";
@@ -25,7 +24,7 @@ import { readFully, sha256Hex, writeFully } from "./instance-transfer-chunks";
 import { RemoteProtocolError, RemoteRequestError } from "./remote-server-errors";
 import { AGENT_IMPORT_UPLOAD_TIMEOUT_MS, type RemoteServerManager } from "./remote-server-manager";
 import { RemoteWorkflowError } from "./remote-service-effects";
-import { TeamFileStalledError } from "./team-webrtc-file-transfer";
+import { isUploadStall } from "./team-webrtc-file-transfer";
 
 type Remote = Pick<RemoteServerManager, "request" | "sendInstanceTransferPart" | "readInstanceTransferPart">;
 type TransferError = ArchiveOperationError | RemoteWorkflowError;
@@ -33,12 +32,6 @@ type TransferError = ArchiveOperationError | RemoteWorkflowError;
 const PART_RETRIES = 3;
 const STALLED_PART_RETRIES = 1;
 const PROGRESS_INTERVAL_MS = 200;
-
-interface UploadState {
-  uploadId: string;
-  chunkBytes: number;
-  received: number[];
-}
 
 interface ExportState {
   exportId: string;
@@ -49,28 +42,16 @@ interface ExportState {
   warnings: string[];
 }
 
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
 function protocolError(): Error {
   return new Error("Invalid instance transfer parts.");
 }
 
-function isPartSize(value: unknown): value is number {
-  return isCount(value) && value > 0 && value <= INSTANCE_TRANSFER_REMOTE_BYTES;
-}
-
-function decodeUploadState(value: unknown): UploadState {
-  if (
-    !isDynamicRecord(value) ||
-    !isString(value.uploadId) ||
-    !isPartSize(value.chunkBytes) ||
-    !Array.isArray(value.received) ||
-    !value.received.every(isCount)
-  )
+function decodeUploadState(value: unknown) {
+  try {
+    return decodeInstanceTransferUploadState(value);
+  } catch {
     throw protocolError();
-  return { uploadId: value.uploadId, chunkBytes: value.chunkBytes, received: value.received };
+  }
 }
 
 function decodeExportState(value: unknown): ExportState {
@@ -95,11 +76,7 @@ function isRefusal(error: TransferError): boolean {
 }
 
 function isStall(error: TransferError): boolean {
-  if (!(error instanceof RemoteWorkflowError)) return false;
-  const { cause } = error;
-  return (
-    cause instanceof TeamFileStalledError || (cause instanceof RemoteRequestError && cause.code === "remote_timeout")
-  );
+  return error instanceof RemoteWorkflowError && isUploadStall(error.cause);
 }
 
 function retryPart<A>(
@@ -120,6 +97,10 @@ function stalledUpload(error: TransferError): TransferError {
   return isStall(error) ? archiveFailure(new Error(sourceText("error.import.transferStalled"))) : error;
 }
 
+function slowExport(error: TransferError): TransferError {
+  return isStall(error) ? archiveFailure(new Error(sourceText("error.import.transferStillPreparing"))) : error;
+}
+
 function invalidPart(): ArchiveOperationError {
   return archiveFailure(new Error(sourceText("error.import.transferPartInvalid")));
 }
@@ -134,8 +115,8 @@ async function hashFile(handle: FileHandle, size: number, buffer: Buffer): Promi
 function progressReporter(size: number, report: ((sent: number, total: number) => void) | undefined) {
   let reported = -1;
   let reportedAt = 0;
-  return (sent: number, force = false) => {
-    if (!report || sent <= reported) return;
+  return (sent: number, force = false, restarted = false) => {
+    if (!report || (sent <= reported && !restarted)) return;
     const now = Date.now();
     if (!force && now - reportedAt < PROGRESS_INTERVAL_MS) return;
     reported = sent;
@@ -212,23 +193,33 @@ export const downloadTransferInParts = Effect.fn("RemoteInstanceTransfer.downloa
   input: ExportInstanceInput,
   destination: string,
   route: TransferExportRoute = "chunks",
+  onProgress?: (received: number, total: number) => void,
 ): Effect.fn.Return<{ warnings: string[] }, TransferError> {
   const begin = transferExportBegin(input, route);
-  const file = yield* remote.request(serverId, begin.route, decodeExportState, {
-    method: "POST",
-    body: begin.body,
-    timeoutMs: AGENT_IMPORT_UPLOAD_TIMEOUT_MS,
-  });
+  const file = yield* remote
+    .request(serverId, begin.route, decodeExportState, {
+      method: "POST",
+      body: begin.body,
+      timeoutMs: AGENT_IMPORT_UPLOAD_TIMEOUT_MS,
+    })
+    .pipe(Effect.mapError(slowExport));
   const part = `${destination}.part`;
+  const report = progressReporter(file.size, onProgress);
   yield* Effect.gen(function* () {
     const handle = yield* archiveCall(() => open(part, "w"));
     yield* Effect.gen(function* () {
       const whole = createHash("sha256");
+      report(0, true);
       for (const [index, expected] of file.chunks.entries()) {
-        const length = Math.min(file.chunkBytes, file.size - index * file.chunkBytes);
+        const position = index * file.chunkBytes;
+        const length = Math.min(file.chunkBytes, file.size - position);
+        const partProgress = {
+          size: length,
+          onProgress: (received: number) => report(position + received, received === 0, received === 0),
+        };
         const bytes = yield* retryPart(
           remote
-            .readInstanceTransferPart(serverId, { exportId: file.exportId, index })
+            .readInstanceTransferPart(serverId, { exportId: file.exportId, index }, partProgress)
             .pipe(
               Effect.flatMap((bytes) =>
                 bytes.length === length && sha256Hex(bytes) === expected
@@ -238,7 +229,8 @@ export const downloadTransferInParts = Effect.fn("RemoteInstanceTransfer.downloa
             ),
         );
         whole.update(bytes);
-        yield* archiveCall(() => writeFully(handle, bytes, index * file.chunkBytes));
+        yield* archiveCall(() => writeFully(handle, bytes, position));
+        report(position + bytes.length, true);
       }
       if (whole.digest("hex") !== file.sha256) return yield* invalidPart();
     }).pipe(Effect.ensuring(archiveCall(() => handle.close()).pipe(Effect.ignore)));

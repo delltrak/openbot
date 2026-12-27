@@ -26,8 +26,15 @@ if (typeof window !== "undefined") {
   });
 }
 
-export function startupLoadingScene(): "pile" | "quiet" {
-  return startupAnimation() ? "pile" : "quiet";
+export function startupLoadingScene(): "layers" | "quiet" {
+  return startupAnimation() ? "layers" : "quiet";
+}
+
+export type LoadingCover = "window" | "pane";
+
+export function noticeLoadingScene(cover: LoadingCover | null): "layers" | "thinking" | "quiet" {
+  if (cover === "window") return startupLoadingScene();
+  return startupAnimation() ? "thinking" : "quiet";
 }
 
 export function useStartupAnimation(): () => boolean {

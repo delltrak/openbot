@@ -28,9 +28,8 @@ export const messages = {
   "customProvider.error.modelsLimit": "最多隻能新增 {max} 個模型。",
   "customProvider.error.modelIdRequired": "輸入模型 ID。",
   "customProvider.error.modelIdDuplicate": "該供應商已列出 {id}。",
-  "customProvider.error.modelIdInvalid": "無法使用此模型 ID。請刪除空格、引號和其他標點。",
-  "customProvider.error.contextWindowInvalid": "請輸入 {min} 到 {max} 之間的整數個 token。",
-  "customProvider.error.maxOutputInvalid": "請輸入 {min} 到 {max} 之間的整數個 token。",
+  "customProvider.error.modelIdInvalid": "無法使用此模型 ID。請刪除引號和其他標點。",
+  "customProvider.error.tokenCountInvalid": "請輸入 {min} 到 {max} 之間的整數個 token。",
   "customProvider.error.maxOutputNeedsWindow": "最大輸出需要上下文視窗。",
   "customProvider.error.maxOutputAboveWindow": "最大輸出必須小於上下文視窗。",
   "customProvider.error.headerNameRequired": "輸入請求標頭名稱。",
@@ -76,10 +75,9 @@ export const messages = {
   "customProvider.model.name": "第 {number} 個模型的顯示名稱",
   "customProvider.model.namePlaceholder": "顯示名稱示例",
   "customProvider.model.contextWindow": "模型 {number} 的上下文視窗",
-  "customProvider.model.contextWindowPlaceholder": "Token",
+  "customProvider.model.tokensPlaceholder": "Token",
   "customProvider.model.contextWindowColumn": "上下文視窗",
   "customProvider.model.maxOutput": "模型 {number} 的最大輸出",
-  "customProvider.model.maxOutputPlaceholder": "Token",
   "customProvider.model.maxOutputColumn": "最大輸出",
   "customProvider.model.efforts": "模型 {number} 的推理強度",
   "customProvider.model.effortsLabel": "推理強度",
@@ -260,9 +258,23 @@ export const messages = {
   "customProvider.list.apiKeySaved": "已儲存 API 金鑰",
 
   "customProvider.list.runsOn": "執行於 {name}",
+  "customProvider.list.tooManyModels": "一個端點的模型數量上限為 {max} 個。請編輯此端點，移除不需要的模型。",
   "customProvider.list.editLabel": "修改 {name}",
   "customProvider.list.deleteLabel": "移除 {name}",
   "customProvider.list.confirmTitle": "要移除 {name} 嗎？",
   "customProvider.list.confirmDescription":
     "它的 API 金鑰會被丟棄，它的模型會從選擇器中消失，使用其中任一模型的助手會改用預設模型。",
+  "customProvider.unreadable.unnamed": "未命名的端點",
+  "customProvider.unreadable.summary": "無法讀取：{names}",
+  "customProvider.unreadable.description":
+    "OpenBot 無法讀取這個已儲存的端點，因此助手無法使用它的模型。請移除它，然後重新新增。",
+  "customProvider.unreadable.confirmDescription": "它已儲存的地址、模型和 API 金鑰會被刪除。你無法撤銷此操作。",
+  "customProvider.unreadableList.title": "無法讀取已儲存的端點",
+  "customProvider.unreadableList.description":
+    "OpenBot 無法讀取儲存端點的檔案，因此助手無法使用它們的模型。請新建清單，然後重新新增你的端點。OpenBot 會保留舊檔案。",
+  "customProvider.unreadableList.start": "新建清單",
+  "customProvider.unreadableList.confirmTitle": "要新建清單嗎？",
+  "customProvider.unreadableList.confirmDescription":
+    "新清單是空的，因此你需要重新新增端點及其 API 金鑰。OpenBot 會保留舊檔案。",
+  "customProvider.unreadableList.failed": "無法新建清單。",
 } as const satisfies PartialTranslation<typeof source>;

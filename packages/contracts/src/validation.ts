@@ -65,7 +65,7 @@ export function isValidHostname(value: string, requireDot = true): boolean {
   if (value.length === 0 || value.length > INPUT_LIMITS.hostname || (requireDot && !value.includes("."))) {
     return false;
   }
-  return value.split(".").every((label) => label.length > 0 && label.length <= 63 && DOMAIN_LABEL_PATTERN.test(label));
+  return value.split(".").every((label) => label.length <= 63 && DOMAIN_LABEL_PATTERN.test(label));
 }
 
 export function normalizeEmailAddress(value: string): string | null {
@@ -102,6 +102,14 @@ export function isOpenBotTeamApiHostname(value: string): boolean {
   return Boolean(match && !value.startsWith("vnc-") && isValidTeamHostSlug(match[1]));
 }
 
+export type ServerNameIssue = "length" | "control-characters";
+
+export function serverNameIssue(value: string): ServerNameIssue | null {
+  const name = value.trim();
+  if (name.length < INPUT_LIMITS.serverNameMin || name.length > INPUT_LIMITS.serverName) return "length";
+  return /\p{Cc}/u.test(name) ? "control-characters" : null;
+}
+
 export function slugifyTeamServerName(value: string): string {
   const normalized = value
     .normalize("NFKD")
@@ -119,8 +127,7 @@ function isValidTeamHostSlug(value: string | undefined): boolean {
     value &&
       value.length >= TEAM_HOST_SLUG_MIN_LENGTH &&
       value.length <= TEAM_HOST_SLUG_MAX_LENGTH &&
-      !value.includes("--") &&
-      DOMAIN_LABEL_PATTERN.test(value),
+      !value.includes("--"),
   );
 }
 

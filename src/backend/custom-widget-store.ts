@@ -18,6 +18,7 @@ import {
 import { isIdentifier } from "@openbot/contracts/ipc-bounded-values";
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
+import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { Effect, Semaphore } from "effect";
 import { writeFileAtomically } from "./atomic-json-file";
 import { StoredStateFailure, storedIO, storedSync } from "./stored-state-effects";
@@ -37,6 +38,8 @@ export interface CustomWidgetPictureFile {
 export interface StoredCustomWidgetPicture extends CustomWidgetPictureFile {
   hash: string;
 }
+
+const logger = createOpenBotLogger("custom-widget-store");
 
 const PICTURE_EXTENSIONS: Record<CustomWidgetPictureType, string> = {
   "image/png": "png",
@@ -387,6 +390,23 @@ export class CustomWidgetStore {
     );
   }
 
+  addOwner(currentId: string, ownerId: string): Effect.Effect<void, StoredStateFailure> {
+    return this.#enqueue(
+      Effect.suspend(() => {
+        const { revision, widgets } = this.#state;
+        if (!widgets.some((widget) => widget.ownerIds.includes(currentId))) return Effect.void;
+        return this.#commit({
+          revision: revision + 1,
+          widgets: widgets.map((widget) =>
+            widget.ownerIds.includes(currentId)
+              ? { ...widget, ownerIds: [...new Set([...widget.ownerIds, ownerId])] }
+              : widget,
+          ),
+        });
+      }),
+    );
+  }
+
   remove(widgetId: string): Effect.Effect<void, StoredStateFailure> {
     return this.#enqueue(
       Effect.gen({ self: this }, function* () {
@@ -488,7 +508,9 @@ export class CustomWidgetStore {
     for (const listener of this.#listeners) {
       try {
         listener();
-      } catch {}
+      } catch (error) {
+        logger.warn("A custom widget change listener failed.", { error: toLogValue(error) });
+      }
     }
   }
 }

@@ -2,7 +2,6 @@ import { GOOGLE_APPS_FREE_CALLS } from "@openbot/contracts/google-apps-usage";
 import { GoogleAppsStopCard } from "@openbot/ui/features/conversation/GoogleAppsStopCard";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { STORY_AGENTS } from "./fixtures";
 
 const meta = {
   title: "Conversation/GoogleAppsStopCard",
@@ -10,10 +9,10 @@ const meta = {
   args: {
     stop: "credits",
     app: "gmail",
-    agent: STORY_AGENTS[0],
     admin: true,
     phase: "stopped",
     freeCalls: GOOGLE_APPS_FREE_CALLS,
+    resetsAt: Date.UTC(2027, 0, 1),
     balance: 0.4,
     limitCredits: 500,
     onClose: fn(),
@@ -35,7 +34,7 @@ type Story = StoryObj<typeof meta>;
 
 export const NoCredits: Story = {};
 export const NoCreditsMember: Story = {
-  args: { admin: false, balance: undefined },
+  args: { admin: false, balance: undefined, freeCalls: undefined },
 };
 export const LimitReached: Story = {
   args: { stop: "limit", app: "calendar" },

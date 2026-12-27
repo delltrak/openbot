@@ -94,6 +94,7 @@ const WORKSPACE_PAGES = new Set([
   "server-tasks",
   "server-email/index",
   "server-email/thread",
+  "server-email/link",
   "server-workflows/index",
   "server-workflows/workflow",
   "server-workflows/runs",
@@ -308,7 +309,7 @@ function AuthenticatedStack() {
       if (target.screen === "chat") {
         if (target.draft)
           requestComposerText({ serverId: target.draft.serverId, agentId: target.agentId, text: target.draft.text });
-        openFromOutside(target.agentId, target.draft?.serverId ?? null);
+        openFromOutside(target.agentId, target.serverId);
         return;
       }
       if (target.screen === "voice") {
@@ -578,6 +579,7 @@ function AuthenticatedStack() {
         />
         <Stack.Screen name="section-form" listeners={refocusNameField} options={formSheet([0.85])} />
         <Stack.Screen name="library-folders" listeners={refocusNameField} options={formSheet([0.85])} />
+        <Stack.Screen name="thread-model" options={formSheet([0.85])} />
         <Stack.Screen name="thread-rename" listeners={refocusNameField} options={formSheet([0.85])} />
         <Stack.Screen
           name="new-task"
@@ -598,6 +600,7 @@ function AuthenticatedStack() {
         <Stack.Screen name="server-tasks" options={largeTitlePage} />
         <Stack.Screen name="server-email/index" options={largeTitlePage} />
         <Stack.Screen name="server-email/thread" options={largeTitlePage} />
+        <Stack.Screen name="server-email/link" options={largeTitlePage} />
         <Stack.Screen name="email-mailboxes" options={formSheet([0.85])} />
         <Stack.Screen name="email-compose" options={formSheet([0.85])} />
         <Stack.Screen name="server-workflows/index" options={largeTitlePage} />
@@ -620,6 +623,8 @@ function AuthenticatedStack() {
         <Stack.Screen name="server-usage/index" options={largeTitlePage} />
         <Stack.Screen name="server-library" options={largeTitlePage} />
         <Stack.Screen name="server-dashboard" options={largeTitlePage} />
+        <Stack.Screen name="dashboard-publish" options={formSheet([0.85])} />
+        <Stack.Screen name="dashboard-icon" options={formSheet([0.6])} />
         <Stack.Screen name="server-marketplace/index" options={largeTitlePage} />
         <Stack.Screen name="share" options={formSheet([0.85])} />
         <Stack.Screen name="plan-limits" options={formSheet([0.85])} />

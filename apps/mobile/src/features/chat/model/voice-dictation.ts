@@ -1,5 +1,6 @@
+import { joinTranscriptSegments } from "@openbot/contracts/transcript-text";
 import type { MobileTextKey, MobileTranslate } from "@openbot/i18n/mobile";
-import type { ExpoSpeechRecognitionErrorCode } from "expo-speech-recognition";
+import type { ExpoSpeechRecognitionErrorCode, ExpoSpeechRecognitionErrorEvent } from "expo-speech-recognition";
 import { isIOS } from "@/shared/lib/platform";
 import { localeName } from "./language-names";
 
@@ -26,25 +27,11 @@ export function applyDictationResult(
 export function isRepeatedFinal(transcript: DictationTranscript, result: { isFinal: boolean; text: string }): boolean {
   const text = result.text.trim();
   if (!result.isFinal || !text || transcript.interim || transcript.committed.length === 0) return false;
-  return text === transcript.committed.at(-1) || text === joinSegments(transcript.committed);
-}
-
-const NO_SPACE_SCRIPT =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\u3000-\u303f\uff01-\uff60]/u;
-
-export function joinSegments(segments: readonly string[]): string {
-  let text = "";
-  for (const segment of segments) {
-    const next = segment.trim();
-    if (!next) continue;
-    const joint = text && !(NO_SPACE_SCRIPT.test(text.at(-1) ?? "") && NO_SPACE_SCRIPT.test(next[0] ?? ""));
-    text = joint ? `${text} ${next}` : `${text}${next}`;
-  }
-  return text;
+  return text === transcript.committed.at(-1) || text === joinTranscriptSegments(transcript.committed);
 }
 
 export function spokenText(transcript: DictationTranscript): string {
-  return joinSegments([...transcript.committed, transcript.interim]);
+  return joinTranscriptSegments([...transcript.committed, transcript.interim]);
 }
 
 export function dictationDraft(base: string, spoken: string): string {
@@ -144,6 +131,11 @@ export const dictationFailedNotice: DictationNotice = {
   message: "mobile.chat.dictation.tryAgain",
 };
 
+export const microphoneUnavailableNotice: DictationNotice = {
+  title: "mobile.chat.dictation.stopped",
+  message: "mobile.chat.dictation.microphoneUnavailable",
+};
+
 export const noWordsNotice: DictationNotice = {
   title: "mobile.chat.dictation.stopped",
   message: "mobile.chat.dictation.noWords",
@@ -176,8 +168,16 @@ export function dictationNotice(code: ExpoSpeechRecognitionErrorCode): Dictation
   }
 }
 
-export function retriesWithSystemService(code: ExpoSpeechRecognitionErrorCode): boolean {
-  return ["audio-capture", "service-not-allowed", "client", "unknown"].includes(code) || (isIOS && code === "network");
+const IOS_LANGUAGE_NOT_ON_DEVICE = "On-device recognition is unavailable for this locale";
+
+export function retriesWithSystemService({
+  error,
+  message,
+}: Pick<ExpoSpeechRecognitionErrorEvent, "error" | "message">): boolean {
+  return (
+    ["audio-capture", "service-not-allowed", "client", "unknown"].includes(error) ||
+    (isIOS && (error === "network" || (error === "not-allowed" && message === IOS_LANGUAGE_NOT_ON_DEVICE)))
+  );
 }
 
 export interface ComposerControlsInput {

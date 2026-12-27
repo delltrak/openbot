@@ -1,22 +1,25 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { McpServerConfig } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
+import { Effect } from "effect";
 import { AcpAgentClient } from "../src/backend/acp-client";
 import {
   type AcpFlavor,
+  COPILOT_ACP_FLAVOR,
   CURSOR_ACP_FLAVOR,
   customAgentFlavor,
-  DEFAULT_ACP_FLAVOR,
   KIMI_CLI_ACP_FLAVOR,
   MISTRAL_ACP_FLAVOR,
 } from "../src/backend/acp-flavor";
 import { ANTIGRAVITY_ACP_FLAVOR } from "../src/backend/acp-flavor-antigravity";
+import { AttentionRegistry } from "../src/backend/agent/attention-registry";
 import { openBotTool, toolActivity, toolUsage, toThreadItem } from "../src/backend/agent/thread-items";
+import { checkAgentFolders, confinedReadsAllowed } from "../src/backend/agent/workspace-sandbox";
 import type { AgentClient } from "../src/backend/agent-client";
-import { runCauseEffect } from "../src/backend/effect-boundary";
 import {
   type AppServerNotification,
   type AppServerRequest,
@@ -24,7 +27,16 @@ import {
   getString,
   type ThreadItem,
 } from "../src/backend/protocol";
-import { installFakeAgent, readJsonl, runTurn, stopClients } from "./provider-fakes/host";
+import { mcpServerConfig } from "./mcp-e2e-support";
+import {
+  idleAttentionOptions,
+  installFakeAgent,
+  readJsonl,
+  runTurn,
+  startThread,
+  stopClients,
+  writeProviderReport,
+} from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/acp-workspace-bridge-tools-e2e");
 
@@ -127,19 +139,13 @@ const KIMI_CLI_CARD_CALLS = [
 
 const KIMI_CLI_CALLS = [...KIMI_CLI_CARDLESS_CALLS, ...KIMI_CLI_CARD_CALLS];
 
-const USER_MCP_SERVER: McpServerConfig = {
+const USER_MCP_SERVER = mcpServerConfig({
   id: "github",
   name: "GitHub",
   transport: "stdio",
-  enabled: true,
   command: "/bin/sh",
   args: ["-c", "sleep 120"],
-  env: [],
-  envPassthrough: [],
-  workingDirectory: "",
-  url: "",
-  headers: [],
-};
+});
 
 const {
   mcpServersLoadWithSession: _waitsForMcpServers,
@@ -161,6 +167,21 @@ const CURSOR_OTHER_CALLS = [
 ];
 
 const CURSOR_CALLS = [...CURSOR_BRIDGE_CALLS, ...CURSOR_OTHER_CALLS];
+
+const CURSOR_WEB_CALLS = [
+  { toolCallId: "cursor-search", title: "Web search: release notes", kind: "search" },
+  { toolCallId: "cursor-fetch", title: "Fetch https://example.com/", kind: "fetch" },
+  { toolCallId: "cursor-subagent-search", title: "Allow web search?", kind: "other" },
+  { toolCallId: "cursor-subagent-search-again", title: "Allow web search?", kind: "other" },
+  { toolCallId: "cursor-subagent-fetch", title: "Allow web fetch?", kind: "other" },
+];
+
+const CURSOR_WEB_LOOKALIKES = [
+  { toolCallId: "cursor-mcp-search", title: "Web search: search", kind: "other" },
+  { toolCallId: "cursor-mcp-suffix", title: "Allow web search?: search", kind: "other" },
+  { toolCallId: "cursor-edit-search", title: "Allow web search?", kind: "edit" },
+  { toolCallId: "cursor-other-search", title: "Search the mailbox", kind: "search" },
+];
 
 const CURSOR_SERVER_CALLS = [
   { toolCallId: "cursor-openbot-tool", title: "openbot-send_message: send_message", kind: "other" },
@@ -189,6 +210,223 @@ const MISTRAL_OTHER_CALLS = [
   { toolCallId: "vibe-github", title: "mcp_github.create_issue", kind: "other", untitledPermission: true },
   { toolCallId: "vibe-edit", title: "mcp_openbot.send_message", kind: "edit", untitledPermission: true },
 ];
+
+const MISTRAL_COMMAND = { toolCallId: "vibe-shell", title: "bash: ls", kind: "execute", untitledPermission: true };
+
+const ACCENTED_FOLDER = "Résumés";
+
+function sandboxCalls(name: string) {
+  const folder = join(root, name);
+  return [
+    { toolCallId: "inside-edit", title: "Edit inside.md", kind: "edit", locations: [{ path: "inside.md" }] },
+    {
+      toolCallId: "outside-edit",
+      title: "Edit outside.md",
+      kind: "edit",
+      locations: [{ path: join(folder, "outside", "outside.md") }],
+    },
+    {
+      toolCallId: "outside-delete",
+      title: "Delete outside.md",
+      kind: "delete",
+      locations: [{ path: join(folder, "outside", "outside.md") }],
+    },
+    {
+      toolCallId: "outside-move",
+      title: "Move outside.md",
+      kind: "move",
+      locations: [{ path: join(folder, "outside", "outside.md") }],
+    },
+    {
+      toolCallId: "linked-edit",
+      title: "Edit linked.md",
+      kind: "edit",
+      locations: [{ path: join(folder, "workspace-link", "linked.md") }],
+    },
+    {
+      toolCallId: "case-edit",
+      title: "Edit case.md",
+      kind: "edit",
+      locations: [{ path: join(folder, "workspace", "case.md").toUpperCase() }],
+    },
+    {
+      toolCallId: "accent-edit",
+      title: "Edit accent.md",
+      kind: "edit",
+      locations: [{ path: join(folder, ACCENTED_FOLDER.normalize("NFC"), "accent.md") }],
+    },
+    {
+      toolCallId: "mixed-edit",
+      title: "Edit two files",
+      kind: "edit",
+      locations: [{ path: "inside.md" }, { path: join(folder, "outside", "outside.md") }],
+    },
+    { toolCallId: "pathless-delete", title: "Delete a file", kind: "delete" },
+  ];
+}
+
+const UNTRUSTED_PATHS_TITLE = "Access paths outside trusted directories";
+
+function copilotFolders(name: string) {
+  const base = join(root, name);
+  const at = (...parts: string[]) => join(base, ...parts);
+  const agent = {
+    id: "copilot-agent",
+    access: "workspace" as const,
+    workspacePath: at("workspace"),
+    additionalFolders: [at("extra"), at("extra-link")],
+    channelFolders: [at("channel")],
+    excludedFolders: [at("extra", "excluded"), at("extra", "sub", "private"), at("excluded-link")],
+  };
+  return { at, agent, sharedRoot: at("shared") };
+}
+
+async function makeCopilotFolders(name: string) {
+  const { at, agent } = copilotFolders(name);
+  const files = [
+    at("workspace", "own.txt"),
+    at("extra", "notes.txt"),
+    at("extra", "sub", "deep.txt"),
+    at("extra", "sub", "private", "hidden.txt"),
+    at("extra", "excluded", "hidden.txt"),
+    at("extra", "linked-exclusion", "hidden.txt"),
+    at("extra, archive", "old.txt"),
+    at("extra-target", "notes.txt"),
+    at("shared", "plan.txt"),
+    at("channel", "brief.txt"),
+    at("other-channel", "brief.txt"),
+    at("outside", "notes.txt"),
+  ];
+  for (const file of files) {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, "text\n");
+  }
+  await symlink(at("extra-target"), at("extra-link"));
+  await symlink(at("extra", "linked-exclusion"), at("excluded-link"));
+  await symlink(at("outside"), at("extra", "outside-link"));
+  await symlink(at("extra", "excluded"), at("extra", "sub", "excluded-link"));
+  await Effect.runPromise(checkAgentFolders({ ...agent, channelFolders: [at("channel"), at("other-channel")] }));
+}
+
+type CopilotRead = string | { path: string; command: string };
+
+function copilotOwnReads(name: string): Record<string, CopilotRead> {
+  const { at } = copilotFolders(name);
+  return {
+    "own-workspace": at("workspace", "own.txt"),
+    "own-extra": at("extra", "notes.txt"),
+    "own-extra-after-cd": {
+      path: `${at("extra")}, notes.txt`,
+      command: `cd ${at("extra")} && grep -n text notes.txt`,
+    },
+    "own-extra-after-quoted-cd": { path: `${at("extra")}, notes.txt`, command: `cd "${at("extra")}"; cat notes.txt` },
+    "own-extra-current-folder": {
+      path: `${at("extra")}, .`,
+      command: `cd '${at("extra")}'\ngrep -rn text . | head -3`,
+    },
+    "own-extra-two-cds": {
+      path: `${at("extra")}, sub, deep.txt`,
+      command: `cd ${at("extra")} && cd sub && cat deep.txt`,
+    },
+    "own-extra-missing-file": at("extra", "missing", "new.txt"),
+    "own-linked-folder": at("extra-link", "notes.txt"),
+    "own-shared": at("shared", "plan.txt"),
+    "own-channel": at("channel", "brief.txt"),
+    "own-two-folders": `${at("extra", "notes.txt")}, ${at("shared", "plan.txt")}`,
+  };
+}
+
+function copilotOtherReads(name: string): Record<string, CopilotRead> {
+  const { at } = copilotFolders(name);
+  return {
+    "other-folder": at("outside", "notes.txt"),
+    "other-and-own": `${at("extra", "notes.txt")}, ${at("outside", "notes.txt")}`,
+    "other-channel": at("other-channel", "brief.txt"),
+    "other-parent": `${at("extra")}/../extra/notes.txt`,
+    "other-excluded": at("extra", "excluded", "hidden.txt"),
+    "other-excluded-case": at("extra", "EXCLUDED", "hidden.txt"),
+    "other-excluded-link": at("extra", "sub", "excluded-link", "hidden.txt"),
+    "other-excluded-by-link": at("extra", "linked-exclusion", "hidden.txt"),
+    "other-excluded-two-cds": {
+      path: `${at("extra")}, sub, private`,
+      command: `cd ${at("extra")} && cd sub && ls private`,
+    },
+    "other-link": at("extra", "outside-link", "notes.txt"),
+    "other-link-after-cd": {
+      path: `${at("extra")}, outside-link, notes.txt`,
+      command: `cd ${at("extra")} && cd outside-link && cat notes.txt`,
+    },
+    "other-name-with-separator": { path: `${at("extra")}, archive/old.txt`, command: "cat archive/old.txt" },
+    "other-home-after-own-file": {
+      path: at("extra", "notes.txt"),
+      command: `cat ${at("extra", "notes.txt")}; cd; ls`,
+    },
+    "other-step-before-own-file": {
+      path: at("extra", "notes.txt"),
+      command: `cd ${at("outside")} && cat ${at("extra", "notes.txt")}`,
+    },
+    "other-relative-without-command": `${at("extra")}, notes.txt`,
+    ...Object.fromEntries(
+      [
+        "cd; cat notes.txt",
+        "cd && cat notes.txt",
+        "cd\nls\ncat notes.txt",
+        "cd -- ; cat notes.txt",
+        "cd -P ; cat notes.txt",
+        "cd - && cat notes.txt",
+        'cd "-" && cat notes.txt',
+        "cd ~ && cat notes.txt",
+        "cd $HOME && cat notes.txt",
+        'cd "$HOME" && cat notes.txt',
+        "cd # home\ncat notes.txt",
+        "cd .. && cat notes.txt",
+        `cd ${at("outside")} && cat notes.txt`,
+        "(cd; cat notes.txt)",
+        "pushd ~; cat notes.txt",
+        "bash -c 'cd; cat notes.txt'",
+        `cd ${at("extra")}; cd; cat notes.txt`,
+        `cat ${at("extra", "notes.txt")}; cd; cat notes.txt`,
+      ].map((command, index) => [`other-folder-change-${index}`, { path: `${at("extra")}, notes.txt`, command }]),
+    ),
+    "other-wildcard": at("extra", "*.txt"),
+    "other-home": "~/notes.txt",
+    "other-variable": "$HOME/notes.txt",
+    "other-backslash": `${at("extra")}, archive\\2026`,
+    "other-empty-entry": `${at("extra")}, , notes.txt`,
+    "other-long-list": Array.from({ length: 17 }, (_, index) => at("extra", `${index}.txt`)).join(", "),
+  };
+}
+
+const copilotCalls = (reads: Record<string, CopilotRead>, title = UNTRUSTED_PATHS_TITLE) =>
+  Object.entries(reads).map(([toolCallId, read]) => {
+    const { path, command } = typeof read === "string" ? { path: read, command: undefined } : read;
+    return { toolCallId, title, kind: "read", rawInput: { path }, locations: [{ path }], command };
+  });
+
+type AnswerRequest = (client: AgentClient, request: AppServerRequest) => void;
+
+function copilotApprovals(name: string): AnswerRequest {
+  const { agent, sharedRoot } = copilotFolders(name);
+  let asking: AgentClient | undefined;
+  const registry = new AttentionRegistry({
+    ...idleAttentionOptions,
+    conversation: {
+      agentForThread: () => agent.id,
+      publicThreadId: (_agentId, threadId) => threadId,
+      ensureSnapshot: (agentId, threadId) => ({ agentId, threadId, activeTurnId: null, revision: 0, messages: [] }),
+      emitConversation: () => {},
+    },
+    workspaceSandboxed: () => true,
+    confinedReadsAllowed: (_agentId, _threadId, paths) => confinedReadsAllowed(agent, sharedRoot, paths),
+    emit: (event) => {
+      if (event.type === "approval") asking?.respond(event.approval.requestId, { permissions: {}, scope: "turn" });
+    },
+  });
+  return (client, request) => {
+    asking = client;
+    registry.surfaceApproval(client, request, "permissions");
+  };
+}
 
 const bridgeIds = new Set(BRIDGE_CALLS.map((call) => call.toolCallId));
 
@@ -233,7 +471,13 @@ interface Report {
   cursor?: Run;
   cursorOtherFlavor?: Run;
   cursorWithServer?: Run;
+  cursorWeb?: Run;
+  cursorWebUnconfined?: Run;
+  cursorWebOtherFlavor?: Run;
   mistral?: Run;
+  mistralUnconfined?: Run;
+  sandbox?: Run;
+  copilot?: Record<string, Run>;
   failure?: string;
 }
 
@@ -248,12 +492,17 @@ async function run(
   flavor: AcpFlavor = ANTIGRAVITY_ACP_FLAVOR,
   calls: readonly object[] = ALL_CALLS,
   mcpServers: readonly McpServerConfig[] = [],
+  sandboxed = false,
+  answer: AnswerRequest = (client, request) => client.respond(request.id, { decision: "decline" }),
 ): Promise<Run> {
+  const workspace = join(root, name, "workspace");
+  await mkdir(workspace, { recursive: true });
+  if (sandboxed) await symlink(workspace, join(root, name, "workspace-link"));
   const executable = join(root, name, "bin", "antigravity");
   const log = join(root, name, "agent.jsonl");
   await installFakeAgent(executable, "antigravity-bridge-permission", {
     FAKE_LOG: log,
-    FAKE_TOOL_CALLS: JSON.stringify(calls),
+    FAKE_TOOL_CALLS: JSON.stringify(calls).replaceAll("$", "\\u0024"),
   });
   const client = new AcpAgentClient({ executable, version: "1.5.10", source: "managed" }, 10_000, {
     provider: "antigravity",
@@ -262,7 +511,21 @@ async function run(
     env: {},
     signInMessage: "Sign in to the fake agent.",
     mcpServers: () => mcpServers,
-    ...(confined ? { confine: (target) => target } : {}),
+    ...(confined
+      ? {
+          confine: (target) =>
+            sandboxed
+              ? {
+                  ...target,
+                  sandboxWritableRoots: [
+                    workspace,
+                    realpathSync(workspace),
+                    join(root, name, ACCENTED_FOLDER.normalize("NFD")),
+                  ],
+                }
+              : target,
+        }
+      : {}),
   });
   clients.push(client);
   const cards: string[] = [];
@@ -279,16 +542,10 @@ async function run(
     cards.push(getString(request.params, "reason") ?? request.method);
     requests.push({ method: request.method, confinedWritePaths: getRecord(request, "params")?.confinedWritePaths });
     commands.push(getRecord(request, "params")?.command);
-    client.respond(request.id, { decision: "decline" });
+    answer(client, request);
   });
   client.start();
-  const workspace = join(root, name, "workspace");
-  await mkdir(workspace, { recursive: true });
-  const response = await runCauseEffect(
-    client.request("thread/start", { cwd: workspace, dynamicTools: DYNAMIC_TOOLS }, (value) => value),
-  );
-  const threadId = getString(getRecord(response, "thread"), "id");
-  assert.ok(threadId, "thread/start answers a thread id.");
+  const threadId = await startThread(client, { cwd: workspace, dynamicTools: DYNAMIC_TOOLS });
   const turn = await runTurn(client, threadId, { timeoutMs: 20_000 });
   const outcomes = Object.fromEntries(
     (await readJsonl<{ event: string; text: string; outcome: string }>(log))
@@ -299,8 +556,6 @@ async function run(
 }
 
 try {
-  await mkdir(OUT, { recursive: true });
-
   const confined = await run("confined", true);
   report.confined = confined;
   assert.equal(confined.status, "completed", "The confined turn completes.");
@@ -355,7 +610,7 @@ try {
   assert.ok(shell, "The shell call has a tool item.");
   assert.equal(openBotTool(shell), null, "A shell command is not read as an OpenBot tool.");
 
-  const otherUnconfined = await run("other-flavor-unconfined", false, DEFAULT_ACP_FLAVOR);
+  const otherUnconfined = await run("other-flavor-unconfined", false, {});
   report.otherUnconfined = otherUnconfined;
   assert.equal(otherUnconfined.status, "completed", "The unconfined turn of another flavor completes.");
   assert.equal(
@@ -364,7 +619,7 @@ try {
     "Another flavor without Workspace only keeps a card for each request.",
   );
 
-  const otherFlavor = await run("other-flavor", true, DEFAULT_ACP_FLAVOR);
+  const otherFlavor = await run("other-flavor", true, {});
   report.otherFlavor = otherFlavor;
   assert.equal(otherFlavor.status, "completed", "The turn of another confined flavor completes.");
   for (const call of ALL_CALLS) {
@@ -432,7 +687,7 @@ try {
   for (const call of CURSOR_OTHER_CALLS)
     assert.equal(cursor.outcomes[call.toolCallId], "reject", `${call.toolCallId} keeps its card.`);
 
-  const cursorOtherFlavor = await run("cursor-other-flavor", true, DEFAULT_ACP_FLAVOR, CURSOR_BRIDGE_CALLS);
+  const cursorOtherFlavor = await run("cursor-other-flavor", true, {}, CURSOR_BRIDGE_CALLS);
   report.cursorOtherFlavor = cursorOtherFlavor;
   assert.equal(
     cursorOtherFlavor.status,
@@ -474,6 +729,33 @@ try {
     "When the call record names another tool, the card shows the whole record.",
   );
 
+  const cursorWeb = await run("cursor-web", true, CURSOR_FAKE_FLAVOR, [...CURSOR_WEB_CALLS, ...CURSOR_WEB_LOOKALIKES]);
+  report.cursorWeb = cursorWeb;
+  assert.equal(cursorWeb.status, "completed", "The confined Cursor turn with web requests completes.");
+  for (const call of CURSOR_WEB_CALLS)
+    assert.equal(cursorWeb.outcomes[call.toolCallId], "allow", `${call.toolCallId} runs without a card.`);
+  assert.deepEqual(
+    cursorWeb.cards,
+    CURSOR_WEB_LOOKALIKES.map((call) => call.title),
+    "A request that only looks like a Cursor web request keeps its card.",
+  );
+
+  const cursorWebUnconfined = await run("cursor-web-unconfined", false, CURSOR_FAKE_FLAVOR, CURSOR_WEB_CALLS);
+  report.cursorWebUnconfined = cursorWebUnconfined;
+  assert.deepEqual(
+    cursorWebUnconfined.cards,
+    CURSOR_WEB_CALLS.map((call) => call.title),
+    "Without Workspace only, each Cursor web request keeps its card.",
+  );
+
+  const cursorWebOtherFlavor = await run("cursor-web-other-flavor", true, {}, CURSOR_WEB_CALLS);
+  report.cursorWebOtherFlavor = cursorWebOtherFlavor;
+  assert.deepEqual(
+    cursorWebOtherFlavor.cards,
+    CURSOR_WEB_CALLS.map((call) => call.title),
+    "Another flavor does not read a Cursor title as a web request.",
+  );
+
   const mistral = await run("mistral", true, MISTRAL_ACP_FLAVOR, [...MISTRAL_BRIDGE_CALLS, ...MISTRAL_OTHER_CALLS]);
   report.mistral = mistral;
   assert.equal(mistral.status, "completed", "The confined Mistral turn completes.");
@@ -487,13 +769,90 @@ try {
     assert.equal(mistral.outcomes[call.toolCallId], "reject", `${call.toolCallId} keeps its card.`);
   assert.equal(mistral.cards.length, MISTRAL_OTHER_CALLS.length, "Only the other Mistral calls show a card.");
 
+  const mistralUnconfined = await run("mistral-unconfined", false, MISTRAL_ACP_FLAVOR, [
+    ...MISTRAL_BRIDGE_CALLS,
+    ...MISTRAL_OTHER_CALLS,
+    MISTRAL_COMMAND,
+  ]);
+  report.mistralUnconfined = mistralUnconfined;
+  assert.equal(mistralUnconfined.status, "completed", "The unconfined Mistral turn completes.");
+  for (const call of MISTRAL_BRIDGE_CALLS)
+    assert.equal(
+      mistralUnconfined.outcomes[call.toolCallId],
+      "allow",
+      `${call.toolCallId} runs without a card at Ask first.`,
+    );
+  for (const call of [...MISTRAL_OTHER_CALLS, MISTRAL_COMMAND])
+    assert.equal(
+      mistralUnconfined.outcomes[call.toolCallId],
+      "reject",
+      `${call.toolCallId} keeps its card at Ask first.`,
+    );
+  assert.equal(
+    mistralUnconfined.cards.length,
+    MISTRAL_OTHER_CALLS.length + 1,
+    "At Ask first, only Mistral calls that are not OpenBot tools show a card.",
+  );
+
+  const sandbox = await run("sandbox", true, ANTIGRAVITY_ACP_FLAVOR, sandboxCalls("sandbox"), [], true);
+  report.sandbox = sandbox;
+  assert.equal(sandbox.status, "completed", "The sandboxed turn completes.");
+  for (const id of ["outside-edit", "outside-delete"])
+    assert.equal(sandbox.outcomes[id], "allow", `${id} goes to the sandbox, which denies it, without a card.`);
+  assert.deepEqual(
+    sandbox.cards,
+    [
+      "Edit inside.md",
+      "Move outside.md",
+      "Edit linked.md",
+      "Edit case.md",
+      "Edit accent.md",
+      "Edit two files",
+      "Delete a file",
+    ],
+    "A change outside every folder that the sandbox can write shows no card; a change inside, a move, a path through a link into the workspace, a path in other letter case, a path with the accents stored in another form, a request that also names a file inside and a request with no path keep the card.",
+  );
+
+  const copilotRun = async (name: string, flavor: AcpFlavor, confined = true, title?: string) => {
+    await makeCopilotFolders(name);
+    const calls = copilotCalls({ ...copilotOwnReads(name), ...copilotOtherReads(name) }, title);
+    const result = await run(name, confined, flavor, calls, [], false, copilotApprovals(name));
+    assert.equal(result.status, "completed", `The ${name} turn completes.`);
+    report.copilot = { ...report.copilot, [name]: result };
+    return Object.keys(result.outcomes).filter((id) => result.outcomes[id] === "allow");
+  };
+  for (const [name, flavor] of [
+    ["copilot", COPILOT_ACP_FLAVOR],
+    ["copilot-custom-agent", customAgentFlavor("copilot")],
+  ] as const)
+    assert.deepEqual(
+      await copilotRun(name, flavor),
+      Object.keys(copilotOwnReads(name)),
+      `${name} reads the folders of the agent and of this chat without a card, and each other or unclear path keeps its card.`,
+    );
+  assert.deepEqual(
+    await copilotRun("copilot-other-title", COPILOT_ACP_FLAVOR, true, "Read a file"),
+    [],
+    "A read request with another title keeps its card.",
+  );
+  assert.deepEqual(
+    await copilotRun("copilot-unconfined", COPILOT_ACP_FLAVOR, false),
+    [],
+    "Without Workspace only, each Copilot path request goes to the approval policy.",
+  );
+  assert.deepEqual(
+    await copilotRun("copilot-other-flavor", {}),
+    [],
+    "Another agent that sends the same request keeps its card.",
+  );
+
   report.passed = true;
 } catch (error) {
   report.failure = error instanceof Error ? error.message : String(error);
   process.exitCode = 1;
 } finally {
   await stopClients(clients);
-  await writeFile(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  const output = await writeProviderReport(OUT, report);
   await rm(root, { recursive: true, force: true });
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(output);
 }

@@ -9,6 +9,7 @@ import { Button, Spinner } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import { View } from "react-native";
 import { useUniwind } from "uniwind";
+import { EMAIL_DESIGN_KEYS } from "@/features/email/accounts/email-account-text";
 import { GLASS_CAPSULE_HEIGHT, GlassCapsule } from "@/shared/components/glass-capsule";
 import { type MenuAction, MenuView } from "@/shared/components/menu-view";
 import { haptics } from "@/shared/lib/haptics";
@@ -25,14 +26,7 @@ import {
   WandSparkles,
 } from "@/shared/ui/icons";
 import type { ComposeDictation } from "../hooks/use-compose-dictation";
-import {
-  COMPOSE_DESIGN_NAMES,
-  type ComposeTemplate,
-  designChoice,
-  designKey,
-  designOfKey,
-  templateChoice,
-} from "../model/compose-templates";
+import { type ComposeTemplate, designChoice, designKey, designOfKey, templateChoice } from "../model/compose-templates";
 
 type Rewrite = Exclude<EmailRewrite, "custom">;
 
@@ -149,7 +143,7 @@ function ToolButton({
 
 function TemplateMenu({ tools, disabled }: { tools: ComposeTemplateTools; disabled: boolean }) {
   const { t } = useText();
-  const designName = (design: EmailTemplateDesign) => t(COMPOSE_DESIGN_NAMES[design]);
+  const designName = (design: EmailTemplateDesign) => t(EMAIL_DESIGN_KEYS[design]);
   const chosenKey = tools.chosen?.key ?? null;
   const actions: MenuAction[] = [
     { id: "template-none", title: t("mobile.emailCompose.templateNone"), state: chosenKey === null ? "on" : "off" },
@@ -312,15 +306,15 @@ export function ComposeTools({
   files: { onPhotos: () => void; onFiles: () => void } | null;
   templates: ComposeTemplateTools | null;
   suggest: ComposeSuggestTools | null;
-  dictation: ComposeDictation | null;
+  dictation: ComposeDictation;
   disabled: boolean;
   onCleanup: () => void;
 }) {
   const { t } = useText();
   const liquidGlass = useLiquidGlass();
   const capsuleBackground = useThemeColor("default");
-  const listening = dictation?.listening === true;
-  const blocked = disabled || (dictation?.busy ?? false);
+  const listening = dictation.listening;
+  const blocked = disabled || dictation.busy;
   const moreActions: MenuAction[] = [
     { id: "cleanup", title: t("mobile.emailCompose.cleanupTitle"), image: "gearshape" },
   ];
@@ -348,21 +342,19 @@ export function ComposeTools({
         {templates ? <TemplateMenu tools={templates} disabled={blocked} /> : null}
         {templates ? <SignatureMenu tools={templates} disabled={blocked} /> : null}
         {suggest ? <SuggestTool tools={suggest} disabled={blocked} /> : null}
-        {dictation ? (
-          <ToolButton
-            icon={listening ? Square : Mic}
-            label={
-              listening
-                ? t("mobile.emailCompose.stopDictation")
-                : dictation.cleaning
-                  ? t("mobile.emailCompose.cleaning")
-                  : t("mobile.emailCompose.dictate")
-            }
-            disabled={disabled || (dictation.busy && !listening && !dictation.cleaning)}
-            busy={dictation.cleaning || (dictation.busy && !listening)}
-            onPress={dictation.toggle}
-          />
-        ) : null}
+        <ToolButton
+          icon={listening ? Square : Mic}
+          label={
+            listening
+              ? t("mobile.emailCompose.stopDictation")
+              : dictation.cleaning
+                ? t("mobile.emailCompose.cleaning")
+                : t("mobile.emailCompose.dictate")
+          }
+          disabled={disabled || (dictation.busy && !listening && !dictation.cleaning)}
+          busy={dictation.cleaning || (dictation.busy && !listening)}
+          onPress={dictation.toggle}
+        />
         <ToolMenu
           icon={Ellipsis}
           label={t("mobile.emailCompose.more")}

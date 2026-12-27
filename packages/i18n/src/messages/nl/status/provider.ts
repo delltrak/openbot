@@ -15,6 +15,11 @@ export const messages = {
     "{provider} kan geen verbinding maken met zijn server en probeert het opnieuw.",
   "status.provider.retryServerErrorAgain":
     "De server van {provider} is bezet of heeft een fout. {provider} probeert het opnieuw.",
+  "status.provider.retryNow": "{provider} opnieuw proberen…",
+  "status.provider.retryEmptyAnswer":
+    "Het model stuurde {provider} een leeg antwoord. Poging {attempt} van {maxAttempts}.",
+  "status.provider.retryEmptyAnswerAgain":
+    "Het model stuurde {provider} een leeg antwoord. {provider} probeert het opnieuw.",
   "status.provider.modelRetryUnreachable":
     "{provider} kan geen verbinding maken met de modelaanbieder. Nieuwe poging: {attempt}.",
   "status.provider.modelRetryServerError":
@@ -48,6 +53,15 @@ export const messages = {
     "Claude antwoordde op de standaardsnelheid. Claude Code kon de snelle modus niet gebruiken voor deze beurt.",
   "status.provider.claudeOwnApiKey":
     "Claude Code is ingesteld om een Anthropic API-sleutel te gebruiken. Anthropic rekent elke aanvraag af op het API-tegoed van de sleutel, niet op je Claude-abonnement. Verwijder de sleutel uit de Claude Code-instellingen of de omgevingsvariabelen om je abonnement te gebruiken, en start OpenBot daarna opnieuw.",
+  "status.provider.claudeCustomApiHost":
+    "Claude Code stuurt de verzoeken van dit account naar {host}, niet naar Anthropic. De Claude Code-instellingen of de omgevingsvariabelen geven dit adres op.",
+  "status.provider.codexAccountShared":
+    "Dit {provider}-account is ook in een andere rij verbonden ({account}), dus beide rijen gebruiken dezelfde abonnementslimieten. Om hier een ander account te gebruiken, verbreek je de verbinding van dit account, meld je je in je browser af bij chatgpt.com en kies je daarna Opnieuw inloggen.",
   "status.provider.accountRemovesAfterTurn":
     "OpenBot verwijdert dit account als de lopende beurten eindigen. De agents gebruiken dan andere accounts.",
+  "status.provider.usageNoConnection":
+    "Geen verbinding met {provider}. Controleer de internetverbinding en de VPN van de computer waarop OpenBot draait.",
+  "status.provider.usageRateLimited":
+    "{provider} beperkt hoe vaak het gebruik kan worden gelezen. OpenBot probeert het later opnieuw.",
+  "status.provider.usageRefused": "{provider} weigerde je gebruik te sturen. OpenBot probeert het later opnieuw.",
 } as const satisfies PartialTranslation<typeof source>;

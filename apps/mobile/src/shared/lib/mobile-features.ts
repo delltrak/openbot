@@ -14,7 +14,7 @@ import { create } from "zustand";
 import { fetch } from "@/features/support/model/logged-fetch";
 import { devFeatureOverride, devLatestAppVersion } from "@/shared/lib/dev-feature-overrides";
 import { nativeApplicationVersion } from "@/shared/lib/native-application";
-import { isAndroid, isIOS } from "@/shared/lib/platform";
+import { isIOS } from "@/shared/lib/platform";
 
 const FLAGS_TTL_MS = 10 * 60_000;
 const FLAGS_TIMEOUT_MS = 10_000;
@@ -32,6 +32,8 @@ const useMobileFeatures = create<{
   minimumVersion: null,
   checkedAt: 0,
 }));
+
+let sharedRequest: { apiUrl: string; flags: Promise<MobileFeatureFlags> } | null = null;
 
 export async function refreshMobileFeatures(apiUrl: string, force = false): Promise<MobileFeatureFlags> {
   const current = useMobileFeatures.getState();
@@ -56,8 +58,19 @@ export async function refreshMobileFeatures(apiUrl: string, force = false): Prom
   } else if (!force && Date.now() - current.checkedAt < FLAGS_TTL_MS) {
     return current.flags;
   }
-  const platform = isIOS ? "ios" : isAndroid ? "android" : null;
-  if (!platform) return mobileFeaturesOff();
+  if (force) return requestMobileFeatures(apiUrl);
+  if (sharedRequest?.apiUrl === apiUrl) return sharedRequest.flags;
+  const request = { apiUrl, flags: requestMobileFeatures(apiUrl) };
+  sharedRequest = request;
+  try {
+    return await request.flags;
+  } finally {
+    if (sharedRequest === request) sharedRequest = null;
+  }
+}
+
+async function requestMobileFeatures(apiUrl: string): Promise<MobileFeatureFlags> {
+  const platform = isIOS ? "ios" : "android";
 
   const url = new URL(MOBILE_FEATURES_PATH, apiUrl);
   url.searchParams.set("platform", platform);

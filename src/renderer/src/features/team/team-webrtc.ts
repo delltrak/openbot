@@ -15,6 +15,7 @@ import {
 import { BROWSER_EGRESS_CHANNEL } from "@openbot/contracts/team-protocol/browser-egress-v1";
 import { TEAM_PROTOCOL_V2_CHANNELS } from "@openbot/contracts/team-protocol/v2";
 import { sourceText } from "@openbot/i18n/source";
+import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "@openbot/team-client";
 import {
   expectRemoteDescription,
   queueEarlyIceCandidate,
@@ -32,7 +33,6 @@ import {
 } from "@openbot/team-client/remote-path-watch";
 import { withoutCloudIceServers } from "@openbot/team-client/remote-peer";
 import { TEAM_RELAY_DELAY_MS, TeamRelay } from "@openbot/team-client/team-relay";
-import { encodeTeamWebRtcPayload, TeamWebRtcPayloadDecoder } from "./team-webrtc-framing";
 import { privateNetworkSdp } from "./team-webrtc-private-network";
 
 export interface BridgeCommand {
@@ -51,6 +51,7 @@ export interface BridgeCommand {
     | "close-egress"
     | "send-egress"
     | "close"
+    | "read-link"
     | "ping";
   peerId: string;
   signalUrl?: string;
@@ -59,6 +60,7 @@ export interface BridgeCommand {
   iceTransportPolicy?: "all" | "relay";
   privateNetwork?: boolean;
   waitForHost?: boolean;
+  appVersion?: string;
   channel?: "rpc" | "events" | "files" | "desktop";
   data?: string | ArrayBuffer;
   deflate?: boolean;
@@ -98,6 +100,8 @@ interface MainBridgeMessage {
   wasConnected?: boolean;
   localCandidates?: IceCandidateTally;
   remoteCandidates?: IceCandidateTally;
+  pairId?: string;
+  received?: number;
 }
 
 interface PeerState {
@@ -124,6 +128,7 @@ interface PeerState {
   iceTransportPolicy: "all" | "relay";
   privateNetwork: boolean;
   waitForHost: boolean;
+  appVersion: string | null;
   channels: Partial<Record<"rpc" | "events" | "files" | "desktop", RTCDataChannel>>;
   payloadDecoders: Partial<Record<"rpc" | "events" | "files" | "desktop", TeamWebRtcPayloadDecoder>>;
   egress: RTCDataChannel | null;
@@ -193,6 +198,7 @@ const TRANSPORT_PROGRESS_INTERVAL_MS = 1_000;
 const CHANNEL_STALL_MS = 60_000;
 const CHANNEL_DRAIN_CHECK_MS = 1_000;
 const queuedBytes = new WeakMap<RTCDataChannel, number>();
+const lastOrderedSend = new WeakMap<RTCDataChannel, Promise<void>>();
 const maximumIceRestarts = 10;
 let mainPort: MessagePort;
 
@@ -238,6 +244,7 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         iceTransportPolicy: command.iceTransportPolicy,
         privateNetwork: command.peer === "host" && command.privateNetwork === true,
         waitForHost: command.peer === "client" && command.waitForHost === true,
+        appVersion: command.peer === "host" ? (command.appVersion ?? null) : null,
       });
       const state = preparedPeer ? adoptPreparedPeer(preparedPeer, fresh) : fresh;
       peers.set(state.id, state);
@@ -268,7 +275,8 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         else {
           const rtc = state.channels[channel];
           if (rtc?.readyState !== "open") throw new Error(sourceText("error.remote.channelNotOpen"));
-          await sendChannelPayload(state, rtc, data, deflate);
+          if (channel === "desktop") await sendInOrder(state, rtc, data);
+          else await sendChannelPayload(state, rtc, data, deflate);
         }
       } catch (error) {
         if (channel === "rpc") stopAwaitingRpcAnswer(state);
@@ -312,6 +320,10 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
         state.egressChain = sent.catch(() => undefined);
         await sent;
       }
+    } else if (command.type === "read-link") {
+      const state = requirePeer(command.peerId);
+      const reading = await readLink(state);
+      if (reading) post({ type: "link-reading", peerId: state.id, ...reading });
     } else if (command.type === "restart-ice") {
       await restartIce(requirePeer(command.peerId));
     } else if (command.type === "renew-host-signal") {
@@ -351,7 +363,7 @@ async function handleCommand(command: BridgeCommand): Promise<void> {
 function newPeerState(
   input: Pick<
     PeerState,
-    "id" | "role" | "signalUrl" | "token" | "iceTransportPolicy" | "privateNetwork" | "waitForHost"
+    "id" | "role" | "signalUrl" | "token" | "iceTransportPolicy" | "privateNetwork" | "waitForHost" | "appVersion"
   >,
 ): PeerState {
   return {
@@ -378,6 +390,7 @@ function newPeerState(
     iceTransportPolicy: input.iceTransportPolicy,
     privateNetwork: input.privateNetwork,
     waitForHost: input.waitForHost,
+    appVersion: input.appVersion,
     channels: {},
     payloadDecoders: {},
     egress: null,
@@ -516,6 +529,7 @@ function preparePeer(peerId: string, signalUrl: string, iceTransportPolicy: "all
     iceTransportPolicy,
     privateNetwork: false,
     waitForHost: false,
+    appVersion: null,
   });
   state.iceServers = known.iceServers;
   state.preparedOffer = true;
@@ -610,6 +624,7 @@ function connectSignal(state: PeerState, warmSocket?: WebSocket | null): void {
       ...(!state.privateNetwork ? { teamRelay: true } : {}),
       ...(state.role === "client" && !state.resumeToken && state.resumeFrom ? { resumeFrom: state.resumeFrom } : {}),
       ...(state.waitForHost ? { waitForHost: true } : {}),
+      ...(state.appVersion ? { appVersion: state.appVersion } : {}),
     };
     socket.send(JSON.stringify(hello));
     if (state.role === "host") markClientsUnconfirmed(state);
@@ -700,7 +715,8 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
     message.type === "telegram-delivery" ||
     message.type === "telegram-call-result" ||
     message.type === "queued-delivery" ||
-    message.type === "watch-delivery"
+    message.type === "watch-delivery" ||
+    message.type === "mcp-delivery"
   )
     return;
   if (message.type === "host-waiting") {
@@ -805,7 +821,6 @@ async function handleSignal(state: PeerState, message: SignalServerMessage): Pro
         bundlePolicy: "max-bundle",
         iceTransportPolicy: client.iceTransportPolicy,
       });
-      post({ type: "ice-servers", peerId: client.id, iceServers: usableIceServers(client) });
     }
     if (state.peerConnection)
       state.peerConnection.setConfiguration({
@@ -1360,6 +1375,19 @@ function sdpFingerprint(sdp: string | undefined): string | undefined {
     .toUpperCase();
 }
 
+function sendInOrder(state: PeerState, channel: RTCDataChannel, data: string | ArrayBuffer): Promise<void> {
+  const previous = lastOrderedSend.get(channel) ?? Promise.resolve();
+  const sent = previous.then(async () => {
+    if (channel.readyState !== "open") throw new Error(sourceText("error.remote.channelNotOpen"));
+    await sendChannelPayload(state, channel, data);
+  });
+  lastOrderedSend.set(
+    channel,
+    sent.catch(() => undefined),
+  );
+  return sent;
+}
+
 async function sendChannelPayload(
   state: PeerState,
   channel: RTCDataChannel,
@@ -1583,6 +1611,17 @@ async function sampleTransportProgress(state: PeerState): Promise<void> {
     post({ type: "transport-progress", peerId: state.id });
   state.receivedOnPath = bytes === null ? null : { connection, bytes };
   scheduleTransportProgress(state);
+}
+
+async function readLink(state: PeerState): Promise<{ pairId: string; received: number } | null> {
+  if (state.relay?.open) return { pairId: "relay", received: state.relay.ping() };
+  const connection = state.peerConnection;
+  if (!connection) return null;
+  const pair = selectedCandidatePair(await connection.getStats());
+  const received = Number(pair?.bytesReceived);
+  return pair && state.peerConnection === connection && Number.isFinite(received)
+    ? { pairId: String(pair.id), received }
+    : null;
 }
 
 function selectedCandidatePair(stats: RTCStatsReport) {

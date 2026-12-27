@@ -3,7 +3,7 @@ import {
   type AgentMemoryApp,
   type AgentMemorySource,
   agentMemoryAppAccountId,
-  agentMemoryAppRequiresSignIn,
+  agentMemoryAppUsesSelfHosted,
   hindsightSingleBankUrl,
 } from "@openbot/contracts/ipc";
 import { isString } from "@openbot/contracts/runtime-values";
@@ -14,8 +14,8 @@ import type { McpToolArguments } from "../mcp-probe";
 import { type DynamicToolCallParams, isRecord } from "../protocol";
 import type { AgentMcpServers } from "./mcp-tools";
 import { searchMemoriesArguments } from "./memory-tool-inputs";
+import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
 import { profileToolErrorMessage } from "./profile-tools";
-import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./routine-tools";
 
 const EXTERNAL_MEMORY_TEXT_LIMIT = 4_000;
 const EXTERNAL_MEMORY_RESULT_LIMIT = 16_000;
@@ -115,7 +115,7 @@ export const handleExternalMemoryTool = Effect.fn("ExternalMemory.handleTool")(f
       `Your memory is in ${name}. Only openbot.remember and openbot.search_memories work with it; manage single ${name} memories in ${name}.`,
     );
   const config = servers?.list().find((candidate) => candidate.id === source.mcpServerId);
-  const requiresSignIn = !config || agentMemoryAppRequiresSignIn(source.app, config);
+  const requiresSignIn = !config || !agentMemoryAppUsesSelfHosted(source.app, config);
   const signedIn = servers?.signIns().some((state) => state.mcpServerId === source.mcpServerId && state.signedIn);
   if (!servers || !config?.enabled || (requiresSignIn && !signedIn))
     return openBotToolFailure(

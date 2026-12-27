@@ -1,10 +1,35 @@
-import { type AcpParams, type AcpPeer, type AcpRequest, logEntry, serveFakeAcpAgent } from "../acp-agent";
+import { existsSync } from "node:fs";
+import { setTimeout as setTimeoutAsync } from "node:timers/promises";
+import type { SessionUpdate } from "@agentclientprotocol/sdk";
+import { type AcpPeer, type AcpRequest, logEntry, promptText, serveFakeAcpAgent } from "../acp-agent";
+
+if (process.argv.includes("--version")) {
+  process.stdout.write("99.0.0\n");
+  process.exit(0);
+}
 
 interface HeldPrompt {
   request: AcpRequest;
   peer: AcpPeer;
-  onCancel: "answer" | "confirm" | "tool";
+  onCancel: HeldOnCancel;
 }
+
+type HeldOnCancel = "answer" | "confirm" | "tool" | "notice" | "translated-notice" | "retry-notice";
+
+const HELD_PROMPTS: Readonly<Record<string, HeldOnCancel>> = {
+  "answer-after-cancel": "answer",
+  "confirm-cancel": "confirm",
+  "tool-after-cancel": "tool",
+  "notice-after-cancel": "notice",
+  "translated-notice-after-cancel": "translated-notice",
+  "retry-notice-after-cancel": "retry-notice",
+};
+
+const INTERRUPTED_NOTICE =
+  "⚠️ Your message was interrupted before processing started (likely by a recent /stop). Please send it again.";
+const TRANSLATED_INTERRUPTED_NOTICE =
+  "⚠️ Ihre Nachricht wurde unterbrochen, bevor die Verarbeitung begonnen hat (wahrscheinlich durch ein kürzliches /stop). Bitte senden Sie sie erneut.";
+const RETRY_INTERRUPTED_NOTICE = "Operation interrupted: retrying API call after error (retry 1/3).";
 
 const MODEL_ID = process.env.FAKE_MODEL_ID ?? "fake-alpha";
 const MODELS = [{ modelId: MODEL_ID, name: "Fake Alpha" }];
@@ -19,9 +44,50 @@ const silentNew = process.env.FAKE_SILENT_NEW === "1";
 const sessionCapabilities = process.env.FAKE_RESUME === "1" ? { sessionCapabilities: { resume: {} } } : {};
 const resumeDelayMs = Number(process.env.FAKE_RESUME_DELAY_MS ?? 0);
 const listAnswer = process.env.FAKE_LIST ?? "answer";
+const holdRestore = process.env.FAKE_HOLD_RESTORE;
 const resumed = new Set<string>();
 const held = new Map<string, HeldPrompt>();
 let count = 0;
+
+const CODE_COMMAND = 'return await tools.shell({ command: "backup.sh" })';
+
+function openStep(
+  toolCallId: string,
+  title: string,
+  kind: "execute" | "other",
+  status: "pending" | "in_progress" = "in_progress",
+  rawInput: Readonly<Record<string, string | boolean>> = {},
+): SessionUpdate {
+  return { sessionUpdate: "tool_call", toolCallId, title, kind, status, rawInput };
+}
+
+const OPEN_STEPS: Readonly<Record<string, SessionUpdate>> = {
+  command: openStep("open-command", "backup.sh", "execute"),
+  daemon: openStep("open-daemon", "dev-server.sh", "execute", "in_progress", { IsDaemon: true }),
+  "unstarted-command": openStep("open-unstarted", "shell", "execute", "pending", { command: "backup.sh" }),
+  "code-app": openStep("open-code-app", "execute", "other", "in_progress", {
+    code: 'return await tools.figma.get_file({ key: "design" })',
+  }),
+  app: openStep("open-app", "Read design file", "other"),
+};
+
+async function failSameStep(
+  request: AcpRequest,
+  peer: AcpPeer,
+  sessionId: string,
+  { rawInput, replies, calls }: { rawInput: Readonly<Record<string, string>>; replies: number; calls: number },
+): Promise<void> {
+  for (let reply = 0; reply < replies; reply += 1) {
+    const ids = Array.from({ length: calls }, (_, call) => `same-step-${++count}-${call}`);
+    for (const id of ids) peer.update(sessionId, openStep(id, "read", "other", "pending", rawInput));
+    for (const toolCallId of ids)
+      peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "failed", rawInput });
+  }
+  peer.say(sessionId, "Recovered");
+  await setTimeoutAsync(chunkGapMs);
+  peer.say(sessionId, " answer");
+  peer.reply(request, { stopReason: "end_turn" });
+}
 
 function retryNotice(
   peer: AcpPeer,
@@ -58,6 +124,7 @@ function setup(sessionId: string) {
 function restore(request: AcpRequest, peer: AcpPeer): void {
   const sessionId = request.params.sessionId ?? "";
   logEntry({ event: request.method, sessionId });
+  if (holdRestore && existsSync(holdRestore)) return;
   if (request.method === "session/resume") resumed.add(sessionId);
   setTimeout(() => peer.reply(request, setup(sessionId)), request.method === "session/resume" ? resumeDelayMs : 0);
 }
@@ -70,17 +137,12 @@ function listSessions(request: AcpRequest, peer: AcpPeer): void {
 
 if (listAnswer === "noisy") setInterval(() => process.stderr.write("working\n"), 100);
 
-function promptText(params: AcpParams): string {
-  const text = (params.prompt ?? []).map((block) => block.text ?? "").join("");
-  return text.replace(/^[\s\S]*<\/openbot-developer-instructions>/u, "");
-}
-
 serveFakeAcpAgent(
   {
     initialize: (request, peer) =>
       peer.reply(request, {
         protocolVersion: 1,
-        agentInfo: { name: "stall", version: "1.0.0" },
+        agentInfo: { name: "stall", version: "2.4.5" },
         agentCapabilities: { loadSession, ...sessionCapabilities },
         authMethods: [],
       }),
@@ -100,11 +162,15 @@ serveFakeAcpAgent(
       peer.reply(request, { configOptions: setup(request.params.sessionId ?? "").configOptions }),
     "session/prompt": (request, peer) => {
       const sessionId = request.params.sessionId ?? "";
-      const text = promptText(request.params).trim();
+      const text = promptText(request);
       logEntry({ event: "prompt", sessionId, text });
       if (text === "hang") return;
-      if (text === "answer-after-cancel" || text === "confirm-cancel" || text === "tool-after-cancel") {
-        const onCancel = text === "confirm-cancel" ? "confirm" : text === "tool-after-cancel" ? "tool" : "answer";
+      if (text === "answer-then-hang") {
+        peer.say(sessionId, "partial");
+        return;
+      }
+      const onCancel = HELD_PROMPTS[text];
+      if (onCancel) {
         held.set(sessionId, { request, peer, onCancel });
         return;
       }
@@ -162,6 +228,24 @@ serveFakeAcpAgent(
         }, rateRetryMs * 3.5);
         return;
       }
+      if (text === "retry-rate-limit-wait") {
+        const waitMs = rateRetryMs * 4;
+        peer.update(sessionId, {
+          sessionUpdate: "session_info_update",
+          _meta: {
+            "opencode/retry": {
+              attempt: 2,
+              nextRetryAt: new Date(Date.now() + waitMs).toISOString(),
+              error: { type: "provider.rate-limit", message: "Rate limit exceeded" },
+            },
+          },
+        });
+        setTimeout(() => {
+          peer.say(sessionId, "ok");
+          peer.reply(request, { stopReason: "end_turn" });
+        }, waitMs);
+        return;
+      }
       if (text === "vibe-retry") {
         for (let attempt = 1; attempt <= 3; attempt += 1)
           setTimeout(
@@ -182,6 +266,16 @@ serveFakeAcpAgent(
         }, quietMs);
         return;
       }
+      if (text === "hidden-wait") {
+        const toolCallId = "background-job-1";
+        peer.update(sessionId, openStep(toolCallId, "`long-job.sh &`", "execute"));
+        peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+        setTimeout(() => {
+          peer.say(sessionId, "job done");
+          peer.reply(request, { stopReason: "end_turn" });
+        }, quietMs);
+        return;
+      }
       if (text === "tool-hang") {
         peer.update(sessionId, {
           sessionUpdate: "tool_call",
@@ -190,6 +284,34 @@ serveFakeAcpAgent(
           kind: "other",
           status: "in_progress",
         });
+        return;
+      }
+      const sameStep = /^same-step:(empty|input):(\d+)x(\d+)$/u.exec(text);
+      if (sameStep) {
+        void failSameStep(request, peer, sessionId, {
+          rawInput: sameStep[1] === "input" ? { path: "missing.txt" } : {},
+          replies: Number(sameStep[2]),
+          calls: Number(sameStep[3]),
+        });
+        return;
+      }
+      if (text.startsWith("open-steps:")) {
+        for (const step of text.slice("open-steps:".length).split("+")) {
+          const opened = OPEN_STEPS[step];
+          if (opened) peer.update(sessionId, opened);
+        }
+        return;
+      }
+      if (text === "code-command") {
+        const toolCallId = "code-command-1";
+        peer.update(sessionId, openStep(toolCallId, "execute", "other", "in_progress", { code: CODE_COMMAND }));
+        peer.update(sessionId, openStep("refused-call", "shell", "execute", "pending"));
+        peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "refused-call", status: "failed" });
+        setTimeout(() => {
+          peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+          peer.say(sessionId, "code done");
+          peer.reply(request, { stopReason: "end_turn" });
+        }, toolMs);
         return;
       }
       if (text === "tool") {
@@ -229,6 +351,16 @@ serveFakeAcpAgent(
       held.delete(sessionId);
       if (prompt.onCancel === "confirm") {
         prompt.peer.reply(prompt.request, { stopReason: "cancelled" });
+        return;
+      }
+      if (prompt.onCancel === "notice" || prompt.onCancel === "retry-notice") {
+        prompt.peer.say(sessionId, prompt.onCancel === "notice" ? INTERRUPTED_NOTICE : RETRY_INTERRUPTED_NOTICE);
+        prompt.peer.reply(prompt.request, { stopReason: "cancelled" });
+        return;
+      }
+      if (prompt.onCancel === "translated-notice") {
+        prompt.peer.say(sessionId, TRANSLATED_INTERRUPTED_NOTICE);
+        prompt.peer.reply(prompt.request, { stopReason: "end_turn" });
         return;
       }
       if (prompt.onCancel === "tool")

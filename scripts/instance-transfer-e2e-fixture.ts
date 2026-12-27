@@ -40,8 +40,7 @@ function offlineSkills(): TransferSkills {
     };
   }
   const catalog = {
-    create: libraryError("create"),
-    revise: libraryError("revise"),
+    importSkill: libraryError("importSkill"),
     withdraw: libraryError("withdraw"),
     list: libraryError("list"),
   };
@@ -50,11 +49,15 @@ function offlineSkills(): TransferSkills {
       const cause = unexpected("installLocal");
       return Effect.fail(new SkillMarketplaceFailure({ cause }));
     },
+    restoreCatalogSkill() {
+      const cause = unexpected("restoreCatalogSkill");
+      return Effect.fail(new SkillMarketplaceFailure({ cause }));
+    },
     library: () => catalog,
   };
 }
 
-function transferSettings(overrides: Partial<TransferSettings>): TransferSettings {
+export function transferSettings(overrides: Partial<TransferSettings>): TransferSettings {
   return {
     signedInProviders: () => [],
     providersOff: forbidden("providersOff"),
@@ -71,41 +74,32 @@ function transferSettings(overrides: Partial<TransferSettings>): TransferSetting
   };
 }
 
-export function emptyInstanceTransferService(
-  uploadDirectory: string,
-  exported: readonly AgentSummary[] = [],
-  ownerMemberId?: () => string | null,
-  settingsOverrides: Partial<TransferSettings> = {},
-): InstanceTransferService {
+export function emptyTransferAgents(exported: readonly AgentSummary[]): TransferAgents {
   const forExported =
     <T>(operation: string, value: T) =>
     (agentId: string): T => {
       if (exported.some((agent) => agent.id === agentId)) return value;
       throw unexpected(operation);
     };
-  const agents: TransferAgents = {
+  return {
     listAgents: () => [...exported],
     agentLimit: () => 100,
     listRoutines: forExported("listRoutines", []),
+    listRoutineModels: () => [],
+    setRoutineModel: ({ model }) => model,
     listRoutineRuns: (_input) => [],
-    importRoutineRuns: (_agentId, _routineId, _runs) => {
-      throw unexpected("importRoutineRuns");
-    },
+    importRoutineRuns: forbidden("importRoutineRuns"),
     listChannelRoutineRuns: (_input) => [],
-    importChannelRoutineRuns: (_channelId, _routineId, _runs) => {
-      throw unexpected("importChannelRoutineRuns");
-    },
+    importChannelRoutineRuns: forbidden("importChannelRoutineRuns"),
     listMemories: forExported("listMemories", []),
     listArchivedMemories: forExported("listArchivedMemories", []),
-    importArchivedMemories: () => {
-      throw unexpected("importArchivedMemories");
-    },
+    importArchivedMemories: forbidden("importArchivedMemories"),
     getMemorySelection: forExported("getMemorySelection", { selections: [] }),
-    setMemoryInclusion: (_input) => {
-      throw unexpected("setMemoryInclusion");
-    },
+    restoreMemorySelection: forbidden("restoreMemorySelection"),
     resolveAvatar: forExported("resolveAvatar", null),
     listModels: forbidden("listModels"),
+    modelListPending: forbidden("modelListPending"),
+    setMarketplaceSource: forbidden("setMarketplaceSource"),
     createRoutine: forbidden("createRoutine"),
     createMemory: forbidden("createMemory"),
     memoryLimit: forbidden("memoryLimit"),
@@ -115,14 +109,13 @@ export function emptyInstanceTransferService(
     setAvatar: failedOperation("setAvatar"),
     setAgentHidden: failedOperation("setAgentHidden"),
     deleteAgent: failedOperation("deleteAgent"),
-    readTransferHistory: (_agentId) => {
-      throw unexpected("readTransferHistory");
-    },
+    readTransferHistory: forbidden("readTransferHistory"),
     resolveTransferFile: (_attachmentId) => Effect.die(unexpected("resolveTransferFile")),
     importTransferHistory: (_input, _readerId) => Effect.die(unexpected("importTransferHistory")),
     channels: {
       store: {
-        ids: () => [],
+        threadIds: () => [],
+        listedIds: () => [],
         get: (_channelId) => {
           throw unexpected("channels.get");
         },
@@ -137,7 +130,7 @@ export function emptyInstanceTransferService(
         },
       },
       mailbox: {
-        stageGeneratedCopy: (_input) => Effect.die(unexpected("mailbox.stageGeneratedCopy")),
+        stageGenerated: (_input) => Effect.die(unexpected("mailbox.stageGenerated")),
         persistGeneratedAttachmentsWith: (_ids, _eventType, _write) => {
           throw unexpected("mailbox.persistGeneratedAttachmentsWith");
         },
@@ -152,20 +145,20 @@ export function emptyInstanceTransferService(
       command: (_command, _actor) => Effect.fail(unexpected("channels.command")),
       setImage: (_channelId, _image) => Effect.fail(unexpected("channels.setImage")),
     },
-    listChannelMemories: (_channelId) => {
-      throw unexpected("listChannelMemories");
-    },
-    listChannelRoutines: (_channelId) => {
-      throw unexpected("listChannelRoutines");
-    },
-    createChannelMemory: (_input) => {
-      throw unexpected("createChannelMemory");
-    },
-    createChannelRoutine: (_input) => {
-      throw unexpected("createChannelRoutine");
-    },
-    deleteChannel: (_channelId) => Effect.fail(unexpected("deleteChannel")),
+    listChannelMemories: forbidden("listChannelMemories"),
+    listChannelRoutines: forbidden("listChannelRoutines"),
+    createChannelMemory: forbidden("createChannelMemory"),
+    createChannelRoutine: forbidden("createChannelRoutine"),
+    deleteChannel: failedOperation("deleteChannel"),
   };
+}
+
+export function emptyInstanceTransferService(
+  uploadDirectory: string,
+  exported: readonly AgentSummary[] = [],
+  ownerMemberId?: () => string | null,
+  settingsOverrides: Partial<TransferSettings> = {},
+): InstanceTransferService {
   const preference = <T>(name: string, value: T) => ({
     get: () => value,
     set: (_value: T) => Effect.fail(unexpected(`serverPreferences.${name}.set`)),
@@ -177,6 +170,7 @@ export function emptyInstanceTransferService(
     busyMessageMode: preference("busyMessageMode", { mode: "queue" as const }),
     agentDefaults: preference("agentDefaults", DEFAULT_AGENT_DEFAULTS),
     memoryLimit: preference("memoryLimit", { limit: 128 as const }),
+    skillLimit: preference("skillLimit", { limit: 128 as const }),
     memoryReview: preference("memoryReview", { interval: 0 as const }),
     skillLearning: preference("skillLearning", { mode: "automatic" as const }),
     promptCacheTtl: preference("promptCacheTtl", "5m" as const),
@@ -185,6 +179,7 @@ export function emptyInstanceTransferService(
     claudeUserSetup: preference("claudeUserSetup", false),
     cacheExpiryCompaction: preference("cacheExpiryCompaction", true),
     backgroundCompaction: preference("backgroundCompaction", false),
+    appStudio: preference("appStudio", true),
     promptSuggestions: preference("promptSuggestions", true),
     mediaApprovalCredits: preference("mediaApprovalCredits", DEFAULT_MEDIA_APPROVAL_CREDITS_SETTING),
     claudeCompactWindow: preference<number | null>("claudeCompactWindow", null),
@@ -207,7 +202,7 @@ export function emptyInstanceTransferService(
     sharedRoot: join(dirname(uploadDirectory), "shared"),
     userDataPath: dirname(uploadDirectory),
     appVersion: "e2e",
-    agents,
+    agents: emptyTransferAgents(exported),
     skills: offlineSkills(),
     settings: transferSettings(settingsOverrides),
     timezone: () => "UTC",

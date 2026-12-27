@@ -1,5 +1,6 @@
+import type { WorkflowOutputTarget } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
-import { Button, CircleCheck, Play, Send, Skeleton } from "@openbot/ui";
+import { CircleCheck, Send, Skeleton } from "@openbot/ui";
 import { Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { AnswerProblems } from "./workflow-answer-parts";
@@ -11,23 +12,16 @@ import { NameField } from "./workflow-name-field";
 import {
   FailureAlert,
   Field,
+  NodeRunButton,
   NodeShell,
   NodeToolbar,
   oneOf,
-  RunReason,
   useField,
   useLocked,
   useStepRun,
   useTextField,
 } from "./workflow-node-parts";
-import {
-  HOST_TARGETS,
-  OUTPUT_CHOICES,
-  type OutputTarget,
-  outputOffered,
-  TARGET_DEFAULTS,
-  TARGET_TYPES,
-} from "./workflow-node-types";
+import { HOST_TARGETS, OUTPUT_CHOICES, outputOffered, TARGET_DEFAULTS, TARGET_TYPES } from "./workflow-node-types";
 import { InputRow, OutputChannelRow, SettingRow, SettingRows, SettingsFoot, StaticRow } from "./workflow-setting-rows";
 import { SlackOutputRows } from "./workflow-slack-parts";
 import { TelegramOutputRows } from "./workflow-telegram-parts";
@@ -49,24 +43,12 @@ const OUTPUT_INPUTS: readonly WfnPortType[] = ["text", "image", "file"];
 
 const TEXT_INPUTS: readonly WfnPortType[] = ["text"];
 
-export function OutputNode(props: {
-  id: string;
-  target?: OutputTarget;
-  connectionId?: string;
-  placeId?: string;
-  path?: string;
-  title?: string;
-}) {
+export function OutputNode(props: { id: string }) {
   const board = useBoard();
   const { t } = useText();
-  const [target, setTarget] = useField<OutputTarget>(
-    () => props.id,
-    "target",
-    untrack(() => props.target ?? "channel"),
-    oneOf(TARGET_TYPES),
-  );
+  const [target, setTarget] = useField<WorkflowOutputTarget>(() => props.id, "target", "channel", oneOf(TARGET_TYPES));
   const isChannel = () => target() === "channel" || target() === "chat-channel";
-  const chooseTarget = (value: OutputTarget) => {
+  const chooseTarget = (value: WorkflowOutputTarget) => {
     if (value === "channel" && isChannel()) return;
     const channels = board.catalogs().channels ?? [];
     const stored = board.field(props.id, "channelId");
@@ -81,18 +63,10 @@ export function OutputNode(props: {
     if (!defaults || (board.field(props.id, "action") !== undefined && !fromOther)) return setTarget(value);
     board.setFields(props.id, { target: value, ...defaults });
   };
-  const offered = (value: OutputTarget) =>
+  const offered = (value: WorkflowOutputTarget) =>
     value === target() || (value === "channel" && isChannel()) || outputOffered(value, board.features()?.outputs);
-  const [path, setPath] = useTextField(
-    () => props.id,
-    "path",
-    untrack(() => props.path ?? ""),
-  );
-  const [title, setTitle] = useTextField(
-    () => props.id,
-    "title",
-    untrack(() => props.title ?? ""),
-  );
+  const [path, setPath] = useTextField(() => props.id, "path", "");
+  const [title, setTitle] = useTextField(() => props.id, "title", "");
   const [message, setMessage] = useTextField(() => props.id, "message", "");
   const sendsText = () =>
     target() !== "file" && (!HOST_TARGETS.includes(target()) || textAction(board.field(props.id, "action")));
@@ -111,21 +85,7 @@ export function OutputNode(props: {
   const shown = () => resultValue(board.shown(props.id));
   return (
     <NodeShell
-      action={
-        <RunReason reason={runReason()}>
-          <Button
-            class="wfn-run"
-            fullWidth
-            loading={run.running()}
-            loadingLabel={t("workflow.node.running")}
-            disabled={runDisabled()}
-            onClick={run.start}
-          >
-            {t("workflow.node.run")}
-            <Play aria-hidden="true" />
-          </Button>
-        </RunReason>
-      }
+      action={<NodeRunButton run={run} reason={runReason()} disabled={runDisabled()} />}
       id={props.id}
       label={t("workflow.output.title")}
       icon={<Send aria-hidden="true" />}
@@ -150,13 +110,7 @@ export function OutputNode(props: {
         }
       >
         <Show when={isChannel()}>
-          <OutputChannelRow
-            id={props.id}
-            openbot={target() === "chat-channel"}
-            connectionId={untrack(() => props.connectionId)}
-            placeId={untrack(() => props.placeId)}
-            disabled={locked()}
-          />
+          <OutputChannelRow id={props.id} openbot={target() === "chat-channel"} disabled={locked()} />
         </Show>
         <Show when={target() === "chat-channel"}>
           <SettingsFoot>

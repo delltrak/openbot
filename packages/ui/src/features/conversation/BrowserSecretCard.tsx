@@ -1,4 +1,5 @@
 import type {
+  AgentDockSecretVault,
   BrowserPreview,
   BrowserTakeoverRequest,
   BrowserVaultSkipReason,
@@ -21,17 +22,12 @@ const VAULT_SKIP_TEXT = {
   "vault-unreadable": "browser.secret.vaultSkip.vaultUnreadable",
 } as const satisfies Record<BrowserVaultSkipReason, AppTextKey>;
 
-export interface BrowserSecretVault {
-  server: string | null;
-  blocked?: "role" | "version" | undefined;
-}
-
 export function BrowserSecretCard(props: {
   request: BrowserTakeoverRequest;
   variant?: "card" | "island";
   onOpen?: (() => void) | undefined;
   loadPreview?: ((tabId: string) => Promise<BrowserPreview>) | undefined;
-  vault?: BrowserSecretVault | undefined;
+  vault?: AgentDockSecretVault | undefined;
   onRespond: (input: LocalBrowserSecretResponse) => Promise<void>;
 }) {
   const { t, errorMessage } = useText();
@@ -70,7 +66,7 @@ export function BrowserSecretCard(props: {
     const [before = "", after = ""] = t("browser.secret.saveToVaultOn", { server: marker }).split(marker);
     return { before, server, after };
   });
-  const saveHint = (vault: BrowserSecretVault) => {
+  const saveHint = (vault: AgentDockSecretVault) => {
     if (vault.server === null) return t("browser.secret.saveHintLocal");
     if (vault.blocked === "role") return t("browser.secret.saveBlockedRole", { server: vault.server });
     if (vault.blocked === "version") return t("browser.secret.saveBlockedVersion", { server: vault.server });
@@ -228,19 +224,11 @@ export function BrowserSecretCard(props: {
       {t("browser.secret.notAddedToChat")}
     </span>
   );
-  const noteUnlessSending = () => (pending() ? undefined : privateNote());
   const takeOverButton = () => (
-    <Button
-      variant={takeOverVariant()}
-      size="sm"
-      type="button"
-      disabled={pending()}
-      onClick={() => void respond("takeover")}
-    >
+    <Button variant="ghost" size="sm" type="button" disabled={pending()} onClick={() => void respond("takeover")}>
       {t("browser.secret.takeOver")}
     </Button>
   );
-  const takeOverVariant = () => (variant() === "card" ? "secondary" : "ghost");
   const onSubmit = (event: SubmitEvent) => {
     event.preventDefault();
     void respond("submit");
@@ -252,23 +240,12 @@ export function BrowserSecretCard(props: {
         status="pending"
         title={title()}
         subtitle={submitOnceText()}
-        icon={
-          <span class="ui-block-icon integration-logo-tile" aria-hidden="true">
-            <Lock />
-          </span>
-        }
+        icon={<Lock />}
         busy={pending()}
         waiting
-        footerStart={noteUnlessSending()}
         actions={
           <>
-            <Button
-              variant="secondary"
-              size="sm"
-              type="button"
-              disabled={pending()}
-              onClick={() => void respond("cancel")}
-            >
+            <Button variant="ghost" size="sm" type="button" disabled={pending()} onClick={() => void respond("cancel")}>
               {t("common.cancel")}
             </Button>
             {takeOverButton()}
@@ -281,9 +258,10 @@ export function BrowserSecretCard(props: {
         <form id={formId} class="browser-secret-fields" aria-label={t("browser.secret.label")} onSubmit={onSubmit}>
           {vaultSkipNote()}
           {valueField()}
+          {privateNote()}
         </form>
         <Show when={!previewHidden()}>
-          <figure class="browser-takeover-preview">
+          <figure class="browser-takeover-preview ui-block-wide">
             <figcaption class="browser-takeover-preview-bar">
               <Monitor aria-hidden="true" />
               <span>{t("browser.secret.signInPage")}</span>

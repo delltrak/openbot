@@ -9,19 +9,16 @@ import {
   parseServerClaim,
 } from "@openbot/contracts/hosted-servers";
 import type { HostedServersDesktopApi } from "@openbot/contracts/ipc";
-import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { measureRegionalLatency } from "@openbot/ui/features/billing/custom-server";
 import { currentText } from "@openbot/ui/text";
 import type { AddServerResume } from "../servers/AddServerOverlay";
 import { savedPromotionCode } from "./web-billing";
+import { errorMessage } from "./web-request-error";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const SERVER_CLAIMS_PATH = "v2/server-claims";
 
-export function createWebHostedServerCalls(
-  accountFetch: typeof fetch,
-  navigate: (url: string) => void = (url) => window.location.assign(url),
-): HostedServersDesktopApi {
+export function createWebHostedServerCalls(accountFetch: typeof fetch): HostedServersDesktopApi {
   async function send(
     path: string,
     init: { method?: "POST" | "DELETE"; body?: string; headers?: Record<string, string> } = {},
@@ -54,7 +51,7 @@ export function createWebHostedServerCalls(
   }
 
   function open(checkout: HostedServerCheckout): HostedServerSummary {
-    if (checkout.checkoutUrl) navigate(checkout.checkoutUrl);
+    if (checkout.checkoutUrl) window.location.assign(checkout.checkoutUrl);
     return checkout.server;
   }
 
@@ -90,7 +87,7 @@ export function createWebHostedServerCalls(
         parseCustomServerCheckout,
         { body: JSON.stringify(earlyStart ? { earlyStart } : {}) },
       );
-      if (checkoutUrl) navigate(checkoutUrl);
+      if (checkoutUrl) window.location.assign(checkoutUrl);
       return { opened: checkoutUrl !== null };
     },
     wake: (serverId) => request(serverPath(serverId, "wake"), parseHostedServerSummary, { body: "{}" }),
@@ -102,12 +99,6 @@ export function createWebHostedServerCalls(
       });
     },
   };
-}
-
-function errorMessage(value: unknown): string {
-  if (isDynamicRecord(value) && isDynamicRecord(value.error) && isString(value.error.message))
-    return value.error.message;
-  return currentText().t("webClient.error.requestFailed");
 }
 
 const WEB_APP_HOSTING_PARAM = "hosting";

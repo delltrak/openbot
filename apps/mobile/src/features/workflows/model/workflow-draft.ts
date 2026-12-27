@@ -1,10 +1,10 @@
-import type {
-  RoutineSchedule,
-  WorkflowBranch,
-  WorkflowDetail,
-  WorkflowFieldValue,
-  WorkflowGraph,
-  WorkflowNode,
+import {
+  type RoutineSchedule,
+  WORKFLOW_STEP_THREAD_FORMAT,
+  type WorkflowDetail,
+  type WorkflowFieldValue,
+  type WorkflowGraph,
+  type WorkflowNode,
 } from "@openbot/contracts/ipc";
 import * as Crypto from "expo-crypto";
 import { create } from "zustand";
@@ -30,13 +30,13 @@ export interface WorkflowDraft {
   serverId: string;
   workflowId: string | null;
   baseRevision: number;
+  stepThreads: boolean;
   title: string;
   graph: WorkflowGraph;
   outline: WorkflowOutline | null;
   mode: WorkflowEditMode;
   savedTitle: string;
   savedGraph: string;
-  branch: WorkflowBranch;
   triggerProblem: boolean;
 }
 
@@ -50,21 +50,21 @@ function graphValue(graph: WorkflowGraph, outline: WorkflowOutline | null): stri
   return JSON.stringify(outline ? graphWithOutline(graph, outline) : graph);
 }
 
-export function draftFrom(serverId: string, detail: WorkflowDetail | null, title = ""): WorkflowDraft {
+export function draftFrom(serverId: string, detail: WorkflowDetail | null): WorkflowDraft {
   const graph = detail?.graph ?? NEW_WORKFLOW_GRAPH;
   const outline = workflowOutline(graph);
-  const name = detail?.summary.title ?? title;
+  const name = detail?.summary.title ?? "";
   return {
     serverId,
     workflowId: detail?.summary.id ?? null,
     baseRevision: detail?.revision ?? 0,
+    stepThreads: (detail?.hostFormat ?? 1) >= WORKFLOW_STEP_THREAD_FORMAT,
     title: name,
     graph,
     outline,
     mode: detail?.needsNewerApp ? "read-only" : outline ? "outline" : "fields",
     savedTitle: name.trim(),
     savedGraph: graphValue(graph, outline),
-    branch: "yes",
     triggerProblem: false,
   };
 }
@@ -87,13 +87,12 @@ interface DraftStore {
   clear: () => void;
   setTitle: (title: string) => void;
   graphSaved: (revision: number) => void;
-  setBranch: (branch: WorkflowBranch) => void;
   setTriggerProblem: (problem: boolean) => void;
   setFields: (nodeId: string, fields: Record<string, WorkflowFieldValue | undefined>) => void;
   setSchedule: (nodeId: string, schedule: RoutineSchedule | undefined) => void;
   add: (key: AddKey, list: FlowList, index: number) => string | null;
   addAt: (key: AddKey, place: GraphPlace) => string | null;
-  connect: (nodeId: string) => void;
+  connect: (nodeId: string) => boolean;
   remove: (nodeId: string) => void;
   move: (nodeId: string, direction: -1 | 1) => boolean;
   duplicate: (nodeId: string) => string | null;
@@ -133,10 +132,6 @@ export const useWorkflowDraft = create<DraftStore>((set, get) => {
       if (draft)
         set({ draft: { ...draft, baseRevision: revision, savedGraph: graphValue(draft.graph, draft.outline) } });
     },
-    setBranch: (branch) => {
-      const draft = get().draft;
-      if (draft) set({ draft: { ...draft, branch } });
-    },
     setTriggerProblem: (triggerProblem) => {
       const draft = get().draft;
       if (draft && draft.triggerProblem !== triggerProblem) set({ draft: { ...draft, triggerProblem } });
@@ -166,16 +161,13 @@ export const useWorkflowDraft = create<DraftStore>((set, get) => {
     add: (key, list, index) => {
       const kind = addKind(key);
       const node = newNode(kind, addFields(key));
-      const added = changeOutline((draft, outline) => {
-        const next =
-          kind === "condition"
-            ? hasCondition(draft.graph) || list !== "main"
-              ? null
-              : insertCondition(draft.graph, outline, index, node)
-            : insertStep(draft.graph, outline, list, index, node);
-        if (!next) return null;
-        return { ...next, branch: list === "no" ? "no" : list === "yes" ? "yes" : draft.branch };
-      });
+      const added = changeOutline((draft, outline) =>
+        kind === "condition"
+          ? hasCondition(draft.graph) || list !== "main"
+            ? null
+            : insertCondition(draft.graph, outline, index, node)
+          : insertStep(draft.graph, outline, list, index, node),
+      );
       return added ? node.id : null;
     },
     addAt: (key, place) => {
@@ -187,9 +179,7 @@ export const useWorkflowDraft = create<DraftStore>((set, get) => {
       set({ draft: { ...draft, graph } });
       return node.id;
     },
-    connect: (nodeId) => {
-      changeOutline((draft, outline) => connectStep(draft.graph, outline, nodeId));
-    },
+    connect: (nodeId) => changeOutline((draft, outline) => connectStep(draft.graph, outline, nodeId)),
     remove: (nodeId) => {
       changeOutline((draft, outline) => removeStep(draft.graph, outline, nodeId));
     },

@@ -30,6 +30,7 @@ import { isBoolean, isDynamicRecord, isOneOf, isString } from "./runtime-values"
 export const AGENT_DOCK_LIMITS = {
   seats: 24,
   messages: 60,
+  notes: 60,
   count: 10_000,
   displays: 16,
   displayLabel: 200,
@@ -98,6 +99,7 @@ export interface AgentDockMessage {
   body: string;
   attachments: AttachmentSummary[];
   visual?: boolean;
+  streaming?: boolean;
 }
 
 export interface AgentDockApproval {
@@ -188,6 +190,7 @@ export interface AgentDockChat {
   takeover: AgentDockTakeover | null;
   usageLimit: AgentDockUsageLimit | null;
   files?: boolean;
+  loadFailed?: boolean;
 }
 
 export interface AgentDockResult {
@@ -202,13 +205,21 @@ export type AgentDockDisplay =
   | { kind: "window" }
   | { kind: "primary" }
   | { kind: "all" }
-  | { kind: "display"; id: number };
+  | ({ kind: "display" } & AgentDockDisplayChoice);
+
+export interface AgentDockDisplayChoice {
+  id: number;
+  bounds?: AgentDockDisplayBounds | undefined;
+  internal?: boolean | undefined;
+}
 
 export interface AgentDockDisplayInfo {
   id: number;
   label: string;
   primary: boolean;
   internal: boolean;
+  bounds: AgentDockDisplayBounds;
+  savedId?: number | undefined;
 }
 
 export type AgentDockEdge = "left" | "right";
@@ -233,6 +244,28 @@ export function sameAgentDockDisplayBounds(
   return (
     a !== undefined && b !== undefined && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
   );
+}
+
+export function findKnownAgentDockDisplay<T extends { id: number; savedId?: number | undefined }>(
+  choice: { id: number },
+  displays: readonly T[],
+): T | undefined {
+  return (
+    displays.find((display) => display.id === choice.id) ?? displays.find((display) => display.savedId === choice.id)
+  );
+}
+
+export function findAgentDockDisplay<
+  T extends { id: number; bounds: AgentDockDisplayBounds; internal: boolean; savedId?: number | undefined },
+>(choice: AgentDockDisplayChoice, displays: readonly T[]): T | undefined {
+  const known = findKnownAgentDockDisplay(choice, displays);
+  if (known) return known;
+  const byBounds = displays.filter(
+    (display) =>
+      sameAgentDockDisplayBounds(display.bounds, choice.bounds) &&
+      (choice.internal === undefined || choice.internal === display.internal),
+  );
+  return byBounds.length === 1 ? byBounds[0] : undefined;
 }
 
 export const AGENT_DOCK_SIZE_LIMITS = { min: 70, max: 140, step: 1, default: 100 } as const;
@@ -503,7 +536,12 @@ function isDisplayId(value: unknown): value is number {
 export function isAgentDockDisplay(value: unknown): value is AgentDockDisplay {
   if (!isDynamicRecord(value)) return false;
   if (value.kind === "window" || value.kind === "primary" || value.kind === "all") return true;
-  return value.kind === "display" && isDisplayId(value.id);
+  return (
+    value.kind === "display" &&
+    isDisplayId(value.id) &&
+    (value.bounds === undefined || isAgentDockDisplayBounds(value.bounds)) &&
+    (value.internal === undefined || isBoolean(value.internal))
+  );
 }
 
 export function isAgentDockDisplayInfoList(value: unknown): value is AgentDockDisplayInfo[] {
@@ -515,7 +553,9 @@ export function isAgentDockDisplayInfoList(value: unknown): value is AgentDockDi
       isDisplayId(display.id) &&
       isBoundedString(display.label, AGENT_DOCK_LIMITS.displayLabel) &&
       isBoolean(display.primary) &&
-      isBoolean(display.internal),
+      isBoolean(display.internal) &&
+      isAgentDockDisplayBounds(display.bounds) &&
+      (display.savedId === undefined || isDisplayId(display.savedId)),
   );
 }
 
@@ -585,14 +625,15 @@ function isChat(value: unknown): value is AgentDockChat {
     isSeatRef(value.seat) &&
     (value.thread === undefined || value.thread === null || isThread(value.thread)) &&
     (value.threads === undefined || value.threads === null || isThreadChoices(value.threads)) &&
-    isList(value.messages, AGENT_DOCK_LIMITS.messages, isAgentDockMessage) &&
+    isList(value.messages, AGENT_DOCK_LIMITS.messages + AGENT_DOCK_LIMITS.notes, isAgentDockMessage) &&
     isBoolean(value.working) &&
     (value.wait === null || isOneOf(AGENT_DOCK_WAIT_REASONS, value.wait)) &&
     (value.approval === null || isApproval(value.approval)) &&
     (value.prompt === null || isPrompt(value.prompt)) &&
     (value.takeover === null || isTakeover(value.takeover)) &&
     (value.usageLimit === null || isUsageLimit(value.usageLimit)) &&
-    (value.files === undefined || isBoolean(value.files))
+    (value.files === undefined || isBoolean(value.files)) &&
+    (value.loadFailed === undefined || isBoolean(value.loadFailed))
   );
 }
 
@@ -713,7 +754,8 @@ export function isAgentDockMessage(value: unknown): value is AgentDockMessage {
     isOneOf(["text", "error"] as const, value.kind) &&
     isBoundedString(value.body, INPUT_LIMITS.messageText) &&
     isList(value.attachments, INPUT_LIMITS.attachments, isAttachmentSummary) &&
-    (value.visual === undefined || isBoolean(value.visual))
+    (value.visual === undefined || isBoolean(value.visual)) &&
+    (value.streaming === undefined || isBoolean(value.streaming))
   );
 }
 

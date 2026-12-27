@@ -1,4 +1,5 @@
 import { avatarHeadColor } from "@openbot/brand/bloub-avatar";
+import { foldSearchText } from "@openbot/contracts/search-text";
 import { isAgentTaskOpen, taskNeedsYou } from "@openbot/team-client/agent-tasks";
 import { type Href, router, useFocusEffect } from "expo-router";
 import { useNavigation } from "expo-router/react-navigation";
@@ -41,7 +42,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { useCSSVariable } from "uniwind";
-import { BloubAvatar } from "@/features/agents/components/bloub-avatar";
+import { AgentAvatar } from "@/features/agents/components/agent-avatar";
 import { openChatFromPane, useChatListPane } from "@/features/agents/components/chat-list-pane-context";
 import { reportMobileNotification } from "@/features/analytics/failure-reports";
 import { MobileSearchResults, SearchCaption } from "@/features/search/components/mobile-search-results";
@@ -156,7 +157,6 @@ export interface HomeSearch {
   prepare: () => void;
   openSearch: () => void;
   closeSearch: () => void;
-  leave: () => void;
   input: RefObject<TextInputInstance | null>;
   progress: SharedValue<number>;
   closing: SharedValue<number>;
@@ -166,7 +166,6 @@ export interface HomeSearch {
   clearTarget: () => void;
   fillTask: (text: string) => void;
   targetMatches: MobileAgent[] | null;
-  startTask: (agent: MobileAgent, text: string) => void;
   submit: () => void;
   sending: boolean;
   result: TaskStartResult | null;
@@ -176,12 +175,10 @@ export interface HomeSearch {
 function matchTargets(agents: readonly MobileAgent[], query: string): MobileAgent[] | null {
   const trimmed = query.trimStart();
   if (!trimmed.startsWith("@")) return null;
-  const needle = trimmed.slice(1).trim().toLocaleLowerCase();
+  const needle = foldSearchText(trimmed.slice(1).trim());
   return agents.filter(
     (agent) =>
-      !needle ||
-      agent.name.toLocaleLowerCase().startsWith(needle) ||
-      agent.title.trim().toLocaleLowerCase().startsWith(needle),
+      !needle || foldSearchText(agent.name).startsWith(needle) || foldSearchText(agent.title.trim()).startsWith(needle),
   );
 }
 
@@ -206,6 +203,9 @@ export function useHomeSearch(): HomeSearch {
   const targetMatches = canUseTasks && !target ? matchTargets(agents, query) : null;
 
   const openNow = useRef(false);
+  const closeCount = useRef(0);
+  const hasDraft = useRef(false);
+  hasDraft.current = query !== "" || target !== null;
   const prepare = useCallback(() => setPrepared(true), []);
   const openSearch = useCallback(() => {
     openNow.current = true;
@@ -230,6 +230,7 @@ export function useHomeSearch(): HomeSearch {
   }, []);
   const closeSearch = useCallback(() => {
     openNow.current = false;
+    closeCount.current += 1;
     input.current?.blur();
     Keyboard.dismiss();
     setOpen(false);
@@ -270,20 +271,24 @@ export function useHomeSearch(): HomeSearch {
       const task = text.trim();
       if (!task || sending) return;
       setSending(true);
+      const closesBefore = closeCount.current;
+      const closeOwnSearch = () => {
+        if (closeCount.current === closesBefore) closeSearch();
+      };
       const attempt = taskStartId(agent.serverId, agent.id, task);
       workspace()
         .startAgentTask({ agentId: agent.id, text: task, clientMessageId: attempt.id }, agent.serverId)
         .then(
           () => {
             void haptics.notification("success");
-            closeSearch();
+            closeOwnSearch();
             setResult({ id: Date.now(), agent, text: task, ok: true });
           },
           (error: unknown) => {
             attempt.failed();
             reportMobileNotification(error, "agent", "banner");
             void haptics.notification("error");
-            closeSearch();
+            closeOwnSearch();
             setResult({ id: Date.now(), agent, text: task, ok: false });
           },
         )
@@ -305,10 +310,11 @@ export function useHomeSearch(): HomeSearch {
     (ended: TaskStartResult, reopen: boolean) => {
       setResult((current) => (current?.id === ended.id ? null : current));
       if (ended.ok || ended.agent.serverId !== serverId) return;
+      if (!reopen && openNow.current && hasDraft.current) return;
       setTarget(ended.agent);
       setQuery(ended.text);
       if (reopen) {
-        openSearch();
+        if (!openNow.current) openSearch();
         input.current?.focus();
       }
     },
@@ -352,7 +358,6 @@ export function useHomeSearch(): HomeSearch {
     prepare,
     openSearch,
     closeSearch,
-    leave: closeSearch,
     input,
     progress,
     closing,
@@ -362,7 +367,6 @@ export function useHomeSearch(): HomeSearch {
     clearTarget,
     fillTask,
     targetMatches,
-    startTask,
     submit,
     sending,
     result,
@@ -453,7 +457,7 @@ function HomeSearchBody({ search }: { search: HomeSearch }) {
   const { target, targetMatches, chooseTarget } = search;
   const chooseWithText = useCallback((agent: MobileAgent) => chooseTarget(agent, trimmedQuery), [chooseTarget]);
   const agents = useMobileWorkspaceSelector((current) => current.activeAgents);
-  const idle = <HomeSearchIdle onLeave={search.leave} canUseTasks={search.canUseTasks} />;
+  const idle = <HomeSearchIdle onLeave={search.closeSearch} canUseTasks={search.canUseTasks} />;
   return (
     <BlurSwap swapKey={targetMatches ? "targets" : "search"} mode={motion}>
       {targetMatches ? (
@@ -485,9 +489,9 @@ function HomeSearchBody({ search }: { search: HomeSearch }) {
               </ScrollView>
             </>
           ) : null}
-          {!target && text && search.canUseTasks ? <SearchTasks query={text} onLeave={search.leave} /> : null}
+          {!target && text && search.canUseTasks ? <SearchTasks query={text} onLeave={search.closeSearch} /> : null}
           {target ? null : (
-            <MobileSearchResults query={search.query} active={search.open} idle={idle} onLeave={search.leave} />
+            <MobileSearchResults query={search.query} active={search.open} idle={idle} onLeave={search.closeSearch} />
           )}
         </>
       )}
@@ -512,15 +516,7 @@ function TaskTargetRow({ agent, onPress }: { agent: MobileAgent; onPress: () => 
       style={({ pressed }) => ({ opacity: pressed ? 0.58 : 1 })}
       onPress={onPress}
     >
-      <BloubAvatar
-        agentId={agent.id}
-        serverId={agent.serverId}
-        hue={agent.avatarHue}
-        color={agent.avatarColor}
-        seed={agent.avatarSeed}
-        size={36}
-        animateIdle={false}
-      />
+      <AgentAvatar agent={agent} size={36} />
       <View className="min-w-0 flex-1 gap-0.5">
         <Typography.Paragraph className="font-medium" numberOfLines={1} style={typeScale.body}>
           {agent.name}
@@ -826,15 +822,7 @@ function TaskResultContent({
         onPress();
       }}
     >
-      <BloubAvatar
-        agentId={agent.id}
-        serverId={agent.serverId}
-        hue={agent.avatarHue}
-        color={agent.avatarColor}
-        seed={agent.avatarSeed}
-        size={26}
-        animateIdle={false}
-      />
+      <AgentAvatar agent={agent} size={26} />
       <Typography.Paragraph
         className="min-w-0 flex-1 font-semibold"
         numberOfLines={1}
@@ -866,15 +854,7 @@ function TargetChip({ agent, onPress }: { agent: MobileAgent; onPress: () => voi
       style={{ backgroundColor: `${color}2e` }}
       onPress={onPress}
     >
-      <BloubAvatar
-        agentId={agent.id}
-        serverId={agent.serverId}
-        hue={agent.avatarHue}
-        color={agent.avatarColor}
-        seed={agent.avatarSeed}
-        size={28}
-        animateIdle={false}
-      />
+      <AgentAvatar agent={agent} size={28} />
       <Typography.Paragraph
         className="font-semibold"
         numberOfLines={1}
@@ -1020,22 +1000,14 @@ function TaskEditorPage({ agent, search }: { agent: MobileAgent; search: HomeSea
   const open = sorted.filter((task) => task.state === "running" || taskNeedsYou(task));
   const [before = "", after = ""] = t("mobile.search.thread.newFor", { name: NAME_MARK }).split(NAME_MARK);
   const message = () => {
-    search.leave();
+    search.closeSearch();
     openSearchedChat(pane, agent);
   };
   return (
     <View className="pb-2">
       <View className="gap-2.5 px-5 pt-1">
         <View className="flex-row items-center gap-2">
-          <BloubAvatar
-            agentId={agent.id}
-            serverId={agent.serverId}
-            hue={agent.avatarHue}
-            color={agent.avatarColor}
-            seed={agent.avatarSeed}
-            size={40}
-            animateIdle={false}
-          />
+          <AgentAvatar agent={agent} size={40} />
           <Typography.Paragraph
             accessibilityRole="header"
             className="min-w-0 flex-1 font-semibold"
@@ -1097,7 +1069,7 @@ function TaskEditorPage({ agent, search }: { agent: MobileAgent; search: HomeSea
               key={task.id}
               task={task}
               onPress={() => {
-                search.leave();
+                search.closeSearch();
                 router.push({
                   pathname: "/task/[taskId]",
                   params: { serverId: agent.serverId, agentId: agent.id, taskId: task.id },
@@ -1124,11 +1096,9 @@ function SearchTasks({ query, onLeave }: { query?: string; onLeave: () => void }
   const { t } = useText();
   const serverId = useMobileWorkspaceSelector((current) => current.activeServer.id);
   const { agents, tasks } = useServerTasks(serverId);
-  const needle = query?.toLocaleLowerCase();
+  const needle = query ? foldSearchText(query) : "";
   const shown = newestFirst(
-    tasks.filter((task) =>
-      needle ? task.title.toLocaleLowerCase().includes(needle) : isAgentTaskOpen(task) && taskNeedsYou(task),
-    ),
+    tasks.filter((task) => (needle ? foldSearchText(task.title).includes(needle) : taskNeedsYou(task))),
   ).slice(0, SEARCH_TASK_LIMIT);
   if (shown.length === 0) return null;
   return (
@@ -1200,15 +1170,7 @@ const AgentChip = memo(function AgentChip({
           className="w-15 items-center gap-2"
           style={[{ transform: [{ scale: pressed ? 0.96 : 1 }] }, PRESS_SCALE]}
         >
-          <BloubAvatar
-            agentId={agent.id}
-            serverId={agent.serverId}
-            hue={agent.avatarHue}
-            color={agent.avatarColor}
-            seed={agent.avatarSeed}
-            size={48}
-            animateIdle={false}
-          />
+          <AgentAvatar agent={agent} size={48} />
           <Typography.Paragraph
             align="center"
             className="w-full text-text-secondary"

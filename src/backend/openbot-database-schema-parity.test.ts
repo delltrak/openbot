@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +76,7 @@ const MEASURED_LARGE_TABLE_CHANGES: Record<string, readonly string[]> = {
     "trigger thread_message_search_insert",
     "trigger thread_message_search_update",
   ],
+  "89": ["index thread_messages_recovery"],
 };
 
 describe("OpenBot database migrations of large tables", () => {

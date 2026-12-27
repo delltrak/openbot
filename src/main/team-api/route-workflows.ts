@@ -71,10 +71,8 @@ import { workflowChangeNeedsAdmin } from "../../backend/workflows/workflow-acces
 import {
   parseCreateWorkflow,
   parseDecideWorkflowStep,
-  parseRemoveWorkflowQueued,
   parseRenameWorkflow,
   parseRetryWorkflowStep,
-  parseRunWorkflowQueued,
   parseRunWorkflowStep,
   parseSaveWorkflowGraph,
   parseSetWorkflowConcurrency,
@@ -84,6 +82,7 @@ import {
   parseWorkflowGitHubRepository,
   parseWorkflowMediaPrice,
   parseWorkflowQueue,
+  parseWorkflowQueued,
   parseWorkflowRuns,
   parseWorkflowTrigger,
   parseWorkflowVersion,
@@ -91,7 +90,16 @@ import {
 import type { TeamApiAgents, TeamApiWorkflows } from "./dependencies";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
-import { readJson, requireAdmin, requireAgentLevel, stringField, WEBRTC_FRAME_BODY_BUDGET } from "./request-helpers";
+import {
+  fittedToFrame,
+  jsonBytes,
+  parsedInput,
+  readJson,
+  requireAdmin,
+  requireAgentLevel,
+  stringField,
+  WEBRTC_FRAME_BODY_BUDGET,
+} from "./request-helpers";
 import { runEventsEffect } from "./route-events";
 import {
   runWorkflowEffect as run,
@@ -131,33 +139,24 @@ function catalogV1(catalog: WorkflowMediaCatalog): WorkflowMediaCatalog {
 }
 
 function parse<A>(decode: (value: unknown) => A, body: unknown): A {
-  try {
-    return decode(body);
-  } catch (error) {
-    throw new HttpError(400, error instanceof Error ? error.message : "Invalid workflow request.");
-  }
+  return parsedInput(decode, body, "Invalid workflow request.");
 }
 
 function clip(text: string | null): string | null {
   return text !== null && text.length > WORKFLOW_STEP_TEXT_LIMIT ? text.slice(0, WORKFLOW_STEP_TEXT_LIMIT) : text;
 }
 
-function bytesOf(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value));
-}
-
 function fitted<A>(value: A): A {
-  if (bytesOf(value) > WEBRTC_FRAME_BODY_BUDGET) throw new HttpError(413, sourceText("error.workflow.tooLargeToSend"));
-  return value;
+  return fittedToFrame(value, sourceText("error.workflow.tooLargeToSend"));
 }
 
 function trimmed<A>(whole: A, lists: readonly WorkflowStep[][]): A {
-  let bytes = bytesOf(whole);
+  let bytes = jsonBytes(whole);
   for (const steps of lists)
     for (const [index, step] of steps.entries()) {
       if (bytes <= WEBRTC_FRAME_BODY_BUDGET) return whole;
       const blank: WorkflowStep = { ...step, output: null, error: null };
-      bytes -= bytesOf(step) - bytesOf(blank);
+      bytes -= jsonBytes(step) - jsonBytes(blank);
       steps[index] = blank;
     }
   return fitted(whole);
@@ -260,7 +259,7 @@ export async function routeWorkflows(
     const result = admin
       ? detail
       : { ...detail, triggers: detail.triggers.map((trigger) => ({ ...trigger, webhookUrl: null })) };
-    if (bytesOf(result) > WEBRTC_FRAME_BODY_BUDGET)
+    if (jsonBytes(result) > WEBRTC_FRAME_BODY_BUDGET)
       throw new HttpError(413, sourceText("error.workflow.tooLargeToSend"));
     return result;
   };
@@ -429,12 +428,12 @@ export async function routeWorkflows(
     return json(200, fitted(await run(workflows.queue(input))));
   }
   if (path === WORKFLOWS_CONCURRENCY_ROUTES.runQueued) {
-    const input = parse(parseRunWorkflowQueued, body);
+    const input = parse(parseWorkflowQueued, body);
     await usableDetail(input.workflowId, "chat");
     return json(200, fittedRun(await run(workflows.runQueued(input))));
   }
   if (path === WORKFLOWS_CONCURRENCY_ROUTES.removeQueued) {
-    const input = parse(parseRemoveWorkflowQueued, body);
+    const input = parse(parseWorkflowQueued, body);
     await usableDetail(input.workflowId, "chat");
     return json(200, { removed: await run(workflows.removeQueued(input)) });
   }

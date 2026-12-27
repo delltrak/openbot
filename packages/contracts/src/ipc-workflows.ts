@@ -1,9 +1,9 @@
 import { attachmentMimeTypeForName } from "./attachment-files";
 import { isCreditAmount } from "./credits";
 import { INPUT_LIMITS } from "./input-limits";
-import { integerInRange, isBoundedString, isFiniteNumber, isIdentifier } from "./ipc-bounded-values";
+import { integerInRange, isBoundedString, isCount, isFiniteNumber, isIdentifier } from "./ipc-bounded-values";
 import { isRoutineSchedule, type RoutineSchedule } from "./ipc-routines";
-import { type DynamicRecord, isBoolean, isDynamicRecord, isNumber, isOneOf, isString } from "./runtime-values";
+import { type DynamicRecord, isBoolean, isDynamicRecord, isNullableString, isOneOf, isString } from "./runtime-values";
 import { isOptionalWebhookUrlToken } from "./signal-protocol/webhook-route";
 
 export function isWorkflowFormat(value: unknown): value is number {
@@ -30,6 +30,36 @@ export const WORKFLOW_ANNOTATION_KINDS = ["text", "note", "shape"] as const sati
 
 export function isWorkflowStepKind(kind: WorkflowNodeKind): boolean {
   return !isOneOf(WORKFLOW_ANNOTATION_KINDS, kind);
+}
+
+const WORKFLOW_CONSTANT_INPUT_KINDS = ["prompt", "asset"] as const satisfies readonly WorkflowNodeKind[];
+
+export function isWorkflowConstantInputKind(kind: WorkflowNodeKind | undefined): boolean {
+  return kind !== undefined && isOneOf(WORKFLOW_CONSTANT_INPUT_KINDS, kind);
+}
+
+export function workflowConstantsStart(
+  inputs: readonly WorkflowEdge[],
+  forwardInputs: ReadonlyMap<string, readonly WorkflowEdge[]>,
+  stepOf: (nodeId: string) => { status: WorkflowStepStatus; branch: string | null } | undefined,
+): boolean {
+  const ended = (edge: WorkflowEdge) => ["failed", "stopped"].includes(stepOf(edge.from)?.status ?? "");
+  const behindSkipped = (edge: WorkflowEdge, seen: Set<string>, test: typeof lineClosed) => {
+    if (stepOf(edge.from)?.status !== "skipped" || seen.has(edge.from)) return false;
+    seen.add(edge.from);
+    return (forwardInputs.get(edge.from) ?? []).some((input) => test(input, seen));
+  };
+  const lineClosed = (edge: WorkflowEdge, seen: Set<string>): boolean => {
+    const source = stepOf(edge.from);
+    if (source?.status === "done") return edge.branch !== undefined && edge.branch !== source.branch;
+    return ended(edge) || behindSkipped(edge, seen, lineClosed);
+  };
+  const answerLost = (edge: WorkflowEdge, seen: Set<string>): boolean =>
+    edge.branch === undefined && (ended(edge) || behindSkipped(edge, seen, answerLost));
+  return (
+    !inputs.some((edge) => edge.branch !== undefined && lineClosed(edge, new Set())) ||
+    inputs.some((edge) => answerLost(edge, new Set()))
+  );
 }
 
 export const WORKFLOW_PORT_TYPES = ["text", "image", "file"] as const;
@@ -147,54 +177,33 @@ export const WORKFLOW_MEDIA_OPTION_VALUES_MAX = 16;
 export const WORKFLOW_MEDIA_OPTION_TEXT_MAX = 64;
 export const WORKFLOW_MEDIA_SWITCH_VALUES = ["off", "on"] as const;
 
-const SUNRA_IMAGE_RESOLUTIONS = ["1K", "2K", "4K"] as const;
-const SUNRA_VIDEO_RESOLUTIONS = ["720p", "1080p"] as const;
-
-function sunraModel(
-  id: string,
-  name: string,
-  maker: string,
-  kind: WorkflowMediaKind,
-  specs: Pick<WorkflowMediaModel, "aspects" | "durations" | "resolutions">,
-): WorkflowMediaModel {
-  return {
-    id: `sunra-${id}`,
-    provider: "sunra",
-    providerModel: id,
-    name,
-    maker,
-    subscription: "Sunra",
-    credits: true,
-    kinds: [kind],
-    voices: false,
-    ...specs,
-  };
-}
-
-const HIGGSFIELD_IMAGE_RESOLUTIONS = ["1K", "2K", "4K"] as const;
-const HIGGSFIELD_VIDEO_RESOLUTIONS = ["720p", "1080p"] as const;
+const CREDIT_IMAGE_RESOLUTIONS = ["1K", "2K", "4K"] as const;
+const CREDIT_VIDEO_RESOLUTIONS = ["720p", "1080p"] as const;
 const HIGGSFIELD_VIDEO_DURATIONS = [5, 10, 15] as const;
 
-function higgsfieldModel(
-  id: string,
-  name: string,
-  maker: string,
-  kind: WorkflowMediaKind,
-  specs: Pick<WorkflowMediaModel, "aspects" | "durations" | "resolutions" | "transparent">,
-): WorkflowMediaModel {
-  return {
-    id: `higgsfield-${id}`,
-    provider: "higgsfield",
+function creditModels(provider: "sunra" | "higgsfield", subscription: string) {
+  return (
+    id: string,
+    name: string,
+    maker: string,
+    kind: WorkflowMediaKind,
+    specs: Pick<WorkflowMediaModel, "aspects" | "durations" | "resolutions" | "transparent">,
+  ): WorkflowMediaModel => ({
+    id: `${provider}-${id}`,
+    provider,
     providerModel: id,
     name,
     maker,
-    subscription: "Higgsfield",
+    subscription,
     credits: true,
     kinds: [kind],
     voices: false,
     ...specs,
-  };
+  });
 }
+
+const sunraModel = creditModels("sunra", "Sunra");
+const higgsfieldModel = creditModels("higgsfield", "Higgsfield");
 
 export const WORKFLOW_MEDIA_MODELS: readonly WorkflowMediaModel[] = [
   {
@@ -217,50 +226,50 @@ export const WORKFLOW_MEDIA_MODELS: readonly WorkflowMediaModel[] = [
     voices: true,
     transparent: true,
   },
-  sunraModel("nano-banana-pro", "Nano Banana Pro", "Google", "image", { resolutions: SUNRA_IMAGE_RESOLUTIONS }),
-  sunraModel("gpt-image-2", "GPT Image 2", "OpenAI", "image", { resolutions: SUNRA_IMAGE_RESOLUTIONS }),
+  sunraModel("nano-banana-pro", "Nano Banana Pro", "Google", "image", { resolutions: CREDIT_IMAGE_RESOLUTIONS }),
+  sunraModel("gpt-image-2", "GPT Image 2", "OpenAI", "image", { resolutions: CREDIT_IMAGE_RESOLUTIONS }),
   sunraModel("seedream-5-pro", "Seedream 5.0 Pro", "ByteDance", "image", { resolutions: ["2K", "1K"] }),
-  sunraModel("flux-3-image", "FLUX 3", "Black Forest Labs", "image", { resolutions: SUNRA_IMAGE_RESOLUTIONS }),
+  sunraModel("flux-3-image", "FLUX 3", "Black Forest Labs", "image", { resolutions: CREDIT_IMAGE_RESOLUTIONS }),
   sunraModel("seedance-2.0", "Seedance 2.0", "ByteDance", "video", {
     durations: [5, 10, 15],
-    resolutions: SUNRA_VIDEO_RESOLUTIONS,
+    resolutions: CREDIT_VIDEO_RESOLUTIONS,
   }),
   sunraModel("kling-v4", "Kling 4.0", "Kuaishou", "video", {
     aspects: ["1:1", "16:9", "9:16"],
     durations: [5, 10, 15],
-    resolutions: SUNRA_VIDEO_RESOLUTIONS,
+    resolutions: CREDIT_VIDEO_RESOLUTIONS,
   }),
   sunraModel("veo-3.1", "Veo 3.1", "Google", "video", {
     aspects: ["16:9", "9:16"],
     durations: [4, 6, 8],
-    resolutions: SUNRA_VIDEO_RESOLUTIONS,
+    resolutions: CREDIT_VIDEO_RESOLUTIONS,
   }),
   higgsfieldModel("gpt_image_2_6", "GPT Image 2.6", "OpenAI", "image", {
-    resolutions: HIGGSFIELD_IMAGE_RESOLUTIONS,
+    resolutions: CREDIT_IMAGE_RESOLUTIONS,
     transparent: true,
   }),
   higgsfieldModel("nano_banana_pro", "Nano Banana Pro", "Google", "image", {
-    resolutions: HIGGSFIELD_IMAGE_RESOLUTIONS,
+    resolutions: CREDIT_IMAGE_RESOLUTIONS,
   }),
   higgsfieldModel("seedream_v5_pro", "Seedream 5.0 Pro", "ByteDance", "image", {
     resolutions: ["2K", "1K"],
     transparent: true,
   }),
   higgsfieldModel("flux_3_image", "FLUX 3", "Black Forest Labs", "image", {
-    resolutions: HIGGSFIELD_IMAGE_RESOLUTIONS,
+    resolutions: CREDIT_IMAGE_RESOLUTIONS,
   }),
   higgsfieldModel("seedance_2_0", "Seedance 2.0", "ByteDance", "video", {
     durations: HIGGSFIELD_VIDEO_DURATIONS,
-    resolutions: HIGGSFIELD_VIDEO_RESOLUTIONS,
+    resolutions: CREDIT_VIDEO_RESOLUTIONS,
   }),
   higgsfieldModel("kling4_0", "Kling 4.0", "Kuaishou", "video", {
     aspects: ["1:1", "16:9", "9:16"],
     durations: HIGGSFIELD_VIDEO_DURATIONS,
-    resolutions: HIGGSFIELD_VIDEO_RESOLUTIONS,
+    resolutions: CREDIT_VIDEO_RESOLUTIONS,
   }),
   higgsfieldModel("wan2_7", "Wan 2.7", "Alibaba", "video", {
     durations: HIGGSFIELD_VIDEO_DURATIONS,
-    resolutions: HIGGSFIELD_VIDEO_RESOLUTIONS,
+    resolutions: CREDIT_VIDEO_RESOLUTIONS,
   }),
 ];
 
@@ -306,7 +315,6 @@ export const WORKFLOW_VIDEO_VOICES = [
   { id: "leo", name: "Leo" },
   { id: "rex", name: "Rex" },
 ] as const;
-export type WorkflowVideoVoice = (typeof WORKFLOW_VIDEO_VOICES)[number]["id"];
 
 export function workflowMediaKind(fields: WorkflowFields): WorkflowMediaKind {
   return fields.media === "video" ? "video" : "image";
@@ -501,7 +509,7 @@ export function workflowLoopEdges(nodes: readonly LoopNode[], edges: readonly Lo
   const loops = new Set(edges.filter((edge) => edge.from === edge.to).map((edge) => edge.id));
   if (!cyclic) return loops;
   const place = new Map(nodes.map((node) => [node.id, node.at]));
-  const into = loopEdgesBy(edges, "to");
+  const into = workflowEdgesBy(edges, "to");
   const firstReached = (ids: readonly string[]) =>
     ids.reduce((best, id) =>
       (order.get(id) ?? Number.POSITIVE_INFINITY) < (order.get(best) ?? Number.POSITIVE_INFINITY) ? id : best,
@@ -532,7 +540,7 @@ function walkOrder(
   nodes: readonly LoopNode[],
   edges: readonly LoopEdge[],
 ): { order: Map<string, number>; cyclic: boolean } {
-  const next = loopEdgesBy(edges, "from");
+  const next = workflowEdgesBy(edges, "from");
   const entered = new Set(edges.map((edge) => edge.to));
   const starts = [...nodes.filter((node) => !entered.has(node.id)), ...nodes.filter((node) => entered.has(node.id))];
   const order = new Map<string, number>();
@@ -563,8 +571,8 @@ function walkOrder(
 }
 
 function loopGroups(group: ReadonlySet<string>, inside: readonly LoopEdge[]): Set<string>[] {
-  const next = loopEdgesBy(inside, "from");
-  const back = loopEdgesBy(inside, "to");
+  const next = workflowEdgesBy(inside, "from");
+  const back = workflowEdgesBy(inside, "to");
   const placed = new Set<string>();
   const loops: Set<string>[] = [];
   for (const id of group) {
@@ -577,8 +585,11 @@ function loopGroups(group: ReadonlySet<string>, inside: readonly LoopEdge[]): Se
   return loops;
 }
 
-function loopEdgesBy(edges: readonly LoopEdge[], end: "from" | "to"): Map<string, LoopEdge[]> {
-  const map = new Map<string, LoopEdge[]>();
+export function workflowEdgesBy<Edge extends LoopEdge>(
+  edges: readonly Edge[],
+  end: "from" | "to",
+): Map<string, Edge[]> {
+  const map = new Map<string, Edge[]>();
   for (const edge of edges) {
     const list = map.get(edge[end]);
     if (list) list.push(edge);
@@ -758,6 +769,11 @@ export interface WorkflowRun {
   item?: string;
 }
 
+export interface WorkflowStepStartWait {
+  provider: string;
+  retryAt: string | null;
+}
+
 export interface WorkflowStep {
   id: string;
   workflowId: string;
@@ -772,6 +788,25 @@ export interface WorkflowStep {
   startedAt: string | null;
   endedAt: string | null;
   waiting?: boolean;
+  startWait?: WorkflowStepStartWait;
+  inputShortened?: boolean;
+}
+
+export function workflowStepTries(steps: readonly WorkflowStep[]): ReadonlyMap<string, number> {
+  const tries = new Map<string, number>();
+  const last = new Map<string, WorkflowStep>();
+  const oldestFirst = [...steps].sort(
+    (left, right) => (left.startedAt ?? "").localeCompare(right.startedAt ?? "") || left.attempt - right.attempt,
+  );
+  for (const step of oldestFirst) {
+    if (step.runId === null) continue;
+    const key = `${step.runId}\u0000${step.nodeId}`;
+    const before = last.get(key);
+    const retried = before?.status === "failed" || before?.status === "stopped";
+    tries.set(step.id, retried ? (tries.get(before.id) ?? 1) + 1 : 1);
+    last.set(key, step);
+  }
+  return tries;
 }
 
 export interface WorkflowStepSource {
@@ -828,12 +863,7 @@ export interface WorkflowQueueInput {
   query?: string;
 }
 
-export interface RunWorkflowQueuedInput {
-  workflowId: string;
-  queueId: string;
-}
-
-export interface RemoveWorkflowQueuedInput {
+export interface WorkflowQueuedInput {
   workflowId: string;
   queueId: string;
 }
@@ -924,7 +954,7 @@ function isFieldValue(value: unknown): value is WorkflowFieldValue {
   return isBoolean(value) || isFiniteNumber(value) || isBoundedString(value, INPUT_LIMITS.workflowNodeText);
 }
 
-function isFields(value: unknown): value is WorkflowFields {
+export function isWorkflowFields(value: unknown): value is WorkflowFields {
   if (!isDynamicRecord(value)) return false;
   const entries = Object.entries(value);
   return (
@@ -941,7 +971,7 @@ export function isWorkflowNode(value: unknown): value is WorkflowNode {
     isPoint(value.at) &&
     (value.size === undefined || isNodeSize(value.size)) &&
     (value.locked === undefined || isBoolean(value.locked)) &&
-    isFields(value.fields) &&
+    isWorkflowFields(value.fields) &&
     (value.schedule === undefined || (value.kind === "trigger" && isRoutineSchedule(value.schedule)))
   );
 }
@@ -1004,14 +1034,6 @@ function isTitle(value: unknown): value is string {
   return isBoundedString(value, INPUT_LIMITS.workflowTitle) && value.trim().length > 0;
 }
 
-function isNullableString(value: unknown): value is string | null {
-  return value === null || isString(value);
-}
-
-function isRevision(value: unknown): value is number {
-  return isNumber(value) && Number.isSafeInteger(value) && value >= 0;
-}
-
 export function isWorkflowConcurrency(value: unknown): value is WorkflowConcurrency {
   if (!isDynamicRecord(value) || !isOneOf(WORKFLOW_CONCURRENCY_MODES, value.mode)) return false;
   if (value.limit === undefined) return true;
@@ -1035,7 +1057,7 @@ export function isWorkflowQueuePage(value: unknown): value is WorkflowQueuePage 
     isDynamicRecord(value) &&
     Array.isArray(value.items) &&
     value.items.every(isWorkflowQueuedEvent) &&
-    isRevision(value.total)
+    isCount(value.total)
   );
 }
 
@@ -1044,7 +1066,7 @@ export function isWorkflowSummary(value: unknown): value is WorkflowSummary {
     isDynamicRecord(value) &&
     isIdentifier(value.id) &&
     isTitle(value.title) &&
-    isRevision(value.steps) &&
+    isCount(value.steps) &&
     isString(value.updatedAt) &&
     (value.lastRun === null ||
       (isDynamicRecord(value.lastRun) &&
@@ -1085,7 +1107,7 @@ export function isWorkflowDetail(value: unknown): value is WorkflowDetail {
     isDynamicRecord(value) &&
     isWorkflowSummary(value.summary) &&
     isWorkflowGraph(value.graph) &&
-    isRevision(value.revision) &&
+    isCount(value.revision) &&
     Array.isArray(value.triggers) &&
     value.triggers.every(isTriggerState) &&
     (value.needsNewerApp === undefined || value.needsNewerApp === true) &&
@@ -1096,7 +1118,7 @@ export function isWorkflowDetail(value: unknown): value is WorkflowDetail {
 
 export function isWorkflowSaveResult(value: unknown): value is WorkflowSaveResult {
   if (!isDynamicRecord(value)) return false;
-  return value.ok === true ? isRevision(value.revision) : value.ok === false && isWorkflowDetail(value.conflict);
+  return value.ok === true ? isCount(value.revision) : value.ok === false && isWorkflowDetail(value.conflict);
 }
 
 export function isWorkflowVersion(value: unknown): value is WorkflowVersion {
@@ -1105,7 +1127,7 @@ export function isWorkflowVersion(value: unknown): value is WorkflowVersion {
     isIdentifier(value.id) &&
     isString(value.at) &&
     isOneOf(WORKFLOW_VERSION_KINDS, value.kind) &&
-    isRevision(value.revision)
+    isCount(value.revision)
   );
 }
 
@@ -1125,6 +1147,10 @@ export function isWorkflowRun(value: unknown): value is WorkflowRun {
   );
 }
 
+function isWorkflowStepStartWait(value: unknown): value is WorkflowStepStartWait {
+  return isDynamicRecord(value) && isString(value.provider) && isNullableString(value.retryAt);
+}
+
 export function isWorkflowStep(value: unknown): value is WorkflowStep {
   return (
     isDynamicRecord(value) &&
@@ -1140,12 +1166,10 @@ export function isWorkflowStep(value: unknown): value is WorkflowStep {
     isNullableString(value.error) &&
     isNullableString(value.startedAt) &&
     isNullableString(value.endedAt) &&
-    (value.waiting === undefined || typeof value.waiting === "boolean")
+    (value.waiting === undefined || typeof value.waiting === "boolean") &&
+    (value.startWait === undefined || isWorkflowStepStartWait(value.startWait)) &&
+    (value.inputShortened === undefined || typeof value.inputShortened === "boolean")
   );
-}
-
-export function isWorkflowFields(value: unknown): value is WorkflowFields {
-  return isFields(value);
 }
 
 export function isWorkflowStepSource(value: unknown): value is WorkflowStepSource {
@@ -1184,7 +1208,7 @@ export function isWorkflowRunPage(value: unknown): value is WorkflowRunPage {
     value.soloSteps.every(isWorkflowStep) &&
     isNullableString(value.nextBefore) &&
     (value.queued === undefined || (Array.isArray(value.queued) && value.queued.every(isWorkflowQueuedEvent))) &&
-    (value.queuedTotal === undefined || isRevision(value.queuedTotal))
+    (value.queuedTotal === undefined || isCount(value.queuedTotal))
   );
 }
 
@@ -1220,32 +1244,28 @@ export function isWorkflowQueueInput(value: unknown): value is WorkflowQueueInpu
     isDynamicRecord(value) &&
     isIdentifier(value.workflowId) &&
     integerInRange(value.limit, 1, 100) &&
-    (value.offset === undefined || isRevision(value.offset)) &&
+    (value.offset === undefined || isCount(value.offset)) &&
     (value.query === undefined || (isString(value.query) && value.query.length <= 200))
   );
 }
 
-export function isRunWorkflowQueuedInput(value: unknown): value is RunWorkflowQueuedInput {
-  return isDynamicRecord(value) && isIdentifier(value.workflowId) && isIdentifier(value.queueId);
-}
-
-export function isRemoveWorkflowQueuedInput(value: unknown): value is RemoveWorkflowQueuedInput {
+export function isWorkflowQueuedInput(value: unknown): value is WorkflowQueuedInput {
   return isDynamicRecord(value) && isIdentifier(value.workflowId) && isIdentifier(value.queueId);
 }
 
 export function isWorkflowQueueClearResult(value: unknown): value is WorkflowQueueClearResult {
-  return isDynamicRecord(value) && isRevision(value.cleared);
+  return isDynamicRecord(value) && isCount(value.cleared);
 }
 
 export function isWorkflowStopAllRunsResult(value: unknown): value is WorkflowStopAllRunsResult {
-  return isDynamicRecord(value) && isRevision(value.stopped);
+  return isDynamicRecord(value) && isCount(value.stopped);
 }
 
 export function isSaveWorkflowGraphInput(value: unknown): value is SaveWorkflowGraphInput {
   return (
     isDynamicRecord(value) &&
     isIdentifier(value.workflowId) &&
-    isRevision(value.baseRevision) &&
+    isCount(value.baseRevision) &&
     isWorkflowGraph(value.graph)
   );
 }
@@ -1356,13 +1376,8 @@ export interface WorkflowMediaAccountCredits extends WorkflowMediaServiceAccount
   credits: WorkflowMediaCreditBalance | null;
 }
 
-const isCreditCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-
 export function isWorkflowMediaCreditBalance(value: unknown): value is WorkflowMediaCreditBalance {
-  return (
-    isDynamicRecord(value) && isCreditCount(value.available) && (value.quota === null || isCreditCount(value.quota))
-  );
+  return isDynamicRecord(value) && isCount(value.available) && (value.quota === null || isCount(value.quota));
 }
 
 export function isOpenBotCreditBalance(value: unknown): value is WorkflowMediaCreditBalance {
@@ -1451,10 +1466,10 @@ export function isWorkflowMediaCatalogModel(value: unknown): value is WorkflowMe
     isListOf(value.aspects, WORKFLOW_MEDIA_ASPECTS.length, (entry): entry is WorkflowMediaAspect =>
       isOneOf(WORKFLOW_MEDIA_ASPECTS, entry),
     ) &&
-    isListOf(value.durations, WORKFLOW_MEDIA_CATALOG_DURATIONS_MAX, isCreditCount) &&
-    (value.defaultDuration === undefined || isCreditCount(value.defaultDuration)) &&
+    isListOf(value.durations, WORKFLOW_MEDIA_CATALOG_DURATIONS_MAX, isCount) &&
+    (value.defaultDuration === undefined || isCount(value.defaultDuration)) &&
     (value.frameCount === undefined ||
-      (isCreditCount(value.frameCount) && value.frameCount <= WORKFLOW_MEDIA_FRAME_COUNT_MAX)) &&
+      (isCount(value.frameCount) && value.frameCount <= WORKFLOW_MEDIA_FRAME_COUNT_MAX)) &&
     isListOf(value.resolutions, 16, (entry): entry is string =>
       isBoundedString(entry, WORKFLOW_MEDIA_RESOLUTION_MAX),
     ) &&
@@ -1585,7 +1600,7 @@ export function isWorkflowMediaPriceRequest(value: unknown): value is WorkflowMe
     isIdentifier(value.model) &&
     isOneOf(WORKFLOW_MEDIA_KINDS, value.kind) &&
     isOneOf(WORKFLOW_MEDIA_ASPECTS, value.aspect) &&
-    isCreditCount(value.duration) &&
+    isCount(value.duration) &&
     (value.resolution === null || isBoundedString(value.resolution, WORKFLOW_MEDIA_RESOLUTION_MAX)) &&
     isBoolean(value.transparent) &&
     (value.options === undefined || isListOf(value.options, WORKFLOW_MEDIA_OPTIONS_MAX, isWorkflowMediaOptionValue))

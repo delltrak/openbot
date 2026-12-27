@@ -3,7 +3,8 @@ import { Typography } from "heroui-native";
 import { SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { localDay } from "@/shared/lib/local-day";
 import { type MobileText, useText } from "@/shared/lib/text";
-import { RoutineDatePicker, RoutineTimePicker } from "./routine-schedule-time";
+import { DateRow } from "./date-row";
+import { RoutineTimePicker } from "./routine-schedule-time";
 
 interface RoutineEndState {
   active: boolean;
@@ -33,8 +34,8 @@ function routineEndedState(routine: RoutineEndState): RoutineEnded | undefined {
   return routine.active ? undefined : routine.ended;
 }
 
-export function routineEndTimePassed(routine: RoutineEndState, now = Date.now()): boolean {
-  return !routine.active && routine.endsAt !== undefined && Date.parse(routine.endsAt) <= now;
+export function routineEndTimePassed(routine: RoutineEndState): boolean {
+  return !routine.active && routine.endsAt !== undefined && Date.parse(routine.endsAt) <= Date.now();
 }
 
 export function sameRoutineEndTime(left: string | null, right: string | null): boolean {
@@ -98,7 +99,8 @@ export function RoutineEndTimeSection({
       ) : null}
       {shown && editable ? (
         <>
-          <RoutineDatePicker
+          <DateRow
+            label={t("mobile.agent.record.date")}
             date={day}
             disabled={disabled}
             onChange={(nextDay) => onChange(endTimeAt(nextDay, clock))}

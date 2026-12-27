@@ -1,12 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ConversationMessage, ConversationSnapshot } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isString } from "@openbot/contracts/runtime-values";
-import { CONVERSATION_UPDATED, GENERATED_UPDATE_COMMAND } from "./conversation-writer";
+import { CONVERSATION_UPDATED, GENERATED_UPDATE_COMMAND, mergeLiveMessage } from "./conversation-writer";
 import { type DatabaseCore, deleteReceiptsOf } from "./database-core";
-import { databaseRow, objectValue, requiredNumberColumn, requiredStringColumn } from "./database-rows";
+import { databaseRow, requiredNumberColumn, requiredStringColumn } from "./database-rows";
 import { withTransaction } from "./sqlite-transaction";
 import {
-  mergeReplayedLiveMessage,
   type ThreadEventBranch,
   type ThreadEventMessages,
   ThreadMessageFold,
@@ -178,17 +177,8 @@ export class ThreadEventCompaction {
         this.#current = null;
         return { ...batch, failedThread: "RestartLimit" };
       }
-      const lastSequence = threadLastSequence(db, progress.threadId);
-      Object.assign(progress, {
-        cutoff: lastSequence,
-        fold: new ThreadMessageFold(requiredStringColumn(thread, "agent_id"), progress.threadId),
-        through: 0,
-        count: 0,
-        sequenceSum: 0,
-        lastSequence,
-        deletedMessages: deletedMessageCount(db, progress.threadId),
+      Object.assign(progress, this.#startThread(db, progress.threadId, requiredStringColumn(thread, "agent_id")), {
         restarts: progress.restarts + 1,
-        updates: supersededUpdates(),
       });
     }
 
@@ -217,7 +207,7 @@ export class ThreadEventCompaction {
       const payloadJson = requiredStringColumn(row, "payload_json");
       bytes += payloadJson.length;
       batch.events += 1;
-      const record = objectValue(JSON.parse(payloadJson));
+      const record = databaseRow(JSON.parse(payloadJson));
       const messages = threadEventMessages(record);
       const branch = progress.fold.branchOf(messages);
       const deletable =
@@ -396,7 +386,7 @@ function keptChangedMessages(
   for (const [id, changed] of lastById) {
     const existing = shown.get(id);
     if (!existing || removed.has(id) || repeated.has(id)) continue;
-    if (sameValue(mergeReplayedLiveMessage(existing, changed), existing)) unneeded.add(id);
+    if (sameValue(mergeLiveMessage(existing, changed), existing)) unneeded.add(id);
   }
   if (unneeded.size === 0) return null;
   const needed = messages.changedEntries.map((message) => !message || !unneeded.has(message.id));

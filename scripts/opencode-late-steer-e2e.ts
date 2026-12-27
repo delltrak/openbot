@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_PROVIDERS } from "@openbot/contracts/ipc";
-import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
-import { readJsonl, waitForProvider } from "./provider-fakes/host";
+import { idleAgentBrowser as browser, installFakeAgent, readJsonl, waitForProvider } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/opencode-steer-e2e");
 const STEERED_MESSAGE = "Use the other branch.";
@@ -42,46 +40,14 @@ interface RaceResult {
 
 const report: { passed: boolean; races: RaceResult[]; error?: string } = { passed: false, races: [] };
 
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
 async function race(order: Order): Promise<RaceResult> {
   const folder = join(root, order);
   const executable = join(folder, "bin", "opencode");
   const log = join(folder, "agent.jsonl");
-  const fakeAgent = resolve(import.meta.dirname, "provider-fakes/agents/opencode-steer.ts");
-  mkdirSync(join(folder, "bin"), { recursive: true });
-  await writeFile(
-    executable,
-    [
-      "#!/bin/sh",
-      'if [ "$1" = "--version" ]; then echo 2.3.0; exit 0; fi',
-      `export FAKE_LOG=${JSON.stringify(log)}`,
-      `export FAKE_IDLE_STEER=${order === "read" ? "" : order}`,
-      `exec "${process.execPath}" "${fakeAgent}" "$@"`,
-      "",
-    ].join("\n"),
-  );
-  await chmod(executable, 0o755);
+  await installFakeAgent(executable, "opencode-steer", {
+    FAKE_LOG: log,
+    FAKE_IDLE_STEER: order === "read" ? "" : order,
+  });
   process.env.OPENBOT_OPENCODE_PATH = executable;
 
   const database = new OpenBotDatabase(join(folder, "user-data"));

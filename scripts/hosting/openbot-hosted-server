@@ -1,5 +1,9 @@
 #!/bin/bash
 set -euo pipefail
+if [ "${OPENBOT_SERVICE_UMASK:-}" = 1 ] && [ -z "${OPENBOT_APP_UMASK:-}" ]; then
+  OPENBOT_APP_UMASK=$(umask)
+  export OPENBOT_APP_UMASK
+fi
 umask 077
 
 service_openbot() {
@@ -20,6 +24,17 @@ service_cgroup() {
   echo "${path%/.control}"
 }
 
+sleeping_main_thread_activity() {
+  local thread="/proc/$1/task/$1" stat switches
+  [[ $1 =~ ^[1-9][0-9]*$ ]] || return 1
+  stat=$(cat "$thread/stat" 2>/dev/null) || return 1
+  switches=$(sed -n 's/^\(non\)\{0,1\}voluntary_ctxt_switches:[[:space:]]*//p' "$thread/status" 2>/dev/null) || return 1
+  [ -n "$switches" ] || return 1
+  read -ra stat <<<"${stat##*) }"
+  [ "${stat[0]}" = S ] || return 1
+  echo "$1 ${stat[11]} ${stat[12]} ${switches//$'\n'/ }"
+}
+
 meminfo_bytes() {
   local kib
   kib=$(sed -n "s/^$1:[[:space:]]*\([0-9][0-9]*\) kB\$/\1/p" /proc/meminfo) || return 1
@@ -27,8 +42,39 @@ meminfo_bytes() {
   echo $((kib * 1024))
 }
 
+write_memory_limits() {
+  local root=$1 limit memory_max total swap reserve agents_max agents_swap gib=$((1024 * 1024 * 1024))
+  total=$(meminfo_bytes MemTotal) || return 1
+  swap=$(meminfo_bytes SwapTotal) || swap=""
+  limit=$(cat "$root/memory.max" 2>/dev/null) || return 1
+  memory_max=$limit
+  [[ $memory_max =~ ^[0-9]+$ ]] || memory_max=$total
+  [[ $memory_max =~ ^[0-9]+$ ]] && [ "$memory_max" -gt 0 ] || return 1
+  reserve=$((memory_max * 15 / 100))
+  [ "$reserve" -ge "$gib" ] || reserve=$gib
+  agents_max=$((memory_max - reserve))
+  [ "$agents_max" -ge $((memory_max / 2)) ] || agents_max=$((memory_max / 2))
+  echo "$reserve" >"$root/main/memory.low" 2>/dev/null || true
+  echo "$agents_max" >"$root/agents/memory.max" 2>/dev/null || return 1
+  if [[ $swap =~ ^[0-9]+$ ]] && [ -e "$root/agents/memory.swap.max" ]; then
+    agents_swap=$((swap - reserve))
+    [ "$agents_swap" -ge $((swap / 2)) ] || agents_swap=$((swap / 2))
+    echo "$agents_swap" >"$root/agents/memory.swap.max" 2>/dev/null || true
+  fi
+  memory_written=$limit
+}
+
+follow_memory_limits() {
+  local root=$1 interval=$2 limit
+  while sleep "$interval"; do
+    limit=$(cat "$root/memory.max" 2>/dev/null) || continue
+    [ "$limit" = "$memory_written" ] || write_memory_limits "$root" || true
+  done
+}
+
 split_service_cgroup() {
-  local unit root pid pids memory_max total swap reserve agents_max agents_swap gib=$((1024 * 1024 * 1024))
+  local unit root pid pids
+  memory_root="" memory_written=""
   unit=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null) || return 0
   case $unit in */openbot.service) ;; *) return 0 ;; esac
   root=/sys/fs/cgroup$unit
@@ -56,22 +102,8 @@ split_service_cgroup() {
     echo "The agent processes share the memory of OpenBot." >&2
     return 0
   fi
-  total=$(meminfo_bytes MemTotal) || return 0
-  swap=$(meminfo_bytes SwapTotal) || swap=""
-  memory_max=$(<"$root/memory.max") || return 0
-  [[ $memory_max =~ ^[0-9]+$ ]] || memory_max=$total
-  [[ $memory_max =~ ^[0-9]+$ ]] && [ "$memory_max" -gt 0 ] || return 0
-  reserve=$((memory_max * 15 / 100))
-  [ "$reserve" -ge "$gib" ] || reserve=$gib
-  agents_max=$((memory_max - reserve))
-  [ "$agents_max" -ge $((memory_max / 2)) ] || agents_max=$((memory_max / 2))
-  echo "$reserve" >"$root/main/memory.low" 2>/dev/null || true
-  echo "$agents_max" >"$root/agents/memory.max" 2>/dev/null || true
-  if [[ $swap =~ ^[0-9]+$ ]] && [ -e "$root/agents/memory.swap.max" ]; then
-    agents_swap=$((swap - reserve))
-    [ "$agents_swap" -ge $((swap / 2)) ] || agents_swap=$((swap / 2))
-    echo "$agents_swap" >"$root/agents/memory.swap.max" 2>/dev/null || true
-  fi
+  memory_root=$root
+  write_memory_limits "$root" || true
 }
 
 if [ "${1:-}" = --stop ]; then
@@ -92,21 +124,37 @@ if [ "${1:-}" = --watchdog ]; then
   pid_file=$2 user_data=$3 interval=$4 limit=$5
   heartbeat="$user_data/openbot-run-marker-v1.json"
   start_attempts="$user_data/openbot-start-attempts-v1.json"
-  started_and_running() {
-    grep -qs '"state":"running"' "$heartbeat" && grep -qs '"attempt":null' "$start_attempts"
+  running() { grep -qs '"state":"running"' "$heartbeat"; }
+  start_finished() { grep -qs '"attempt":null' "$start_attempts"; }
+  start_blocked() {
+    local pid activity previous=$start_activity
+    start_activity=""
+    grep -qs '"state":"starting"' "$start_attempts" || return 1
+    pid=$(cat "$pid_file" 2>/dev/null) || return 1
+    activity=$(sleeping_main_thread_activity "$pid") || return 1
+    start_activity=$activity
+    [ "$activity" = "$previous" ]
   }
   seen=$(cat "$heartbeat" 2>/dev/null) || seen=""
-  armed=0 misses=0
+  armed=0 misses=0 start_activity=""
   while sleep "$interval"; do
     current=$(cat "$heartbeat" 2>/dev/null) || current=""
     if [ "$current" != "$seen" ]; then
-      seen=$current armed=1 misses=0
+      seen=$current armed=1 misses=0 start_activity=""
       continue
     fi
     [ "$armed" -eq 1 ] || continue
-    if ! started_and_running; then
+    stopped="did not update its heartbeat"
+    if ! running; then
       misses=0
       continue
+    fi
+    if ! start_finished; then
+      stopped="did not finish its start, and its main thread did nothing"
+      if ! start_blocked; then
+        misses=0
+        continue
+      fi
     fi
     misses=$((misses + 1))
     [ "$misses" -ge "$limit" ] || continue
@@ -117,12 +165,42 @@ if [ "${1:-}" = --watchdog ]; then
       armed=0 misses=0
       continue
     fi
-    echo "OpenBot did not update its heartbeat for $((interval * limit)) seconds. The watchdog stops it, and the restart policy starts it again." >&2
+    echo "OpenBot $stopped for $((interval * limit)) seconds. The watchdog stops it, and the restart policy starts it again." >&2
     kill -KILL "$pid" 2>/dev/null || true
     exit 0
   done
   exit 0
 fi
+display_files_blocked() {
+  local folder=$1 bytes=$2 error
+  error=$(
+    export LC_ALL=C
+    exec 2>&1
+    probe=$(mktemp -d "$folder/openbot-space.XXXXXX") || exit 0
+    { head -c "$bytes" /dev/zero >"$probe/1" && : >"$probe/2" && : >"$probe/3"; } || true
+    rm -rf "$probe"
+  ) || true
+  [[ $error == *"No space left on device"* || $error == *"Disk quota exceeded"* ]]
+}
+
+if [ "${1:-}" != --in-session ]; then
+  waiting=""
+  while true; do
+    if display_files_blocked /tmp 24576; then
+      folder=/tmp
+    elif [ "${TMPDIR:-/tmp}" != /tmp ] && display_files_blocked "$TMPDIR" 0; then
+      folder=TMPDIR
+    else
+      break
+    fi
+    if [ "$waiting" != "$folder" ]; then
+      echo "OpenBot is waiting for space in $folder. It checks again every 30 seconds." >&2
+      waiting=$folder
+    fi
+    sleep 30
+  done
+fi
+
 state="$HOME/.config/openbot-hosted"
 mode=hosted
 if [ -r /opt/OpenBot/hosted/mode ] && [ "$(</opt/OpenBot/hosted/mode)" = self ]; then mode=self; fi
@@ -142,6 +220,7 @@ if [ "${1:-}" != --in-session ]; then
 fi
 
 split_service_cgroup
+if [ -n "$memory_root" ]; then follow_memory_limits "$memory_root" 60 & fi
 
 if [ "$mode" = hosted ]; then
   while IFS='=' read -r key value; do
@@ -207,7 +286,20 @@ export GNOME_KEYRING_CONTROL
 
 "$0" --watchdog "$XDG_RUNTIME_DIR/openbot.pid" "${XDG_CONFIG_HOME:-$HOME/.config}/OpenBot" 30 20 &
 
-openbot=(bash -c 'echo "$$" >"$XDG_RUNTIME_DIR/openbot.pid" && exec "$@"' openbot-hosted-server
+MESA_EGL_VENDORS=(/usr/share/glvnd/egl_vendor.d/50_mesa.json /etc/glvnd/egl_vendor.d/50_mesa.json)
+display_env=()
+if [ -z "${__EGL_VENDOR_LIBRARY_FILENAMES+set}" ]; then
+  for vendor in "${MESA_EGL_VENDORS[@]}"; do
+    if [ -r "$vendor" ]; then
+      display_env=(env "__EGL_VENDOR_LIBRARY_FILENAMES=$vendor" OPENBOT_DISPLAY_EGL_VENDOR=1)
+      break
+    fi
+  done
+fi
+
+openbot=(bash -c '[ -z "${OPENBOT_DISPLAY_EGL_VENDOR:-}" ] || unset __EGL_VENDOR_LIBRARY_FILENAMES
+  unset OPENBOT_DISPLAY_EGL_VENDOR
+  echo "$$" >"$XDG_RUNTIME_DIR/openbot.pid" && umask "${OPENBOT_APP_UMASK:-077}" && unset OPENBOT_APP_UMASK && exec "$@"' openbot-hosted-server
   /opt/OpenBot/app/openbot --password-store=gnome-libsecret)
 if [ "$mode" = hosted ] && [ -e /etc/systemd/system/display-manager.service ]; then
   search=0
@@ -216,13 +308,13 @@ if [ "$mode" = hosted ] && [ -e /etc/systemd/system/display-manager.service ]; t
   for _ in $(seq 1 60); do
     if DISPLAY=:0 XAUTHORITY="$HOME/.Xauthority" xdpyinfo >/dev/null 2>&1; then
       export OPENBOT_AGENT_DISPLAY=:0
-      exec xvfb-run -a -f "$HOME/.Xauthority" -s "-screen 0 1280x800x24 -nolisten tcp" "${openbot[@]}"
+      exec "${display_env[@]}" xvfb-run -a -f "$HOME/.Xauthority" -s "-screen 0 1280x800x24 -nolisten tcp" "${openbot[@]}"
     fi
     sleep 2
   done
   echo "The boat desktop session did not start. OpenBot uses two virtual displays." >&2
 fi
 
-exec xvfb-run -a -s "-screen 0 $(display_size "$requested_size")x24 -nolisten tcp -wr -noreset" \
+exec "${display_env[@]}" xvfb-run -a -s "-screen 0 $(display_size "$requested_size")x24 -nolisten tcp -wr -noreset" \
   bash -c 'command -v xsetroot >/dev/null && xsetroot -cursor_name left_ptr; if [ -r "$1" ]; then bash "$1" </dev/null & fi; shift; export OPENBOT_AGENT_DISPLAY=$DISPLAY; exec xvfb-run -a -f "$XAUTHORITY" -s "-screen 0 1280x800x24 -nolisten tcp" "$@"' \
   openbot-hosted-server /opt/OpenBot/app/resources/hosting/openbot-desktop "${openbot[@]}"

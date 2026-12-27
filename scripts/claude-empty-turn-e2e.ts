@@ -1,5 +1,5 @@
-import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,20 +11,12 @@ import {
 } from "@openbot/contracts/ipc";
 import { isString } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
-import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
-import type { AgentClient, DiagnosticOrigin } from "../src/backend/agent-client";
-import type { ClaudeCliInfo } from "../src/backend/cli";
-import {
-  type AppServerNotification,
-  type AppServerRequest,
-  isRecord,
-  type RequestId,
-  type ResponseDecoder,
-} from "../src/backend/protocol";
-import { providerSync } from "../src/backend/provider-client-effects";
-import type { ReadProviderHistory } from "../src/backend/provider-history";
-import { completeLines } from "./complete-lines";
+import { userErrorMessage } from "@openbot/user-errors";
+import { isRecord } from "../src/backend/protocol";
+import { readJsonLines } from "./complete-lines";
+import { ClaudeStandIn } from "./provider-fakes/agent-stand-in";
+import { claudeProgram, claudeTranscript } from "./provider-fakes/claude-program";
+import { idleAgentBrowser as browser, waitForProvider as waitFor } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/claude-empty-turn-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-claude-empty-turn-"));
@@ -37,6 +29,20 @@ const logPath = join(root, "stand-in.jsonl");
 const CLAUDE_MODEL = defaultProviderModel("claude");
 const CLAUDE = agentProviderDescriptor("claude").displayName;
 const NO_ANSWER = sourceText("error.provider.acpNoAnswer", { provider: CLAUDE });
+const TOOL_REJECTED = "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+const PROMPT_BLOCK = "UserPromptSubmit operation blocked by hook:\n[/hooks/check.sh]: Request refused.";
+const COMPACTION_STOP =
+  "Autocompact is thrashing: the context refilled to the limit within 3 turns of the previous compact, 3 times in a row.";
+const PAYMENT_START =
+  "API Error: 402 This request requires more credits, or fewer max_tokens. You requested up to 64000 tokens, but can only afford 13123. To increase, visit";
+const PAYMENT_ERRORS = {
+  "PAYMENT-SHORT": "API Error: 402 This request requires more credits.",
+  "PAYMENT-CREDITS": `${PAYMENT_START} https://openrouter.ai/settings/credits and add more credits`,
+  "PAYMENT-PLAN": `${PAYMENT_START} https://openrouter.ai/settings/credits and upgrade to a paid account`,
+  "PAYMENT-QUOTA":
+    `API Error: 402 Usage limit of this key reached. ${"Ask the owner of the gateway for more budget. ".repeat(6)}`.trim(),
+  "PAYMENT-KEY": `${PAYMENT_START} https://openrouter.ai/workspaces/default/keys/${"0123456789abcdef".repeat(4)} and adjust the key's daily limit`,
+};
 const NO_ANSWER_AFTER_STEPS = sourceText("error.provider.stepsWithoutAnswer", { provider: CLAUDE });
 
 process.env.HOME = home;
@@ -51,31 +57,11 @@ const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
-const STAND_IN_CLAUDE = `#!${process.execPath}
-const fs = require("node:fs");
-const { join } = require("node:path");
-const { randomUUID } = require("node:crypto");
-const args = process.argv.slice(2);
-if (args.includes("--version")) {
-  process.stdout.write("2.1.329 (Claude Code)\\n");
-  process.exit(0);
-}
-const option = (name) => {
-  const index = args.findIndex((arg) => arg === name || arg.startsWith(name + "="));
-  if (index < 0) return null;
-  return args[index] === name ? (args[index + 1] ?? null) : args[index].slice(name.length + 1);
-};
-const sessionId = option("--resume") ?? option("--session-id") ?? randomUUID();
-const transcript = join(${JSON.stringify(projectsDir)}, sessionId + ".jsonl");
+const STAND_IN_CLAUDE = claudeProgram({
+  version: "2.1.329",
+  body: `${claudeTranscript(projectsDir)}
 const log = (entry) => fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ pid: process.pid, ...entry }) + "\\n");
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-let parentUuid = null;
 const backgroundTasks = [];
-const save = (entry) => {
-  fs.appendFileSync(transcript, JSON.stringify({ ...entry, parentUuid, sessionId, timestamp: new Date().toISOString(), isSidechain: false }) + "\\n");
-  parentUuid = entry.uuid;
-};
-const frame = (message) => ({ ...message, parent_tool_use_id: null, session_id: sessionId });
 const assistant = (message, content) => {
   const uuid = randomUUID();
   const reply = { id: "msg_" + uuid, type: "message", role: "assistant", model: ${JSON.stringify(CLAUDE_MODEL)},
@@ -83,10 +69,10 @@ const assistant = (message, content) => {
   save({ type: "assistant", uuid, message: reply });
   write(frame({ type: "assistant", uuid, message: reply, user_message_uuid: message.uuid }));
 };
-const toolStep = (message, id, name, input) => {
+const toolStep = (message, id, name, input, output = "Read.", isError = false) => {
   assistant(message, [{ type: "tool_use", id, name, input }]);
   const uuid = randomUUID();
-  const result = { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Read." }] };
+  const result = { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: output, is_error: isError }] };
   save({ type: "user", uuid, message: result });
   write(frame({ type: "user", uuid, message: result }));
 };
@@ -110,6 +96,23 @@ const turn = (message) => {
   const text = JSON.stringify(message.message);
   log({ prompt: text });
   save({ type: "user", uuid: message.uuid, message: message.message });
+  if (text.includes("AFTER-STOP")) {
+    assistant(message, [{ type: "text", text: "Done." }]);
+    result(message, "Done.");
+    return;
+  }
+  const payment = Object.entries(${JSON.stringify(PAYMENT_ERRORS)}).find(([name]) => text.includes(name));
+  if (payment) {
+    write(frame({ type: "result", subtype: "success", is_error: true, result: payment[1], uuid: randomUUID(),
+      user_message_uuid: message.uuid, user_message_uuids: [message.uuid], terminal_reason: "completed",
+      duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 },
+      permission_denials: [] }));
+    return;
+  }
+  if (text.includes("COMPACTION-STOP")) {
+    errorResult(message, [${JSON.stringify(COMPACTION_STOP)}]);
+    return;
+  }
   if (text.includes("ADVISOR-")) {
     if (text.includes("ADVISOR-AFTER-TEXT")) assistant(message, [{ type: "text", text: "Pushed." }]);
     else toolStep(message, "toolu_bash_push", "Bash", { command: "git push" });
@@ -124,6 +127,23 @@ const turn = (message) => {
       user_message_uuid: message.uuid, user_message_uuids: [message.uuid], local_command: "clear", duration_ms: 1,
       duration_api_ms: 0, num_turns: 0, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 },
       permission_denials: [] }));
+    return;
+  }
+  if (text.includes("HOOK-BLOCK")) {
+    write(frame({ type: "result", subtype: "success", is_error: false, uuid: randomUUID(),
+      result: ${JSON.stringify(PROMPT_BLOCK)} + "\\n\\n\\nOriginal prompt: " + text,
+      user_message_uuid: message.uuid, user_message_uuids: [message.uuid], duration_ms: 1, duration_api_ms: 0,
+      num_turns: 0, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, permission_denials: [] }));
+    return;
+  }
+  if (text.includes("HOOK-QUOTE")) {
+    assistant(message, [{ type: "text", text: "The log says: " + ${JSON.stringify(PROMPT_BLOCK)} }]);
+    result(message, "The log says: " + ${JSON.stringify(PROMPT_BLOCK)});
+    return;
+  }
+  if (text.includes("HOOK-ECHO")) {
+    assistant(message, [{ type: "text", text: ${JSON.stringify(PROMPT_BLOCK)} }]);
+    result(message, ${JSON.stringify(PROMPT_BLOCK)});
     return;
   }
   if (text.includes("EMPTY-TURN")) {
@@ -142,6 +162,31 @@ const turn = (message) => {
     result(message, "");
     return;
   }
+  if (text.includes("CREATE-REJECTED")) {
+    const task = { subject: "Check the pier", description: "Check the pier" };
+    toolStep(message, "toolu_pier_create", "TaskCreate", task, "Task #1 created successfully: Check the pier");
+    toolStep(message, "toolu_pier_update", "TaskUpdate", { taskId: "1", status: "completed" }, "Updated task #1 status");
+    const rejected = { subject: "Check the lighthouse", description: "Check the lighthouse" };
+    toolStep(message, "toolu_rejected_create", "TaskCreate", rejected, ${JSON.stringify(TOOL_REJECTED)}, true);
+    assistant(message, [{ type: "text", text: "Done." }]);
+    result(message, "Done.");
+    return;
+  }
+  if (text.includes("CREATE-OPEN")) {
+    const task = { subject: "Check the buoys", description: "Check the buoys" };
+    toolStep(message, "toolu_open_create", "TaskCreate", task, "Task #2 created successfully: Check the buoys");
+    assistant(message, [{ type: "text", text: "Done." }]);
+    result(message, "Done.");
+    return;
+  }
+  if (text.includes("UPDATE-WITHOUT-STATUS")) {
+    const task = { subject: "Check the harbor", description: "Check the harbor" };
+    toolStep(message, "toolu_task_create", "TaskCreate", task, "Task #1 created successfully: Check the harbor");
+    toolStep(message, "toolu_task_update", "TaskUpdate", { taskId: "1" }, "Updated task #1 ");
+    assistant(message, [{ type: "text", text: "Done." }]);
+    result(message, "Done.");
+    return;
+  }
   if (text.includes("NEXT-STEP")) {
     if (text.includes("BACKGROUND")) {
       backgroundTasks.push({ id: "task_" + (backgroundTasks.length + 1), type: "local_bash", status: "running" });
@@ -154,103 +199,16 @@ const turn = (message) => {
   }
   assistant(message, [{ type: "text", text: "Done." }]);
   result(message, "Done.");
-};
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline).trim();
-    buffer = buffer.slice(newline + 1);
-    newline = buffer.indexOf("\\n");
-    if (!line) continue;
-    const message = JSON.parse(line);
-    if (message.type === "control_request")
-      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
-    else if (message.type === "user") turn(message);
-  }
+};`,
 });
-process.stdin.on("end", () => process.exit(0));
-`;
 
-interface ClientEvents {
-  notification: [notification: AppServerNotification];
-  request: [request: AppServerRequest];
-  exit: [error: Error];
-  diagnostic: [message: string, origin?: DiagnosticOrigin];
-}
-
-class ClaudeStandIn extends EventEmitter<ClientEvents> implements AgentClient {
-  readonly provider = "claude";
-  readonly contextCompaction = "native";
-  readonly #real: InstanceType<typeof ClaudeAgentClient>;
-  readonly readHistory: ReadProviderHistory;
-
-  constructor(cli: ClaudeCliInfo) {
-    super();
-    this.#real = new ClaudeAgentClient(cli);
-    this.readHistory = this.#real.readHistory;
-    this.#real.on("notification", (notification) => this.emit("notification", notification));
-    this.#real.on("request", (request) => this.emit("request", request));
-    this.#real.on("diagnostic", (message) => this.emit("diagnostic", message));
-    this.#real.on("exit", (error) => this.emit("exit", error));
-  }
-
-  get running(): boolean {
-    return this.#real.running;
-  }
-
-  start(): void {
-    this.#real.start();
-  }
-
-  stop() {
-    return this.#real.stop();
-  }
-
-  canReleaseProcess = () => this.#real.canReleaseProcess();
-
+class BackgroundWorkStandIn extends ClaudeStandIn {
   holdsBackgroundWork(externalThreadId: string) {
-    return this.#real.holdsBackgroundWork(externalThreadId);
+    return this.real.holdsBackgroundWork(externalThreadId);
   }
 
   wakesAfterBackgroundWork(externalThreadId: string) {
-    return this.#real.wakesAfterBackgroundWork(externalThreadId);
-  }
-
-  releaseThread(externalThreadId: string) {
-    return this.#real.releaseThread(externalThreadId);
-  }
-
-  releaseIdleThreads() {
-    return this.#real.releaseIdleThreads();
-  }
-
-  request<T>(method: string, params: unknown, decoder: ResponseDecoder<T>, timeoutMs?: number) {
-    if (!this.#real.running) return this.#real.request(method, params, decoder, timeoutMs);
-    switch (method) {
-      case "account/read":
-        return providerSync(() => decoder({ account: { type: "claude", email: "claude@example.com" } }));
-      case "account/rateLimits/read":
-        return providerSync(() => decoder({ rateLimits: null, rateLimitsByLimitId: null }));
-      case "model/list":
-        return providerSync(() => decoder({ data: [{ model: CLAUDE_MODEL, displayName: "Claude" }] }));
-      default:
-        return this.#real.request(method, params, decoder, timeoutMs);
-    }
-  }
-
-  notify(): void {
-    this.#real.notify();
-  }
-
-  respond(id: RequestId, result: unknown): void {
-    this.#real.respond(id, result);
-  }
-
-  respondError(id: RequestId, error: Parameters<AgentClient["respondError"]>[1]): void {
-    this.#real.respondError(id, error);
+    return this.real.wakesAfterBackgroundWork(externalThreadId);
   }
 }
 
@@ -263,54 +221,31 @@ interface CaseResult {
   lastAnswer: string | null;
 }
 
+interface PaymentCaseResult {
+  status: string;
+  error: string | null;
+  notice: string | null;
+}
+
+interface ChannelCaseResult {
+  state: string;
+  error: string | null;
+  reply: string | null;
+  replyStatus: string | null;
+  turns: number;
+}
+
 const report: {
   cases: Record<string, CaseResult>;
+  channelCases: Record<string, ChannelCaseResult>;
+  paymentCases: Record<string, PaymentCaseResult>;
   passed: boolean;
   failures: string[];
   error?: string;
-} = { cases: {}, passed: false, failures: [] };
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 30_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((done) => setTimeout(done, 25));
-  }
-}
+} = { cases: {}, channelCases: {}, paymentCases: {}, passed: false, failures: [] };
 
 const prompts = (): string[] =>
-  existsSync(logPath)
-    ? completeLines(readFileSync(logPath, "utf8"))
-        .filter(Boolean)
-        .flatMap((line) => {
-          const entry = JSON.parse(line);
-          return isRecord(entry) && isString(entry.prompt) ? [entry.prompt] : [];
-        })
-    : [];
+  readJsonLines<unknown>(logPath).flatMap((entry) => (isRecord(entry) && isString(entry.prompt) ? [entry.prompt] : []));
 
 await writeFile(claudeExecutable, STAND_IN_CLAUDE, { mode: 0o755 });
 const database = new OpenBotDatabase(userData);
@@ -322,7 +257,7 @@ const agents = new AgentService({
   browser,
   preferredProvider: "claude",
   offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "claude"),
-  clientFactory: (_provider, cli) => new ClaudeStandIn(cli),
+  clientFactory: (_provider, cli) => new BackgroundWorkStandIn(new ClaudeAgentClient(cli), CLAUDE_MODEL),
 });
 const errors: { agentId: string | null; message: string }[] = [];
 agents.on("event", (event) => {
@@ -436,6 +371,157 @@ try {
     report.failures.push(
       `a next step while earlier background work runs: ${laterTurn.turns} turns ran and the message ended as ${laterTurn.status}; the agent must continue.`,
     );
+  const compactionStop = await runCase("COMPACTION-STOP");
+  if (
+    compactionStop.status !== "failed" ||
+    compactionStop.runs !== 2 ||
+    JSON.stringify(compactionStop.errors) !== JSON.stringify([sourceText("error.provider.claudeCompactionStopped")])
+  )
+    report.failures.push(`a compaction stop with no output: ${JSON.stringify(compactionStop)}.`);
+  expect("a message after a compaction stop", await runCase("AFTER-STOP"), "completed", [], "Done.");
+  const createRejected = await runCase("CREATE-REJECTED");
+  expect("a rejected task creation", createRejected, "completed", [], "Done.");
+  if (createRejected.turns !== 1)
+    report.failures.push(`a rejected task creation: ${createRejected.turns} turns ran, not 1.`);
+  const createOpen = await runCase("CREATE-OPEN");
+  if (createOpen.status !== "completed" || createOpen.turns < 2)
+    report.failures.push(
+      `a created task that stays open: ${createOpen.turns} turns ran and the message ended as ${createOpen.status}; the agent must continue.`,
+    );
+  const updateWithoutStatus = await runCase("UPDATE-WITHOUT-STATUS");
+  expect("a task update that names no change", updateWithoutStatus, "completed", [], "Done.");
+  if (updateWithoutStatus.turns !== 1)
+    report.failures.push(`a task update that names no change: ${updateWithoutStatus.turns} turns ran, not 1.`);
+
+  const runInChannel = async (text: string): Promise<ChannelCaseResult> => {
+    const person = { id: "local", name: "Alex" };
+    const channelId = randomUUID();
+    const promptsBefore = prompts().length;
+    await runCauseEffect(
+      agents.channels.command(
+        {
+          type: "save",
+          operationId: randomUUID(),
+          channelId,
+          draft: { name: text, title: "", instructions: "", members: [{ agentId: agent.id }], leadAgentId: agent.id },
+        },
+        person,
+      ),
+    );
+    await runCauseEffect(
+      agents.channels.command(
+        {
+          type: "send",
+          operationId: randomUUID(),
+          channelId,
+          text,
+          recipientAgentId: agent.id,
+          replyToMessageId: null,
+          attachmentDraftIds: [],
+        },
+        person,
+      ),
+    );
+    const task = await waitFor(`the channel task "${text}" to end`, () =>
+      agents.channels.store.tasks(channelId).find((item) => ["completed", "failed", "paused"].includes(item.state)),
+    );
+    await waitFor("the agent to be idle", () => idle(agent.id));
+    const reply = agents.channels.store.messages(channelId).findLast((entry) => entry.author.kind === "agent");
+    return {
+      state: task.state,
+      error: task.error,
+      reply: reply?.message.text ?? null,
+      replyStatus: reply?.message.status ?? null,
+      turns: prompts().length - promptsBefore,
+    };
+  };
+  const blocked = await runInChannel("HOOK-BLOCK in a channel");
+  report.channelCases["HOOK-BLOCK"] = blocked;
+  if (
+    blocked.state !== "failed" ||
+    blocked.error !== PROMPT_BLOCK ||
+    blocked.replyStatus !== "failed" ||
+    !blocked.reply?.startsWith(`${PROMPT_BLOCK}\n\n\nOriginal prompt: `) ||
+    blocked.turns !== 1
+  )
+    report.failures.push(`a blocked prompt in a channel: ${JSON.stringify(blocked)}.`);
+  for (const mode of ["HOOK-QUOTE", "HOOK-ECHO"]) {
+    const answered = await runInChannel(`${mode} in a channel`);
+    report.channelCases[mode] = answered;
+    if (answered.state !== "completed" || answered.error !== null || answered.replyStatus !== "completed")
+      report.failures.push(`a model answer with the text of a block, ${mode}: ${JSON.stringify(answered)}.`);
+  }
+
+  const settingsFile = join(claudeConfig, "settings.json");
+  const addressSources = [
+    { source: "account", host: "openrouter.ai" },
+    { source: "environment", host: "openrouter.ai" },
+    { source: "both", host: "openrouter.ai" },
+    { source: "environment", host: "claude-gateway.platform.internal.example.com" },
+  ] as const;
+  const setAddress = ({ source, host }: (typeof addressSources)[number]) => {
+    const address = `https://${host}/api`;
+    writeFileSync(
+      settingsFile,
+      JSON.stringify(source === "environment" ? {} : { env: { ANTHROPIC_BASE_URL: address } }),
+    );
+    if (source === "account") delete process.env.ANTHROPIC_BASE_URL;
+    else process.env.ANTHROPIC_BASE_URL = address;
+  };
+  for (const addressSource of addressSources) {
+    const { source, host } = addressSource;
+    const label = `${source} ${host}`;
+    setAddress(addressSource);
+    const payer = await runCauseEffect(
+      agents.createAgent({
+        name: `Payer ${label}`,
+        description: "Checks a service that refuses a request for its balance.",
+        avatarSeed: source,
+        avatarHue: null,
+        initialMessage: `First message with the address of the ${label}.`,
+        provider: "claude",
+        model: CLAUDE_MODEL,
+      }),
+    );
+    await waitFor("the first turn of the payer to end", () => idle(payer.id));
+    const payerThread = store.list().find((item) => item.id === payer.id)?.threadId;
+    if (!payerThread) throw new Error("The payer has no chat thread.");
+    for (const [text, detail] of Object.entries(PAYMENT_ERRORS)) {
+      const errorsBefore = errors.length;
+      await runCauseEffect(agents.sendMessage({ agentId: payer.id, text }));
+      const delivery = await waitFor(`the message "${text}" to fail`, () => {
+        const found = agents.listQueue(payer.id).deliveries.find((item) => item.text === text);
+        return found && ["completed", "failed", "interrupted", "cancelled"].includes(found.status) && idle(payer.id)
+          ? found
+          : null;
+      });
+      const messages = database.readConversationPage(payer.id, payerThread, { type: "latest" }, 200).messages;
+      const start = messages.findLastIndex((message) => message.author === "user" && message.text === text);
+      const result: PaymentCaseResult = {
+        status: delivery.status,
+        error: errors.slice(errorsBefore).find((error) => error.agentId === payer.id)?.message ?? null,
+        notice: messages.slice(start + 1).findLast((message) => message.author === "system")?.text ?? null,
+      };
+      report.paymentCases[`${text} ${label}`] = result;
+      const [lead = ""] = sourceText(
+        source === "account"
+          ? "error.provider.claudeCustomEndpointAccountBilling"
+          : "error.provider.claudeCustomEndpointBilling",
+        { host, detail: "" },
+      ).split("\n");
+      const shownLead = lead.length < 400 ? `${lead}\n` : "";
+      const shownDetail = result.error?.slice(shownLead.length) ?? "";
+      if (
+        result.status !== "failed" ||
+        result.error === null ||
+        result.notice !== result.error ||
+        userErrorMessage(result.error, "") !== result.error ||
+        !result.error.startsWith(shownLead) ||
+        !(shownDetail === detail || (shownDetail.endsWith("…") && detail.startsWith(`${shownDetail.slice(0, -1)} `)))
+      )
+        report.failures.push(`a refusal for the balance, ${text} ${label}: ${JSON.stringify(result)}.`);
+    }
+  }
   report.passed = report.failures.length === 0;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

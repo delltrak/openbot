@@ -1,17 +1,24 @@
 import type { MessagingStatusTexts } from "@openbot/contracts/ipc";
 import { createFormat } from "@openbot/i18n/format";
-import { localizeSourceText, sourceText, sourceTranslateFor } from "@openbot/i18n/source";
+import { sourceText } from "@openbot/i18n/source";
+import { localizeSourceText, sourceTranslateFor } from "@openbot/i18n/source-languages";
 import { redactSecrets } from "@openbot/logging";
-import { isJidGroup } from "@openbot/whatsapp/baileys";
 import type { PendingFinal } from "../messaging-status-posts";
 import type { MessagingConnectionRecord } from "../messaging-store";
 import { chatFailureReason, type MessageTarget } from "../messaging-types";
 import type { WhatsAppConnect } from "./whatsapp-connect";
-import { userJid } from "./whatsapp-events";
 import { GROUP_FAILURE_PREFIX } from "./whatsapp-loop-guard";
 
+function isGroupJid(jid: string): boolean {
+  return jid.endsWith("@g.us");
+}
+
 function safeReason(reason: string | null | undefined): string {
-  if (reason === sourceText("status.messaging.stalled") || reason === sourceText("status.messaging.busy"))
+  if (
+    reason === sourceText("status.messaging.stalled") ||
+    reason === sourceText("status.messaging.busy") ||
+    reason === sourceText("status.messaging.answerNotPosted")
+  )
     return reason;
   return chatFailureReason(reason) ?? sourceText("status.messaging.failed");
 }
@@ -79,7 +86,7 @@ export function whatsAppFailureNotice(
   const busy = failure.reason === sourceText("status.messaging.busy");
   const notice =
     texts?.[busy ? "busy" : "failed"] ||
-    (isJidGroup(platformChannelId) && !busy
+    (isGroupJid(platformChannelId) && !busy
       ? sourceTranslateFor(locale)("status.messaging.whatsappGroupFailed")
       : localizeSourceText(safeReason(failure.reason), locale));
   if (failure.destination === "chat") return { target, text: redactSecrets(notice) };
@@ -93,7 +100,7 @@ export function whatsAppFailureNotice(
     timeZoneName: "short",
   });
   return {
-    target: { platformChannelId: userJid(workspaceId), replyThreadId: null },
+    target: { platformChannelId: `${workspaceId}@s.whatsapp.net`, replyThreadId: null },
     text: redactSecrets(`${GROUP_FAILURE_PREFIX}${group} · ${time}\n${notice}`),
   };
 }

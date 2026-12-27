@@ -28,8 +28,10 @@ import {
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { agentTint } from "../agents/agent-tint";
 import { ImportResult } from "./AgentImportView";
 import { HERMES_PATH } from "./hermes-logo-shape";
+import { ImportAlert, toggled } from "./import-parts";
 
 export type HermesImportPhase = "reading" | "missing" | "review" | "importing" | "done";
 
@@ -91,7 +93,7 @@ export function HermesImportView(props: HermesImportViewProps) {
       </Show>
       <Show when={props.phase === "missing"}>
         <Show when={props.error}>
-          <HermesAlert title={t("import.hermes.readFailed")} description={sourceText(props.error ?? "")} />
+          <ImportAlert title={t("import.hermes.readFailed")} description={sourceText(props.error ?? "")} />
         </Show>
         <div class="storage-message">
           <TriangleAlert class="storage-message-icon" aria-hidden="true" />
@@ -130,8 +132,6 @@ export function HermesImportView(props: HermesImportViewProps) {
     </div>
   );
 }
-
-type RerunChoice = "update" | "leave";
 
 function HermesReview(props: {
   preview: HermesImportPreview;
@@ -199,7 +199,7 @@ function HermesReview(props: {
       </section>
 
       <Show when={props.error}>
-        <HermesAlert title={t("import.review.startFailed")} description={sourceText(props.error ?? "")} />
+        <ImportAlert title={t("import.review.startFailed")} description={sourceText(props.error ?? "")} />
       </Show>
 
       <For each={props.preview.profiles}>
@@ -212,6 +212,7 @@ function HermesReview(props: {
               <div class="agent-import-profile-head">
                 <Checkbox
                   checked={!excluded().has(profile.key)}
+                  tint={agentTint({ avatarSeed: `hermes-${profile.key}`, avatarHue: null })}
                   disabled={props.importing}
                   aria-label={t("import.review.importItem", { name: profile.name })}
                   onChange={(event) => setExcluded(toggled(excluded(), profile.key, !event.currentTarget.checked))}
@@ -256,14 +257,14 @@ function HermesReview(props: {
                     >
                       <SlidingTabs.List aria-label={t("import.hermes.rerunLabel", { name: agent().name })}>
                         <SlidingTabs.Trigger
-                          value={"update" satisfies RerunChoice}
+                          value="update"
                           disabled={props.importing}
                           aria-label={t("import.hermes.updateFor", { name: agent().name })}
                         >
                           {t("import.hermes.update")}
                         </SlidingTabs.Trigger>
                         <SlidingTabs.Trigger
-                          value={"leave" satisfies RerunChoice}
+                          value="leave"
                           disabled={props.importing}
                           aria-label={t("import.hermes.leaveFor", { name: agent().name })}
                         >
@@ -326,6 +327,11 @@ function HermesReview(props: {
         }}
       </For>
 
+      <Show when={props.importing}>
+        <p class="storage-summary-caption" role="status">
+          {t("import.hermes.waitForResult")}
+        </p>
+      </Show>
       <div class="agent-import-actions">
         <Button type="button" variant="ghost" disabled={props.importing} onClick={() => props.onCancel()}>
           {t("common.cancel")}
@@ -420,23 +426,4 @@ function itemDetail(item: HermesImportItem, t: AppTranslate, format: AppFormat):
     default:
       return null;
   }
-}
-
-function HermesAlert(props: { title: string; description: string }) {
-  return (
-    <div class="storage-message" role="alert">
-      <TriangleAlert class="storage-message-icon" aria-hidden="true" />
-      <div>
-        <p class="storage-message-title">{props.title}</p>
-        <p class="storage-message-description">{props.description}</p>
-      </div>
-    </div>
-  );
-}
-
-function toggled(set: ReadonlySet<string>, key: string, on: boolean): ReadonlySet<string> {
-  const next = new Set(set);
-  if (on) next.add(key);
-  else next.delete(key);
-  return next;
 }

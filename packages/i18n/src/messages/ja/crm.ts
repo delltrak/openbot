@@ -276,6 +276,10 @@ export const messages = {
   "crm.review.noMatch": "一致する提案はありません",
   "crm.review.reject": "却下",
   "crm.review.approve": "承認",
+  "crm.review.approveAll": "すべて承認",
+  "crm.review.approveAllTitle": { other: "{count} 件の提案を承認しますか？" },
+  "crm.review.approveAllBody":
+    "CRM は古いものから 1 件ずつ適用します。適用できない提案で停止し、残りはリストに残ります。",
   "crm.review.suggests": "{agent} の提案：{change}",
   "crm.access.button": { other: "エージェント {count} 件" },
   "crm.access.title": "CRM を読み取り、変更を提案できるエージェント",
@@ -342,7 +346,6 @@ export const messages = {
   "crm.source.skippedLimit": "CRM の上限を超過: {rows}",
   "crm.source.syncNow": "今すぐ同期",
   "crm.connectors.title": "コネクタ",
-  "crm.connectors.search": "コネクタを検索",
   "crm.connectors.synced": "{time}に同期",
   "crm.source.disconnect": "接続を解除",
   "crm.source.disconnectTitle": "{source} の接続を解除しますか？",

@@ -1,4 +1,4 @@
-import type { AttachmentSummary, ConversationMessage } from "@openbot/contracts/ipc";
+import type { AttachmentSummary, ConversationMessage, ThreadModelChoice } from "@openbot/contracts/ipc";
 import { parseRoutineRunConversationEventItemType, routineRunConversationEventItemType } from "@openbot/contracts/ipc";
 import { Effect, Schema } from "effect";
 import type { AgentThreadRecord, AgentThreadStore } from "./agent-threads/agent-thread-store";
@@ -16,9 +16,11 @@ export interface HistoryThread {
   titleSource: "auto" | "agent" | "user";
   origin: "user" | "agent";
   archived: boolean;
+  listed: boolean;
   routineId: string | null;
   messages: ConversationMessage[];
   preview?: string;
+  model?: ThreadModelChoice;
 }
 
 export interface HistoryFile {
@@ -46,10 +48,11 @@ export interface AgentHistoryTransferOptions {
   threads: AgentThreadStore;
   mailbox: Pick<
     MailboxStore,
-    "resolveAttachment" | "stageGeneratedCopy" | "persistGeneratedAttachmentsWith" | "discardStagedGeneratedAttachments"
+    "resolveAttachment" | "stageGenerated" | "persistGeneratedAttachmentsWith" | "discardStagedGeneratedAttachments"
   >;
   mainThread(agentId: string): string;
   registerTaskThread(agentId: string, threadId: string): void;
+  threadModel(threadId: string): ThreadModelChoice | null;
 }
 
 export class AgentHistoryTransfer {
@@ -70,6 +73,7 @@ export class AgentHistoryTransfer {
           titleSource: "auto",
           origin: "user",
           archived: false,
+          listed: true,
           routineId: null,
           messages,
         });
@@ -77,7 +81,9 @@ export class AgentHistoryTransfer {
     for (const record of this.#options.threads.list(agentId)) {
       const messages = this.#messages(record.threadId);
       if (messages.length === 0) continue;
-      threads.push(sideThread(record, messages));
+      const listed =
+        !this.#options.threads.hiddenUntilOpened(record.threadId) || this.#options.threads.wasOpened(record.threadId);
+      threads.push(sideThread(record, listed, messages, this.#options.threadModel(record.threadId)));
     }
     return threads;
   }
@@ -105,10 +111,11 @@ export class AgentHistoryTransfer {
         origin: thread.origin,
         title: thread.title,
         titleSource: thread.titleSource === "user" ? "agent" : thread.titleSource,
-        ...(routineId ? { routineId } : {}),
+        ...(routineId ? { routineId, listed: thread.listed } : {}),
       });
       if (thread.titleSource === "user") options.threads.rename(record.threadId, thread.title);
-      if (thread.archived) options.threads.close(record.taskId);
+      const lostRoutine = Boolean(thread.routineId) && !routineId;
+      if (thread.archived || lostRoutine) options.threads.close(record.taskId);
       options.registerTaskThread(agentId, record.threadId);
       return record.threadId;
     });
@@ -122,7 +129,7 @@ export class AgentHistoryTransfer {
           const file = input.files.get(attachment.id);
           if (!file || copies.has(attachment.id)) continue;
           const copy = yield* options.mailbox
-            .stageGeneratedCopy({ ...file, sourcePath: file.path, ownerAgentId: agentId, ownerThreadId: threadId })
+            .stageGenerated({ ...file, sourcePath: file.path, ownerAgentId: agentId, ownerThreadId: threadId })
             .pipe(Effect.mapError((failure) => new AgentHistoryTransferFailed({ cause: failure.cause })));
           staged.push(copy.id);
           copies.set(attachment.id, copy);
@@ -150,19 +157,26 @@ export class AgentHistoryTransfer {
         .prepare("SELECT message_json FROM projection_thread_messages WHERE thread_id = ? ORDER BY ordinal, message_id")
         .all(threadId),
     );
-    return rows.map((row) => decodeConversationMessageJson(requiredStringColumn(row, "message_json")));
+    return rows.flatMap((row) => decodeConversationMessageJson(requiredStringColumn(row, "message_json")));
   }
 }
 
-function sideThread(record: AgentThreadRecord, messages: ConversationMessage[]): HistoryThread {
+function sideThread(
+  record: AgentThreadRecord,
+  listed: boolean,
+  messages: ConversationMessage[],
+  model: ThreadModelChoice | null,
+): HistoryThread {
   return {
     main: false,
     title: record.title,
     titleSource: record.titleSource,
     origin: record.origin,
     archived: record.closedAt !== null,
+    listed,
     routineId: record.routineId,
     messages,
+    ...(model ? { model } : {}),
   };
 }
 

@@ -707,7 +707,7 @@ export const ServerDrawerContent = memo(function ServerDrawerContent({
             onNavigate("/settings");
           }}
         >
-          <ProfileAvatar neutral name={displayName} imageUrl={avatarUrl} size={36} />
+          <ProfileAvatar name={displayName} imageUrl={avatarUrl} size={36} />
           <View className="min-w-0 flex-1">
             <Typography.Paragraph className="font-semibold" numberOfLines={1} style={typeScale.preview}>
               {displayName}
@@ -809,7 +809,7 @@ function DrawerServerTools({
     marketplace: { icon: Store, label: t("mobile.app.route.marketplace") },
     usage: { icon: ChartArea, label: t("mobile.app.route.usage"), value: values.usage },
     library: { icon: GalleryVerticalEnd, label: t("mobile.app.route.library") },
-    providers: { icon: Sparkles, label: t("mobile.server.route.providers") },
+    providers: { icon: Sparkles, label: t("mobile.server.settings.providers") },
     remoteDesktop:
       remoteDesktop === "hidden"
         ? null

@@ -4,19 +4,16 @@ import type { SessionUpdate } from "@agentclientprotocol/sdk";
 export interface AcpParams {
   sessionId?: string;
   cwd?: string;
-  additionalDirectories?: string[];
   mcpServers?: { name: string; type?: string; url?: string; headers?: { name: string; value: string }[] }[];
   prompt?: { type: string; text?: string }[];
   configId?: string;
   value?: string;
+  type?: string;
   modelId?: string;
   text?: string;
-  interjectionId?: string;
-  content?: { type: string; text?: string; mimeType?: string }[];
-  clientCapabilities?: {
-    _meta?: { "opencode/child-session-updates"?: boolean };
-    session?: { promptSuggestions?: unknown };
-  };
+  yolo_mode?: boolean;
+  auto_mode?: boolean;
+  content?: { type: string; text?: string }[];
 }
 
 export interface AcpRequest {
@@ -64,6 +61,32 @@ export function logEntry(entry: Readonly<Record<string, LogValue>>): void {
   if (path) appendFileSync(path, `${JSON.stringify(entry)}${NL}`);
 }
 
+export function promptText(request: AcpRequest): string {
+  return (request.params.prompt ?? [])
+    .map((block) => block.text ?? "")
+    .join("")
+    .replace(/^[\s\S]*<\/openbot-developer-instructions>/u, "")
+    .trim();
+}
+
+export async function mcpRequest(
+  server: NonNullable<AcpParams["mcpServers"]>[number],
+  method: string,
+  params: unknown,
+  id = 1,
+): Promise<{ text: string; contentType: string | null }> {
+  const response = await fetch(server.url ?? "", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...Object.fromEntries((server.headers ?? []).map(({ name, value }) => [name, value])),
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+  });
+  return { text: await response.text(), contentType: response.headers.get("content-type") };
+}
+
 export function serveFakeAcpAgent(
   handlers: Readonly<Record<string, AcpHandler>>,
   options: {
@@ -71,6 +94,7 @@ export function serveFakeAcpAgent(
     onNotification?: (method: string, params: AcpParams) => void;
   } = {},
 ): void {
+  if (process.argv.includes("sessions")) process.exit(0);
   const write = (message: OutgoingMessage) =>
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}${NL}`);
   const asked = new Map<string, (result: unknown) => void>();

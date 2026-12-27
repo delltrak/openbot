@@ -1,11 +1,14 @@
-import type { QueueDelivery } from "@openbot/contracts/ipc";
+export interface SlotHead {
+  createdAt: string;
+  fromPerson: boolean;
+}
 
 export interface TurnSlotsOptions {
   limit(): number | null;
   lanes(): readonly string[];
   isRunning(lane: string): boolean;
   isWaiting(lane: string): boolean;
-  head(lane: string): QueueDelivery | null;
+  head(lane: string): SlotHead | null;
 }
 
 export class TurnSlots {
@@ -16,53 +19,53 @@ export class TurnSlots {
     this.#options = options;
   }
 
-  round<T>(check: () => T): T {
-    if (this.#round) return check();
-    this.#round = { lanes: null, running: new Map(), waiting: new Map(), heads: new Map() };
+  round<T>(check: (reads: RoundReads) => T): T {
+    if (this.#round) return check(this.#round);
+    const reads: RoundReads = { lanes: null, running: new Map(), waiting: new Map(), heads: new Map() };
+    this.#round = reads;
     try {
-      return check();
+      return check(reads);
     } finally {
       this.#round = null;
     }
   }
 
   mayStart(lane: string): boolean {
-    return this.round(() => this.#mayStart(lane));
+    return this.round((reads) => this.#mayStart(lane, reads));
   }
 
-  #mayStart(lane: string): boolean {
+  #mayStart(lane: string, reads: RoundReads): boolean {
     const limit = this.#options.limit();
     if (limit === null) return true;
-    const lanes = this.#lanes();
-    const free = limit - lanes.filter((id) => this.#isRunning(id)).length;
+    const lanes = this.#lanes(reads);
+    const free = limit - lanes.filter((id) => this.#isRunning(id, reads)).length;
     if (free <= 0) return false;
-    const head = this.#head(lane);
+    const head = this.#head(lane, reads);
     if (!head) return true;
     let ahead = 0;
     for (const other of lanes) {
-      if (other === lane || this.#isRunning(other) || !this.#isWaiting(other)) continue;
-      const otherHead = this.#head(other);
+      if (other === lane || this.#isRunning(other, reads) || !this.#isWaiting(other, reads)) continue;
+      const otherHead = this.#head(other, reads);
       if (otherHead && startsBefore(otherHead, other, head, lane)) ahead += 1;
     }
     return ahead < free;
   }
 
-  #lanes(): readonly string[] {
-    if (!this.#round) return this.#options.lanes();
-    this.#round.lanes ??= this.#options.lanes();
-    return this.#round.lanes;
+  #lanes(reads: RoundReads): readonly string[] {
+    reads.lanes ??= this.#options.lanes();
+    return reads.lanes;
   }
 
-  #isRunning(lane: string): boolean {
-    return readOnce(this.#round?.running, lane, (key) => this.#options.isRunning(key));
+  #isRunning(lane: string, reads: RoundReads): boolean {
+    return readOnce(reads.running, lane, (key) => this.#options.isRunning(key));
   }
 
-  #isWaiting(lane: string): boolean {
-    return readOnce(this.#round?.waiting, lane, (key) => this.#options.isWaiting(key));
+  #isWaiting(lane: string, reads: RoundReads): boolean {
+    return readOnce(reads.waiting, lane, (key) => this.#options.isWaiting(key));
   }
 
-  #head(lane: string): QueueDelivery | null {
-    return readOnce(this.#round?.heads, lane, (key) => this.#options.head(key));
+  #head(lane: string, reads: RoundReads): SlotHead | null {
+    return readOnce(reads.heads, lane, (key) => this.#options.head(key));
   }
 }
 
@@ -70,15 +73,14 @@ interface RoundReads {
   lanes: readonly string[] | null;
   running: Map<string, boolean>;
   waiting: Map<string, boolean>;
-  heads: Map<string, QueueDelivery | null>;
+  heads: Map<string, SlotHead | null>;
 }
 
-function readOnce<T extends boolean | QueueDelivery | null>(
-  reads: Map<string, T> | undefined,
+function readOnce<T extends boolean | SlotHead | null>(
+  reads: Map<string, T>,
   lane: string,
   read: (lane: string) => T,
 ): T {
-  if (!reads) return read(lane);
   const known = reads.get(lane);
   if (known !== undefined) return known;
   const value = read(lane);
@@ -86,10 +88,8 @@ function readOnce<T extends boolean | QueueDelivery | null>(
   return value;
 }
 
-function startsBefore(left: QueueDelivery, leftLane: string, right: QueueDelivery, rightLane: string): boolean {
-  const leftPerson = left.sender.kind === "user";
-  const rightPerson = right.sender.kind === "user";
-  if (leftPerson !== rightPerson) return leftPerson;
+function startsBefore(left: SlotHead, leftLane: string, right: SlotHead, rightLane: string): boolean {
+  if (left.fromPerson !== right.fromPerson) return left.fromPerson;
   if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt;
   return leftLane < rightLane;
 }

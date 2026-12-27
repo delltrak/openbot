@@ -20,6 +20,8 @@ export const messages = {
   "email.list.label": "Gesprekken",
   "email.list.empty": "Geen e-mail",
   "email.list.noMatch": "Geen e-mail gevonden",
+  "email.list.unsearchable":
+    "De mailserver van {mailboxes} kan geen e-mail doorzoeken. Zoek in de webmail van je e-mailprovider.",
   "email.list.clear": "Zoekopdracht en filters wissen",
   "email.list.loading": "E-mail laden",
 
@@ -217,6 +219,9 @@ export const messages = {
   "email.compose.send": "Versturen",
   "email.compose.sent": "Verstuurd",
   "email.compose.saveFailed": "Concept niet opgeslagen",
+  "email.compose.senderReplaced": "Verstuurd vanaf {address}",
+  "email.compose.senderReplacedHint":
+    "Gmail heeft {alias} niet gebruikt. Controleer in Gmail of het adres is toegevoegd en geverifieerd via Instellingen > Accounts > E-mail verzenden als.",
   "email.compose.failed": "Kan de e-mail niet versturen.",
   "email.compose.tooManyRecipients": "Gebruik maximaal {limit} adressen in Aan, Cc en Bcc.",
   "email.compose.invalidRecipients": "Corrigeer de rode adressen.",

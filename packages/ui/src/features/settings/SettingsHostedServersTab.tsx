@@ -17,7 +17,6 @@ import {
   ItemDescription,
   ItemGroup,
   ItemTitle,
-  Plus,
   PlushLoader,
   SettingsSection,
   Text,
@@ -25,14 +24,14 @@ import {
 } from "@openbot/ui";
 import { For, Show } from "solid-js";
 import { useText } from "../../text";
+import { BillingCountryPrompt } from "../billing/BillingCountryPrompt";
 import { configuredServerDescription } from "../billing/custom-server";
+import { HOSTED_SERVER_STATE_LABELS } from "./hosted-server-state-labels";
 import type { SettingsHostedServersStore } from "./stores/hosted-servers-store";
 
 interface SettingsHostedServersTabProps {
   store: SettingsHostedServersStore;
-  excludedServerIds?: readonly string[];
-  inBilling?: boolean;
-  onAddServer?: (() => void) | undefined;
+  excludedServerIds: readonly string[];
 }
 
 const PLAN_NAMES = {
@@ -40,18 +39,6 @@ const PLAN_NAMES = {
   standard: "settings.hostedServers.plan.standard.name",
   pro: "settings.hostedServers.plan.pro.name",
 } as const satisfies Record<BillingPlanId, AppTextKey>;
-
-const STATE_LABELS = {
-  awaiting_payment: "settings.hostedServers.state.awaitingPayment",
-  creating: "settings.hostedServers.state.creating",
-  starting: "settings.hostedServers.state.starting",
-  running: "settings.hostedServers.state.running",
-  stopping: "settings.hostedServers.state.stopping",
-  stopped: "settings.hostedServers.state.stopped",
-  waking: "settings.hostedServers.state.waking",
-  error: "settings.hostedServers.state.error",
-  deleted: "settings.hostedServers.state.deleted",
-} as const satisfies Record<HostedServerState, AppTextKey>;
 
 const STATE_VARIANTS: Record<
   HostedServerState,
@@ -71,7 +58,7 @@ const STATE_VARIANTS: Record<
 export function SettingsHostedServersTab(props: SettingsHostedServersTabProps) {
   const { t, format } = useText();
   const state = () => props.store.state;
-  const servers = () => state().servers.filter((server) => !props.excludedServerIds?.includes(server.serverId));
+  const servers = () => state().servers.filter((server) => !props.excludedServerIds.includes(server.serverId));
   const planEnded = (server: HostedServerSummary) => server.error === "plan_ended";
   const description = (server: HostedServerSummary) => {
     if (server.state === "awaiting_payment") return t("settings.hostedServers.paymentDescription");
@@ -95,20 +82,7 @@ export function SettingsHostedServersTab(props: SettingsHostedServersTabProps) {
   };
 
   return (
-    <SettingsSection
-      title={t(props.inBilling ? "billing.otherServers" : "settings.hostedServers.title")}
-      description={props.inBilling ? undefined : t("settings.hostedServers.description")}
-    >
-      <Show when={props.onAddServer}>
-        {(addServer) => (
-          <div class="hosted-servers-add">
-            <Button onClick={() => addServer()()}>
-              <Plus size={14} aria-hidden="true" />
-              {t("settings.hostedServers.add")}
-            </Button>
-          </div>
-        )}
-      </Show>
+    <SettingsSection title={t("billing.otherServers")}>
       <Text tone="muted" variant="caption">
         {t("settings.hostedServers.usageNote")}
       </Text>
@@ -147,7 +121,7 @@ export function SettingsHostedServersTab(props: SettingsHostedServersTabProps) {
                             : t(
                                 server.restoring
                                   ? "settings.hostedServers.state.restoring"
-                                  : STATE_LABELS[server.state],
+                                  : HOSTED_SERVER_STATE_LABELS[server.state],
                               )}
                         </Badge>
                       }
@@ -206,7 +180,7 @@ export function SettingsHostedServersTab(props: SettingsHostedServersTabProps) {
 
       <ConfirmDialog
         open={
-          state().pendingDelete !== null && !props.excludedServerIds?.includes(state().pendingDelete?.serverId ?? "")
+          state().pendingDelete !== null && !props.excludedServerIds.includes(state().pendingDelete?.serverId ?? "")
         }
         title={t("settings.hostedServers.deleteTitle", { name: state().pendingDelete?.name ?? "" })}
         description={t("settings.hostedServers.deleteDescription")}
@@ -228,6 +202,7 @@ export function SettingsHostedServersTab(props: SettingsHostedServersTabProps) {
           />
         </Field>
       </ConfirmDialog>
+      <BillingCountryPrompt gate={props.store.countryGate} />
     </SettingsSection>
   );
 }

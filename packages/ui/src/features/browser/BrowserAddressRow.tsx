@@ -1,3 +1,4 @@
+import { browserAddressUrl } from "@openbot/contracts/browser-address";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import {
   Button,
@@ -30,10 +31,10 @@ import { type BrowserFullViewProps, browserTabProfileLabel, browserTabStoppable 
 import { useBrowserPageCover } from "./browser-page-cover";
 import {
   type BrowserSuggestion,
-  browserAddressUrl,
   browserCompletion,
   browserDisplayUrl,
   browserSuggestions,
+  browserTabsInProfile,
 } from "./browser-suggestions";
 import { browserAriaShortcut } from "./browser-view-shortcuts";
 
@@ -97,7 +98,7 @@ export function BrowserAddressRow(props: {
     return browserSuggestions({
       typed: address.typed,
       completion,
-      tabs: props.view.tabs,
+      tabs: browserTabsInProfile(props.view.tabs, tab(), props.view.profileForTab),
       activeTabId: tab()?.id,
       history: props.view.history,
     });

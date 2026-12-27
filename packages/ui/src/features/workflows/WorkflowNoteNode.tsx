@@ -1,13 +1,13 @@
 import type { AppTextKey } from "@openbot/i18n";
-import { Bold, Button, LabelTooltipTrigger, StickyNote, Textarea, UserRoundPen } from "@openbot/ui";
-import { Show, untrack } from "solid-js";
+import { Button, LabelTooltipTrigger, StickyNote, Textarea, UserRoundPen } from "@openbot/ui";
+import { Show } from "solid-js";
 import { useText } from "../../text";
 import { Hint } from "./workflow-board";
 import {
-  ALIGN_ICONS,
-  ALIGNS,
+  AlignTool,
   asBoolean,
   asString,
+  BoldTool,
   type CanvasColor,
   COLORS,
   FONTS,
@@ -45,21 +45,12 @@ const NOTE_SIZES: readonly { value: NoteSize; label: AppTextKey; pixels: number 
   { value: "display", label: "workflow.note.size.extraLarge", pixels: 32 },
 ];
 
-export function NoteNode(props: { id: string; text?: string; tone?: NoteTone }) {
+export function NoteNode(props: { id: string }) {
   const { t } = useText();
   const id = () => props.id;
   const [writer] = useField(id, "authorName", "", asString);
-  const [text, setText] = useTextField(
-    id,
-    "text",
-    untrack(() => props.text ?? ""),
-  );
-  const [tone, setTone] = useField<NoteTone>(
-    id,
-    "tone",
-    untrack(() => props.tone ?? "yellow"),
-    isTone,
-  );
+  const [text, setText] = useTextField(id, "text", "");
+  const [tone, setTone] = useField<NoteTone>(id, "tone", "yellow", isTone);
   const [ink, setInk] = useField<CanvasColor>(id, "ink", "ink", isColor);
   const [font, setFont] = useField<TextFont>(id, "font", "sans", isFont);
   const [size, setSize] = useField<NoteSize>(id, "size", "2xl", oneOf(NOTE_SIZES.map((choice) => choice.value)));
@@ -119,29 +110,8 @@ export function NoteNode(props: { id: string; text?: string; tone?: NoteTone }) 
               )}
               onChange={setSize}
             />
-            <ToolbarChoice
-              name={t("workflow.text.align")}
-              value={align()}
-              choices={translated(t, ALIGNS)}
-              icon={(value) => {
-                const Icon = ALIGN_ICONS[value];
-                return <Icon aria-hidden="true" />;
-              }}
-              onChange={setAlign}
-            />
-            <Hint label={t("workflow.text.bold")}>
-              <LabelTooltipTrigger
-                as={Button}
-                variant="ghost"
-                size="icon-sm"
-                class="wfn-tool-action"
-                aria-label={t("workflow.text.bold")}
-                aria-pressed={bold() ? "true" : "false"}
-                onClick={() => setBold(!bold())}
-              >
-                <Bold />
-              </LabelTooltipTrigger>
-            </Hint>
+            <AlignTool value={align()} onChange={setAlign} />
+            <BoldTool value={bold()} onChange={setBold} />
             <Show when={writer()}>
               <ToolbarSeparator />
               <Hint label={author() ? t("workflow.note.hideAuthor") : t("workflow.note.showAuthor")}>

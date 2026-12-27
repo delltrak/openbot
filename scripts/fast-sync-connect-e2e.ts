@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DynamicRecord, isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
+import type { TeamClientKind } from "@openbot/contracts/team-protocol/client-kind-v1";
 import {
+  TEAM_COMPUTER_ONLY_CAPABILITIES,
   TEAM_WEB_CLIENT_PROTOCOL,
   teamCapabilitiesForProtocol,
   teamCapabilityLists,
@@ -23,19 +25,18 @@ import {
   teamProtocolV2AuthenticationTranscript,
 } from "@openbot/contracts/team-protocol/webrtc-framing";
 import type { ServerWebSocket } from "bun";
-import { plugin } from "bun";
 import { Effect } from "effect";
 import { createRemoteTeamPeer, type RemoteTeamConnectionUpdate } from "../packages/team-client/src/remote-peer";
 import { TeamWebRtcPayloadDecoder } from "../packages/team-client/src/webrtc-framing";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
-import type { TeamApiBrowser } from "../src/main/team-api/dependencies";
 import type { TeamApiServer as TeamApiServerType } from "../src/main/team-api-server";
+import { stubElectron } from "./electron-stub";
+import { idleAgentBrowser, idleTeamBrowser, unusedInCheck } from "./provider-fakes/host";
 
 const REPORT_DIRECTORY = join(process.cwd(), ".openbot-build", "fast-sync-connect-e2e");
 const REPORT_FILE = join(REPORT_DIRECTORY, "report.json");
@@ -59,42 +60,7 @@ const HOST_FINGERPRINTS = { localFingerprint: "host-fingerprint", remoteFingerpr
 
 delete process.env.ELECTRON_RENDERER_URL;
 
-plugin({
-  name: "fast-sync-connect-electron-boundary",
-  setup(build) {
-    class Inert {}
-    build.module("electron", () => ({
-      loader: "object",
-      exports: {
-        app: { getPath: () => tmpdir(), getVersion: () => APP_VERSION, isPackaged: false, on: () => undefined },
-        BrowserWindow: class extends Inert {
-          static getAllWindows() {
-            return [];
-          }
-        },
-        MessageChannelMain: class extends Inert {},
-        Notification: class extends Inert {
-          static isSupported() {
-            return false;
-          }
-        },
-        clipboard: {},
-        desktopCapturer: {},
-        dialog: {},
-        ipcMain: { handle: () => undefined, removeHandler: () => undefined, on: () => undefined },
-        nativeImage: {},
-        net: {},
-        powerMonitor: { on: () => undefined },
-        safeStorage: { isEncryptionAvailable: () => false },
-        screen: { getAllDisplays: () => [] },
-        session: {},
-        shell: { openExternal: async () => undefined },
-        systemPreferences: {},
-        webContents: { getAllWebContents: () => [] },
-      },
-    }));
-  },
-});
+stubElectron("fast-sync-connect-electron-boundary", APP_VERSION);
 
 const { RemoteConnectTrace } = await import("../src/main/remote-connect-trace");
 const { RemoteServerManager } = await import("../src/main/remote-server-manager");
@@ -299,7 +265,7 @@ class LoopbackLink {
 
   hostDisconnect(peerId: string): void {
     if (peerId !== this.peerId) return;
-    this.#drop();
+    this.cut();
   }
 
   clientConnect(hostId: string, token: string): void {
@@ -361,15 +327,11 @@ class LoopbackLink {
     if (peer) void Effect.runPromise(peer.dispose()).catch(() => undefined);
   }
 
-  #drop(): void {
+  cut(): void {
     const peerId = this.peerId;
     this.peerId = null;
     if (peerId) this.#endPeer(peerId);
     this.client.emit("disconnected", this.hostId);
-  }
-
-  cut(): void {
-    this.#drop();
   }
 
   async close(): Promise<void> {
@@ -517,6 +479,7 @@ class SharedHostLink {
   opens = 0;
   hostDisconnects = 0;
   holdConfirmation = false;
+  changeAuthReady: ((data: string) => Promise<string>) | null = null;
   earlyEvents = 0;
   holdPath: string | null = null;
   held: string | null = null;
@@ -525,6 +488,13 @@ class SharedHostLink {
   #holding = false;
 
   constructor(readonly host: HostContext) {}
+
+  issueTicket(clientPublicKey: string, sessionId: string = randomUUID()): { sessionId: string; ticket: string } {
+    const ticket = `ticket-${randomUUID()}`;
+    this.claims = { ...ownerClaims(this.host, clientPublicKey), sessionId };
+    this.tickets.set(ticket, this.claims);
+    return { sessionId, ticket };
+  }
 
   async open(connection: SharedPeerConnection): Promise<void> {
     if (this.peerId) await this.close();
@@ -579,13 +549,20 @@ class SharedHostLink {
 
   fromHost(peerId: string, channel: Channel, data: string | ArrayBuffer) {
     if (peerId !== this.peerId) return linkClosed();
-    const deliver = () => {
+    const deliver = (payload = data) => {
       if (this.peerId !== peerId) return;
       if (channel === "events" && this.#holding) this.earlyEvents += 1;
-      if (isString(data)) this.toClient.push({ channel, data, early: this.#holding });
+      if (isString(payload)) this.toClient.push({ channel, data: payload, early: this.#holding });
       const label = channel === "desktop" ? "openbot.remote-desktop.signal.v1" : TEAM_PROTOCOL_V2_CHANNELS[channel];
-      this.connection?.channels.get(label)?.onmessage?.({ data });
+      this.connection?.channels.get(label)?.onmessage?.({ data: payload });
     };
+    const changeAuthReady = this.changeAuthReady;
+    if (changeAuthReady && channel === "rpc" && isString(data) && authFrame(data)?.type === "auth-ready") {
+      this.changeAuthReady = null;
+      return Effect.sync(() => {
+        void changeAuthReady(data).then((payload) => setTimeout(() => deliver(payload), ROUND_TRIP_MS));
+      });
+    }
     if (this.holdConfirmation && channel === "rpc" && isString(data) && authFrame(data)?.type === "auth-confirmed") {
       this.holdConfirmation = false;
       return Effect.sync(() => {
@@ -604,7 +581,7 @@ class SharedHostLink {
       });
     }
     return Effect.sync(() => {
-      setTimeout(deliver, ROUND_TRIP_MS / 2);
+      setTimeout(() => deliver(), ROUND_TRIP_MS / 2);
     });
   }
 
@@ -643,62 +620,11 @@ const connectTrace = new RemoteConnectTrace(
 );
 const root = await mkdtemp(join(tmpdir(), "openbot-fast-sync-connect-"));
 const userData = join(root, "user-data");
-const unused = () => Effect.die(new Error("Not used by this check."));
-const agentBrowser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-const teamBrowser: TeamApiBrowser = {
-  listTabs: () => [],
-  getControlState: () => ({ sessions: [] }),
-  open: unused,
-  activate: unused,
-  navigate: unused,
-  reload: unused,
-  stop: unused,
-  answerPermission: unused,
-  takeUserControl: unused,
-  startTeach: unused,
-  stopTeach: () => [],
-  releaseUserControl: () => {},
-  releaseUserControlHeldBy: () => {},
-  releaseUserControlRefused: () => {},
-  close: unused,
-  capturePreview: unused,
-  setVisible: unused,
-  getDisplayState: () => ({ tabs: [], activeTabId: null }),
-  loadUrl: unused,
-  isPrivate: () => false,
-  startView: unused,
-  dispatchViewInput: unused,
-  copyViewSelection: unused,
-  answerViewDialog: unused,
-  importSignIn: unused,
-  answerHttpSignIn: unused,
-  changeElementNotes: unused,
-  takeElementNotes: unused,
-};
 const cipher = {
   encrypt: (value: string) => Buffer.from(value, "utf8"),
   decrypt: (value: Buffer) => value.toString("utf8"),
 };
-const centralAccount = { createTeamAuthTicket: unused, getEmail: () => "e2e@example.invalid" };
+const centralAccount = { createTeamAuthTicket: unusedInCheck, getEmail: () => "e2e@example.invalid" };
 
 const database = new OpenBotDatabase(userData);
 const agentStore = new AgentStore(userData, join(root, "home"), database);
@@ -720,6 +646,10 @@ interface FastSyncReport {
     desktop: Awaited<ReturnType<typeof measureDesktopEarlyEvents>>;
     shared: Awaited<ReturnType<typeof measureSharedPeerEarlyEvents>>;
   };
+  ticketChange?: Record<
+    "valid" | "wrong" | "extension" | "web",
+    Awaited<ReturnType<typeof measureSharedPeerTicketChange>>
+  >;
   inlineCapabilityAck?: Awaited<ReturnType<typeof measureSharedPeerInlineCapabilities>>;
   reductions?: { reconnectOpenToSynced: number; reconnectCutToSynced: number; coldConnect: number };
   security?: Awaited<ReturnType<typeof runSecurityCase>>[];
@@ -804,19 +734,19 @@ function startClient(host: HostContext, mode: Mode, label: string) {
         return { ticket, expiresAt: Date.now() + 60_000, signalUrl: "wss://signal.invalid/v1/connect" };
       }).pipe(Effect.delay(ROUND_TRIP_MS)),
     endSession: () => Effect.void,
-    createInvite: unused,
-    listInvites: unused,
-    previewInvite: unused,
-    acceptInvite: unused,
-    revokeInvite: unused,
-    listMembers: unused,
-    updateMember: unused,
-    removeMember: unused,
-    removeOwnedHost: unused,
-    setHostHidden: unused,
+    createInvite: unusedInCheck,
+    listInvites: unusedInCheck,
+    previewInvite: unusedInCheck,
+    acceptInvite: unusedInCheck,
+    revokeInvite: unusedInCheck,
+    listMembers: unusedInCheck,
+    updateMember: unusedInCheck,
+    removeMember: unusedInCheck,
+    removeOwnedHost: unusedInCheck,
+    setHostHidden: unusedInCheck,
     getPrincipalId: () => host.accountUserId,
     controlPlaneUrl: "https://account.invalid/",
-    downloadHostLogo: unused,
+    downloadHostLogo: unusedInCheck,
     transferDirectory: join(root, `${label}-client-transfers`),
   });
   transport.pinHostKey(host.serverId, host.publicKey);
@@ -972,7 +902,9 @@ function ackedThrough(frames: readonly { channel: Channel; data: string }[]): nu
   return through;
 }
 
-async function measureSharedPeerEarlyEvents(host: HostContext) {
+function startLoopbackSignal(name: string) {
+  const sockets = new Set<ServerWebSocket<{ id: number }>>();
+  const connectionId = `${name}-connection`;
   const signal = Bun.serve<{ id: number }>({
     port: 0,
     hostname: "127.0.0.1",
@@ -981,24 +913,30 @@ async function measureSharedPeerEarlyEvents(host: HostContext) {
       return new Response("upgrade required", { status: 426 });
     },
     websocket: {
+      open(socket: ServerWebSocket<{ id: number }>) {
+        sockets.add(socket);
+      },
+      close(socket: ServerWebSocket<{ id: number }>) {
+        sockets.delete(socket);
+      },
       message(socket: ServerWebSocket<{ id: number }>, message) {
-        const frame = jsonRecord(String(message));
-        if (frame?.type === "hello")
+        const type = jsonRecord(String(message))?.type;
+        if (type === "hello")
           socket.send(
             JSON.stringify({
               type: "ready",
               version: 1,
-              connectionId: "shared-connection",
-              resumeToken: "shared-resume",
+              connectionId,
+              resumeToken: `${name}-resume`,
               iceServers: [{ urls: "stun:127.0.0.1:9" }],
             }),
           );
-        if (frame?.type === "offer")
+        if (type === "offer")
           socket.send(
             JSON.stringify({
               type: "answer",
               version: 1,
-              connectionId: "shared-connection",
+              connectionId,
               channel: "team",
               sdp: sdpWithFingerprint(SHARED_HOST_FINGERPRINT),
             }),
@@ -1006,6 +944,11 @@ async function measureSharedPeerEarlyEvents(host: HostContext) {
       },
     },
   });
+  return { signal, sockets };
+}
+
+async function measureSharedPeerEarlyEvents(host: HostContext) {
+  const { signal } = startLoopbackSignal("shared");
   const link = new SharedHostLink(host);
   sharedLink = link;
   const updates: RemoteTeamConnectionUpdate[] = [];
@@ -1015,12 +958,7 @@ async function measureSharedPeerEarlyEvents(host: HostContext) {
     {
       current: {
         async getBootstrap(_hostId, clientPublicKey) {
-          const sessionId = randomUUID();
-          const ticket = `ticket-${randomUUID()}`;
-          const claims = { ...ownerClaims(host, clientPublicKey), sessionId };
-          link.tickets.set(ticket, claims);
-          link.claims = claims;
-          return { sessionId, signalUrl: `ws://127.0.0.1:${signal.port}/`, ticket };
+          return { ...link.issueTicket(clientPublicKey), signalUrl: `ws://127.0.0.1:${signal.port}/` };
         },
         async endSession() {},
         async onConnectionUpdate(update) {
@@ -1044,22 +982,20 @@ async function measureSharedPeerEarlyEvents(host: HostContext) {
     ),
     delay(EARLY_EVENT_WAIT_MS * 2).then(() => "timeout"),
   ]);
-  const toClient = () => link.toClient;
-  const toHost = () => link.toHost;
-  const earlySequences = toClient().flatMap((frame) => {
+  const earlySequences = link.toClient.flatMap((frame) => {
     const sequence = frame.channel === "events" && frame.early ? eventSequence(frame.data) : null;
     return sequence === null ? [] : [sequence];
   });
   const lastEarly = Math.max(0, ...earlySequences);
-  const replayed = await waitFor(() => ackedThrough(toHost()) >= lastEarly, EARLY_EVENT_WAIT_MS);
+  const replayed = await waitFor(() => ackedThrough(link.toHost) >= lastEarly, EARLY_EVENT_WAIT_MS);
   await delay(500);
   const outcome = {
     connected,
-    earlyFrames: toClient().filter((frame) => frame.channel === "events" && frame.early).length,
+    earlyFrames: link.toClient.filter((frame) => frame.channel === "events" && frame.early).length,
     earlySequences,
     replayed,
-    ackedThrough: ackedThrough(toHost()),
-    eventsDelivered: toClient().flatMap((frame) => {
+    ackedThrough: ackedThrough(link.toHost),
+    eventsDelivered: link.toClient.flatMap((frame) => {
       const sequence = frame.channel === "events" ? eventSequence(frame.data) : null;
       return sequence === null ? [] : [sequence];
     }),
@@ -1076,40 +1012,72 @@ async function measureSharedPeerEarlyEvents(host: HostContext) {
   return outcome;
 }
 
-async function measureSharedPeerInlineCapabilities(host: HostContext) {
-  const signal = Bun.serve<{ id: number }>({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch(request, bunServer) {
-      if (bunServer.upgrade(request, { data: { id: 1 } })) return undefined;
-      return new Response("upgrade required", { status: 426 });
-    },
-    websocket: {
-      message(socket: ServerWebSocket<{ id: number }>, message) {
-        const frame = jsonRecord(String(message));
-        if (frame?.type === "hello")
-          socket.send(
-            JSON.stringify({
-              type: "ready",
-              version: 1,
-              connectionId: "shared-inline-cap-connection",
-              resumeToken: "shared-inline-cap-resume",
-              iceServers: [{ urls: "stun:127.0.0.1:9" }],
-            }),
-          );
-        if (frame?.type === "offer")
-          socket.send(
-            JSON.stringify({
-              type: "answer",
-              version: 1,
-              connectionId: "shared-inline-cap-connection",
-              channel: "team",
-              sdp: sdpWithFingerprint(SHARED_HOST_FINGERPRINT),
-            }),
-          );
+function offeredStudioCapabilities(link: SharedHostLink): string[] {
+  return link.toHost.flatMap(({ data }) => {
+    const frame = authFrame(data);
+    const offered = frame?.type === "auth-complete" ? frame.compatibilityRequest?.capabilities : undefined;
+    return (offered ?? []).filter((capability) => TEAM_COMPUTER_ONLY_CAPABILITIES.has(capability));
+  });
+}
+
+async function measureSharedPeerTicketChange(
+  host: HostContext,
+  hostSignature: "valid" | "wrong",
+  clientKind: TeamClientKind = "phone",
+) {
+  const { signal, sockets } = startLoopbackSignal("shared-ticket");
+  const link = new SharedHostLink(host);
+  sharedLink = link;
+  const sessionId = randomUUID();
+  let tickets = 0;
+  const peer = createRemoteTeamPeer(
+    {
+      current: {
+        async getBootstrap(_hostId, clientPublicKey) {
+          tickets += 1;
+          return { ...link.issueTicket(clientPublicKey, sessionId), signalUrl: `ws://127.0.0.1:${signal.port}/` };
+        },
+        async endSession() {},
+        async onConnectionUpdate() {},
+        async onTeamEvent() {},
+        async onSyncEvent() {},
       },
     },
-  });
+    { clientKind, hostProtocols: { get: () => TEAM_PROTOCOL_V10, set: () => undefined } },
+  );
+  let ticketsAtAuthReady = 0;
+  link.changeAuthReady = async (data) => {
+    for (const socket of sockets) socket.send(JSON.stringify({ type: "go-away", version: 1, withinMs: 1 }));
+    await waitFor(() => tickets > 1, SECURITY_WAIT_MS);
+    ticketsAtAuthReady = tickets;
+    const frame = authFrame(data);
+    if (hostSignature === "valid" || frame?.type !== "auth-ready") return data;
+    return encodeTeamProtocolV2Frame({ ...frame, hostNonce: frame.clientNonce });
+  };
+  const connect = peer
+    .execute({ id: "shared-ticket-connect", type: "connect", hostId: host.serverId, hostPublicKey: host.publicKey })
+    .then(
+      (response) => (response.ok ? "connected" : "refused"),
+      () => "refused",
+    );
+  const connected = await Promise.race([connect, delay(EARLY_EVENT_WAIT_MS * 2).then(() => "timeout")]);
+  const completions = link.toHost.filter((frame) => authFrame(frame.data)?.type === "auth-complete").length;
+  const outcome = {
+    connected,
+    ticketsAtAuthReady,
+    completions,
+    opens: link.opens,
+    studioCapabilities: offeredStudioCapabilities(link),
+  };
+  await Promise.race([peer.dispose().catch(() => undefined), delay(SECURITY_WAIT_MS)]);
+  await link.close();
+  sharedLink = null;
+  signal.stop(true);
+  return outcome;
+}
+
+async function measureSharedPeerInlineCapabilities(host: HostContext) {
+  const { signal } = startLoopbackSignal("shared-inline-cap");
   const link = new SharedHostLink(host);
   sharedLink = link;
   let knownProtocol: number | undefined = TEAM_PROTOCOL_V10;
@@ -1118,12 +1086,7 @@ async function measureSharedPeerInlineCapabilities(host: HostContext) {
     {
       current: {
         async getBootstrap(_hostId, clientPublicKey) {
-          const sessionId = randomUUID();
-          const ticket = `ticket-${randomUUID()}`;
-          const claims = { ...ownerClaims(host, clientPublicKey), sessionId };
-          link.tickets.set(ticket, claims);
-          link.claims = claims;
-          return { sessionId, signalUrl: `ws://127.0.0.1:${signal.port}/`, ticket };
+          return { ...link.issueTicket(clientPublicKey), signalUrl: `ws://127.0.0.1:${signal.port}/` };
         },
         async endSession() {},
         async onConnectionUpdate() {},
@@ -1424,7 +1387,7 @@ try {
       }),
     );
   }
-  agents = new AgentService({ store: agentStore, mailbox, browser: agentBrowser, sidebarLayout: sidebar });
+  agents = new AgentService({ store: agentStore, mailbox, browser: idleAgentBrowser, sidebarLayout: sidebar });
   await runCauseEffect(team.configure("E2E Fast Sync Host", OWNER.username, OWNER.password));
   const ownerId = team.getOwnerMemberId();
   const identity = team.getIdentity();
@@ -1433,7 +1396,7 @@ try {
     store: team,
     agents,
     mailbox,
-    browser: teamBrowser,
+    browser: idleTeamBrowser,
     sidebarLayout: sidebar,
     appVersion: APP_VERSION,
     channels: agents.channels,
@@ -1457,6 +1420,11 @@ try {
   const desktopEarly = await measureDesktopEarlyEvents(host);
   const sharedEarly = await measureSharedPeerEarlyEvents(host);
   const sharedInlineCaps = await measureSharedPeerInlineCapabilities(host);
+  const ticketChange = await measureSharedPeerTicketChange(host, "valid");
+  const wrongSignature = await measureSharedPeerTicketChange(host, "wrong");
+  const extension = await measureSharedPeerTicketChange(host, "valid", "extension");
+  const web = await measureSharedPeerTicketChange(host, "valid", "web");
+  result.ticketChange = { valid: ticketChange, wrong: wrongSignature, extension, web };
   result.earlyEvents = { desktop: desktopEarly, shared: sharedEarly };
   result.inlineCapabilityAck = sharedInlineCaps;
   check(
@@ -1475,6 +1443,28 @@ try {
       sharedEarly.hostDisconnects === 0 &&
       !sharedEarly.states.includes("offline"),
     JSON.stringify(sharedEarly),
+  );
+
+  check(
+    "shared peer connects when it gets a new ticket during the handshake",
+    ticketChange.connected === "connected" && ticketChange.ticketsAtAuthReady === 2 && ticketChange.opens === 1,
+    JSON.stringify(ticketChange),
+  );
+  check(
+    "shared peer refuses a wrong host signature when it gets a new ticket during the handshake",
+    wrongSignature.connected !== "connected" &&
+      wrongSignature.ticketsAtAuthReady === 2 &&
+      wrongSignature.completions === 0,
+    JSON.stringify(wrongSignature),
+  );
+
+  check(
+    "only a web peer asks the host for App Studio data, not a phone or an extension",
+    [ticketChange, extension, web].every((outcome) => outcome.connected === "connected") &&
+      ticketChange.studioCapabilities.length === 0 &&
+      extension.studioCapabilities.length === 0 &&
+      web.studioCapabilities.length === TEAM_COMPUTER_ONLY_CAPABILITIES.size,
+    JSON.stringify({ phone: ticketChange, extension, web }),
   );
 
   const reconnectReduction = 1 - fast.fastestOpenToSyncedMs / legacy.fastestOpenToSyncedMs;

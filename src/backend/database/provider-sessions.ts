@@ -18,19 +18,6 @@ export interface ProviderSession {
   resumeCursor: string | null;
 }
 
-interface SessionRow {
-  id: string;
-  thread_id: string;
-  provider: AgentProviderId;
-  external_session_id: string;
-  model: string;
-  effort: string;
-  state: ProviderSession["state"];
-  created_at: string;
-  updated_at: string;
-  resume_cursor: string | null;
-}
-
 export interface ProviderSessionsOptions {
   core: DatabaseCore;
 }
@@ -46,7 +33,7 @@ export class ProviderSessions {
   }
 
   activeProviderSession(threadId: string, provider: AgentProviderId): ProviderSession | null {
-    const row = decodeSessionRow(
+    return decodeSessionRow(
       this.#core
         .statement(
           `SELECT id, thread_id, provider, external_session_id, model, effort, state,
@@ -57,7 +44,6 @@ export class ProviderSessions {
         )
         .get(threadId, provider),
     );
-    return row ? toProviderSession(row) : null;
   }
 
   listProviderSessions(threadId: string): ProviderSession[] {
@@ -73,12 +59,12 @@ export class ProviderSessions {
         .all(threadId),
     ).flatMap((row) => {
       const session = this.#knownProviderRow(row);
-      return session ? [toProviderSession(session)] : [];
+      return session ? [session] : [];
     });
   }
 
-  #knownProviderRow(row: DynamicRecord): SessionRow | null {
-    if (isAgentProvider(requiredStringColumn(row, "provider"))) return requiredSessionRow(row);
+  #knownProviderRow(row: DynamicRecord): ProviderSession | null {
+    if (isAgentProvider(requiredStringColumn(row, "provider"))) return sessionRow(row);
     const id = requiredStringColumn(row, "id");
     if (!this.#reportedUnknownProviders.has(id)) {
       this.#reportedUnknownProviders.add(id);
@@ -101,6 +87,24 @@ export class ProviderSessions {
     return databaseRows(
       this.#core.connection.prepare("SELECT DISTINCT external_session_id FROM projection_provider_sessions").all(),
     ).map((row) => requiredStringColumn(row, "external_session_id"));
+  }
+
+  agentOwnedProviderSessions(agentId: string): Array<Pick<ProviderSession, "provider" | "externalSessionId">> {
+    return databaseRows(
+      this.#core.connection
+        .prepare(
+          `SELECT session.provider, session.external_session_id
+           FROM projection_provider_sessions session
+           JOIN projection_threads thread ON thread.thread_id = session.thread_id
+           WHERE thread.agent_id = ?`,
+        )
+        .all(agentId),
+    ).flatMap((row) => {
+      const provider = requiredStringColumn(row, "provider");
+      return isAgentProvider(provider)
+        ? [{ provider, externalSessionId: requiredStringColumn(row, "external_session_id") }]
+        : [];
+    });
   }
 
   activeProviderSessionThreads(agentId: string): string[] {
@@ -201,8 +205,10 @@ export class ProviderSessions {
   }
 
   updateProviderSessionConfig(sessionId: string, threadId: string, model: string, effort: string): void {
+    const stored = this.listProviderSessions(threadId).find((session) => session.id === sessionId);
+    if (stored?.model === model && stored.effort === effort) return;
     this.#core.dispatch(
-      `provider-session:config:${sessionId}:${model}:${effort}`,
+      `provider-session:config:${sessionId}:${randomUUID()}`,
       [
         {
           aggregateType: "thread",
@@ -222,24 +228,12 @@ export class ProviderSessions {
   }
 }
 
-function toProviderSession(row: SessionRow): ProviderSession {
-  return {
-    id: row.id,
-    threadId: row.thread_id,
-    provider: row.provider,
-    externalSessionId: row.external_session_id,
-    model: row.model,
-    effort: row.effort,
-    state: row.state,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    resumeCursor: row.resume_cursor,
-  };
+function decodeSessionRow(value: unknown): ProviderSession | null {
+  const row = databaseRow(value);
+  return row ? sessionRow(row) : null;
 }
 
-function decodeSessionRow(value: unknown): SessionRow | null {
-  const row = databaseRow(value);
-  if (!row) return null;
+function sessionRow(row: DynamicRecord): ProviderSession {
   const provider = requiredStringColumn(row, "provider");
   const state = requiredStringColumn(row, "state");
   if (!isAgentProvider(provider)) throw new Error("Invalid provider column.");
@@ -248,20 +242,14 @@ function decodeSessionRow(value: unknown): SessionRow | null {
   }
   return {
     id: requiredStringColumn(row, "id"),
-    thread_id: requiredStringColumn(row, "thread_id"),
+    threadId: requiredStringColumn(row, "thread_id"),
     provider,
-    external_session_id: requiredStringColumn(row, "external_session_id"),
+    externalSessionId: requiredStringColumn(row, "external_session_id"),
     model: requiredStringColumn(row, "model"),
     effort: requiredStringColumn(row, "effort"),
     state,
-    created_at: requiredStringColumn(row, "created_at"),
-    updated_at: requiredStringColumn(row, "updated_at"),
-    resume_cursor: optionalStringColumn(row, "resume_cursor"),
+    createdAt: requiredStringColumn(row, "created_at"),
+    updatedAt: requiredStringColumn(row, "updated_at"),
+    resumeCursor: optionalStringColumn(row, "resume_cursor"),
   };
-}
-
-function requiredSessionRow(value: DynamicRecord): SessionRow {
-  const row = decodeSessionRow(value);
-  if (!row) throw new Error("Invalid provider session row.");
-  return row;
 }

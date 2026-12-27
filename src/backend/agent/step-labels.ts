@@ -7,8 +7,55 @@ import { bridgedToolName, getArray, getRecord, getString, isRecord, type ThreadI
 
 const QUOTE_LIMIT = 48;
 const SHELL_WRAPPER = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+['"]?/u;
-const PREFIX_WORDS = new Set(["sudo", "time", "nice", "command", "exec", "env", "nohup", "timeout", "&"]);
-const SETUP_PROGRAMS = new Set(["cd", "export", "set", "source", "set-location", "sl", "push-location", "pushd"]);
+const PREFIX_VALUE_OPTIONS = new Map<string, ReadonlySet<string>>([
+  [
+    "sudo",
+    new Set([
+      "-u",
+      "-g",
+      "-h",
+      "-p",
+      "-C",
+      "-D",
+      "-R",
+      "-T",
+      "-U",
+      "-r",
+      "-t",
+      "--user",
+      "--group",
+      "--host",
+      "--prompt",
+      "--chdir",
+    ]),
+  ],
+  ["time", new Set(["-f", "--format", "-o", "--output"])],
+  ["nice", new Set(["-n", "--adjustment"])],
+  ["command", new Set()],
+  ["exec", new Set(["-a"])],
+  ["env", new Set(["-u", "--unset", "-C", "--chdir"])],
+  ["nohup", new Set()],
+  ["timeout", new Set(["-s", "--signal", "-k", "--kill-after"])],
+  ["&", new Set()],
+]);
+const SETUP_PROGRAMS = new Set([
+  "cd",
+  "export",
+  "set",
+  "source",
+  "set-location",
+  "sl",
+  "push-location",
+  "pushd",
+  "popd",
+  "umask",
+  "ulimit",
+  "unset",
+  "shopt",
+  ".",
+  ":",
+  "true",
+]);
 const READ_PROGRAMS = new Set(["cat", "head", "tail", "less", "more", "bat", "sed", "awk", "jq", "wc", "file", "stat"]);
 const LIST_PROGRAMS = new Set(["ls", "find", "fd", "tree", "mdfind", "locate"]);
 const SEARCH_PROGRAMS = new Set(["rg", "grep", "ag", "ack", "git-grep"]);
@@ -84,8 +131,7 @@ function commandLabel(line: string): string | null {
   const command = line.trim().replace(SHELL_WRAPPER, "");
   for (const part of command.split(/&&|\|\||;|\n/u)) {
     const words = (part.split("|")[0] ?? "").match(/(?:'[^']*'|"[^"]*"|\S)+/gu) ?? [];
-    while (words.length > 0 && (PREFIX_WORDS.has(words[0] ?? "") || /^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[0] ?? "")))
-      words.shift();
+    dropPrefixWords(words);
     const first = words[0] ?? "";
     if (first.startsWith("@")) return sourceText("status.agent.commandRunningUnnamed");
     if (/^\$[\w:]+(?:=|$)/u.test(first) || first.startsWith("{")) continue;
@@ -94,6 +140,21 @@ function commandLabel(line: string): string | null {
     return programLabel(program, words.slice(1));
   }
   return null;
+}
+
+function dropPrefixWords(words: string[]): void {
+  while (words.length > 0) {
+    const word = words[0] ?? "";
+    const valueOptions = PREFIX_VALUE_OPTIONS.get(word);
+    if (!valueOptions && !/^[A-Za-z_][A-Za-z0-9_]*=/u.test(word)) return;
+    words.shift();
+    if (!valueOptions) continue;
+    while (words[0]?.startsWith("-")) {
+      const option = words.shift() ?? "";
+      if (valueOptions.has(option)) words.shift();
+    }
+    if (word === "timeout" && words[0] && !words[0].startsWith("/")) words.shift();
+  }
 }
 
 function programLabel(program: string, args: string[]): string {
@@ -145,6 +206,17 @@ function shownPath(path: string): string {
   const home = homedir();
   const clean = path.replace(/^['"]|['"]$/gu, "");
   return quote(clean === home ? "~" : clean.startsWith(`${home}/`) ? `~${clean.slice(home.length)}` : clean);
+}
+
+export function toolLabel(tool: string, redact: (text: string) => string): string | null {
+  const name = quote(redact(tool));
+  return name ? sourceText("status.agent.toolUsing", { tool: name }) : null;
+}
+
+export function appToolLabel(server: string, tool: string, redact: (text: string) => string): string | null {
+  const app = quote(redact(server));
+  const name = quote(redact(tool));
+  return app && name ? sourceText("status.agent.appToolUsing", { tool: name, app }) : null;
 }
 
 function quote(value: string): string {

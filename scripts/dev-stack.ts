@@ -11,7 +11,7 @@ import {
 } from "./dev-automation/instance-registry";
 import {
   isProcessAlive,
-  isProcessGroupAlive,
+  outlivedProcessGroup,
   type RecordedProcessState,
   verifyRecordedProcess,
 } from "./dev-automation/registry-files";
@@ -20,6 +20,7 @@ import {
   type DevStackRecord,
   type DevStackService,
   describeDevStack,
+  holdsDevStackResources,
   isOrphanedDevStack,
   isSameWorktree,
   readAllDevStackRecords,
@@ -98,6 +99,17 @@ function restartTestClient(selected: DevStackRecord[]): void {
   logger.info(`Asked ${describeDevStack(record)} to restart its test client.`);
 }
 
+const GROUP_END_LIMIT_MS = 2_000;
+
+async function processGroupEnds(pid: number): Promise<boolean> {
+  const deadline = Date.now() + GROUP_END_LIMIT_MS;
+  while (outlivedProcessGroup(pid)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
+  }
+  return true;
+}
+
 async function stopDevStack(record: DevStackRecord): Promise<boolean> {
   let unresolved = false;
   const refuse = (pid: number, what: string): void => {
@@ -125,7 +137,7 @@ async function stopDevStack(record: DevStackRecord): Promise<boolean> {
       groups.push(ownedProcess(entry.pid));
     } else if (state === "unverified") {
       refuse(entry.pid, `the ${entry.name} process`);
-    } else if (isProcessGroupAlive(entry.pid)) {
+    } else if (!(await processGroupEnds(entry.pid))) {
       logger.error(
         `The ${entry.name} process group ${entry.pid} outlived its leader and cannot be attributed to this stack. ` +
           `Find what holds ${record.ports.map((port) => port.port).join(", ")} with ${process.platform === "win32" ? "netstat -ano" : "lsof"}, and stop it yourself.`,
@@ -152,14 +164,10 @@ async function stopDevStack(record: DevStackRecord): Promise<boolean> {
 
 export type DevInstanceClaim = "ours" | "another" | "unverified";
 
-export function claimOnDevInstance(
-  instance: DevInstanceRecord,
-  record: DevStackRecord,
-  verify: (entry: { pid: number; startedAt: number }) => RecordedProcessState = verifyRecordedProcess,
-): DevInstanceClaim {
+export function claimOnDevInstance(instance: DevInstanceRecord, record: DevStackRecord): DevInstanceClaim {
   if (!record.processes.some((entry) => entry.pid === instance.pid)) return "another";
   if (!isSameWorktree(instance, record.projectRoot)) return "another";
-  const state = verify(instance);
+  const state = verifyRecordedProcess(instance);
   if (state === "live") return "another";
   return state === "unverified" ? "unverified" : "ours";
 }
@@ -210,7 +218,7 @@ function reportableStack(record: DevStackRecord, projectRoot: string): Reportabl
     processes: record.processes.map((entry) => ({
       ...entry,
       state: verifyRecordedProcess(entry),
-      groupLive: isProcessGroupAlive(entry.pid),
+      groupLive: holdsDevStackResources(entry),
     })),
   };
 }

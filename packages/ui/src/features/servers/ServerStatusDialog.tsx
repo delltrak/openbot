@@ -1,17 +1,16 @@
 import type { HostedServerIssue } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For } from "solid-js";
 import { ConfirmDialog } from "../../confirm-dialog";
 import { ErrorReference } from "../../error-reference";
-import { CircleCheck, CircleDot, Download, Moon, RefreshCw, TriangleAlert } from "../../icons";
-import { Spinner } from "../../surface";
+import { Download, Moon, RefreshCw, TriangleAlert } from "../../icons";
 import { useText } from "../../text";
 import type { ServerWorkspacePhase } from "./ServerConnectionNotice";
+import { formatElapsed, StepRow, type StepStatus } from "./server-steps";
 
 type Cause = "update" | "wake" | "connection";
 type Step = "update" | "wake" | "connect" | "load";
-type StepStatus = "done" | "active" | "failed" | "pending";
 
 const STEP_TEXT = {
   update: { label: "server.status.stepUpdate", detail: "server.status.stepUpdateDetail" },
@@ -69,8 +68,13 @@ export function ServerStatusDialog(props: ServerStatusDialogProps) {
   };
   const stepDetail = (step: Step): string => {
     if (step === "connect" && current() === "connect") {
-      if (props.phase === "blocked" && props.detail) return props.detail;
-      if (props.remainingSeconds) return t("server.connection.nextRetry", { seconds: props.remainingSeconds });
+      const nextRetry = props.remainingSeconds
+        ? t("server.connection.nextRetry", { seconds: props.remainingSeconds })
+        : null;
+      const fallback = t("server.connection.reconnecting", { name: props.name });
+      const detail = props.detail === fallback ? null : props.detail;
+      const failure = [detail, nextRetry].filter(Boolean).join(" ");
+      if (failure) return failure;
     }
     return t(STEP_TEXT[step].detail);
   };
@@ -129,21 +133,7 @@ export function ServerStatusDialog(props: ServerStatusDialogProps) {
     >
       <ol class="restart-server-steps" aria-label={t("server.status.steps")}>
         <For each={steps()}>
-          {(step) => (
-            <li
-              class="restart-server-step"
-              data-status={status(step)}
-              aria-current={status(step) === "active" ? "step" : undefined}
-            >
-              <span class="restart-server-step-icon" aria-hidden="true">
-                <StepIcon status={status(step)} />
-              </span>
-              <span class="restart-server-step-text">
-                <span class="restart-server-step-label">{t(STEP_TEXT[step].label)}</span>
-                <span class="restart-server-step-detail">{stepDetail(step)}</span>
-              </span>
-            </li>
-          )}
+          {(step) => <StepRow status={status(step)} label={t(STEP_TEXT[step].label)} detail={stepDetail(step)} />}
         </For>
       </ol>
       <p class="server-status-meta">
@@ -152,20 +142,4 @@ export function ServerStatusDialog(props: ServerStatusDialogProps) {
       </p>
     </ConfirmDialog>
   );
-}
-
-function StepIcon(props: { status: StepStatus }): JSX.Element {
-  return (
-    <Show when={props.status !== "active"} fallback={<Spinner />}>
-      <Show when={props.status !== "done"} fallback={<CircleCheck />}>
-        <Show when={props.status === "failed"} fallback={<CircleDot />}>
-          <TriangleAlert />
-        </Show>
-      </Show>
-    </Show>
-  );
-}
-
-function formatElapsed(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }

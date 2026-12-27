@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { AgentEvent, AgentProviderState, AgentRuntimeSnapshot, AgentSummary } from "@openbot/contracts/ipc";
-import type { LiveActivityRelayPush } from "@openbot/contracts/live-activity-relay";
+import type { AndroidLiveUpdateRelayPush, LiveActivityRelayPush } from "@openbot/contracts/live-activity-relay";
 import { FOLLOW_UPS_CAPABILITY, type FollowUpsEvent } from "@openbot/contracts/team-protocol/follow-ups-v1";
 import { optionalRouteCodec } from "@openbot/contracts/team-protocol/optional-routes";
 import { ASSISTANCE_CAPABILITY } from "@openbot/contracts/team-protocol/proactive-assistance-v1";
@@ -14,7 +14,11 @@ import {
   PUSH_NOTIFICATION_VOICE_CALL_ROUTES,
 } from "@openbot/contracts/team-protocol/push-notification-voice-call-v1";
 import { createOpenBotLogger } from "@openbot/logging";
-import { encodeLiveActivityBytes, LIVE_ACTIVITY_SECRET_BYTES } from "@openbot/team-client/live-activity-seal";
+import {
+  encodeLiveActivityBytes,
+  LIVE_ACTIVITY_SECRET_BYTES,
+  liveActivityKeys,
+} from "@openbot/team-client/live-activity-seal";
 import { openPushNotification, pushNotificationKeys } from "@openbot/team-client/push-notification-seal";
 import { Effect } from "effect";
 import { openSealedLiveActivity } from "../apps/mobile/src/features/live-activity/model/live-activity-open";
@@ -26,6 +30,7 @@ import {
   PushNotificationSendFailure,
   PushNotificationService,
 } from "../src/main/push-notifications";
+import { type E2eStep, makeStep } from "./e2e-report";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/push-notification-away-e2e");
 const STEP_DEADLINE_MS = 20_000;
@@ -47,9 +52,12 @@ const state: {
   working: Set<string>;
   unread: Map<string, number>;
   failedTurns: { agentId: string; turnId: string }[];
-} = { working: new Set(), unread: new Map(), failedTurns: [] };
+  messageId: string;
+  newestAgent: string | null;
+} = { working: new Set(), unread: new Map(), failedTurns: [], messageId: "message", newestAgent: null };
 const sent: NotificationRelayRequest[] = [];
 const activityPushes: LiveActivityRelayPush[] = [];
+const cards: AndroidLiveUpdateRelayPush[] = [];
 const waiters = new Set<() => void>();
 let failNextSend = false;
 let clockOffset = 0;
@@ -90,9 +98,9 @@ function snapshot(): AgentRuntimeSnapshot {
     work: [],
     latestMessages: [...state.unread.keys()].map((agentId) => ({
       agentId,
-      id: `${agentId}-message`,
+      id: `${agentId}-${state.messageId}`,
       text: "Done.",
-      createdAt: "2026-10-30T00:00:00.000Z",
+      createdAt: agentId === state.newestAgent ? "2026-10-30T00:00:01.000Z" : "2026-10-30T00:00:00.000Z",
     })),
     attentionComplete: true,
     pendingPrompts: [],
@@ -106,7 +114,7 @@ function reads() {
   return Object.fromEntries(
     [...state.unread].map(([agentId, unreadCount]) => [
       agentId,
-      { unreadCount, firstUnreadMessageId: `${agentId}-message`, throughMessageId: null },
+      { unreadCount, firstUnreadMessageId: `${agentId}-${state.messageId}`, throughMessageId: null },
     ]),
   );
 }
@@ -131,6 +139,13 @@ const liveActivity = new LiveActivityPushService({
       activityPushes.push(push);
       return "sent" as const;
     }),
+  sendAndroid: (push) =>
+    Effect.sync(() => {
+      cards.push(push);
+      for (const wake of waiters) wake();
+      return "sent" as const;
+    }),
+  notifiedReplies: (sessionId) => phones.notifiedReplies(sessionId),
   memberActive: (memberId) => memberId === MEMBER,
   randomBytes: (size) => new Uint8Array(randomBytes(size)),
 });
@@ -138,7 +153,7 @@ const liveActivity = new LiveActivityPushService({
 const signInWaits = new ProviderSignInWaits((agentId) => agentId === AGENT_A || agentId === AGENT_B);
 
 const followUps = new EventEmitter<{ changed: [string, FollowUpsEvent, readonly FollowUpPost[], string?] }>();
-const phones = new PushNotificationService({
+const phones: PushNotificationService = new PushNotificationService({
   followUps: {
     subscribe(listener) {
       followUps.on("changed", listener);
@@ -165,6 +180,7 @@ const phones = new PushNotificationService({
   atHostComputer: () => false,
   liveActivityShows: (sessionId, subject, alert, startedAt) =>
     liveActivity.showsEvent(sessionId, subject, alert, startedAt),
+  replyNotificationSettled: (sessionId) => liveActivity.replyNotificationSettled(sessionId),
   randomBytes: (size) => new Uint8Array(randomBytes(size)),
   logger,
 });
@@ -243,38 +259,73 @@ function sendsUntil(sessionId: string, from: number, last: string): Promise<stri
   });
 }
 
-const reply = (agentId: string, turnId: string, origin: "user" | "agent" = "user"): AgentEvent => ({
+function shownCard(push: AndroidLiveUpdateRelayPush): { event: string; urgent: boolean; view: string | null } {
+  if (!push.sealed) return { event: push.event, urgent: push.urgent, view: null };
+  const secret = secrets.get(ANDROID);
+  assert.ok(secret, "The Android phone has no secret.");
+  const keys = liveActivityKeys(secret);
+  const text = openSealedLiveActivity(
+    push.sealed,
+    encodeLiveActivityBytes(keys.seal),
+    encodeLiveActivityBytes(keys.tag),
+  );
+  assert.ok(text, "The phone cannot open the card.");
+  const props = JSON.parse(text);
+  return { event: push.event, urgent: push.urgent, view: `${props.mode} ${props.title} ${props.footer}`.trim() };
+}
+
+function cardAfter(from: number): Promise<ReturnType<typeof shownCard>> {
+  return new Promise((resolveCard, reject) => {
+    const deadline = setTimeout(() => {
+      waiters.delete(check);
+      reject(new Error("The card did not change before the deadline."));
+    }, STEP_DEADLINE_MS);
+    const check = () => {
+      const push = cards[from];
+      if (!push) return;
+      clearTimeout(deadline);
+      waiters.delete(check);
+      resolveCard(shownCard(push));
+    };
+    waiters.add(check);
+    check();
+  });
+}
+
+function registerAndroidCard(): void {
+  liveActivity.registerAndroid(
+    ANDROID,
+    { memberId: MEMBER, hiddenAgentIds: () => new Set(), readOptions },
+    {
+      serverId: "fixture-server",
+      token: "android-token-".padEnd(40, "x"),
+      secret: androidSecret,
+      locale: "en",
+      away: true,
+      photos: [],
+    },
+  );
+}
+
+type TurnCompleted = Extract<AgentEvent, { type: "turn-completed" }>;
+const reply = (
+  agentId: string,
+  turnId: string,
+  origin: "user" | "agent" = "user",
+  change: Partial<Pick<TurnCompleted, "threadId" | "status">> = {},
+): TurnCompleted => ({
   type: "turn-completed",
   agentId,
   threadId: agentId,
   turnId,
   status: "completed",
   origin,
+  ...change,
 });
-const sideReply = (
-  agentId: string,
-  turnId: string,
-  origin: "user" | "agent" = "user",
-): Extract<AgentEvent, { type: "turn-completed" }> => ({
-  type: "turn-completed",
-  agentId,
-  threadId: `${agentId}-side`,
-  turnId,
-  status: "completed",
-  origin,
-});
-const failure = (
-  agentId: string,
-  turnId: string,
-  origin: "user" | "agent" = "user",
-): Extract<AgentEvent, { type: "turn-completed" }> => ({
-  type: "turn-completed",
-  agentId,
-  threadId: agentId,
-  turnId,
-  status: "failed",
-  origin,
-});
+const sideReply = (agentId: string, turnId: string, origin?: "user" | "agent") =>
+  reply(agentId, turnId, origin, { threadId: `${agentId}-side` });
+const failure = (agentId: string, turnId: string, origin?: "user" | "agent") =>
+  reply(agentId, turnId, origin, { status: "failed" });
 const prompt = (requestId: number): AgentEvent => ({
   type: "prompt",
   requestId,
@@ -284,17 +335,11 @@ const prompt = (requestId: number): AgentEvent => ({
   questions: [{ id: "q", header: "Question", question: "Which one?", options: null, isSecret: false }],
 });
 
-const steps: { name: string; passed: boolean; detail?: unknown }[] = [];
-async function step(name: string, run: () => Promise<unknown>): Promise<void> {
-  try {
-    steps.push({ name, passed: true, detail: await run() });
-  } catch (error) {
-    steps.push({ name, passed: false, detail: error instanceof Error ? error.message : String(error) });
-    throw error;
-  }
-}
+const steps: E2eStep[] = [];
+const step = makeStep(steps, { log: false });
 
 let passed = false;
+let error: string | undefined;
 try {
   phones.start();
 
@@ -525,6 +570,77 @@ try {
     return { said };
   });
 
+  await step("an Android notification of a reply ends the card and does not put the reply on it later", async () => {
+    registerAndroid(true);
+    state.failedTurns = [];
+    state.unread.clear();
+    state.working.add(AGENT_A);
+    const start = cards.length;
+    registerAndroidCard();
+    assert.equal((await cardAfter(start)).view, "working Agent A");
+    state.working.delete(AGENT_A);
+    state.unread.set(AGENT_A, 1);
+    const from = sent.length;
+    events.emit("event", reply(AGENT_A, "turn-card-1"));
+    assert.deepEqual(await sendsUntil(ANDROID, from, `reply ${AGENT_A}`), [`reply ${AGENT_A}`]);
+    const ended = await cardAfter(start + 1);
+    assert.deepEqual(ended, { event: "end", urgent: true, view: null });
+
+    state.working.add(AGENT_B);
+    const again = cards.length;
+    registerAndroidCard();
+    assert.equal((await cardAfter(again)).view, "working Agent B");
+    state.working.delete(AGENT_B);
+    state.unread.set(AGENT_B, 1);
+    events.emit("event", reply(AGENT_B, "turn-card-2"));
+    assert.deepEqual(await cardAfter(again + 1), { event: "end", urgent: true, view: null });
+
+    state.working.add(AGENT_A);
+    state.unread.delete(AGENT_B);
+    const routine = cards.length;
+    registerAndroidCard();
+    assert.equal((await cardAfter(routine)).view, "working Agent A");
+    state.working.delete(AGENT_A);
+    state.unread.set(AGENT_A, 2);
+    events.emit("event", {
+      type: "thread-turn-completed",
+      taskId: "task-routine",
+      routine: true,
+      turn: { ...sideReply(AGENT_A, "turn-card-3"), routineReport: { threadId: AGENT_A, taskId: null } },
+    });
+    assert.deepEqual(await cardAfter(routine + 1), { event: "end", urgent: true, view: null });
+    return { ended };
+  });
+
+  await step("the Android card shows a reply that sent no notification, also after a failed send", async () => {
+    state.unread.clear();
+    state.messageId = "later-message";
+    state.working.add(AGENT_A);
+    const start = cards.length;
+    registerAndroidCard();
+    await cardAfter(start);
+    state.working.delete(AGENT_A);
+    state.unread.set(AGENT_A, 1);
+    const quiet = sent.length;
+    events.emit("event", reply(AGENT_A, "turn-card-quiet", "agent"));
+    const quietCard = await cardAfter(start + 1);
+    assert.equal(quietCard.view, "message Agent A 1 unread");
+    assert.equal(sent.length, quiet);
+
+    failNextSend = true;
+    state.newestAgent = AGENT_B;
+    state.unread.set(AGENT_B, 1);
+    events.emit("event", reply(AGENT_B, "turn-card-failed"));
+    const failedCard = await cardAfter(start + 2);
+    assert.equal(failedCard.view, "message Agent B 2 unread");
+    assert.equal(sent.length, quiet, "The failed send was counted as sent.");
+    await sendsUntil(ANDROID, quiet, `reply ${AGENT_B}`);
+    const resentCard = await cardAfter(start + 3);
+    assert.equal(resentCard.view, "message Agent A 1 unread");
+    liveActivity.remove(ANDROID);
+    return { quietCard, failedCard, resentCard };
+  });
+
   await step(
     "queued work that waits for provider sign-in sends one push to each phone until the provider is available again",
     async () => {
@@ -650,8 +766,8 @@ try {
     return { said, iphone, content };
   });
   passed = true;
-} catch {
-  passed = false;
+} catch (cause) {
+  error = cause instanceof Error ? cause.message : String(cause);
 } finally {
   await Effect.runPromise(phones.dispose());
   await Effect.runPromise(liveActivity.dispose());
@@ -669,6 +785,7 @@ try {
         surface: "PushNotificationService + LiveActivityPushService -> injected relay send",
         transport: "injected local send adapter; no account, APNs, FCM, provider, or model",
         steps,
+        error,
         sends: sent.map((request) => ({ platform: request.platform, session: request.push.sessionId })),
         listenersRemaining,
       },

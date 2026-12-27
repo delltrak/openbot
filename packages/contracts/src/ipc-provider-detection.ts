@@ -11,7 +11,7 @@ import {
   isCustomProviderReasoningEfforts,
   isNewCustomProviderId,
 } from "./ipc-custom-providers";
-import { isBoolean, isDynamicRecord } from "./runtime-values";
+import { isBoolean, isDynamicRecord, parseHttpUrl } from "./runtime-values";
 
 export const PROVIDER_DETECTION_LIMITS = {
   entries: 16,
@@ -61,9 +61,11 @@ export interface DiscoverModelsInput {
   apiKey: string | null;
   headers: CustomProviderHeader[];
   savedProviderId?: string;
+  readsBaseUrl?: boolean;
 }
 
 export interface DiscoverModelsResult {
+  baseUrl?: string;
   models: DetectedModel[];
 }
 
@@ -97,7 +99,11 @@ export function isDetectedModelServer(value: unknown): value is DetectedModelSer
 }
 
 export function isDiscoverModelsResult(value: unknown): value is DiscoverModelsResult {
-  return isDynamicRecord(value) && isDetectedModels(value.models);
+  return (
+    isDynamicRecord(value) &&
+    (value.baseUrl === undefined || isBoundedString(value.baseUrl, CUSTOM_PROVIDER_LIMITS.baseUrl)) &&
+    isDetectedModels(value.models)
+  );
 }
 
 function isEntryList(value: unknown, limit: number): value is string[] {
@@ -124,32 +130,22 @@ export function isDetectionFolder(value: string): boolean {
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const DEFAULT_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:": "443" };
 
 export function detectedModelServerKey(baseUrl: string): string {
   return `models:${customProviderEndpointKey(baseUrl) ?? baseUrl}`;
 }
 
 export function customProviderEndpointKey(baseUrl: string): string | null {
-  const url = parseHttpUrl(baseUrl);
+  const url = parseHttpUrl(baseUrl.trim());
   if (!url) return null;
-  const host = LOOPBACK_HOSTS.has(url.hostname.toLowerCase()) ? "127.0.0.1" : url.hostname.toLowerCase();
-  const port = url.port && url.port !== DEFAULT_PORTS[url.protocol] ? `:${url.port}` : "";
+  const host = LOOPBACK_HOSTS.has(url.hostname) ? "127.0.0.1" : url.hostname;
+  const port = url.port ? `:${url.port}` : "";
   const path = url.pathname.replace(/\/+$/, "");
   return `${url.protocol}//${host}${port}${path}`;
 }
 
 export function sameCustomProviderOrigin(a: string, b: string): boolean {
-  const first = parseHttpUrl(a);
-  const second = parseHttpUrl(b);
+  const first = parseHttpUrl(a.trim());
+  const second = parseHttpUrl(b.trim());
   return first !== null && second !== null && first.origin === second.origin;
-}
-
-function parseHttpUrl(value: string): URL | null {
-  try {
-    const url = new URL(value.trim());
-    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
-  } catch {
-    return null;
-  }
 }

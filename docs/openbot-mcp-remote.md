@@ -5,6 +5,40 @@ The host that does the work owns the grant. It checks each tool call. Give each 
 a separate grant with the fewest actions, agents and resources it needs. API keys and peer
 credentials stay valid until you revoke them. A client can start paid work if its grant permits it.
 
+## Public address of OpenBot
+
+Each server that is signed in to OpenBot can have a public HTTPS address: the desktop app, a server
+that you host yourself and an OpenBot Cloud server. It needs no proxy, domain or open port.
+
+1. In **Server Settings → MCP access**, select **New connection**. Choose the permissions and targets.
+2. In **Where the app runs**, select **On another computer or in the cloud**, then **Create**. The
+   phone app calls this option **Use the public HTTPS address for this key**.
+3. Copy the URL and API key into the client. The client must use Streamable HTTP and send the key as
+   a bearer token in the `Authorization` header.
+
+All public keys of one server have the same URL. It opens with the first public key and closes when you
+revoke the last one. The next key then gets a new URL. A public key belongs to the account that made
+it: it does not work while another account is signed in on that computer. The address is closed while
+the server is signed out, off or asleep: requests get `503`. A request can start only a Cloud server
+that sleeps. Try again after a few minutes. Requests start a server at most once in 30 minutes, as for
+webhooks.
+
+| Limit | Value |
+| --- | --- |
+| Request | 512 KiB |
+| Reply | 1.5 MiB. A larger reply gets `502`, so `read_task_file` works for files up to about 1 MiB. |
+| Open requests for each server | 16. The next one gets `429`. A large request also gets `429` while the server still reads earlier ones. |
+| Time for one reply | 45 seconds |
+
+Requests, keys and replies pass through OpenBot Signal, which can read them in transit. It does not
+store or log them. OAuth sign-in, one-time invitations and progress messages do not work on this
+address. To connect another OpenBot server, add the URL there as a custom MCP server with an
+`Authorization` header.
+
+The rest of this page is for your own HTTPS origin. Use it when requests must not pass through
+OpenBot Signal, or when a client needs OAuth. The public address of OpenBot is off while
+`OPENBOT_MCP_PUBLIC_ORIGIN` is set.
+
 ## Set up the receiving host
 
 1. Set `OPENBOT_MCP_PUBLIC_ORIGIN` in the OpenBot host environment. Use a canonical HTTPS
@@ -36,7 +70,7 @@ credentials stay valid until you revoke them. A client can start paid work if it
 ## Connect an app with an HTTPS key
 
 In **MCP access**, select **New connection**. Choose the permissions and targets, then
-select **Use the public HTTPS address for this key**. Leave the OAuth redirect empty.
+select **On another computer or in the cloud**. Leave the OAuth redirect empty.
 Create the connection and copy the URL and API key into the client's secret settings.
 Send the key in the `Authorization` header as a bearer token. Keep it out of URLs and logs.
 
@@ -46,7 +80,7 @@ a new connection. The following invitation and OAuth flows are optional alternat
 
 ## Let host A call host B
 
-1. On B, create a new grant for A. Leave the HTTPS key option off and the OAuth redirect empty. Select the actions
+1. On B, create a new grant for A. In **Where the app runs**, keep **On this server's computer**. Leave the OAuth redirect empty. Select the actions
    and targets that A may use. Create an invitation for this grant.
 2. Send the full link privately to the owner of A. Anyone who has it can redeem it once
    within five minutes. Check the hostname before use. Do not paste the link in a chat
@@ -67,7 +101,7 @@ and revoke the grant before creating a replacement.
 
 1. Use a client that supports a registered public client ID, a fixed callback,
    authorization code flow with PKCE S256 and MCP resource indicators.
-   On B, select **More options** and enter the app's exact OAuth redirect URI.
+   On B, select **Channels, routines and more** and enter the app's exact OAuth redirect URI.
    Use HTTPS, or HTTP on `127.0.0.1`, `[::1]` or `localhost` for a native app.
    Include the port and path. A different port needs a new registration.
 2. Give the app only the MCP URL and client ID from the configuration. The grant name
@@ -96,6 +130,9 @@ codes. To stop serving all remote clients, remove the public origin and restart 
 Revoke the grants too if access must stay off when you restore the origin.
 
 ## Check the connection protocol
+
+Run `bun run test:openbot-mcp-public-address` to check the public address of OpenBot with two local Signal homes. It
+writes `.openbot-build/openbot-mcp-public-address/report.json`.
 
 Run `bun scripts/openbot-mcp-remote-e2e.ts` with Node.js and OpenSSL installed. The check
 uses a temporary TLS certificate on loopback. It writes the results to

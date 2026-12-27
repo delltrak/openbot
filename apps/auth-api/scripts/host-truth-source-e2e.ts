@@ -1,10 +1,9 @@
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
-import { type Unstable_DevWorker, unstable_dev } from "wrangler";
+import type { Unstable_DevWorker } from "wrangler";
+import { createChecks, reportChecks } from "./e2e-checks.ts";
+import type { D1Call } from "./host-state-object-worker";
 import type {
   D1Session,
   ProbeClaimSession,
@@ -12,14 +11,13 @@ import type {
   ProbeOptions,
   ProbeRequest,
 } from "./host-truth-source-worker";
+import { probeCaller, startProbeWorker } from "./probe-stack.ts";
+import { quote, ticketKeys, tokenHash } from "./test-keys.ts";
 
-const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, "../../..");
 const APP = join(ROOT, "apps", "auth-api");
 const OUT = join(ROOT, ".openbot-build", "host-truth-source");
-const MIGRATIONS = join(APP, "migrations");
 const ENTRY = join(APP, "scripts", "host-truth-source-worker.ts");
-const WRANGLER = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
 const FAR_FUTURE = 4_102_444_800_000;
 const OUTBOX_GAP_MS = 5 * 60_000;
 const ANSWER_MAX_AGE_MS = 60_000;
@@ -28,11 +26,6 @@ const POLL_MS = 250;
 const COLO_TTL_MS = 30_000;
 const COLO_CHECKS = 10;
 const TICKETS = 3;
-
-interface D1Call {
-  session: string;
-  sql: string;
-}
 
 interface ProbeResult {
   ok: boolean;
@@ -46,21 +39,14 @@ interface ProbeResult {
   open?: boolean;
   revoked?: boolean | null;
   valid?: boolean[];
+  authEpoch?: number;
   objectCalls: string[];
   accountCalls: string[];
-  background: number;
   d1: D1Call[];
   backgroundD1: D1Call[];
 }
 
-const steps: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  steps.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
-
-function tokenHash(token: string): string {
-  return createHash("sha256").update(token).digest("base64url");
-}
+const { checks, check } = createChecks();
 
 const signInHash = (userId: string) => tokenHash(`sign-in-${userId}`);
 const membershipId = (hostId: string, userId: string) => `${hostId}:${userId}`;
@@ -84,12 +70,13 @@ const HOSTS = [
   "h-colo-ticket",
   "h-colo-session",
   "h-colo-open",
+  "h-peer",
+  "h-peer-target",
 ] as const;
 const OPEN_ONLY_USER = "e";
 const OPEN_ONLY_HOST = "h-colo-open";
 
 function seedSql(usedAt: number): string {
-  const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
   const rows = USERS.flatMap((userId) => [
     `INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (${quote(userId)}, ${quote(`email:${userId}@example.test`)}, ${quote(`${userId}@example.test`)}, ${quote(userId)}, 1, 1);`,
     `INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at, revoked_at) VALUES (${quote(`auth-${userId}`)}, ${quote(userId)}, ${quote(signInHash(userId))}, ${FAR_FUTURE}, 1, ${usedAt}, NULL);`,
@@ -116,17 +103,6 @@ function seedSql(usedAt: number): string {
   return rows.join("\n");
 }
 
-async function ticketKeys() {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  return {
-    REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({ ...privateJwk, kid: "ticket-1" }),
-    REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...publicJwk, kid: "ticket-1" }] }),
-    REMOTE_TICKET_KEY_ID: "ticket-1",
-  };
-}
-
 const OBJECT_CLASSES = [
   "SourceHostState",
   "FastOutboxHostState",
@@ -136,21 +112,12 @@ const OBJECT_CLASSES = [
 ] as const;
 
 async function startProbe(vars: Record<string, string>) {
-  const work = join(OUT, "probe");
-  await mkdir(work, { recursive: true });
-  const state = join(work, "state");
-  const config = join(work, "wrangler.jsonc");
-  await writeFile(
-    config,
-    JSON.stringify({
-      name: "host-truth-source",
-      main: ENTRY,
-      compatibility_date: "2026-08-18",
-      compatibility_flags: ["nodejs_compat"],
-      define: { "import.meta.env.PROD": "false", "import.meta.env.DEV": "true", "import.meta.env.SSR": "true" },
-      d1_databases: [
-        { binding: "DB", database_name: "openbot-auth", database_id: "host-truth-source", migrations_dir: MIGRATIONS },
-      ],
+  return startProbeWorker({
+    work: join(OUT, "probe"),
+    name: "host-truth-source",
+    main: ENTRY,
+    seeds: { "openbot-auth": seedSql(Date.now()) },
+    config: {
       durable_objects: {
         bindings: [
           { name: "HOST_STATE", class_name: "SourceHostState" },
@@ -163,36 +130,13 @@ async function startProbe(vars: Record<string, string>) {
       },
       migrations: [{ tag: "host-truth-source-v1", new_sqlite_classes: [...OBJECT_CLASSES, "ProbeAccountLive"] }],
       vars: { ...vars, HOST_TRUTH_SOURCE: "object" },
-    }),
-  );
-  const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
-  const wrangler = (args: string[]) => run(WRANGLER, args, { cwd: work, env, maxBuffer: 64 * 1024 * 1024 });
-  await wrangler(["d1", "migrations", "apply", "openbot-auth", "--local", "--persist-to", state, "-c", config]);
-  const seed = join(work, "seed.sql");
-  await writeFile(seed, seedSql(Date.now()));
-  await wrangler(["d1", "execute", "openbot-auth", "--local", "--persist-to", state, "-c", config, "--file", seed]);
-  return unstable_dev(ENTRY, {
-    config,
-    persistTo: state,
-    local: true,
-    logLevel: "error",
-    experimental: { disableExperimentalWarning: true },
+    },
   });
 }
 
 function caller(worker: Unstable_DevWorker) {
-  return async (options: ProbeOptions, request: ProbeRequest): Promise<ProbeResult> => {
-    const response = await worker.fetch("http://probe.test/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ options, request }),
-    });
-    const text = await response.text();
-    if (!response.headers.get("content-type")?.includes("application/json")) {
-      throw new Error(`Probe failed with ${response.status}: ${text.slice(0, 2_000)}`);
-    }
-    return JSON.parse(text);
-  };
+  const call = probeCaller<{ options: ProbeOptions; request: ProbeRequest }, ProbeResult>(worker);
+  return (options: ProbeOptions, request: ProbeRequest) => call({ options, request });
 }
 
 const WRITE_SQL = /^(?:WITH\b[\s\S]*?\b)?(?:INSERT|UPDATE|DELETE|REPLACE)\b/i;
@@ -308,7 +252,75 @@ async function measured(hostId: string, action: () => Promise<ProbeResult[]>) {
 
 const refused = (result: ProbeResult) => !result.ok && result.status === 401 && result.code === "host_unauthorized";
 
+const hostRowSessions = (result: ProbeResult) =>
+  result.d1.filter((entry) => entry.sql.includes("FROM remote_hosts")).map((entry) => entry.session);
+
 try {
+  const peer = (options: ProbeOptions, targetHostId: string, bookmark = false) =>
+    call(options, { op: "peer-ticket", hostId: "h-peer", token: "token-h-peer", targetHostId, bookmark });
+  const coldPeer = await peer(OBJECT, "h-peer-target");
+  const peerTicket = await peer(OBJECT, "h-peer-target");
+  check(
+    "object source: a peer ticket reads no host row from D1",
+    coldPeer.ok && peerTicket.ok && hostRowSessions(peerTicket).length === 0,
+    { cold: summary(coldPeer), ticket: summary(peerTicket), sessions: hostRowSessions(peerTicket) },
+  );
+  const LAGGING: ProbeOptions = { ...OBJECT, laggingReplica: "on" };
+  const laggingPeer = await peer(LAGGING, "h-peer-target", true);
+  check(
+    "object source: a peer ticket does not depend on a replica that is behind",
+    laggingPeer.ok && hostRowSessions(laggingPeer).length === 0,
+    { ticket: summary(laggingPeer), sessions: hostRowSessions(laggingPeer) },
+  );
+  await call(OBJECT, {
+    op: "d1",
+    sql: "UPDATE remote_hosts SET auth_epoch = 7 WHERE host_id = ?",
+    binds: ["h-peer-target"],
+  });
+  const overlaid = await peer(OBJECT, "h-peer-target");
+  check(
+    "object source: a peer ticket gets the auth epoch of the object, not of the D1 row",
+    overlaid.ok && overlaid.authEpoch === 1,
+    { ticket: summary(overlaid), authEpoch: overlaid.authEpoch },
+  );
+  const unknownPeer = await peer(OBJECT, "h-absent");
+  check(
+    "object source: a peer ticket for an unknown host is refused",
+    !unknownPeer.ok && unknownPeer.status === 404,
+    summary(unknownPeer),
+  );
+  const ABSENCE: ProbeOptions = { ...OBJECT, absenceCache: "on" };
+  const firstAbsent = await peer(ABSENCE, "h-absent-again");
+  const absentReads = await truthReads("h-absent-again");
+  const secondAbsent = await peer(ABSENCE, "h-absent-again");
+  const absentReadsAfter = await truthReads("h-absent-again");
+  check(
+    "object source: the next peer ticket for an unknown host asks no object and reads no host row",
+    firstAbsent.status === 404 &&
+      secondAbsent.status === 404 &&
+      hostRowSessions(firstAbsent).length > 0 &&
+      hostRowSessions(secondAbsent).length === 0 &&
+      absentReadsAfter === absentReads,
+    { first: hostRowSessions(firstAbsent), second: hostRowSessions(secondAbsent), absentReads, absentReadsAfter },
+  );
+  const DOWN_ABSENCE: ProbeOptions = { ...ABSENCE, object: "down" };
+  const downPeer = await peer(DOWN_ABSENCE, "h-quiet");
+  const upPeer = await peer(ABSENCE, "h-quiet");
+  check(
+    "object source: a host that exists is not taken for an unknown host when its object is down",
+    !downPeer.ok && downPeer.status === 503 && downPeer.code === "host_truth_unavailable" && upPeer.ok,
+    { down: summary(downPeer), up: summary(upPeer) },
+  );
+  const HOMES: ProbeOptions = { ...OBJECT, signalHomes: "on" };
+  const hostTicket = () => call(HOMES, { op: "host-ticket", hostId: "h-peer", token: "token-h-peer" });
+  const placedTicket = await hostTicket();
+  const keptTicket = await hostTicket();
+  check(
+    "object source: a host ticket that keeps its Signal home reads no host row from D1",
+    placedTicket.ok && keptTicket.ok && hostRowSessions(keptTicket).length === 0,
+    { placed: hostRowSessions(placedTicket), kept: hostRowSessions(keptTicket) },
+  );
+
   const warm = await start(OBJECT, "a", "h-quiet");
   const objectBefore = await objectState(OBJECT, "h-quiet");
   const startB = await start(OBJECT, "b", "h-quiet");
@@ -1072,8 +1084,4 @@ try {
   await worker.stop();
 }
 
-const passed = steps.every((step) => step.passed);
-await writeFile(join(OUT, "report.json"), `${JSON.stringify({ passed, steps }, null, 2)}\n`);
-for (const step of steps) console.log(`${step.passed ? "PASS" : "FAIL"} ${step.name}`);
-console.log(`Report: ${join(OUT, "report.json")}`);
-if (!passed) process.exitCode = 1;
+if (!(await reportChecks(OUT, checks))) process.exitCode = 1;

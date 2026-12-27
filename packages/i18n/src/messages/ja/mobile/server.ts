@@ -2,6 +2,7 @@ import type { PartialTranslation } from "../../../message";
 import type { messages as source } from "../../en/mobile/server";
 
 export const messages = {
+  "mobile.server.incomingMcp.relayHint": "リクエストと返信は OpenBot を経由します。OpenBot はそれらを保存しません。",
   "mobile.server.drawer.local": "ローカル",
   "mobile.server.remoteDesktop.title": "コンピューターを操作",
   "mobile.server.remoteDesktop.unlockPrompt": "ロックを解除してコンピューターを操作",
@@ -304,6 +305,7 @@ export const messages = {
   "mobile.server.routines.status.paused": "一時停止中",
   "mobile.server.routines.status.failed": "失敗",
   "mobile.server.routines.status.completed": "完了",
+  "mobile.server.routines.zoneTime": "{city} 時間",
   "mobile.server.threads.unsupported": "このホストはスレッドに対応していません。ホストの OpenBot を更新してください。",
   "mobile.server.threads.agentLabel": "{name} とスレッドを始める",
   "mobile.server.threads.section.needsYou": "要対応",
@@ -333,7 +335,8 @@ export const messages = {
     one: "空きスレッドを待っています。実行中のスレッド: {count} 件",
     other: "空きスレッドを待っています。実行中のスレッド: {count} 件",
   },
-  "mobile.server.threads.hold.agentRestarting": "エージェントの再起動を待っています。",
+  "mobile.server.threads.hold.agentRestarting":
+    "待機中です。実行中のタスクが終わると、エージェントは自動で再起動します。",
   "mobile.server.threads.hold.usageLimit": "プロバイダーの使用上限のリセットを待っています。",
   "mobile.server.threads.hold.serverBusy": "待機中です。ホストはメモリが許す数のターンを実行します。",
   "mobile.server.threads.hold.agentBusy": "このエージェントの他の作業が終わるのを待っています。",
@@ -347,13 +350,20 @@ export const messages = {
   "mobile.server.threads.actions": "スレッドの操作",
   "mobile.server.threads.stop": "スレッドを停止",
   "mobile.server.threads.close": "アーカイブ",
+  "mobile.server.threads.archiveFinished.title": "完了したスレッドをアーカイブ",
+  "mobile.server.threads.archiveFinished.day": "1 日以上前",
+  "mobile.server.threads.archiveFinished.threeDays": "3 日以上前",
+  "mobile.server.threads.archiveFinished.week": "1 週間以上前",
+  "mobile.server.threads.archiveFinished.all": "完了したものすべて",
+  "mobile.server.threads.archiveFinished.done": { other: "{count} 件のスレッドをアーカイブしました" },
+  "mobile.server.threads.archiveFinished.undo": "元に戻す",
   "mobile.server.threads.reopen": "復元",
-  "mobile.server.threads.closedNote": "このスレッドはアーカイブされています。メッセージを送るには復元してください。",
   "mobile.server.threads.queued": "このスレッドで待機中のメッセージ",
   "mobile.server.threads.failedTitle": "スレッドが失敗しました",
   "mobile.server.threads.failedBody": "プロバイダーから理由が示されませんでした。メッセージを送ると再試行します。",
   "mobile.server.threads.messagePlaceholder": "スレッドにメッセージ",
   "mobile.server.threads.continuePlaceholder": "スレッドを続ける",
+  "mobile.server.threads.restorePlaceholder": "メッセージを送るとこのスレッドを復元します",
   "mobile.server.threads.notFound": "このスレッドはもうサーバーにありません。",
   "mobile.server.threads.error.start": "スレッドを開始できませんでした。",
   "mobile.server.threads.error.send": "スレッドにメッセージを送信できませんでした。",
@@ -379,7 +389,7 @@ export const messages = {
   "mobile.server.settings.leave": "サーバーから退出",
   "mobile.server.settings.removeTitle": "{name} を削除しますか？",
   "mobile.server.settings.removeBody":
-    "すべてのメンバーについてサーバーをアカウントサービスから削除します。そのコンピューター上のファイルとチャットは残ります。再び使うには、そのコンピューターから登録してください。",
+    "サーバーがあなたのアカウントから削除され、すべてのデバイスとすべてのメンバーで使えなくなります。そのコンピューター上のファイルとチャットは残ります。再び使うには、そのコンピューターの OpenBot アプリの「サーバーの設定」>「メンバー」で「このサーバーを公開」をオンにしてください。そのコンピューターに OpenBot のウィンドウがない場合は、そこで openbot mobile-connect を実行してください。ほかのメンバーには新しい招待が必要です。",
   "mobile.server.settings.remove": "サーバーを削除",
   "mobile.server.settings.hide": "サーバーを非表示",
   "mobile.server.settings.show": "サーバーを表示",
@@ -421,6 +431,14 @@ export const messages = {
   "mobile.server.members.permanentLimit": "別の永続招待リンクを作成する前に、既存のリンクを取り消してください。",
   "mobile.server.members.full":
     "このサーバーのメンバーは上限の {limit} 人です。新しい人を招待するには、メンバーを削除してください。",
+  "mobile.server.members.planFull": {
+    other:
+      "このサーバーのプランのメンバー数は、オーナーを含めて {count} 人までです。さらに招待するには、パソコンの OpenBot でプランを変更してください。",
+  },
+  "mobile.server.members.planFullAskOwner": {
+    other:
+      "このサーバーのプランのメンバー数は、オーナーを含めて {count} 人までです。さらに招待するには、オーナーにプランの変更を依頼してください。",
+  },
   "mobile.server.members.inviteUsed": "招待が承諾されました。メンバーがこのサーバーに参加しました。",
   "mobile.server.members.inviteSent": "{email} に招待を送信しました。",
   "mobile.server.members.permanentCreated":
@@ -448,15 +466,13 @@ export const messages = {
   "mobile.server.route.settings": "サーバー設定",
   "mobile.server.route.invite": "ユーザーを招待",
   "mobile.server.route.member": "メンバー",
-  "mobile.server.route.timezone": "タイムゾーン",
   "mobile.server.route.signalHome": "Signal サーバー",
   "mobile.server.route.personality": "エージェントの性格",
   "mobile.server.route.agents": "エージェント",
   "mobile.server.route.voiceModel": "音声認識",
   "mobile.server.settings.storage": "ストレージ",
-  "mobile.server.route.storage": "ストレージ",
-  "mobile.server.route.storageFiles": "すべてのファイル",
   "mobile.server.storage.group.workspaces": "エージェントのワークスペース",
+  "mobile.server.storage.group.shared": "共有フォルダー",
   "mobile.server.storage.group.files": "チャットのファイル",
   "mobile.server.storage.group.chats": "チャット履歴",
   "mobile.server.storage.group.downloads": "ダウンロード",
@@ -531,9 +547,7 @@ export const messages = {
   "mobile.server.library.folders.fileGone": "このファイルはサーバーにないか、移動できません。",
   "mobile.server.library.folders.unsupported":
     "このサーバーのライブラリにはフォルダがありません。使うにはサーバーを更新してください。",
-  "mobile.server.route.providers": "プロバイダー",
   "mobile.server.route.provider": "プロバイダー",
-  "mobile.server.route.providerModels": "モデル",
   "mobile.server.route.mcpServer": "MCP サーバー",
   "mobile.server.members.rowLabel": "{name}、{role}",
   "mobile.server.members.you": "{name}（あなた）",
@@ -600,6 +614,9 @@ export const messages = {
   "mobile.server.settings.signalHomePlaceSaoPaulo": "サンパウロ",
   "mobile.server.settings.voiceModelDescription":
     "このサーバーのエージェントは、字幕のない動画の音声をこのモデルで文字起こしします。",
+  "mobile.server.settings.voiceLanguageModelOnly":
+    "話す言語です。このモデルはこれらの言語のみに対応し、言語を自動で判別しません。",
+  "mobile.server.settings.voiceLanguageAutomatic": "話す言語です。「自動」は録音から言語を判別します。",
   "mobile.server.settings.voiceModelLoading": "音声認識を読み込み中…",
   "mobile.server.settings.voiceModelLoadFailed": "サーバーの音声認識モデルを読み込めませんでした。",
   "mobile.server.settings.voiceModelSaveFailed": "音声認識モデルを変更できませんでした。もう一度お試しください。",
@@ -678,6 +695,12 @@ export const messages = {
   "mobile.server.settings.memoryReviewOff": "オフ",
   "mobile.server.settings.memoryReviewTurns": { other: "{count} ターンごと" },
   "mobile.server.settings.memoryReviewLoadFailed": "メモリーの見直しの設定を読み込めませんでした。",
+  "mobile.server.settings.skillLimit": "エージェントごとのスキル数",
+  "mobile.server.settings.skillLimitDescription": "このサーバーの各エージェントが持てるスキルの数です。",
+  "mobile.server.settings.skillLimitLoadFailed": "このサーバーのスキル数の上限を読み込めませんでした。",
+  "mobile.server.settings.skillLimitSaveFailed": "スキル数の上限を保存できませんでした。もう一度お試しください。",
+  "mobile.server.settings.skillLimitUnsupported":
+    "ここでスキル数の上限を変更するには、このサーバーの OpenBot を更新してください。",
   "mobile.server.settings.skillLearning": "スキル学習",
   "mobile.server.settings.skillLearningDescription":
     "このサーバーのエージェントが学んだことをスキルとして保存するかどうか。",
@@ -811,6 +834,14 @@ export const messages = {
   "mobile.server.browserProxies.shareHint":
     "あなたのコンピュータを使用するには、OpenBot デスクトップアプリで共有してください。",
   "mobile.server.vault.importFailedTitle": "パスワードをインポートできませんでした",
+  "mobile.server.vault.payWithoutAsking": "確認なしで支払う",
+  "mobile.server.vault.cardLimitPayment": "1 回の支払いの上限 (USD)",
+  "mobile.server.vault.cardLimitDay": "1 日の上限 (USD)",
+  "mobile.server.vault.cardLimitInvalid": "0 より大きい金額を入力してください (例: 50、12.50)。",
+  "mobile.server.vault.cardLimitOverDay": "1 日の上限を超えています。",
+  "mobile.server.vault.cardSpent": "今日 {spent} / {limit}",
+  "mobile.server.vault.cardAsks": "エージェントは支払いのたびに確認します",
+  "mobile.server.vault.fillSitesFooter": "ほかのサイトでこのカードを使う前に、エージェントは所有者に確認します。",
   "mobile.server.route.connectors": "コネクター",
   "mobile.server.connectors.unavailable":
     "コネクターを管理するには、オーナーまたは管理者としてこのサーバーに接続してください。",
@@ -825,6 +856,8 @@ export const messages = {
   "mobile.server.connectors.statusExpired": "期限切れ",
   "mobile.server.connectors.statusPaused": "一時停止中",
   "mobile.server.connectors.readFailed": "この接続の状態を読み取れませんでした。",
+  "mobile.server.connectors.helpReconnecting":
+    "OpenBot は {app} に自動で再接続しています。接続するまで、そこのメッセージには返信しません。",
   "mobile.server.connectors.loadFailedTitle": "このコネクタを読み込めませんでした",
   "mobile.server.connectors.actionFailed": "{name} の接続を変更できませんでした。もう一度お試しください。",
   "mobile.server.connectors.openFailed": "サーバーから受け取ったページを開けませんでした。",
@@ -863,7 +896,7 @@ export const messages = {
     "{host} は API キーとマスターパスワードを削除します。{host} のエージェントは Bitwarden からログインを入力できなくなります。",
   "mobile.server.connectors.github.title": "GitHub",
   "mobile.server.connectors.github.description":
-    "{host} のすべてのエージェントが、GitHub のリポジトリ、Issue、プルリクエスト、gh と git を使えます。",
+    "{host} のエージェントが、GitHub のリポジトリ、Issue、プルリクエスト、gh と git を使えます。",
   "mobile.server.connectors.github.unavailable": "このサーバーの OpenBot は GitHub を接続できません。",
   "mobile.server.connectors.github.connect": "GitHub を接続",
   "mobile.server.connectors.github.codeTitle": "このコードを GitHub に入力してください",
@@ -872,6 +905,8 @@ export const messages = {
   "mobile.server.connectors.github.copyAndOpen": "コードをコピーして GitHub を開く",
   "mobile.server.connectors.github.accountTitle": "アカウント",
   "mobile.server.connectors.github.connectedAs": "@{login} として接続済み",
+  "mobile.server.connectors.github.agentsFooter":
+    "GitHub ツール、gh、git が対象です。エージェントは、実行中のコンピューターに保存された GitHub のサインイン情報を見つけられる場合があります。",
   "mobile.server.connectors.github.chooseRepositories": "リポジトリを選ぶ",
   "mobile.server.connectors.github.repositoriesFooter":
     "エージェントが使えるのは、OpenBot GitHub App がインストールされたリポジトリだけです。",
@@ -1099,6 +1134,8 @@ export const messages = {
     "WhatsApp がこのサーバーをリンク済みデバイスから削除しました。番号をもう一度リンクしてください。",
   "mobile.server.connectors.whatsapp.helpError":
     "OpenBot はこの番号で WhatsApp に接続できません。再接続するか、番号を切断してください。",
+  "mobile.server.connectors.whatsapp.helpReconnecting":
+    "OpenBot は WhatsApp との接続が切れたため、自動で再接続しています。エージェントの投稿は数分間待機します。",
   "mobile.server.connectors.whatsapp.helpKeysUnreadable":
     "OpenBot はこの番号の保存済みキーを読み取れません。番号をもう一度リンクしてください。",
   "mobile.server.connectors.whatsapp.retryAt": "WhatsApp から待機するよう求められました。{time} に再試行します。",
@@ -1108,7 +1145,7 @@ export const messages = {
     "あなたの「自分にメッセージ」チャットと、許可した人だけが書き込めます。それ以外の人には返信しません。オフにすると、OpenBot は知らない人にコードを返信します。",
   "mobile.server.connectors.whatsapp.workingMessage": "「対応しています…」メッセージ",
   "mobile.server.connectors.whatsapp.workingMessageDescription":
-    "エージェントの作業中に OpenBot が送信し、その後、回答に置き換えます。前のリクエストを待っているリクエストには、待機中のメッセージも送信します。これらのメッセージを受け取るのは、あなたの「自分にメッセージ」チャットだけです。ほかのチャットやグループには送信しません。回答だけを送信するにはオフにしてください。",
+    "エージェントの作業中に OpenBot が送信し、その後、回答に置き換えます。前のリクエストを待っているリクエストには、待機中のメッセージも送信します。これらのメッセージを受け取るのは、あなたの「自分にメッセージ」チャットだけです。ほかのチャットやグループには送信しません。「個人の番号」がオフの場合、ダイレクトチャットには、あなたが設定した「チームメンバーに依頼」のメッセージと、リクエストが停止したときや回答なしで終わったときの短いメッセージを引き続き送信します。回答だけを送信するにはオフにしてください。",
   "mobile.server.connectors.whatsapp.statusReactions": "ステータスのリアクション",
   "mobile.server.connectors.whatsapp.statusReactionsDescription":
     "メッセージが届くと OpenBot が 👀 で、回答の準備ができると ✅ でリアクションします。リアクションを送信しないにはオフにしてください。",
@@ -1156,6 +1193,8 @@ export const messages = {
     "別のリンクを実行中です。終わるのを待ってから、もう一度お試しください。",
   "mobile.server.connectors.whatsapp.failedUnavailable":
     "OpenBot は WhatsApp に接続できません。インターネット接続を確認してください。",
+  "mobile.server.connectors.whatsapp.failedDeclined":
+    "WhatsApp が OpenBot からの接続を受け付けませんでした。数分待ってから、もう一度お試しください。",
   "mobile.server.connectors.whatsapp.tryAgain": "もう一度試す",
   "mobile.server.connectors.whatsapp.agentStepDescription":
     "この新しいエージェントは、{number} と、あとでリンクする各番号で、OpenBot 宛てのメッセージに回答します。",
@@ -1166,6 +1205,8 @@ export const messages = {
     "OpenBot は {number} の WhatsApp からログアウトします。OpenBot がオフだった場合は、WhatsApp の「リンク済みデバイス」からもデバイスを削除してください。",
   "mobile.server.connectors.whatsapp.disconnectEffect": "{number} からあなたのエージェントに連絡できなくなります。",
   "mobile.server.connectors.whatsapp.removeEffectKept": "会話と WhatsApp Orchestrator は OpenBot に残ります。",
+  "mobile.server.connectors.whatsapp.removeEffectKeptLast":
+    "会話と WhatsApp Orchestrator は OpenBot に残ります。エージェントが不要になったら削除できます。",
   "mobile.server.connectors.whatsapp.removeEffectDeleted":
     "これが最後の番号のため、WhatsApp Orchestrator とその会話は OpenBot から削除されます。",
   "mobile.server.connectors.whatsapp.keep": "リンクを維持",
@@ -1319,6 +1360,7 @@ export const messages = {
   "mobile.server.providers.addAccountWithCode": "コードでアカウントを追加",
   "mobile.server.providers.addAccountWithKey": "API キーでアカウントを追加",
   "mobile.server.providers.accountFailedTitle": "アカウントを変更できませんでした",
+  "mobile.server.providers.accountSignInAgain": "もう一度サインイン",
   "mobile.server.providers.accountSignInWithCode": "コードでログイン",
   "mobile.server.providers.accountsKeyHint":
     "各エージェントは1つのアカウントを使います。エージェントの設定で選んでください。新しいアカウントには、そのアカウントの API キーが必要です。",
@@ -1412,9 +1454,14 @@ export const messages = {
   "mobile.server.environment.loadFailed": "{name} の変数を読み込めませんでした。",
   "mobile.server.environment.invalid": "先に名前を修正してください。",
   "mobile.server.providers.disconnect": "接続を解除",
+  "mobile.server.providers.deleteTitle": "{name} を削除",
+  "mobile.server.providers.deleteBody":
+    "OpenBot が {name} 用にダウンロードした CLI（{size}）を削除します。アカウント、サインイン、エージェントは残ります。",
   "mobile.server.providers.disconnectTitle": "{name} の接続を解除しますか？",
   "mobile.server.providers.disconnectBody":
     "OpenBot はサーバー上で {provider} からサインアウトします。エージェントは {provider} を再接続するまで待機します。",
+  "mobile.server.providers.disconnectUsesKeyBody":
+    "OpenBot はサーバー上で {provider} からサインアウトします。その後、エージェントは保存された API キーを使い、Anthropic はキーの API クレジットに課金します。",
   "mobile.server.providers.resetUsage": "使用量をリセット",
   "mobile.server.providers.resettingUsage": "リセット中…",
   "mobile.server.providers.resetUsageTitle": "{name} の使用量をリセットしますか？",
@@ -1439,7 +1486,7 @@ export const messages = {
   "mobile.server.providers.geminiKeyInUse":
     "Gemini は Google AI のプランではなく、このキーを使います。プランの使用量は表示されません。",
   "mobile.server.providers.claudeKeyInUse":
-    "Anthropic は Claude のプランではなく、キーの API クレジットに課金します。エージェントのモデルメニューで API キーのアカウントを選択してください。Claude にサインインしていない場合、すべてのエージェントがこのキーを使います。",
+    "Anthropic は Claude のプランではなく、キーの API クレジットに課金します。エージェントのモデルメニューで API キーのアカウントを選択してください。Claude に一度もサインインしていない場合や、Claude を切断した場合は、すべてのエージェントがこのキーを使います。Claude のサインインの有効期限が切れると、そのアカウントのエージェントは、もう一度サインインするまで停止します。",
   "mobile.server.providers.codexKeyInUse":
     "ChatGPT は ChatGPT のプランではなく、このキーを使います。OpenAI は各リクエストをキーに課金します。プランの使用量は表示されません。",
   "mobile.server.providers.codexKeyAlternative":
@@ -1448,7 +1495,7 @@ export const messages = {
     "または Anthropic API キーを使います。Claude プランがなくても使えます。各リクエストはキーに請求されます。",
   "mobile.server.providers.claudePlanHint": "Claude へのサインインには、Claude Code を含む Claude プランが必要です。",
   "mobile.server.providers.museKeyInUse":
-    "Muse はサインインではなく、このキーを使います。サインインを使うには、キーを削除してください。",
+    "Muse Code はサインインではなく、このキーを使います。サインインを使うには、キーを削除してください。",
   "mobile.server.providers.sectionUse": "使用",
   "mobile.server.providers.useProvider": "{name} を使う",
   "mobile.server.providers.turnOnToUse": "{name} を使うにはオンにしてください。",
@@ -1462,7 +1509,21 @@ export const messages = {
   "mobile.server.acpRegistry.updateFailedTitle": "エージェントを更新できませんでした",
   "mobile.server.acpRegistry.removeFailedTitle": "ランタイムを削除できませんでした",
   "mobile.server.acpRegistry.cancelFailedTitle": "インストールをキャンセルできませんでした",
+  "mobile.server.customProviders.tooManyModels":
+    "1 つのエンドポイントに登録できるモデルは {max} 個までです。このエンドポイントを編集して、不要なモデルを削除してください。",
   "mobile.server.customProviders.removeFailedTitle": "エンドポイントを削除できませんでした",
+  "mobile.server.customProviders.unreadableUnnamed": "名前のないエンドポイント",
+  "mobile.server.customProviders.unreadable":
+    "OpenBot はこの保存済みエンドポイントを読み取れないため、エージェントはそのモデルを使用できません。削除してから、もう一度追加してください。",
+  "mobile.server.customProviders.unreadableRemoveBody":
+    "保存されたアドレス、モデル、API キーが削除されます。この操作は取り消せません。",
+  "mobile.server.customProviders.unreadableList":
+    "OpenBot は保存済みエンドポイントのファイルを読み取れないため、エージェントはそのモデルを使用できません。新しいリストを開始してから、エンドポイントをもう一度追加してください。古いファイルは OpenBot が保管します。",
+  "mobile.server.customProviders.newList": "新しいリストを開始",
+  "mobile.server.customProviders.newListTitle": "新しいリストを開始しますか？",
+  "mobile.server.customProviders.newListBody":
+    "新しいリストは空のため、エンドポイントと API キーをもう一度追加する必要があります。古いファイルは OpenBot が保管します。",
+  "mobile.server.customProviders.newListFailed": "新しいリストを開始できませんでした。",
   "mobile.server.mcp.unsupported": "ここで MCP サーバーを管理するには、このサーバーの OpenBot を更新してください。",
   "mobile.server.mcp.accessUnsupported":
     "MCP サーバーを受け取る相手を選ぶには、このサーバーの OpenBot を更新してください。",
@@ -1482,7 +1543,7 @@ export const messages = {
   "mobile.server.mcp.stdioDescription": "サーバーは、サーバーのコンピューターでこのコマンドを起動します。",
   "mobile.server.mcp.httpDescription": "すべてのプロバイダーが HTTP MCP サーバーを使えます。",
   "mobile.server.mcp.providerLimit":
-    "Claude と Codex のみ: 作業ディレクトリがあるサーバーは、ほかのプロバイダーには渡されません。",
+    "一部のプロバイダーは作業ディレクトリでサーバーを起動できないため、このサーバーは渡されません。",
   "mobile.server.mcp.command": "コマンド",
   "mobile.server.mcp.commandHint": "プログラムだけを入力します。続く語は引数に入力してください。",
   "mobile.server.mcp.arguments": "引数",
@@ -1530,6 +1591,34 @@ export const messages = {
     "この MCP サーバーはサインインを求めています。サインインをタップしてから、もう一度テストしてください。",
   "mobile.server.mcp.signInNotOffered":
     "このサーバーは OpenBot のサインインを受け付けません。アドレスやヘッダーのキーを受け付けるサーバーにはサインインは不要です。接続をテストをタップして、ツールが見つかるか確認してください。ツールが見つからない場合は、ローカルの MCP サーバーなど、別の方法で接続してください。",
+  "mobile.server.mcp.signInApp.needed":
+    "サインインサーバーは OpenBot をアプリとして登録できません。原因はお使いのアカウントではありません。このページのサインインアプリを開いて自分のアプリを追加し、サインインをタップしてください。",
+  "mobile.server.mcp.signInApp.neededSaveFirst":
+    "サインインサーバーは OpenBot をアプリとして登録できません。原因はお使いのアカウントではありません。まずこのサーバーを保存してください。その後もう一度開き、接続をテストをタップして、サインインアプリを追加してください。",
+  "mobile.server.mcp.signInApp.neededOnComputer":
+    "サインインサーバーは OpenBot をアプリとして登録できません。原因はお使いのアカウントではありません。コンピューターの OpenBot で、マーケットプレイス、アプリからこのサーバーを開き、接続をテストをクリックして、サインインアプリを追加してください。その後、ここでサインインしてください。",
+  "mobile.server.mcp.signInApp.title": "サインインアプリ",
+  "mobile.server.mcp.signInApp.description":
+    "サーバーのプロバイダーに登録した OAuth アプリを使います。サーバーが OpenBot を自動で登録できない場合に OpenBot がこのアプリを使います。OpenBot に自動で登録させる場合は空のままにしてください。",
+  "mobile.server.mcp.signInApp.loadFailed": "サインインアプリを読み込めませんでした。",
+  "mobile.server.mcp.signInApp.callbackUrl": "コールバック URL",
+  "mobile.server.mcp.signInApp.callbackUrlHint":
+    "この URL をそのまま、アプリで許可するリダイレクト URL に追加してください。",
+  "mobile.server.mcp.signInApp.callbackUrlUnavailable": "使用できるコールバック URL がありません。",
+  "mobile.server.mcp.signInApp.copyCallbackUrl": "コールバック URL をコピー",
+  "mobile.server.mcp.signInApp.clientId": "クライアント ID",
+  "mobile.server.mcp.signInApp.clientSecret": "クライアントシークレット",
+  "mobile.server.mcp.signInApp.clientSecretHint": "任意。シークレットがあるアプリの場合のみ入力します。",
+  "mobile.server.mcp.signInApp.clientSecretSaved":
+    "シークレットは保存済みです。置き換えるには新しいシークレットを入力してください。",
+  "mobile.server.mcp.signInApp.clientSecretRemoved": "アプリを保存するとシークレットが削除されます。",
+  "mobile.server.mcp.signInApp.removeClientSecret": "シークレットを削除",
+  "mobile.server.mcp.signInApp.scopes": "スコープ",
+  "mobile.server.mcp.signInApp.scopesHint": "任意。スコープはスペースで区切ってください。",
+  "mobile.server.mcp.signInApp.save": "アプリを保存",
+  "mobile.server.mcp.signInApp.remove": "アプリを削除",
+  "mobile.server.mcp.signInApp.removeTitle": "サインインアプリを削除しますか？",
+  "mobile.server.mcp.signInApp.removeBody": "OpenBot はこの MCP サーバーからもサインアウトします。",
   "mobile.server.mcp.signedInDescription": "{server} はこの MCP サーバーにサインインしています。",
   "mobile.server.mcp.signOut": "サインアウト",
   "mobile.server.mcp.saveFailed": "変更を保存できませんでした。もう一度お試しください。",
@@ -1576,6 +1665,7 @@ export const messages = {
   "mobile.server.planLimits.empty": "上限を報告したプロバイダーはまだありません。",
   "mobile.server.planLimits.notReported": "使用量データなし",
   "mobile.server.planLimits.readFailed": "使用量を読み取れません",
+  "mobile.server.planLimits.sameAccount": "{name} と同じアカウント",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "上限",
   "mobile.server.planLimits.window.weekly": "週間",
@@ -1588,9 +1678,10 @@ export const messages = {
   "mobile.server.planLimits.window.total": "合計",
   "mobile.server.planLimits.window.cursorModels": "Cursor モデル",
   "mobile.server.planLimits.window.otherModels": "その他のモデル",
+  "mobile.server.planLimits.money.balance": "残高",
+  "mobile.server.planLimits.money.spentThisMonth": "今月の利用額",
   "mobile.server.settings.updates": "アップデート",
   "mobile.server.settings.updateAvailable": "アップデートあり",
-  "mobile.server.route.updates": "アップデート",
   "mobile.server.update.hostTitle": "{name} の OpenBot",
   "mobile.server.update.version": "OpenBot {version}",
   "mobile.server.update.status.idle": "アップデートを確認して最新のリリースを見つけます。",
@@ -1629,6 +1720,7 @@ export const messages = {
   "mobile.server.update.cancel": "アップデートをキャンセル",
   "mobile.server.update.scheduledTitle": "{name} はエージェントがアイドル状態になると再起動します",
   "mobile.server.update.scheduledNowTitle": "{name} はアップデートのダウンロード後に再起動します",
+  "mobile.server.update.waitingTitle": "{name} のアップデート",
   "mobile.server.update.requestedBy": "{member} がこのアップデートを依頼しました。",
   "mobile.server.update.automatic": "{name} はアップデートを自動的にインストールします。",
   "mobile.server.update.autoDownloadTitle": "アップデートを自動的にダウンロードする",
@@ -1672,13 +1764,13 @@ export const messages = {
   "mobile.server.update.reason.fileTransfer": "ファイル転送",
   "mobile.server.update.reason.browserControl": "エージェントによるブラウザー操作",
   "mobile.server.update.reason.updateOperation": "別のアップデート手順",
+  "mobile.server.update.reason.temporarySpace": "サーバーの一時ファイル用の空き容量",
   "mobile.server.update.reason.initialization": "OpenBot の起動",
   "mobile.server.update.reason.other": "その他の作業",
   "mobile.server.update.actionFailed": "サーバーの操作に失敗しました。",
   "mobile.server.update.actionFailedTitle": "アップデートの操作を完了できませんでした",
   "mobile.server.update.unavailable": "OpenBot のアップデートを確認するには、このサーバーに接続してください。",
   "mobile.server.update.loading": "アップデートを読み込み中…",
-  "mobile.server.route.sites": "サイト",
   "mobile.server.settings.sites": "サイト",
   "mobile.server.settings.siteCount": { other: "{count} / {limit}" },
   "mobile.server.sites.usage": { other: "{used} / {count} サイト" },
@@ -1783,7 +1875,6 @@ export const messages = {
   "mobile.server.audit.roleMemberRemoved": "{member} を {role} から削除しました",
   "mobile.server.audit.agentLevel": "{role} の {agent}：{change}",
   "mobile.server.settings.importAgents": "エージェントをインポート",
-  "mobile.server.route.import": "エージェントをインポート",
   "mobile.server.import.unsupported":
     "ここでエージェントをインポートするには、このサーバーの OpenBot をアップデートしてください。",
   "mobile.server.import.unavailable": "エージェントをインポートするには、このサーバーに接続してください。",
@@ -1845,6 +1936,8 @@ export const messages = {
   "mobile.server.import.importAgents": "{agents}をインポート",
   "mobile.server.import.importBoth": "{agents}と{channels}をインポート",
   "mobile.server.import.importing": "インポート中…",
+  "mobile.server.import.waitForResult":
+    "ファイル、スキル、メモリー、チャンネルのインポートが完了する前に、エージェントが表示されることがあります。インポートをやり直さずに、結果が表示されるまでお待ちください。",
   "mobile.server.import.applyFailed": "インポートは完了しませんでした。",
   "mobile.server.import.duplicatesTitle": "重複するエージェントをインポートしますか？",
   "mobile.server.import.duplicatesBody":
@@ -1860,10 +1953,8 @@ export const messages = {
   "mobile.server.import.notImportedTitle": "インポートされなかった項目",
   "mobile.server.import.resultWarnings": "移行されなかった項目があります",
   "mobile.server.settings.transfer": "移行",
-  "mobile.server.route.transfer": "移行",
   "mobile.server.route.transferExport": "エクスポート",
   "mobile.server.route.transferImport": "インポート",
-  "mobile.server.route.transferCopy": "別のサーバーにコピー",
   "mobile.server.transfer.unsupported": "ここで移行するには、このサーバーの OpenBot をアップデートしてください。",
   "mobile.server.transfer.unavailable": "移行するには、オーナーまたは管理者としてこのサーバーに接続してください。",
   "mobile.server.transfer.title": "このサーバーを別のコンピューターに移動",
@@ -1878,7 +1969,7 @@ export const messages = {
   "mobile.server.transfer.loading": "エージェントを読み込んでいます…",
   "mobile.server.transfer.loadFailed": "このサーバーのエージェントを読み込めませんでした。",
   "mobile.server.transfer.contains": "ファイルの内容",
-  "mobile.server.transfer.filesSize": "{size} のファイル",
+  "mobile.server.transfer.filesSize": "ワークスペースのファイル {size}",
   "mobile.server.transfer.noFiles": "ファイルなし",
   "mobile.server.transfer.settings": "サーバー設定",
   "mobile.server.transfer.noSettings": "サーバー設定なし",
@@ -1989,29 +2080,18 @@ export const messages = {
   "mobile.server.dashboard.reconnect": "ダッシュボードを読み込むには再接続してください。",
   "mobile.server.dashboard.loading": "ダッシュボードを読み込み中…",
   "mobile.server.dashboard.loadFailed": "ダッシュボードを読み込めませんでした。",
-  "mobile.server.dashboard.empty": "エージェントに、グラフ、数値、メモをダッシュボードに追加するよう依頼してください。",
-  "mobile.server.dashboard.options": "{title} のオプション",
-  "mobile.server.dashboard.askUpdate": "{agent} に更新を依頼",
-  "mobile.server.dashboard.remove": "削除",
   "mobile.server.dashboard.moveUp": "上へ移動",
   "mobile.server.dashboard.moveDown": "下へ移動",
-  "mobile.server.dashboard.chartUnavailable": "グラフを表示できません。",
-  "mobile.server.dashboard.up": "上昇",
-  "mobile.server.dashboard.down": "下降",
-  "mobile.server.dashboard.flat": "変化なし",
-  "mobile.server.dashboard.trend": "推移",
-  "mobile.server.dashboard.autoUpdate": "自動で更新されます",
-  "mobile.server.dashboard.autoUpdateFailed": "前回の自動更新に失敗しました",
   "mobile.server.dashboard.source": "{agent} · 「{request}」",
   "mobile.server.dashboard.updatedNow": "たった今更新",
   "mobile.server.dashboard.updatedMinutes": { other: "{count} 分前に更新" },
   "mobile.server.dashboard.updatedHours": { other: "{count} 時間前に更新" },
   "mobile.server.dashboard.updatedDays": { other: "{count} 日前に更新" },
   "mobile.server.dashboard.updatedOn": "{date}に更新",
-  "mobile.server.dashboard.askUpdatePrompt":
-    "ダッシュボードのカード「{title}」(ID {id})を最新のデータで更新してください。",
-  "mobile.server.dashboard.changeFailed": "ダッシュボードの変更は保存されませんでした。",
-  "mobile.server.dashboard.tryAgain": "もう一度お試しください。",
+  "mobile.server.dashboard.dataTable": "データ表",
+  "mobile.server.dashboard.pageStatic":
+    "このサーバーではリモートコンテンツがオフのため、スクリプトとリモートコンテンツなしで表示しています。",
+  "mobile.server.dashboard.quote": "引用",
   "mobile.server.providers.updateAllFailedTitle": "一部のアップデートを開始できませんでした",
   "mobile.server.route.googleApps": "Google アプリ",
   "mobile.server.googleApps.unsupported":
@@ -2040,6 +2120,7 @@ export const messages = {
   "mobile.server.googleApps.balance": "残高",
   "mobile.server.googleApps.addCredits": "クレジットを追加",
   "mobile.server.googleApps.addCreditsHint": "アカウントのクレジットをこのサーバーに移します。",
+  "mobile.server.googleApps.noBuyInApp": "アプリ内ではクレジットを購入できません。",
   "mobile.server.googleApps.limitSection": "月間クレジット上限",
   "mobile.server.googleApps.limit": "月間クレジット上限",
   "mobile.server.googleApps.limitAmount": "上限",

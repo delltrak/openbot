@@ -1,6 +1,7 @@
 import { AppLogo } from "@openbot/brand";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type {
+  AgentPromptQuestion,
   AppVariant,
   DynamicIslandAction,
   DynamicIslandAgentIdentity,
@@ -8,7 +9,6 @@ import type {
   DynamicIslandFailureItem,
   DynamicIslandPresentation,
   DynamicIslandPromptItem,
-  DynamicIslandQuestionItem,
   DynamicIslandTakeoverItem,
 } from "@openbot/contracts/ipc";
 import {
@@ -18,6 +18,7 @@ import {
   dynamicIslandCompactHeight,
   MCP_ELICITATION_DECISION_QUESTION_ID,
 } from "@openbot/contracts/ipc";
+import { markdownPlainText } from "@openbot/contracts/markdown-preview-text";
 import type { AppTextKey, AppTranslate } from "@openbot/i18n";
 import {
   ArrowUp,
@@ -60,6 +61,8 @@ import {
 import { AmbientMotion, useAmbientMotion } from "../../ambient-motion";
 import { ScrollEdges } from "../../components/ScrollEdges";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { agentTint } from "../agents/agent-tint";
+import { agentAccentStyle } from "../conversation/CardAgent";
 import { StopIcon } from "../conversation/ConversationIcons";
 import { playIdleGreetingMotion } from "./idle-greeting-motion";
 import {
@@ -383,16 +386,11 @@ function compactWidthAtLeast(width: number, minimum: number): number {
 }
 
 function measureCompactText(text: string, weight: number, fontSize: number): number {
-  const hasCanvas = !navigator.userAgent.includes("jsdom");
-  if (hasCanvas) {
-    try {
-      const canvas = document.createElement("canvas");
-      const context = canvas.getContext("2d");
-      if (context) {
-        context.font = `${weight} ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, sans-serif`;
-        return context.measureText(text).width;
-      }
-    } catch {}
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (context) {
+    context.font = `${weight} ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, sans-serif`;
+    return context.measureText(text).width;
   }
   const estimatedWidth = Array.from(text).reduce((width, character) => {
     if (character === " ") return width + 3;
@@ -794,14 +792,13 @@ function CompactTrailing(props: { presentation: DynamicIslandPresentation; hover
 function CompactAgentIdentity(props: {
   agent: DynamicIslandAgentIdentity;
   displayMode?: "notch" | "island" | undefined;
-  working?: boolean;
 }): JSX.Element {
   return (
     <span
       class="dynamic-island-surface-leading-anchor dynamic-island-surface-compact-identity"
       data-island-spatial-anchor="center"
     >
-      <IslandAvatar agent={props.agent} working={props.working} />
+      <IslandAvatar agent={props.agent} />
       <CompactAgentName name={props.agent.name} displayMode={props.displayMode} />
     </span>
   );
@@ -1032,7 +1029,7 @@ function ExpandedContent(props: {
               <DynamicIslandIdentity
                 name={message().agent.name}
                 status={t("island.status.replied")}
-                description={message().text}
+                description={replyPreviewText(message().text)}
                 trailing={<time datetime={message().createdAt}>{t("chat.day.now")}</time>}
               />
             </IslandContentSwap>
@@ -1228,11 +1225,10 @@ function NotificationContent(props: {
   );
 }
 
-export function ApprovalContent(props: {
+function ApprovalContent(props: {
   item: DynamicIslandApprovalItem;
   serverId: string;
   remainingCount: number;
-  allowDesktopReview?: boolean;
   actionError?: UserErrorDetails | undefined;
   onAction: (action: DynamicIslandAction) => Promise<boolean> | undefined;
 }): JSX.Element {
@@ -1272,14 +1268,9 @@ export function ApprovalContent(props: {
       </IslandContentSwap>
       <div class="dynamic-island-surface-actions" data-island-motion-content>
         <IslandActionError message={props.actionError} />
-        <Show when={props.allowDesktopReview !== false}>
-          <Button size="sm" variant="ghost" onClick={openInOpenBot}>
-            {t("island.action.reviewInOpenBot")}
-          </Button>
-        </Show>
-        <Show when={props.allowDesktopReview === false && props.item.truncated}>
-          <p>{t("island.approval.openOnDesktop")}</p>
-        </Show>
+        <Button size="sm" variant="ghost" onClick={openInOpenBot}>
+          {t("island.action.reviewInOpenBot")}
+        </Button>
         <Button size="sm" variant="ghost" onClick={() => respond("decline")}>
           {t("island.action.decline")}
         </Button>
@@ -1292,6 +1283,8 @@ export function ApprovalContent(props: {
     </div>
   );
 }
+
+const ROWS_THAT_FILL_THE_QUESTION_CARD = 2;
 
 function QuestionContent(props: {
   item: DynamicIslandPromptItem;
@@ -1349,8 +1342,13 @@ function QuestionContent(props: {
       : undefined;
   };
   const questionText = () => currentQuestion()?.question ?? props.item.detail ?? props.item.title;
+  const hasRoomForLongQuestion = () => {
+    const question = currentQuestion();
+    const optionRows = directAnswerAvailable() ? (question?.options?.length ?? 0) : 0;
+    return optionRows + (question?.detail ? 1 : 0) < ROWS_THAT_FILL_THE_QUESTION_CARD;
+  };
   const choosingSeveral = () => directAnswerAvailable() && currentQuestion()?.multiSelect === true;
-  const pickedLabels = (question: DynamicIslandQuestionItem): string[] => {
+  const pickedLabels = (question: AgentPromptQuestion): string[] => {
     const picked = picks()[question.id] ?? [];
     return (question.options ?? []).map((option) => option.label).filter((label) => picked.includes(label));
   };
@@ -1393,7 +1391,7 @@ function QuestionContent(props: {
     return labels.length > 0 ? submitAnswer(question, labels) : false;
   }
 
-  async function submitAnswer(question: DynamicIslandQuestionItem, answer: string[]): Promise<boolean> {
+  async function submitAnswer(question: AgentPromptQuestion, answer: string[]): Promise<boolean> {
     if (!(directAnswerAvailable() || typedAnswerAvailable()) || pendingAnswer) return false;
     const submission = Symbol();
     pendingAnswer = submission;
@@ -1456,12 +1454,29 @@ function QuestionContent(props: {
     questionAnimations = [];
   }
 
+  const accentStyle = () => agentAccentStyle(agentTint(props.item.agent));
   return (
-    <div class="dynamic-island-surface-panel dynamic-island-surface-question-panel">
+    <div
+      class={[
+        "dynamic-island-surface-panel dynamic-island-surface-question-panel",
+        { "agent-accent": accentStyle() !== undefined },
+      ]}
+      data-long-question={hasRoomForLongQuestion() ? "" : undefined}
+      data-typed-answer-only={directAnswerAvailable() ? undefined : ""}
+      style={accentStyle()}
+    >
       <DynamicIslandIdentity
         name={props.item.agent.name}
         status={t("island.status.asks")}
-        description={questionText()}
+        description={
+          <Show keyed when={answerFieldKey()} fallback={questionText()}>
+            {(_questionId) => (
+              <ScrollEdges axis="y" class="dynamic-island-surface-question-text">
+                <p>{questionText()}</p>
+              </ScrollEdges>
+            )}
+          </Show>
+        }
         descriptionRef={(element) => {
           questionPrompt = element;
         }}
@@ -1471,7 +1486,7 @@ function QuestionContent(props: {
           </Show>
         }
       />
-      <div data-island-motion-content>
+      <div class="dynamic-island-surface-question-body" data-island-motion-content>
         <div ref={questionStep} class="dynamic-island-surface-question-step">
           <Show when={currentQuestion()?.detail}>
             {(detail) => (
@@ -1480,48 +1495,57 @@ function QuestionContent(props: {
               </ScrollEdges>
             )}
           </Show>
-          <Show when={directAnswerAvailable()}>
-            <ul class="dynamic-island-surface-question-options" aria-label={t("island.question.suggestedAnswers")}>
-              <For each={currentQuestion()?.options ?? []}>
-                {(option, index) => (
-                  <li>
-                    <Button
-                      variant="ghost"
-                      aria-label={t("island.question.option", {
-                        label: optionText(option.label),
-                        description: optionText(option.description),
-                      })}
-                      aria-pressed={
-                        currentQuestion()?.multiSelect ? (isPicked(option.label) ? "true" : "false") : undefined
-                      }
-                      data-checked={isPicked(option.label) ? "" : undefined}
-                      onClick={() =>
-                        currentQuestion()?.multiSelect ? togglePick(option.label) : answerWith(option.label)
-                      }
-                    >
-                      <span class="dynamic-island-surface-question-option-index" aria-hidden="true">
-                        {index() + 1}
-                      </span>
-                      <span class="dynamic-island-surface-question-option-copy">
-                        <strong>{optionText(option.label)}</strong>
-                        <small>{optionText(option.description)}</small>
-                      </span>
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </Show>
-          <Show keyed when={typedAnswerAvailable() ? answerFieldKey() : undefined}>
+          <Show keyed when={directAnswerAvailable() || typedAnswerAvailable() ? answerFieldKey() : undefined}>
             {(_questionId) => (
-              <IslandReplyField
-                label={t(
-                  directAnswerAvailable()
-                    ? "island.reply.answerPlaceholderWithOptions"
-                    : "island.reply.answerPlaceholder",
-                )}
-                onSend={answerWith}
-              />
+              <ScrollEdges axis="y" class="dynamic-island-surface-question-choices">
+                <div>
+                  <Show when={directAnswerAvailable()}>
+                    <ul
+                      class="dynamic-island-surface-question-options"
+                      aria-label={t("island.question.suggestedAnswers")}
+                    >
+                      <For each={currentQuestion()?.options ?? []}>
+                        {(option, index) => (
+                          <li>
+                            <Button
+                              variant="ghost"
+                              aria-label={t("island.question.option", {
+                                label: optionText(option.label),
+                                description: optionText(option.description),
+                              })}
+                              aria-pressed={
+                                currentQuestion()?.multiSelect ? (isPicked(option.label) ? "true" : "false") : undefined
+                              }
+                              data-checked={isPicked(option.label) ? "" : undefined}
+                              onClick={() =>
+                                currentQuestion()?.multiSelect ? togglePick(option.label) : answerWith(option.label)
+                              }
+                            >
+                              <span class="dynamic-island-surface-question-option-index" aria-hidden="true">
+                                {index() + 1}
+                              </span>
+                              <span class="dynamic-island-surface-question-option-copy">
+                                <strong>{optionText(option.label)}</strong>
+                                <small>{optionText(option.description)}</small>
+                              </span>
+                            </Button>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </Show>
+                  <Show when={typedAnswerAvailable()}>
+                    <IslandReplyField
+                      label={t(
+                        directAnswerAvailable()
+                          ? "island.reply.answerPlaceholderWithOptions"
+                          : "island.reply.answerPlaceholder",
+                      )}
+                      onSend={answerWith}
+                    />
+                  </Show>
+                </div>
+              </ScrollEdges>
             )}
           </Show>
         </div>
@@ -1613,6 +1637,10 @@ function IslandReplyField(props: {
   );
 }
 
+function replyPreviewText(reply: string): string {
+  return markdownPlainText(reply).replace(/\n\s*\n/gu, "\n") || reply;
+}
+
 function IslandActionError(props: { message: UserErrorDetails | undefined }): JSX.Element {
   return (
     <Show when={props.message}>
@@ -1656,17 +1684,10 @@ function QuestionProgress(props: { current: number; total: number }): JSX.Elemen
       outgoingDigit.setAttribute("aria-hidden", "true");
       stack.prepend(outgoingDigit);
 
-      const animateOutgoing = outgoingDigit.animate?.bind(outgoingDigit);
-      const animateCurrent = currentDigit.animate?.bind(currentDigit);
-      if (!animateOutgoing || !animateCurrent) {
-        cancelTransition();
-        return;
-      }
-
       const visibleFrame: Keyframe = { opacity: 1, filter: "blur(0px)", transform: "translateY(0)" };
       const hiddenOpacity = 0.35;
       animations = [
-        animateOutgoing(
+        outgoingDigit.animate(
           [
             visibleFrame,
             {
@@ -1681,7 +1702,7 @@ function QuestionProgress(props: { current: number; total: number }): JSX.Elemen
             fill: "both",
           },
         ),
-        animateCurrent(
+        currentDigit.animate(
           [
             {
               opacity: hiddenOpacity,

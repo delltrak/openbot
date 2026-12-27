@@ -1,15 +1,11 @@
 import type {
-  AccountUsage,
   AgentExclusionChange,
   AgentFastModeSettings,
   AgentFolderChange,
-  AgentMemory,
   AgentNewChatSettings,
   AgentProviderId,
-  AgentStatus,
   AgentSummary,
   AgentTaskReadState,
-  ClientAgentModelOption,
   ClientAgentSummary,
   DraftAttachment,
   DuplicateAgentResult,
@@ -17,13 +13,9 @@ import type {
   LibrarySkill,
   ProviderUsageResetOutcome,
   ProviderUsageResets,
-  QueuedMessageReceipt,
-  QueueSnapshot,
-  SidebarLayoutSnapshot,
   UsageCredits,
 } from "@openbot/contracts/ipc";
 import {
-  type AgentSessionSettings,
   type ChannelFolderChange,
   decodeAgentAnalytics,
   decodeGithubSkillSource,
@@ -57,6 +49,7 @@ import {
   isAgentTaskReadState,
   isAgentTasksSnapshot,
   isAgentTaskWindow,
+  isArchivedAgentTaskIds,
   isArchivedAgentTasksPage,
   isAttachmentSummary,
   isChannelFolderChange,
@@ -69,6 +62,7 @@ import {
   isNotificationRules,
   isQueuedMessageReceipt,
   isQueueSnapshot,
+  isReasoningEffort,
   isRoutine,
   isRoutineRun,
   isSidebarLayoutSnapshot,
@@ -80,6 +74,7 @@ import { isAgentThreadBranchLinks } from "@openbot/contracts/team-protocol/agent
 import { isAgentThreadQueues } from "@openbot/contracts/team-protocol/agent-thread-queue-v1";
 import { isAgentThreadRequests } from "@openbot/contracts/team-protocol/agent-thread-requests-v1";
 import { isAgentUsageLimits } from "@openbot/contracts/team-protocol/agent-usage-limit-v1";
+import { isFollowUpControls } from "@openbot/contracts/team-protocol/follow-up-controls-v1";
 import {
   isFollowUpServerStatus,
   isFollowUpSnapshot,
@@ -93,6 +88,7 @@ export const decodeRemoteAgentColors = guardedDecoder(isAgentColors, "agent colo
 export const decodeRemoteChatColors = guardedDecoder(isChatColors, "chat colors response");
 export const decodeFollowUpServerStatusFromHost = guardedDecoder(isFollowUpServerStatus, "follow-up server status");
 export const decodeFollowUpStatusFromHost = guardedDecoder(isFollowUpStatus, "follow-up status");
+export const decodeFollowUpControlsFromHost = guardedDecoder(isFollowUpControls, "follow-up controls response");
 export const decodeAssistanceFromHost = guardedDecoder(isAssistanceSnapshot, "proactive assistance response");
 export const decodeFollowUpsFromHost = guardedDecoder(isFollowUpSnapshot, "follow-ups response");
 export const decodeHiddenAgentsFromHost = guardedDecoder(isHiddenAgentsSnapshot, "hidden agents response");
@@ -103,6 +99,7 @@ export const decodeAgentNotificationLevelsFromHost = guardedDecoder(
 );
 export const decodeNotificationRulesFromHost = guardedDecoder(isNotificationRules, "notification rules response");
 export const decodeRemoteAgentTasks = guardedDecoder(isAgentTasksSnapshot, "remote agent tasks");
+export const decodeRemoteArchivedAgentTaskIds = guardedDecoder(isArchivedAgentTaskIds, "remote thread archive");
 export const decodeRemoteArchivedAgentTasks = guardedDecoder(isArchivedAgentTasksPage, "remote archived threads");
 export const decodeRemoteAgentTask = guardedDecoder(isAgentTask, "remote agent task");
 export const decodeRemoteAgentThreadBranches = guardedDecoder(isAgentThreadBranchLinks, "remote thread branches");
@@ -153,6 +150,7 @@ export function decodeAgentSummary(value: unknown): ClientAgentSummary {
     avatarHue: candidate.avatarHue,
     avatarUrl: candidate.avatarUrl,
     ...(marketplaceSource === undefined ? {} : { marketplaceSource }),
+    ...(candidate.setupGuide ? { setupGuide: true } : {}),
     ...(candidate.pendingRuntime === undefined ? {} : { pendingRuntime: candidate.pendingRuntime }),
   };
 }
@@ -201,7 +199,8 @@ export function decodeRemoteAgentFolderChange(value: unknown): AgentFolderChange
 }
 
 export function decodeRemoteAgentExclusionChange(value: unknown): AgentExclusionChange {
-  if (!isDynamicRecord(value) || !isAgentExclusionChange(value)) throw new Error("Invalid remote agent folder change.");
+  if (!isDynamicRecord(value) || !isAgentExclusionChange(value))
+    throw new Error("Invalid remote agent exclusion change.");
   return value;
 }
 
@@ -216,12 +215,7 @@ export function decodeRemoteAgentFastModeSettings(value: unknown): AgentFastMode
   return { fastMode: value.fastMode };
 }
 
-export function decodeAgentStatusFromHost(value: unknown): AgentStatus {
-  if (!isAgentStatus(value)) {
-    throw new Error("Invalid remote agent status.");
-  }
-  return value;
-}
+export const decodeAgentStatusFromHost = guardedDecoder(isAgentStatus, "remote agent status");
 
 export function decodeHostProviderAccountsFromHost(value: unknown): HostProviderAccounts {
   return decodeHostProviderAccounts(value);
@@ -232,11 +226,15 @@ export function decodeProviderUseFromHost(value: unknown): AgentProviderId[] {
 }
 
 export function decodeHostDefaultProviderFromHost(value: unknown): HostDefaultProvider {
-  const { provider, model } = decodeRecord(value, "default provider");
+  const { provider, model, effort } = decodeRecord(value, "default provider");
   if (provider !== null && !isString(provider)) throw new Error("Invalid default provider.");
   if (!isAgentProvider(provider)) return { preferredProvider: null, preferredModel: null };
   if (model !== null && !isAgentModel(model)) throw new Error("Invalid default model.");
-  return { preferredProvider: provider, preferredModel: model };
+  return {
+    preferredProvider: provider,
+    preferredModel: model,
+    ...(isReasoningEffort(effort) ? { preferredReasoningEffort: effort } : {}),
+  };
 }
 
 export function decodeProviderUsageResetsFromHost(value: unknown): ProviderUsageResets[] {
@@ -249,24 +247,14 @@ export function decodeProviderUsageResetOutcomeFromHost(value: unknown): Provide
   return decodeProviderUsageResetOutcome(value.outcome);
 }
 
-export function decodeAccountUsageFromHost(value: unknown): AccountUsage {
-  if (!isAccountUsage(value)) {
-    throw new Error("Invalid remote account usage.");
-  }
-  return value;
-}
+export const decodeAccountUsageFromHost = guardedDecoder(isAccountUsage, "remote account usage");
 
 export function decodeUsageCreditsList(value: unknown): UsageCredits[] {
   if (!isDynamicRecord(value)) throw new Error("Invalid usage credits.");
   return decodeUsageCredits(value.accounts);
 }
 
-export function decodeAgentModelOptions(value: unknown): ClientAgentModelOption[] {
-  if (!Array.isArray(value) || !value.every(isClientAgentModelOption)) {
-    throw new Error("Invalid remote agent models.");
-  }
-  return value;
-}
+export const decodeAgentModelOptions = guardedListDecoder(isClientAgentModelOption, "remote agent models");
 
 export function decodeAgentSummaries(value: unknown): ClientAgentSummary[] {
   if (!Array.isArray(value)) throw new Error("Invalid remote agent list.");
@@ -285,19 +273,13 @@ export function decodeGithubSkillSourceFromHost(value: unknown): GithubSkillSour
   return decodeGithubSkillSource(value);
 }
 
-export function decodeAgentMemory(value: unknown): AgentMemory {
-  if (!isAgentMemory(value)) throw new Error("Invalid remote agent memory.");
-  return value;
-}
+export const decodeAgentMemory = guardedDecoder(isAgentMemory, "remote agent memory");
 
 export const decodeRoutine = guardedDecoder(isRoutine, "remote routine");
 export const decodeRoutines = guardedListDecoder(isRoutine, "remote routine list");
 export const decodeRoutineRun = guardedDecoder(isRoutineRun, "remote routine run");
 export const decodeRoutineRuns = guardedListDecoder(isRoutineRun, "remote routine history");
-export function decodeSidebarLayoutSnapshot(value: unknown): SidebarLayoutSnapshot {
-  if (!isSidebarLayoutSnapshot(value)) throw new Error("Invalid sidebar layout response.");
-  return value;
-}
+export const decodeSidebarLayoutSnapshot = guardedDecoder(isSidebarLayoutSnapshot, "sidebar layout response");
 
 export function decodeDuplicateAgentResultFromHost(value: unknown): DuplicateAgentResult {
   const record = decodeRecord(value, "agent duplication");
@@ -307,19 +289,9 @@ export function decodeDuplicateAgentResultFromHost(value: unknown): DuplicateAge
   };
 }
 
-export function decodeQueueSnapshot(value: unknown): QueueSnapshot {
-  if (!isQueueSnapshot(value)) {
-    throw new Error("Invalid remote queue.");
-  }
-  return value;
-}
+export const decodeQueueSnapshot = guardedDecoder(isQueueSnapshot, "remote queue");
 
-export function decodeQueuedMessageReceipt(value: unknown): QueuedMessageReceipt {
-  if (!isQueuedMessageReceipt(value)) {
-    throw new Error("Invalid remote message receipt.");
-  }
-  return value;
-}
+export const decodeQueuedMessageReceipt = guardedDecoder(isQueuedMessageReceipt, "remote message receipt");
 
 export function decodeAgentAnalyticsFromHost(value: unknown) {
   return decodeAgentAnalytics(value);
@@ -333,7 +305,4 @@ export function decodeMeetModelSettingsFromHost(value: unknown) {
   return decodeMeetModelSettings(value);
 }
 
-export function decodeAgentSessionSettingsFromHost(value: unknown): AgentSessionSettings {
-  if (!isAgentSessionSettings(value)) throw new Error("Invalid session settings response.");
-  return value;
-}
+export const decodeAgentSessionSettingsFromHost = guardedDecoder(isAgentSessionSettings, "session settings response");

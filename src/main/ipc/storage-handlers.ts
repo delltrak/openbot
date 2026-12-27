@@ -22,7 +22,6 @@ import {
   STORAGE_CAPABILITY,
 } from "@openbot/contracts/ipc";
 import { isDynamicRecord } from "@openbot/contracts/runtime-values";
-import type { TeamCurrentCapability } from "@openbot/contracts/team-protocol/current";
 import {
   DASHBOARD_PAGES_CAPABILITY,
   DASHBOARD_PAGES_ROUTES,
@@ -51,32 +50,21 @@ import {
 } from "@openbot/contracts/team-protocol/storage-user-files-v1";
 import { STORAGE_ROUTES } from "@openbot/contracts/team-protocol/storage-v1";
 import { sourceText } from "@openbot/i18n/source";
-import type { Effect } from "effect";
+import { Effect } from "effect";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import type { StorageAgent, StorageUsageService } from "../../backend/storage-usage";
 import type { DashboardPagesService } from "../dashboard-pages-service";
 import type { DashboardService } from "../dashboard-service";
+import type { GameEngine } from "../game-engine";
 import type { LibraryFoldersService } from "../library-folders-service";
 import type { MachineAlertMonitor } from "../machine-alerts";
 import type { ProviderRuntimeManager } from "../provider-runtime-manager";
-import type { ResponseDecoder } from "../remote-host-decoding";
-import type { RemoteRequestInit } from "../remote-server-client";
-import type { RemoteWorkflowError } from "../remote-service-effects";
+import type { RemoteServerManager } from "../remote-server-manager";
 import { agentRequest } from "./agent-inputs";
 import { type OpenAttachmentDependencies, openAttachmentForServer } from "./attachment-handlers";
+import { capabilityPost } from "./capability-post";
 import { handler, type IpcGroupHandlers, payloadHandler } from "./define-ipc-group";
 import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
-
-interface StorageRemoteServers extends Pick<OpenAttachmentDependencies["remoteServers"], "downloadAttachment"> {
-  forgetCachedAttachments(serverId: string): void;
-  supportsCapability(serverId: string, capability: TeamCurrentCapability): boolean;
-  request<T>(
-    serverId: string,
-    path: string,
-    decoder: ResponseDecoder<T>,
-    init?: RemoteRequestInit,
-  ): Effect.Effect<T, RemoteWorkflowError>;
-}
 
 export interface StorageIpcDependencies extends Omit<OpenAttachmentDependencies, "remoteServers"> {
   storage: Pick<StorageUsageService, "usage" | "deleteFile" | "clear" | "disk">;
@@ -85,7 +73,11 @@ export interface StorageIpcDependencies extends Omit<OpenAttachmentDependencies,
   dashboardPages: Pick<DashboardPagesService, "list" | "read" | "change">;
   machine: Pick<MachineAlertMonitor, "metrics">;
   providerRuntimes: Pick<ProviderRuntimeManager, "removableRuntimes" | "removeRemovableRuntimes">;
-  remoteServers: StorageRemoteServers;
+  gameEngine: Pick<GameEngine, "size" | "remove"> | undefined;
+  remoteServers: Pick<
+    RemoteServerManager,
+    "downloadAttachment" | "forgetCachedAttachments" | "request" | "supportsCapability"
+  >;
   agents: () => StorageAgent[];
   openPath: (path: string) => Promise<string>;
 }
@@ -109,6 +101,7 @@ export function storageIpcHandlers({
   dashboardPages,
   machine,
   providerRuntimes,
+  gameEngine,
   mailbox,
   remoteServers,
   getMainWindow,
@@ -125,6 +118,27 @@ export function storageIpcHandlers({
       remoteServers.forgetCachedAttachments(serverId);
     }
   }
+
+  const changeFolders = capabilityPost(
+    remoteServers,
+    LIBRARY_FOLDERS_CAPABILITY,
+    sourceText("error.team.libraryFoldersUnsupported"),
+  );
+  const postDashboard = capabilityPost(
+    remoteServers,
+    DASHBOARD_CAPABILITY,
+    sourceText("error.team.dashboardUnsupported"),
+  );
+  const refreshCard = capabilityPost(
+    remoteServers,
+    DASHBOARD_REFRESH_CAPABILITY,
+    sourceText("error.team.dashboardUnsupported"),
+  );
+  const changePages = capabilityPost(
+    remoteServers,
+    DASHBOARD_PAGES_CAPABILITY,
+    sourceText("error.team.dashboardPagesUnsupported"),
+  );
 
   return {
     storage: {
@@ -212,16 +226,8 @@ export function storageIpcHandlers({
       }),
       changeLibraryFolders: scopedHandler(parseLibraryFolderAction, {
         local: (action) => runCauseEffect(libraryFolders.change(action)),
-        remote: (action, serverId) => {
-          if (!remoteServers.supportsCapability(serverId, LIBRARY_FOLDERS_CAPABILITY))
-            throw new Error(sourceText("error.team.libraryFoldersUnsupported"));
-          return runCauseEffect(
-            remoteServers.request(serverId, LIBRARY_FOLDERS_ROUTES.actions, decodeLibraryFoldersSnapshot, {
-              method: "POST",
-              body: action,
-            }),
-          );
-        },
+        remote: (action, serverId) =>
+          changeFolders(serverId, LIBRARY_FOLDERS_ROUTES.actions, decodeLibraryFoldersSnapshot, action),
       }),
       getDashboard: scopedQueryHandler({
         local: () => dashboard.snapshot(),
@@ -237,29 +243,13 @@ export function storageIpcHandlers({
       }),
       changeDashboard: scopedHandler(parseDashboardAction, {
         local: (action) => runCauseEffect(dashboard.change(action)),
-        remote: (action, serverId) => {
-          if (!remoteServers.supportsCapability(serverId, DASHBOARD_CAPABILITY))
-            throw new Error(sourceText("error.team.dashboardUnsupported"));
-          return runCauseEffect(
-            remoteServers.request(serverId, DASHBOARD_ROUTES.actions, decodeDashboardSnapshot, {
-              method: "POST",
-              body: action,
-            }),
-          );
-        },
+        remote: (action, serverId) =>
+          postDashboard(serverId, DASHBOARD_ROUTES.actions, decodeDashboardSnapshot, action),
       }),
       refreshDashboardCard: scopedHandler(parseDashboardRefreshRequest, {
         local: ({ cardId }) => runCauseEffect(dashboard.refresh(cardId)),
-        remote: ({ cardId }, serverId) => {
-          if (!remoteServers.supportsCapability(serverId, DASHBOARD_REFRESH_CAPABILITY))
-            throw new Error(sourceText("error.team.dashboardUnsupported"));
-          return runCauseEffect(
-            remoteServers.request(serverId, DASHBOARD_ROUTES.refresh, decodeDashboardRefreshResult, {
-              method: "POST",
-              body: { cardId },
-            }),
-          );
-        },
+        remote: ({ cardId }, serverId) =>
+          refreshCard(serverId, DASHBOARD_ROUTES.refresh, decodeDashboardRefreshResult, { cardId }),
       }),
       listDashboardPages: scopedQueryHandler({
         local: () => dashboardPages.list(),
@@ -287,16 +277,8 @@ export function storageIpcHandlers({
       }),
       changeDashboardPages: scopedHandler(parseDashboardPageAction, {
         local: (action) => runCauseEffect(dashboardPages.change(action)),
-        remote: (action, serverId) => {
-          if (!remoteServers.supportsCapability(serverId, DASHBOARD_PAGES_CAPABILITY))
-            throw new Error(sourceText("error.team.dashboardPagesUnsupported"));
-          return runCauseEffect(
-            remoteServers.request(serverId, DASHBOARD_PAGES_ROUTES.actions, decodeDashboardPageList, {
-              method: "POST",
-              body: action,
-            }),
-          );
-        },
+        remote: (action, serverId) =>
+          changePages(serverId, DASHBOARD_PAGES_ROUTES.actions, decodeDashboardPageList, action),
       }),
       openLocation: payloadHandler(parseOpenStorageLocationInput, async ({ agentId }) => {
         const agent = agents().find((candidate) => candidate.id === agentId);
@@ -306,6 +288,8 @@ export function storageIpcHandlers({
       }),
       getRemovableRuntimes: handler(() => runCauseEffect(providerRuntimes.removableRuntimes())),
       removeRemovableRuntimes: handler(() => runCauseEffect(providerRuntimes.removeRemovableRuntimes())),
+      getGameEngineBytes: handler(() => runCauseEffect(gameEngine?.size() ?? Effect.succeed(0))),
+      removeGameEngine: handler(() => runCauseEffect(gameEngine?.remove() ?? Effect.succeed(0))),
     },
   };
 }

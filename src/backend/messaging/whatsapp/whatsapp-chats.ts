@@ -1,7 +1,8 @@
 import type { WAMessage } from "@openbot/whatsapp/baileys";
+import { rememberNewestEntry } from "../../remember-newest";
 import { type AuthoredEntry, matchesHistoryFilter } from "../messaging-history-store";
 import type { ContextEntry, HistoryFilter, InboundFile, MessageBody } from "../messaging-types";
-import type { WhatsAppArchive } from "./whatsapp-archive";
+import { hasNoContent, type WhatsAppArchive } from "./whatsapp-archive";
 
 const RECENT_MESSAGES = 200;
 const MENU_ENTRIES = 200;
@@ -14,9 +15,11 @@ interface RecentMessage extends ContextEntry {
 }
 
 export interface MessageKeyFacts {
+  chatJid: string;
   fromMe: boolean;
   participant: string | null;
   text: string;
+  media: boolean;
 }
 
 export interface MenuPost {
@@ -47,6 +50,16 @@ export class WhatsAppChatState {
 
   name(userId: string): string | null {
     return this.#names.get(userId) ?? null;
+  }
+
+  authorNames(chatJid: string, userIds: readonly string[]): Map<string, string> {
+    const unknown = userIds.filter((userId) => !this.#names.has(userId));
+    const names = (unknown.length && this.#archive?.authorNames(chatJid, unknown)) || new Map<string, string>();
+    for (const userId of userIds) {
+      const name = this.name(userId);
+      if (name) names.set(userId, name);
+    }
+    return names;
   }
 
   rememberName(userId: string, name: string | null | undefined): void {
@@ -99,7 +112,7 @@ export class WhatsAppChatState {
   }
 
   rememberKey(messageId: string, facts: MessageKeyFacts): void {
-    remember(this.#keys, messageId, facts);
+    rememberNewestEntry(this.#keys, messageId, facts, MESSAGE_ENTRIES);
   }
 
   keyOf(messageId: string): MessageKeyFacts | null {
@@ -107,7 +120,7 @@ export class WhatsAppChatState {
   }
 
   rememberMedia(fileId: string, message: WAMessage): void {
-    remember(this.#media, fileId, message);
+    rememberNewestEntry(this.#media, fileId, message, MESSAGE_ENTRIES);
   }
 
   media(fileId: string): WAMessage | null {
@@ -124,9 +137,17 @@ export class WhatsAppChatState {
     this.#archive?.forget(chatJid, messageId, authorId);
   }
 
+  forgetNoContentLabel(messageId: string): void {
+    const index = this.#recent.findIndex((entry) => entry.id === messageId && hasNoContent(entry));
+    const label = this.#recent[index];
+    if (!label) return;
+    this.#recent.splice(index, 1);
+    this.#archive?.forgetLabel(label.chatJid, messageId, label.authorId);
+  }
+
   editMessage(chatJid: string, messageId: string, authorId: string, text: string): void {
     const entry = this.#recent.find((candidate) => this.#isMessage(candidate, chatJid, messageId, authorId));
-    if (entry) entry.text = text;
+    if (entry && !hasNoContent(entry)) entry.text = text;
     this.#archive?.edit(chatJid, messageId, authorId, text);
   }
 
@@ -156,15 +177,6 @@ export class WhatsAppChatState {
 
   forgetMenu(messageId: string): void {
     this.#menus.delete(messageId);
-  }
-}
-
-function remember<V>(map: Map<string, V>, key: string, value: V): void {
-  map.delete(key);
-  map.set(key, value);
-  if (map.size > MESSAGE_ENTRIES) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
   }
 }
 

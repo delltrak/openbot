@@ -7,6 +7,8 @@ import {
   type WorkflowAnswerScope,
   type WorkflowAnswerSource,
   type WorkflowGraph,
+  type WorkflowNodeSize,
+  type WorkflowStepStartWait,
   type WorkflowWebhookSecret,
   workflowAnswerProblems,
   workflowAnswerSources,
@@ -30,6 +32,7 @@ import {
   untrack,
   useContext,
 } from "solid-js";
+import { blobDataUrl } from "../../blob-data-url";
 import { useText } from "../../text";
 import type { WorkflowGitHubCanvas } from "./workflow-github";
 import type { Box } from "./workflow-ink";
@@ -63,15 +66,6 @@ export interface WfnPoint {
 
 const STILL_PICTURE = /^image\/(?:png|jpeg|webp|avif|bmp)$/;
 
-function readAsDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-}
-
 async function pictureCopy(file: File): Promise<string | undefined> {
   if (!STILL_PICTURE.test(file.type)) return undefined;
   const bitmap = await createImageBitmap(file).catch(() => undefined);
@@ -84,7 +78,7 @@ async function pictureCopy(file: File): Promise<string | undefined> {
     );
     canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const small = await canvas.convertToBlob({ type: "image/webp", quality: 0.85 });
-    return await readAsDataUrl(small);
+    return await blobDataUrl(small);
   } catch {
     return undefined;
   } finally {
@@ -99,12 +93,6 @@ function edgePath(from: WfnPoint, to: WfnPoint): string {
 
 function edgeMidpoint(from: WfnPoint, to: WfnPoint): WfnPoint {
   return { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
-}
-
-export interface WfnSize {
-  width?: number;
-  height?: number;
-  font?: number;
 }
 
 export type WfnStretch = "x" | "xy" | "text";
@@ -129,6 +117,7 @@ export interface WfnResult {
   value: string;
   failed?: boolean;
   branch?: string;
+  inputShortened?: boolean;
 }
 
 export interface WfnPending {
@@ -244,9 +233,11 @@ export interface WfnBoard {
   duplicate?: ((id: string) => void) | undefined;
   status: (id: string) => WfnRunStatus | undefined;
   waiting: (id: string) => boolean;
+  startWait: (id: string) => WorkflowStepStartWait | undefined;
   startedAt: (id: string) => string | undefined;
   progress: (id: string) => WorkflowAgentProgress | undefined;
   error: (id: string) => string | undefined;
+  tries: (id: string) => number;
   retry?: ((id: string) => void) | undefined;
   retryResult?: ((id: string, result: string) => void) | undefined;
   catalogs: () => WorkflowCatalogs;
@@ -270,7 +261,7 @@ export interface WfnBoard {
   localCopyOf: (fileId: string) => string | undefined;
   dropFiles?: ((id: string, files: readonly File[]) => void) | undefined;
   resizable: boolean;
-  size: (id: string) => WfnSize | undefined;
+  size: (id: string) => WorkflowNodeSize | undefined;
   stretch: (id: string) => WfnStretch;
   resetSize?: ((id: string) => void) | undefined;
   results: (id: string) => readonly WfnResult[];
@@ -282,10 +273,10 @@ export interface WfnBoard {
   newest: (id: string) => WfnResult | undefined;
   picked: (id: string) => string | undefined;
   pick: (id: string, result: string) => void;
-  record: (id: string, value: string, run?: number) => void;
-  recordFailure: (id: string, message: string, run?: number) => void;
+  record: (id: string, value: string) => void;
   viewing: () => number | null;
   view: (run: number | null) => void;
+  showLatestRun: () => void;
   connected: (node: string, side: WfnPortSide, type: WfnPortType, branch?: string) => boolean;
   drawsLine: (node: string, side: WfnPortSide, type: WfnPortType, branch?: string) => boolean;
   armed: (node: string, side: WfnPortSide, type: WfnPortType, branch?: string) => boolean;
@@ -324,9 +315,11 @@ export interface BoardOptions {
   dropFiles?: (id: string, files: readonly File[]) => void;
   status?: (id: string) => WfnRunStatus | undefined;
   waiting?: (id: string) => boolean;
+  startWait?: (id: string) => WorkflowStepStartWait | undefined;
   startedAt?: (id: string) => string | undefined;
   progress?: (id: string) => WorkflowAgentProgress | undefined;
   error?: (id: string) => string | undefined;
+  tries?: (id: string) => number;
   retry?: (id: string) => void;
   retryResult?: (result: string) => void;
   runFrom?: (id: string) => void;
@@ -342,7 +335,7 @@ export interface BoardOptions {
   decide?: (id: string, approved: boolean) => void | Promise<unknown>;
   step?: (id: string) => string | undefined;
   locked?: readonly string[] | undefined;
-  size?: (id: string) => WfnSize | undefined;
+  size?: (id: string) => WorkflowNodeSize | undefined;
   stretch?: (id: string) => WfnStretch;
   resetSize?: (id: string) => void;
   edgeTone?: (edge: WfnEdge) => WfnEdgeTone;
@@ -850,15 +843,18 @@ export function createBoard(options: BoardOptions) {
     setState((draft) => {
       delete draft.picked[id];
     });
+  const view = (run: number | null) =>
+    setState((draft) => {
+      draft.viewing = run;
+      draft.picked = {};
+    });
   const retryResultOf = (retry: (result: string) => void) => (id: string, result: string) => {
     unpick(id);
     retry(result);
   };
 
-  const add = (id: string, value: string, run: number | undefined, failed: boolean) => {
+  const add = (id: string, value: string) => {
     const result: WfnResult = { id: crypto.randomUUID(), at: new Date().toISOString(), value };
-    if (run !== undefined) result.run = run;
-    if (failed) result.failed = true;
     setState((draft) => {
       draft.results[id] = [...(draft.results[id] ?? []), result];
       delete draft.picked[id];
@@ -1021,9 +1017,11 @@ export function createBoard(options: BoardOptions) {
     github: () => options.github?.(),
     status: (id) => options.status?.(id),
     waiting: (id) => options.waiting?.(id) ?? false,
+    startWait: (id) => options.startWait?.(id),
     startedAt: (id) => options.startedAt?.(id),
     progress: (id) => options.progress?.(id),
     error: (id) => options.error?.(id),
+    tries: (id) => options.tries?.(id) ?? 1,
     retry: options.retry,
     retryResult: options.retryResult && retryResultOf(options.retryResult),
     runFrom: options.runFrom,
@@ -1073,14 +1071,12 @@ export function createBoard(options: BoardOptions) {
         draft.picked[id] = { result, newest };
       });
     },
-    record: (id, value, run) => add(id, value, run, false),
-    recordFailure: (id, message, run) => add(id, message, run, true),
+    record: add,
     viewing: () => state.viewing,
-    view: (run) =>
-      setState((draft) => {
-        draft.viewing = run;
-        draft.picked = {};
-      }),
+    view,
+    showLatestRun: () => {
+      if (untrack(() => state.viewing) !== null) view(null);
+    },
     connected: (node, side, type, branch) =>
       state.edges.some((edge) => {
         if (edge.type !== type) return false;
@@ -1229,6 +1225,7 @@ export function createBoard(options: BoardOptions) {
   const splice = (id: string, node: string) => {
     const edge = state.edges.find((entry) => entry.id === id);
     if (!edge) return;
+    const held = heldSlots(edge.to, edge.from, edge.type);
     options.beforeChange?.();
     const into: WfnEdge = {
       id: `${edge.from}${edge.branch ? `.${edge.branch}` : ""}>${node}:${edge.type}`,
@@ -1240,6 +1237,8 @@ export function createBoard(options: BoardOptions) {
     const out: WfnEdge = { id: `${node}>${edge.to}:${edge.type}`, from: node, to: edge.to, type: edge.type };
     setState((draft) => {
       draft.edges = [...draft.edges.filter((entry) => entry.id !== id), into, out];
+      if (held.length > 0)
+        draft.fields[edge.to] = { ...draft.fields[edge.to], ...Object.fromEntries(held.map((key) => [key, node])) };
       draft.edge = null;
       draft.hover = null;
       draft.message = t("workflow.board.live.inserted");
@@ -1730,7 +1729,6 @@ export function createBoard(options: BoardOptions) {
       });
     },
     disconnect,
-    disconnectAll,
     attach,
     cancelDraft,
     selectFrom,

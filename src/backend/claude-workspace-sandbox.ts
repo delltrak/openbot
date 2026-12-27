@@ -4,10 +4,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { HookCallbackMatcher, Options, SdkPluginConfig, Settings } from "@anthropic-ai/claude-agent-sdk";
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { Effect, Result } from "effect";
+import { addedFolderRealPath, onStalledFolder } from "./added-folder-state";
 import { linkSafeRealPaths, sandboxWritePaths, workspaceTemporaryPaths } from "./agent/workspace-sandbox";
 import { runCauseEffect } from "./effect-boundary";
 import { isMissingFileError } from "./file-errors";
-import { listHomeSkills, skillFolderNames } from "./home-skills";
+import { listHomeSkills, MAX_SESSION_HOME_SKILLS, skillFolderNames } from "./home-skills";
 import { isPathInside } from "./path-containment";
 import { type ProviderClientOperationError, providerCall, providerFailure } from "./provider-client-effects";
 
@@ -26,6 +27,19 @@ export const claudeWorkspaceSandbox = Effect.fn("ClaudeWorkspace.sandbox")(funct
     filesystem: { allowWrite, ...(excluded.length ? { denyWrite: [...excluded] } : {}) },
   };
 });
+
+const REFUSED_CONNECTION =
+  /\b(?:(?:connect to host|connectx? to|connection to server at) (\S+(?: \([^)\n]+\))?),? port \d+(?: \(\w+\))?(?: failed)?: (?:Operation not permitted|Network is unreachable)|connect (?:EPERM|ENETUNREACH) (\S+:\d+))/gu;
+const REFUSED_CONNECTION_WITHOUT_TARGET =
+  /\[Errno 101\] Network is unreachable|\b(?:Could not resolve hostname \S+|could not translate host name \S+ to address|getaddrinfo for host \S+ port \d+): Temporary failure in name resolution/u;
+const THIS_COMPUTER = /(?:^|["(])(?:localhost|(?:::ffff:)?127(?:\.\d{1,3}){3}|\[?::1\]?|0\.0\.0\.0)(?:[",):]|$)/u;
+
+export function claudeSandboxBlockedConnection(output: string): boolean {
+  if (REFUSED_CONNECTION_WITHOUT_TARGET.test(output)) return true;
+  return [...output.matchAll(REFUSED_CONNECTION)].some(
+    ([, target, address]) => !THIS_COMPUTER.test(target ?? address ?? ""),
+  );
+}
 
 export const CLAUDE_WORKSPACE_MANAGED_SETTINGS: NonNullable<Options["managedSettings"]> = {
   allowManagedHooksOnly: true,
@@ -59,7 +73,7 @@ export const claudeHomeSkillPlugin = Effect.fn("ClaudeWorkspace.homeSkillPlugin"
     ...(yield* skillFolderNames(join(configDirectory, "skills"))),
     ...(yield* skillFolderNames(join(cwd, ".claude", "skills"))),
   ]);
-  const skills = (yield* listHomeSkills()).filter((skill) => !read.has(skill.slug));
+  const skills = (yield* listHomeSkills(MAX_SESSION_HOME_SKILLS)).filter((skill) => !read.has(skill.slug));
   if (skills.length === 0) return null;
   const hash = createHash("sha256")
     .update(skills.map((skill) => skill.directory).join("\0"))
@@ -179,11 +193,16 @@ export const claudeWriteInExcluded = Effect.fn("ClaudeWorkspace.writeInExcluded"
   if (!path) return null;
   return yield* Effect.gen(function* () {
     const target = yield* resolveExisting(resolve(cwd, path));
-    const realExcluded = yield* Effect.forEach(excluded, (folder) => resolveExisting(resolve(folder)), {
-      concurrency: "unbounded",
-    });
-    return realExcluded.some((folder) => isPathInside(folder, target)) ? path : null;
+    const realExcluded = yield* Effect.forEach(excluded, realExcludedFolder, { concurrency: "unbounded" });
+    return realExcluded.some((folder) => folder === null || isPathInside(folder, target)) ? path : null;
   }).pipe(Effect.catch(() => Effect.succeed(path)));
+});
+
+const realExcludedFolder = Effect.fn("ClaudeWorkspace.realExcludedFolder")(function* (excluded: string) {
+  const folder = resolve(excluded);
+  const real = yield* addedFolderRealPath(folder);
+  if (real.read) return real.path ?? (yield* resolveExisting(folder));
+  return onStalledFolder(folder) ? folder : null;
 });
 
 function writableRoots(roots: readonly string[]): string[] {

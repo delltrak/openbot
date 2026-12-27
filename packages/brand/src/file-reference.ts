@@ -49,12 +49,12 @@ const RED_EXTENSIONS = new Set(["rb", "pdf"]);
 const PINK_EXTENSIONS = new Set([...IMAGE_BADGES, ...MEDIA_BADGES]);
 
 function fileReferenceExtension(name: string): string {
-  return name.split(".").at(-1)?.toLocaleLowerCase() ?? "";
+  return name.split(".").at(-1)?.toLowerCase() ?? "";
 }
 
 export function fileReferenceBadge(name: string): string | null {
   const extension = fileReferenceExtension(name);
-  return BADGED_EXTENSIONS.has(extension) ? extension.slice(0, 4).toLocaleUpperCase() : null;
+  return BADGED_EXTENSIONS.has(extension) ? extension.slice(0, 4).toUpperCase() : null;
 }
 
 export function fileReferenceTone(name: string): FileReferenceTone {
@@ -85,4 +85,10 @@ export function isFileReference(value: string): boolean {
   return /\.(?:avif|bash|c|conf|cpp|cs|css|csv|env|fish|gif|go|h|heic|hpp|html?|ini|java|jpe?g|jsx?|json|kt|kts|log|markdown|md|pdf|php|png|ps1|py|rb|rs|scala|sh|sql|svg|swift|toml|tsx?|txt|webp|xml|ya?ml|zsh)$/iu.test(
     name,
   );
+}
+
+export function fileUrlPath(value: string): string | null {
+  const match = /^file:\/\/(?:localhost)?(\/.*)$/iu.exec(value.trim());
+  if (!match?.[1]) return null;
+  return /^\/[A-Za-z]:\//u.test(match[1]) ? match[1].slice(1) : match[1];
 }

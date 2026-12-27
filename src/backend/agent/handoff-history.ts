@@ -1,7 +1,9 @@
 import { sortConversationMessages } from "@openbot/contracts/conversation-order";
-import type { ConversationMessage } from "@openbot/contracts/ipc";
+import type { ConversationMessage, RoutineRun } from "@openbot/contracts/ipc";
 import { redactSecrets, redactText } from "@openbot/logging";
+import { splitsSurrogatePair } from "../model-text-limit";
 import type { OpenBotDatabase } from "../openbot-database";
+import { isBareCompactCommand } from "../slash-command";
 import { HANDOFF_END, HANDOFF_START, renderHandoffMessage } from "./delivery-content";
 
 const HANDOFF_CHARACTERS = 32_000;
@@ -13,24 +15,23 @@ const ROUTINE_HANDOFF_CHARACTERS = 8_000;
 const ROUTINE_MESSAGE_CHARACTERS = 2_000;
 type HistoryRow = ReturnType<OpenBotDatabase["readAgentHistory"]>["messages"][number];
 
-function splitsPair(text: string, index: number): boolean {
-  const before = text.charCodeAt(index - 1);
-  const after = text.charCodeAt(index);
-  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
-}
+const EXCERPT_MARKER = "\n[... omitted; use history_read with this messageId ...]\n";
 
-function historyExcerpt(text: string, limit: number): string {
+export function historyExcerpt(text: string, limit: number, marker = EXCERPT_MARKER): string {
   if (text.length <= limit) return text;
-  const marker = "\n[... omitted; use history_read with this messageId ...]\n";
   const headEnd = limit <= marker.length ? Math.max(0, limit) : Math.ceil((limit - marker.length) / 2);
-  const head = text.slice(0, splitsPair(text, headEnd) ? headEnd - 1 : headEnd);
+  const head = text.slice(0, splitsSurrogatePair(text, headEnd) ? headEnd - 1 : headEnd);
   if (limit <= marker.length) return head;
   const tailStart = text.length - Math.floor((limit - marker.length) / 2);
-  return `${head}${marker}${text.slice(splitsPair(text, tailStart) ? tailStart + 1 : tailStart)}`;
+  return `${head}${marker}${text.slice(splitsSurrogatePair(text, tailStart) ? tailStart + 1 : tailStart)}`;
 }
 
 function render(message: ConversationMessage, names: ReadonlyMap<string, string>): string {
   return redactSecrets(`[messageId: ${message.id}]\n${renderHandoffMessage(message, names)}`);
+}
+
+function isTypedCompact({ message }: HistoryRow): boolean {
+  return message.author === "user" && isBareCompactCommand(message.text);
 }
 
 export function readHandoffHistory(
@@ -41,9 +42,9 @@ export function readHandoffHistory(
 ) {
   const recent: HistoryRow[] = [];
   const newest = ["user", "assistant"].map((author) =>
-    database.readAgentHistory(agentId, threadId, { author, limit: 1 }),
+    database.readAgentHistory(agentId, threadId, { author, limit: 20 }),
   );
-  const latest = newest.flatMap((page) => page.messages);
+  const latest = newest.flatMap((page) => page.messages.filter((row) => !isTypedCompact(row)).slice(0, 1));
   const resetMessageId = newest[0]?.resetMessageId ?? null;
   let before: string | undefined;
   let size = 0;
@@ -52,9 +53,10 @@ export function readHandoffHistory(
     const page = database.readAgentHistory(agentId, threadId, { ...(before ? { before } : {}), limit: 20 });
     if (!page.messages.length) break;
     for (const row of page.messages) {
+      before = row.message.id;
+      if (isTypedCompact(row)) continue;
       recent.push(row);
       size += Math.min(render(row.message, names).length, RECENT_CHARACTERS / 2);
-      before = row.message.id;
       if (size >= RECENT_CHARACTERS + OLDER_CHARACTERS) {
         hasOlder = true;
         break;
@@ -211,12 +213,17 @@ const ROUTINE_DIGEST_CHARACTERS = 1_500;
 const ROUTINE_DIGESTS_CHARACTERS = 6_000;
 const ROUTINE_DIGEST_MARKER = "\n\n--- routine run in its own session (also in the conversation history) ---\n";
 
-export function appendRoutineDigest(existing: string | undefined, routineName: string, answer: string): string {
-  const digest = redactSecrets(
-    historyExcerpt(`[routine: ${routineName}]\n${answer.trim()}`, ROUTINE_DIGEST_CHARACTERS),
+export function appendRoutineDigest(
+  existing: string | undefined,
+  run: Pick<RoutineRun, "id" | "routineName">,
+  answer: string,
+): string {
+  const result = redactSecrets(
+    historyExcerpt(`[routine: ${run.routineName}]\n${answer.trim()}`, ROUTINE_DIGEST_CHARACTERS),
   );
+  const digest = `[runId: ${run.id}] ${result}`;
   const { history, digests } = handoffParts(existing);
-  digests.push(digest);
+  if (!digests.includes(digest)) digests.push(digest);
   while (digests.length > 1 && digests.join(ROUTINE_DIGEST_MARKER).length > ROUTINE_DIGESTS_CHARACTERS) digests.shift();
   return handoffPacket(history, digests);
 }

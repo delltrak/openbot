@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { type ChildProcess, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type Server } from "node:http";
 import { resolve } from "node:path";
-import type { McpServerConfig, McpTestResult, SignInRelayStatus } from "@openbot/contracts/ipc";
+import { text } from "node:stream/consumers";
+import type { McpTestResult, SignInRelayStatus } from "@openbot/contracts/ipc";
 import {
   MCP_SIGN_IN_RETURN_PATHS,
   MCP_SIGN_IN_RETURN_URLS,
@@ -16,12 +17,15 @@ import {
 import { translateFor } from "@openbot/i18n";
 import { Effect, Fiber } from "effect";
 import { chromium } from "playwright-core";
-import { AgentLifecycleFailed } from "../src/backend/agent-service";
+import { z } from "zod";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { McpOAuth, type McpOAuthRecord } from "../src/backend/mcp-oauth-provider";
-import { testMcpServer } from "../src/backend/mcp-probe";
-import { McpHostSignIns } from "../src/main/mcp-host-sign-ins";
-import { SignInRelayHost } from "../src/main/sign-in-relay-host";
+import { inspectMcpServer } from "../src/backend/mcp-probe";
+import { listenOnLoopback } from "./electron-fixture";
+import { freePort } from "./free-port";
+import { answerMcp, json, mcpServerConfig, memoryOAuthStorage, rpcRequest } from "./mcp-e2e-support";
+import { relayHost } from "./mcp-sign-in-relay-e2e-support";
+import { waitForSite } from "./wait-for-site";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = resolve(ROOT, ".openbot-build/mcp-sign-in-hosted-return-e2e");
@@ -30,7 +34,10 @@ const LOOPBACK = "http://127.0.0.1:28417/mcp-auth";
 const TOOLS = ["search_profiles", "read_posts"];
 const POLL_MS = 50;
 const PAGE_TIMEOUT_MS = 60_000;
-const browserExecutable = process.env.OPENBOT_E2E_BROWSER;
+const CLIENT_DOCUMENT_URL = "https://openbot.run/oauth/mcp-client.json";
+
+type ClientSupport = "registration" | "document" | "refused-registration";
+type ServedDocument = "current" | "loopback-only" | "unreachable";
 
 interface FakeServer {
   url: string;
@@ -74,43 +81,32 @@ const report: { passed: boolean; cases: CaseResult[]; failures: string[] } = {
   failures: [],
 };
 
-async function body(request: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of request) chunks.push(Buffer.from(chunk));
-  return Buffer.concat(chunks).toString("utf8");
+const registrationRequest = z.object({ redirect_uris: z.array(z.string()) });
+
+function serveClientDocument(origin: string): (served: ServedDocument) => void {
+  const network = globalThis.fetch;
+  let current: ServedDocument = "current";
+  const answer = async (...[input, init]: Parameters<typeof fetch>): Promise<Response> => {
+    const address = input instanceof Request ? input.url : String(input);
+    if (address !== CLIENT_DOCUMENT_URL) return network(input, init);
+    if (current === "unreachable") throw new TypeError("fetch failed");
+    if (current === "loopback-only")
+      return Response.json({ client_id: CLIENT_DOCUMENT_URL, redirect_uris: [LOOPBACK] });
+    return network(`${origin}/oauth/mcp-client.json`, init);
+  };
+  globalThis.fetch = Object.assign(answer, { preconnect: network.preconnect });
+  return (served) => {
+    current = served;
+  };
 }
 
-function json(response: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
-  response.writeHead(status, { "content-type": "application/json", ...headers });
-  response.end(JSON.stringify(value));
-}
-
-function portOf(server: Server): number {
-  const address = server.address();
-  assert.ok(address !== null && typeof address === "object", "the server listens on a TCP port");
-  return address.port;
-}
-
-function redirectUris(value: unknown): string[] {
-  assert.ok(typeof value === "object" && value !== null && "redirect_uris" in value, "the registration has addresses");
-  const uris = value.redirect_uris;
-  assert.ok(Array.isArray(uris) && uris.every((uri) => typeof uri === "string"), "the addresses are strings");
-  return uris;
-}
-
-function rpcId(value: unknown): { id?: number | string; method: string } {
-  assert.ok(typeof value === "object" && value !== null && !Array.isArray(value), "the request is a JSON object");
-  const id = "id" in value ? value.id : undefined;
-  const method = "method" in value ? value.method : undefined;
-  assert.ok(typeof method === "string", "the request has a method");
-  assert.ok(id === undefined || typeof id === "number" || typeof id === "string", "the request id is valid");
-  return id === undefined ? { method } : { id, method };
-}
-
-async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
+async function fakeServer(
+  refuseHosted: 400 | 403 | null,
+  clients: ClientSupport = "registration",
+): Promise<FakeServer> {
   let base = "";
   const registrations: string[][] = [];
-  const codes = new Map<string, { clientId: string; redirectUri: string; challenge: string }>();
+  const codes = new Map<string, { redirectUri: string; challenge: string }>();
   const tokens = new Set<string>();
   const refusals: string[] = [];
   const tokenRedirects: string[] = [];
@@ -124,7 +120,8 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
           issuer: `${base}/`,
           authorization_endpoint: "https://auth.example/authorize",
           token_endpoint: `${base}/token`,
-          registration_endpoint: `${base}/register`,
+          ...(clients === "document" ? {} : { registration_endpoint: `${base}/register` }),
+          ...(clients === "registration" ? {} : { client_id_metadata_document_supported: true }),
           response_types_supported: ["code"],
           code_challenge_methods_supported: ["S256"],
           token_endpoint_auth_methods_supported: ["none"],
@@ -132,8 +129,9 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
         });
       if (path.startsWith("/.well-known/")) return json(response, 404, { error: "not found" });
       if (path === "/register" && request.method === "POST") {
-        const uris = redirectUris(JSON.parse(await body(request)));
+        const { redirect_uris: uris } = registrationRequest.parse(JSON.parse(await text(request)));
         registrations.push(uris);
+        if (clients === "refused-registration") return json(response, 403, { error: "access_denied" });
         if (refuseHosted !== null && uris.some((uri) => uri.startsWith("https://")))
           return json(response, refuseHosted, { error: "invalid_redirect_uri", error_description: "Only loopback." });
         return json(response, 201, {
@@ -144,7 +142,7 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
         });
       }
       if (path === "/token" && request.method === "POST") {
-        const form = new URLSearchParams(await body(request));
+        const form = new URLSearchParams(await text(request));
         const code = codes.get(form.get("code") ?? "");
         codes.delete(form.get("code") ?? "");
         tokenRedirects.push(form.get("redirect_uri") ?? "");
@@ -169,7 +167,7 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
         response.writeHead(405).end();
         return;
       }
-      const message = rpcId(JSON.parse(await body(request)));
+      const message = rpcRequest.parse(JSON.parse(await text(request)));
       if (!tokens.has((request.headers.authorization ?? "").replace(/^Bearer /i, "")))
         return json(
           response,
@@ -177,10 +175,6 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
           { jsonrpc: "2.0", error: { code: -32600, message: "Authorization required" }, id: null },
           { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` },
         );
-      if (message.id === undefined) {
-        response.writeHead(202).end();
-        return;
-      }
       if (message.method === "initialize")
         return json(response, 200, {
           jsonrpc: "2.0",
@@ -191,19 +185,17 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
             serverInfo: { name: "fake", version: "1" },
           },
         });
-      if (message.method === "tools/list")
-        return json(response, 200, {
-          jsonrpc: "2.0",
-          id: message.id,
-          result: { tools: TOOLS.map((name) => ({ name, inputSchema: { type: "object", properties: {} } })) },
-        });
-      return json(response, 200, { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "unknown" } });
+      return answerMcp(
+        response,
+        message,
+        "fake",
+        TOOLS.map((name) => ({ name, inputSchema: { type: "object", properties: {} } })),
+      );
     })().catch((error: unknown) => {
       response.writeHead(500).end(String(error));
     });
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  base = `http://127.0.0.1:${portOf(server)}`;
+  base = `http://127.0.0.1:${await listenOnLoopback(server)}`;
   return {
     url: `${base}/mcp`,
     registrations,
@@ -214,7 +206,6 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
       const redirectUri = url.searchParams.get("redirect_uri") ?? "";
       const code = `code-${randomUUID()}`;
       codes.set(code, {
-        clientId: url.searchParams.get("client_id") ?? "",
         redirectUri,
         challenge: url.searchParams.get("code_challenge") ?? "",
       });
@@ -224,70 +215,17 @@ async function fakeServer(refuseHosted: 400 | 403 | null): Promise<FakeServer> {
   };
 }
 
-function httpConfig(url: string): McpServerConfig {
-  return {
-    id: "hosted-return",
-    name: "hosted_return",
-    transport: "http",
-    enabled: true,
-    command: "",
-    args: [],
-    env: [],
-    envPassthrough: [],
-    workingDirectory: "",
-    url,
-    headers: [],
-  };
-}
+const httpConfig = (url: string) => mcpServerConfig({ id: "hosted-return", name: "hosted_return", url });
 
 function newOAuth(opened: (page: string) => void) {
   const records = new Map<string, McpOAuthRecord>();
   const oauth = new McpOAuth({
-    storage: {
-      read: (key) => records.get(key) ?? null,
-      write: (key, record) => Effect.sync(() => void records.set(key, record)),
-      clear: (key) => Effect.sync(() => void records.delete(key)),
-    },
+    storage: memoryOAuthStorage(records),
     openExternal: async (page) => opened(page),
     redirectUrl: LOOPBACK,
     signInTimeoutMs: 20_000,
   });
   return { oauth, records };
-}
-
-function relayHost(oauth: McpOAuth) {
-  const unused = () => Effect.die(new Error("This case does not use it."));
-  const signIns = new McpHostSignIns({
-    service: {
-      signInMcpServer: (input, open, returnUrl) =>
-        testMcpServer(
-          input.config,
-          20_000,
-          undefined,
-          { accessToken: (url) => oauth.accessToken(url), signIn: (url) => oauth.signIn(url, open, returnUrl) },
-          "here",
-        ).pipe(Effect.mapError((cause) => new AgentLifecycleFailed({ operation: "signInMcpServer", cause }))),
-      cancelMcpSignIn: (input) => void oauth.cancelSignIn(input.url),
-      signOutMcpServer: unused,
-      listMcpSignIns: () => [],
-      mcpSignInApp: () => {
-        throw new Error("This case does not use it.");
-      },
-      saveMcpSignInApp: unused,
-      removeMcpSignInApp: unused,
-    },
-    browser: { openPrivate: unused, privateTab: () => null, close: () => Effect.void },
-  });
-  const host = new SignInRelayHost({
-    mcp: signIns,
-    providers: { startRelay: unused, relayStatus: () => ({ pageUrl: null, result: null }), cancel: unused },
-    accounts: { startRelay: unused, relayStatus: () => ({ pageUrl: null, result: null }), cancelSignIn: unused },
-    receiveMcpGrant: (state, code) => oauth.receiveAuthorizationCode(state, code),
-    receiveMcpRefusal: (state) => oauth.refuseAuthorization(state),
-    cancelMcpSignInPage: (state) => oauth.cancelSignInPage(state),
-    printedLink: () => false,
-  });
-  return { host, signIns };
 }
 
 async function until(read: () => SignInRelayStatus, done: (status: SignInRelayStatus) => boolean) {
@@ -308,9 +246,23 @@ async function relayCase(
   client: McpSignInReturnClient,
   refuseHosted: 400 | 403 | null,
   deliver: (returned: { redirectUri: string; query: string }) => Promise<{ query: string | null; detail: CaseDetail }>,
+  clients: ClientSupport = "registration",
+  savedClient = false,
 ): Promise<CaseResult> {
-  const server = await fakeServer(refuseHosted);
+  const server = await fakeServer(refuseHosted, clients);
   const setup = newOAuth(() => undefined);
+  const issuer = `${new URL(server.url).origin}/`;
+  if (savedClient)
+    setup.records.set(server.url, {
+      client: {
+        client_id: CLIENT_DOCUMENT_URL,
+        redirect_uris: [LOOPBACK],
+        token_endpoint_auth_method: "none",
+        issuer,
+      },
+      discovery: { authorizationServerUrl: issuer },
+      lostAt: 1,
+    });
   const { host, signIns } = relayHost(setup.oauth);
   const entry: CaseResult = {
     name,
@@ -359,11 +311,8 @@ async function relayCase(
 
 async function chatPasteCase(): Promise<CaseResult> {
   const server = await fakeServer(null);
-  let openPage: (page: string) => void = () => undefined;
-  const pageOpened = new Promise<string>((done) => {
-    openPage = done;
-  });
-  const setup = newOAuth((page) => openPage(page));
+  const { promise: pageOpened, resolve: openPage } = Promise.withResolvers<string>();
+  const setup = newOAuth(openPage);
   const entry: CaseResult = {
     name: "an address pasted in the chat finishes the waiting sign-in",
     registrations: server.registrations,
@@ -378,7 +327,7 @@ async function chatPasteCase(): Promise<CaseResult> {
       accessToken: (url: string) => setup.oauth.accessToken(url),
       signIn: (url: string) => setup.oauth.signIn(url),
     };
-    const press = Effect.runFork(testMcpServer(httpConfig(server.url), 20_000, undefined, authority, "here"));
+    const press = Effect.runFork(inspectMcpServer(httpConfig(server.url), 20_000, undefined, authority, "here"));
     const approved = server.approve(await pageOpened);
     entry.pageRedirect = approved.redirectUri;
     const otherState = await runCauseEffect(
@@ -422,9 +371,7 @@ async function browserCase(origin: string): Promise<CaseResult> {
     detail: {},
     failures: [],
   };
-  const browser = await chromium.launch(
-    browserExecutable ? { executablePath: browserExecutable } : { channel: "chrome" },
-  );
+  const browser = await chromium.launch({ channel: "chrome" });
   try {
     const context = await browser.newContext();
     const tab = await context.newPage();
@@ -463,27 +410,6 @@ async function browserCase(origin: string): Promise<CaseResult> {
   } finally {
     await browser.close();
   }
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-  const port = portOf(probe);
-  await new Promise<void>((done) => probe.close(() => done()));
-  return port;
-}
-
-function waitForSite(child: ChildProcess, address: string): Promise<void> {
-  return new Promise((done, fail) => {
-    let output = "";
-    const read = (chunk: Buffer) => {
-      output += chunk.toString();
-      if (output.includes(address)) done();
-    };
-    child.stdout?.on("data", read);
-    child.stderr?.on("data", read);
-    child.once("exit", () => fail(new Error(`The site stopped before it listened:\n${output}`)));
-  });
 }
 
 async function main(): Promise<void> {
@@ -566,6 +492,76 @@ async function main(): Promise<void> {
         `the registrations were ${JSON.stringify(refused.registrations)}`,
       );
       report.cases.push(refused);
+    }
+
+    const serve = serveClientDocument(origin);
+    for (const { name, client, served, clients, savedClient, expected } of [
+      {
+        name: "phone app: a server that takes only the client document returns to the app",
+        client: "app",
+        served: "current",
+        clients: "document",
+        savedClient: false,
+        expected: MCP_SIGN_IN_RETURN_URLS.app,
+      },
+      {
+        name: "web client: a server that takes only the client document returns to the tab",
+        client: "web",
+        served: "current",
+        clients: "document",
+        savedClient: false,
+        expected: MCP_SIGN_IN_RETURN_URLS.web,
+      },
+      {
+        name: "phone app: a client that an earlier sign-in saved returns to the app",
+        client: "app",
+        served: "current",
+        clients: "document",
+        savedClient: true,
+        expected: MCP_SIGN_IN_RETURN_URLS.app,
+      },
+      {
+        name: "phone app: a server that refuses registration and takes the client document returns to the app",
+        client: "app",
+        served: "current",
+        clients: "refused-registration",
+        savedClient: false,
+        expected: MCP_SIGN_IN_RETURN_URLS.app,
+      },
+      {
+        name: "phone app: a client document without the hosted address keeps the loopback address",
+        client: "app",
+        served: "loopback-only",
+        clients: "document",
+        savedClient: false,
+        expected: LOOPBACK,
+      },
+      {
+        name: "phone app: a client document that cannot be read keeps the loopback address",
+        client: "app",
+        served: "unreachable",
+        clients: "document",
+        savedClient: false,
+        expected: LOOPBACK,
+      },
+    ] as const) {
+      serve(served);
+      const entry = await relayCase(
+        name,
+        client,
+        null,
+        async (returned) => ({ query: mcpSignInReturnQuery(`${returned.redirectUri}?${returned.query}`), detail: {} }),
+        clients,
+        savedClient,
+      );
+      check(entry, entry.pageRedirect === expected, `the page returns to ${entry.pageRedirect}`);
+      check(entry, entry.tokenRedirects.join() === expected, `the code exchange used ${entry.tokenRedirects.join()}`);
+      check(
+        entry,
+        (entry.registrations.length === 0) === (clients === "document"),
+        `the registrations were ${JSON.stringify(entry.registrations)}`,
+      );
+      report.cases.push(entry);
     }
 
     report.cases.push(await chatPasteCase());

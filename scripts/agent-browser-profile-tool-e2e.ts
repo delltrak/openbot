@@ -8,9 +8,8 @@ import { sourceText } from "@openbot/i18n/source";
 import { Effect } from "effect";
 import type { ToolApprovalDecision } from "../src/backend/agent/attention-registry";
 import { agentBrowserProfileView, handleSetBrowserProfileTool } from "../src/backend/agent/browser-profile-tool";
+import { openBotToolFailure } from "../src/backend/agent/openbot-tool-result";
 import { profileToolErrorMessage } from "../src/backend/agent/profile-tools";
-import { openBotToolFailure } from "../src/backend/agent/routine-tools";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
 import { BrowserProfileStore } from "../src/backend/browser-profiles/browser-profile-store";
@@ -19,6 +18,8 @@ import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { createBrowserProfileService } from "../src/main/browser-profile-service";
+import { type E2eStep, makeStep } from "./e2e-report";
+import { idleAgentBrowser as agentBrowser } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/agent-browser-profile-tool-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-browser-profile-tool-"));
@@ -26,48 +27,9 @@ const userData = join(root, "user-data");
 const home = join(root, "home");
 mkdirSync(home, { recursive: true });
 
-interface Step {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-  error?: string;
-}
+const report: { passed: boolean; steps: E2eStep[] } = { passed: false, steps: [] };
 
-const report: { passed: boolean; steps: Step[] } = { passed: false, steps: [] };
-
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-  process.stdout.write(`- ${name}\n`);
-  try {
-    const value = await run();
-    report.steps.push({ name, passed: true, detail: value });
-    return value;
-  } catch (error) {
-    report.steps.push({ name, passed: false, error: error instanceof Error ? error.message : String(error) });
-    throw error;
-  }
-}
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-const agentBrowser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
+const step = makeStep(report.steps);
 
 const database = new OpenBotDatabase(userData);
 const store = new AgentStore(userData, home, database);

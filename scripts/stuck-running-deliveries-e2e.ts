@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_PROVIDERS, type AgentEvent } from "@openbot/contracts/ipc";
+import { sourceText } from "@openbot/i18n/source";
 import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
 import { getArray, getRecord, getString, isRecord } from "../src/backend/protocol";
-import { completeLines } from "./complete-lines";
+import { readJsonLines } from "./complete-lines";
+import { fakeCodexProgram } from "./provider-fakes/codex-app-server";
+import { idleAgentBrowser } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/stuck-running-deliveries-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-stuck-deliveries-"));
@@ -22,7 +24,6 @@ const STALLED_START_MS = 7 * 60_000;
 process.env.HOME = home;
 process.env.CODEX_HOME = join(home, ".codex");
 process.env.OPENBOT_CODEX_PATH = fakeCodex;
-process.env.OPENBOT_FAKE_CODEX_LOG = logPath;
 process.env.OPENBOT_FAKE_CODEX_CONTROL = controlPath;
 mkdirSync(home, { recursive: true });
 
@@ -30,89 +31,72 @@ const { AgentService } = await import("../src/backend/agent-service");
 const { AgentThreadStore } = await import("../src/backend/agent-threads/agent-thread-store");
 const { AgentStore } = await import("../src/backend/agent-store");
 const { runCauseEffect } = await import("../src/backend/effect-boundary");
-const { MailboxStore } = await import("../src/backend/mailbox-store");
+const { channelLane, MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 const { StoredStateFailure } = await import("../src/backend/stored-state-effects");
 
-const FAKE_CODEX = `#!/usr/bin/env node
+const FAKE_CODEX = fakeCodexProgram({
+  version: "0.178.0",
+  models: [{ model: "gpt-5.5", displayName: "GPT-5.5" }],
+  logPath,
+  setup: `
 const fs = require("node:fs");
-if (process.argv.includes("--version")) {
-  process.stdout.write("codex-cli 0.178.0\\n");
-  process.exit(0);
-}
-const log = (entry) => fs.appendFileSync(process.env.OPENBOT_FAKE_CODEX_LOG, JSON.stringify(entry) + "\\n");
 const control = () => JSON.parse(fs.readFileSync(process.env.OPENBOT_FAKE_CODEX_CONTROL, "utf8"));
 const sessions = process.env.CODEX_HOME + "/sessions";
 const sessionPath = (threadId) => sessions + "/run-" + threadId + ".jsonl";
 const historyPath = (threadId) => process.env.OPENBOT_FAKE_CODEX_CONTROL + "." + threadId;
-const config = { config: { mcp_servers: {} }, layers: [{ name: { type: "user", file: "/fake/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: {} } }] };
 const prefix = "p" + process.pid + "-";
-let buffer = "";
-let threads = 0;
-let turns = 0;
 const running = new Map();
 const refused = new Set();
-process.stdout.on("error", (error) => {
-  if (error.code === "EPIPE") process.exit(0);
-  throw error;
-});
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-const reply = (threadId, turnId) => {
+const sendDone = (threadId, turnId) => {
   const item = { type: "agentMessage", id: "message-" + turnId, text: "Done.", phase: "final_answer" };
   write({ method: "item/completed", params: { threadId, turnId, item } });
 };
-const finish = (turnId, status) => {
+const endTurn = (turnId, status) => {
   const turn = running.get(turnId);
   if (!turn) return;
   running.delete(turnId);
   clearTimeout(turn.timer);
   log({ turnEnded: turnId, threadId: turn.threadId, status });
-  if (status === "completed") reply(turn.threadId, turnId);
+  if (status === "completed") sendDone(turn.threadId, turnId);
   write({ method: "turn/completed", params: { threadId: turn.threadId, turn: { id: turnId, status } } });
-};
-const answer = (message) => {
-  const params = message.params || {};
-  switch (message.method) {
-    case "initialize": return write({ id: message.id, result: {} });
-    case "account/read": return write({ id: message.id, result: { account: { type: "chatgpt", email: "codex@example.com" } } });
-    case "account/rateLimits/read": return write({ id: message.id, result: { rateLimits: { limitId: "codex", primary: null, secondary: null }, rateLimitsByLimitId: null } });
-    case "model/list": return write({ id: message.id, result: { data: [{ model: "gpt-5.5", displayName: "GPT-5.5" }] } });
-    case "plugin/list": return write({ id: message.id, result: { marketplaces: [] } });
-    case "config/read": return write({ id: message.id, result: config });
-    case "config/batchWrite": return write({ id: message.id, result: {} });
-    case "thread/start": return write({ id: message.id, result: { thread: { id: prefix + "thread-" + (++threads), turns: [] } } });
-    case "thread/resume": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
-    case "thread/unsubscribe": return write({ id: message.id, result: { status: "Unsubscribed" } });
-    case "thread/backgroundTerminals/list": return write({ id: message.id, result: { data: [{ itemId: "command", processId: "2026" }] } });
+};`,
+  cases: `    case "thread/start": return reply(message, { thread: { id: prefix + "thread-" + (++threads), turns: [] } });
+    case "thread/backgroundTerminals/list": return reply(message, { data: [{ itemId: "command", processId: "2026" }] });
     case "thread/turns/list":
     case "thread/items/list": {
       const path = historyPath(params.threadId);
       const turns = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path, "utf8")) : [];
       const data = message.method === "thread/turns/list" ? turns :
         (turns.find((turn) => turn.id === params.turnId)?.items ?? []).map((item) => ({ turnId: params.turnId, item }));
-      return write({ id: message.id, result: { data, nextCursor: null } });
+      return reply(message, { data, nextCursor: null });
     }
-    case "thread/read": return write({ id: message.id, result: { thread: { id: params.threadId, path: sessionPath(params.threadId), turns: [] } } });
+    case "thread/read": return reply(message, { thread: { id: params.threadId, path: sessionPath(params.threadId), turns: [] } });
     case "turn/steer": {
       const turn = running.get(params.expectedTurnId);
       if (turn) turn.steer = params.input;
-      return write({ id: message.id, result: { turnId: params.expectedTurnId } });
+      return reply(message, { turnId: params.expectedTurnId });
     }
     case "turn/start": {
-      const { holdTurns, turnMs, startedFirst, clientTurnIds, refuseOnce, failTurns, followUp, answered } = control();
+      const { holdTurns, turnMs, startedFirst, clientTurnIds, refuseOnce, refuseAfterTool, failTurns, followUp, answered } = control();
       const turnId = clientTurnIds && params.clientUserMessageId ? params.clientUserMessageId : prefix + "turn-" + (++turns);
       if (clientTurnIds && [...running.values()].some((turn) => turn.threadId === params.threadId))
         return write({ id: message.id, error: { code: -32600, message: "The thread already has an active turn." } });
       const started = { method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } };
       if (startedFirst) write(started);
-      write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
+      reply(message, { turn: { id: turnId, status: "inProgress", items: [] } });
       if (!startedFirst) write(started);
       if (refuseOnce && !refused.has(turnId)) {
         refused.add(turnId);
         const refuse = () => {
-          const error = { message: "Item with encrypted_content was not issued to this caller." };
+          if (refuseAfterTool) {
+            const item = { type: "commandExecution", id: "command-" + turnId, command: "ls", cwd: "/", status: "completed", exitCode: 0, aggregatedOutput: "" };
+            write({ method: "item/started", params: { threadId: params.threadId, turnId, item: { ...item, status: "inProgress", exitCode: null } } });
+            write({ method: "item/completed", params: { threadId: params.threadId, turnId, item } });
+          }
+          const error = { message: typeof refuseOnce === "string" ? refuseOnce : "Item with encrypted_content was not issued to this caller." };
           write({ method: "error", params: { threadId: params.threadId, turnId, error, willRetry: false } });
-          finish(turnId, "failed");
+          endTurn(turnId, "failed");
         };
         running.set(turnId, { threadId: params.threadId, timer: setTimeout(refuse, 200) });
         return;
@@ -121,14 +105,14 @@ const answer = (message) => {
         const fail = () => {
           const error = { message: "You have reached your usage limit." };
           write({ method: "error", params: { threadId: params.threadId, turnId, error, willRetry: false } });
-          finish(turnId, "failed");
+          endTurn(turnId, "failed");
         };
         running.set(turnId, { threadId: params.threadId, timer: setTimeout(fail, turnMs) });
         return;
       }
-      const timer = holdTurns ? undefined : setTimeout(() => finish(turnId, "completed"), turnMs);
+      const timer = holdTurns ? undefined : setTimeout(() => endTurn(turnId, "completed"), turnMs);
       running.set(turnId, { threadId: params.threadId, timer });
-      if (answered) reply(params.threadId, turnId);
+      if (answered) sendDone(params.threadId, turnId);
       if (followUp && params.rootTurnId) {
         const prompt = { type: "userMessage", id: "prompt-" + turnId, clientId: params.clientUserMessageId, content: params.input };
         const progress = { type: "agentMessage", id: "progress-" + turnId, text: "Checking the command.", phase: "commentary" };
@@ -159,29 +143,11 @@ const answer = (message) => {
         const item = { type: "userMessage", id: "consumed-" + params.turnId, content: steer };
         write({ method: "item/completed", params: { ...params, item } });
       }
-      write({ id: message.id, result: {} });
-      return finish(params.turnId, "interrupted");
-    }
-    default:
-      return write({ id: message.id, error: { code: -32601, message: "Method not found: " + message.method } });
-  }
-};
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline);
-    buffer = buffer.slice(newline + 1);
-    if (line) {
-      const message = JSON.parse(line);
-      log({ method: message.method ?? null, id: message.id ?? null, params: message.params ?? null });
-      if (message.method && message.id !== undefined) answer(message);
-    }
-    newline = buffer.indexOf("\\n");
-  }
+      reply(message, {});
+      return endTurn(params.turnId, "interrupted");
+    }`,
+  onMessage: `log({ method: message.method ?? null, id: message.id ?? null, params: message.params ?? null });`,
 });
-`;
 
 type Database = InstanceType<typeof OpenBotDatabase>;
 type Mailbox = InstanceType<typeof MailboxStore>;
@@ -214,33 +180,8 @@ const report: {
   error?: string;
 } = { cases: [], codexStarts: 0, errorEvents: [], passed: false };
 
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
 function requests(method: string) {
-  if (!existsSync(logPath)) return [];
-  return completeLines(readFileSync(logPath, "utf8"))
-    .filter(Boolean)
-    .map((line): unknown => JSON.parse(line))
+  return readJsonLines<unknown>(logPath)
     .filter((entry) => getString(entry, "method") === method)
     .map((entry) => getRecord(entry, "params"));
 }
@@ -266,7 +207,8 @@ async function control(value: {
   turnMs: number;
   startedFirst?: boolean;
   clientTurnIds?: boolean;
-  refuseOnce?: boolean;
+  refuseOnce?: boolean | string;
+  refuseAfterTool?: boolean;
   failTurns?: boolean;
   followUp?: "completed" | "failed";
   answered?: boolean;
@@ -281,7 +223,7 @@ async function start(): Promise<Instance> {
   const agents = new AgentService({
     store,
     mailbox,
-    browser,
+    browser: idleAgentBrowser,
     preferredProvider: "codex",
     offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "codex"),
     busyMessageMode: () => "queue",
@@ -611,11 +553,144 @@ try {
     if (status(mailbox, target.deliveryId) !== "running")
       return "The injected failure did not leave the delivery running.";
     await runCauseEffect(second.agents.interrupt(target.agentId, target.turnId));
+    if (status(mailbox, target.deliveryId) !== "interrupted") return "Stop left the end to a later try.";
     await waitFor(() => isTerminal(status(mailbox, target.deliveryId)) && status(mailbox, queuedId) === "completed");
     details.afterStop = { first: status(mailbox, target.deliveryId), second: status(mailbox, queuedId) };
     details.turnRow = turnRow(second.database, target.turnId);
     if (status(mailbox, target.deliveryId) !== "interrupted") return "Stop did not end the running delivery.";
     if (status(mailbox, queuedId) !== "completed") return "The next queued message did not run after Stop.";
+    return null;
+  });
+
+  const unsavedRoutineEnd = async (details: Details, refused: "message" | "turn") => {
+    await control({ holdTurns: false, turnMs: 1_000 });
+    const { agentId, deliveryId } = await agentWithRunningTurn(second, `Routine ${refused} end`);
+    await need("the first chat turn to end", () => status(mailbox, deliveryId) === "completed");
+    const routine = second.agents.createRoutine({
+      agentId,
+      name: "Daily checklist",
+      instruction: "Do the daily checklist.",
+      active: true,
+      timezone: "UTC",
+      schedule: { kind: "daily", time: "09:00" },
+      missedPolicy: "skip",
+    });
+    const runs = () => second.agents.listRoutineRuns({ agentId, routineId: routine.id }, true);
+    const makeDue = () => {
+      second.database.connection
+        .prepare("UPDATE projection_routine_triggers SET next_run_at = ? WHERE routine_id = ?")
+        .run(new Date(Date.now() - 1_000).toISOString(), routine.id);
+      second.agents.armRoutines();
+    };
+    let refusedSaves = 0;
+    const persistConversationChanges = second.database.persistConversationChanges.bind(second.database);
+    second.database.persistConversationChanges = (input) => {
+      if (refused === "turn" && refusedSaves === 1 && input.eventType === "turn.completed") {
+        refusedSaves += 1;
+        throw injected("routine turn end");
+      }
+      return persistConversationChanges(input);
+    };
+    const completions: string[] = [];
+    const onEvent = (event: AgentEvent) => {
+      if (event.type === "thread-turn-completed" && event.turn.agentId === agentId)
+        completions.push(event.turn.origin ?? "unknown");
+    };
+    second.agents.on("event", onEvent);
+    mailbox.markTerminal = (id, terminal, error = null) => {
+      if (
+        refusedSaves < (refused === "message" ? 3 : 1) &&
+        mailbox.getDelivery(id)?.delivery.sender.kind === "routine"
+      ) {
+        refusedSaves += 1;
+        return Effect.fail(new StoredStateFailure({ cause: injected("routine end") }));
+      }
+      return markTerminal(id, terminal, error);
+    };
+    const reportedErrors = () =>
+      second.errors.filter((event) => event.code === "turn_completion_failed" && event.agentId === agentId).length;
+    try {
+      makeDue();
+      await need("the save after the turn end to fail", () => refusedSaves >= 2);
+      details.turnEndsWhileUnsaved = completions.length;
+      const errorsBeforeRetry = reportedErrors();
+      await waitFor(() => runs()[0]?.status === "interrupted" && completions.length > 0);
+      details.completions = completions.length;
+      details.refusedSaves = refusedSaves;
+      details.statusAfterRetry = runs()[0]?.status ?? null;
+      details.errorsFromRetries = reportedErrors() - errorsBeforeRetry;
+      const messageId = runs()[0]?.deliveryId;
+      const threadId = second.agents.listTasks(agentId).tasks[0]?.threadId;
+      details.savedMessage =
+        (threadId &&
+          second.database.readConversation(agentId, threadId).messages.find((message) => message.id === messageId)
+            ?.delivery?.status) ||
+        null;
+    } finally {
+      mailbox.markTerminal = markTerminal;
+      second.database.persistConversationChanges = persistConversationChanges;
+      second.agents.off("event", onEvent);
+    }
+    makeDue();
+    await waitFor(() => runs()[0]?.status === "succeeded" || runs()[0]?.status === "cancelled");
+    details.nextRun = runs()[0]?.status ?? null;
+    if (details.statusAfterRetry !== "interrupted") return "The run stays running after the save works again.";
+    if (completions.join() !== "routine") return "The end of the run was not announced one time as a routine run.";
+    if (details.savedMessage !== "interrupted") return "The saved message of the run did not end.";
+    if (details.errorsFromRetries !== 0) return "A later try reported the same error again.";
+    if (details.nextRun !== "succeeded") return "The next run of the routine did not start.";
+    return null;
+  };
+  await runCase("a routine run whose message end cannot be saved for some time", (details) =>
+    unsavedRoutineEnd(details, "message"),
+  );
+  await runCase("a routine run whose turn end cannot be saved for some time", (details) =>
+    unsavedRoutineEnd(details, "turn"),
+  );
+
+  await runCase("a chat turn whose end cannot be saved while the next message starts", async (details) => {
+    await control({ holdTurns: false, turnMs: 1_000 });
+    const target = await agentWithRunningTurn(second, "Chat turn end");
+    const queuedId = await queueSecond(second, target.agentId);
+    const persistConversationChanges = second.database.persistConversationChanges.bind(second.database);
+    let messageRefused = false;
+    let turnRefused = false;
+    mailbox.markTerminal = (deliveryId, terminal, error = null) => {
+      if (!messageRefused && deliveryId === target.deliveryId) {
+        messageRefused = true;
+        return Effect.fail(new StoredStateFailure({ cause: injected("chat message end") }));
+      }
+      return markTerminal(deliveryId, terminal, error);
+    };
+    second.database.persistConversationChanges = (input) => {
+      if (messageRefused && !turnRefused && input.eventType === "turn.completed") {
+        turnRefused = true;
+        throw injected("chat turn end");
+      }
+      return persistConversationChanges(input);
+    };
+    const completions: string[] = [];
+    const onEvent = (event: AgentEvent) => {
+      if (event.type === "turn-completed" && event.turnId === target.turnId)
+        completions.push(event.origin ?? "unknown");
+    };
+    second.agents.on("event", onEvent);
+    try {
+      await waitFor(() => completions.length > 0 && status(mailbox, queuedId) === "completed");
+    } finally {
+      mailbox.markTerminal = markTerminal;
+      second.database.persistConversationChanges = persistConversationChanges;
+      second.agents.off("event", onEvent);
+    }
+    details.turnRefused = turnRefused;
+    details.completions = completions;
+    details.first = status(mailbox, target.deliveryId);
+    details.second = status(mailbox, queuedId);
+    details.turnRow = turnRow(second.database, target.turnId);
+    if (!turnRefused) return "The turn end did not reach the injected failure.";
+    if (completions.join() !== "user") return "The end of the turn was not announced one time.";
+    if (details.first !== "interrupted") return "The first message did not end.";
+    if (details.second !== "completed") return "The next queued message did not run.";
     return null;
   });
 
@@ -724,35 +799,43 @@ try {
     return null;
   });
 
-  await runCase("i: a failed request from another agent closes its turn row", async (details) => {
+  const askTeammate = async (name: string) => {
     await control({ holdTurns: false, turnMs: 100 });
     const asker = await runCauseEffect(
       second.agents.createAgent({
-        name: "Asker",
-        description: "Asks a teammate, whose turn fails.",
-        avatarSeed: "asker",
+        name: `${name} asker`,
+        description: "Asks a teammate whose Codex history has a tool output with no tool call.",
+        avatarSeed: `${name}-asker`.toLowerCase().replaceAll(" ", "-"),
         avatarHue: null,
         initialMessage: "First message.",
       }),
     );
-    const askerFirst = await need("the first delivery of the asker", () => {
+    await need("the first delivery of the asker", () => {
       const id = second.agents.listQueue(asker.id).deliveries[0]?.id;
       return id && isTerminal(status(mailbox, id)) ? id : null;
     });
-    details.askerFirst = status(mailbox, askerFirst);
     await control({ holdTurns: false, turnMs: 1_500 });
-    const teammate = await agentWithRunningTurn(second, "Failed request");
-    await control({ holdTurns: false, turnMs: 200, failTurns: true });
+    const teammate = await agentWithRunningTurn(second, `${name} teammate`);
+    return { askerId: asker.id, teammateId: teammate.agentId };
+  };
+  const sendRequest = async (askerId: string, teammateId: string) => {
     const receipt = await runCauseEffect(
       mailbox.enqueue({
-        sender: { kind: "agent", agentId: asker.id },
-        recipientAgentIds: [teammate.agentId],
-        text: "Please review this.",
+        sender: { kind: "agent", agentId: askerId },
+        recipientAgentIds: [teammateId],
+        text: "Please check this.",
         expectsReply: true,
       }),
     );
-    const requestId = receipt.deliveries.find((delivery) => delivery.recipientAgentId === teammate.agentId)?.id;
-    if (!requestId) return "The request has no delivery.";
+    const requestId = receipt.deliveries.find((delivery) => delivery.recipientAgentId === teammateId)?.id;
+    if (!requestId) throw new Error("The request has no delivery.");
+    return requestId;
+  };
+
+  await runCase("i: a failed request from another agent closes its turn row", async (details) => {
+    const { askerId, teammateId } = await askTeammate("Failed request");
+    await control({ holdTurns: false, turnMs: 200, failTurns: true });
+    const requestId = await sendRequest(askerId, teammateId);
     await waitFor(() => status(mailbox, requestId) === "failed");
     const turnId = mailbox.getDelivery(requestId)?.delivery.turnId ?? null;
     const closedRow = (id: string) => {
@@ -767,10 +850,65 @@ try {
     if (row?.status !== "failed") return "The stored turn of the failed request is not closed as failed.";
     return null;
   });
+
+  const unmatchedToolOutput = "No tool call found for custom tool call output with call_id call_e2e_unmatched.";
+  const turnStartThreads = (deliveryId: string) =>
+    requests("turn/start")
+      .filter((params) => getString(params, "clientUserMessageId") === deliveryId)
+      .map((params) => getString(params, "threadId") ?? "missing");
+
+  await runCase("k: a teammate request that Codex refuses for an unmatched tool output runs again", async (details) => {
+    const { askerId, teammateId } = await askTeammate("Unmatched retry");
+    await control({ holdTurns: false, turnMs: 200, clientTurnIds: true, refuseOnce: unmatchedToolOutput });
+    const requestId = await sendRequest(askerId, teammateId);
+    await waitFor(() => isTerminal(status(mailbox, requestId)), 20_000);
+    const threads = turnStartThreads(requestId);
+    details.request = status(mailbox, requestId);
+    details.turnStartThreads = threads;
+    if (threads.length !== 2) return "The refused request did not run again.";
+    if (threads[0] === threads[1]) return "The request ran again in the refused Codex session.";
+    if (status(mailbox, requestId) !== "completed") return "The second run of the request did not complete.";
+    return null;
+  });
+
+  await runCase(
+    "l: a refusal after tool work shows a plain message and the next message gets a new session",
+    async (details) => {
+      const { askerId, teammateId } = await askTeammate("Unmatched after tool");
+      await control({
+        holdTurns: false,
+        turnMs: 200,
+        clientTurnIds: true,
+        refuseOnce: unmatchedToolOutput,
+        refuseAfterTool: true,
+      });
+      const requestId = await sendRequest(askerId, teammateId);
+      await waitFor(() => isTerminal(status(mailbox, requestId)), 20_000);
+      const error = mailbox.getDelivery(requestId)?.delivery.error ?? null;
+      details.request = status(mailbox, requestId);
+      details.error = error;
+      await control({ holdTurns: false, turnMs: 100, clientTurnIds: true });
+      const nextId = (await runCauseEffect(second.agents.sendMessage({ agentId: teammateId, text: "Try again." })))
+        .deliveries[0]?.id;
+      if (!nextId) return "The next message has no delivery.";
+      await waitFor(() => isTerminal(status(mailbox, nextId)), 20_000);
+      const failedThreads = turnStartThreads(requestId);
+      const nextThreads = turnStartThreads(nextId);
+      details.next = status(mailbox, nextId);
+      details.failedThreads = failedThreads;
+      details.nextThreads = nextThreads;
+      if (status(mailbox, requestId) !== "failed") return "The request did not fail after the tool work.";
+      if (failedThreads.length !== 1) return "The request ran again after the tool work.";
+      if (error !== sourceText("error.provider.codexHistoryStepIncomplete"))
+        return "The failed request does not have the plain message.";
+      if (status(mailbox, nextId) !== "completed") return "The next message did not complete.";
+      if (nextThreads[0] === failedThreads[0]) return "The next message used the refused Codex session.";
+      return null;
+    },
+  );
   await control({ holdTurns: false, turnMs: 100 });
 
   await runCase("j: a start that no turn holds after an interrupt frees the queue", async (details) => {
-    const mailbox = second.mailbox;
     await control({ holdTurns: true, turnMs: 0 });
     const target = await agentWithRunningTurn(second, "Unstarted after stop");
     const stuckId = await queueSecond(second, target.agentId);
@@ -865,7 +1003,193 @@ try {
     return null;
   });
 
-  report.passed = report.cases.length === 13 && report.cases.every((entry) => entry.passed);
+  await runCase("m: a group-chat message that boot recovery could not settle frees its lane", async (details) => {
+    const before = current;
+    if (!before) return "No instance runs.";
+    await control({ holdTurns: false, turnMs: 100 });
+    const agent = await runCauseEffect(
+      before.agents.createAgent({
+        name: "Group lane",
+        description: "Checks that a group-chat lane recovers after a restart.",
+        avatarSeed: "group-lane",
+        avatarHue: null,
+        initialMessage: "First message.",
+      }),
+    );
+    await need("the first turn to end", () =>
+      before.agents.listQueue(agent.id).deliveries.every((delivery) => isTerminal(delivery.status)),
+    );
+    await control({ holdTurns: true, turnMs: 0 });
+    const channelId = randomUUID();
+    const lane = channelLane(channelId);
+    const actor = { id: "local", name: "Alex" };
+    const send = (instance: Instance, text: string) =>
+      runCauseEffect(
+        instance.agents.channels.command(
+          {
+            type: "send",
+            operationId: randomUUID(),
+            channelId,
+            text,
+            recipientAgentId: agent.id,
+            replyToMessageId: null,
+            attachmentDraftIds: [],
+          },
+          actor,
+        ),
+      );
+    await runCauseEffect(
+      before.agents.channels.command(
+        {
+          type: "save",
+          operationId: randomUUID(),
+          channelId,
+          draft: {
+            name: "group-lane",
+            title: "",
+            instructions: "Finish the assigned work.",
+            members: [{ agentId: agent.id }],
+            leadAgentId: agent.id,
+          },
+        },
+        actor,
+      ),
+    );
+    await send(before, "First group-chat request.");
+    const laneDeliveries = (instance: Instance) =>
+      instance.mailbox
+        .unresolvedDeliveries()
+        .filter(
+          ({ delivery }) =>
+            delivery.recipientAgentId === agent.id && instance.mailbox.laneIdForDelivery(delivery.id) === lane,
+        )
+        .map(({ delivery }) => delivery);
+    const orphanId = await need(
+      "the running group-chat delivery",
+      () => laneDeliveries(before).find((delivery) => delivery.status === "running")?.id,
+    );
+    await shutdown(before);
+    current = null;
+
+    await control({ holdTurns: false, turnMs: 100 });
+    const after = await start();
+    current = after;
+    const markTerminal = after.mailbox.markTerminal;
+    let bootFailures = 0;
+    after.mailbox.markTerminal = (deliveryId, terminal, error = null) => {
+      if (deliveryId === orphanId && bootFailures === 0) {
+        bootFailures += 1;
+        return Effect.fail(new StoredStateFailure({ cause: injected("group-chat boot recovery") }));
+      }
+      return markTerminal(deliveryId, terminal, error);
+    };
+    details.initializeError = await initialize(after);
+    const bootFailed = await waitFor(
+      () => bootFailures > 0 && after.errors.some((event) => event.code === "delivery_reconcile_failed"),
+    );
+    const afterBoot = status(after.mailbox, orphanId);
+    details.bootRecoveryFailed = bootFailed === true;
+    details.orphanAfterBoot = afterBoot;
+    if (bootFailed !== true) return "The boot recovery failure was not injected.";
+    after.mailbox.markTerminal = markTerminal;
+    if (isTerminal(afterBoot)) return "The boot recovery settled the orphan despite the failure.";
+
+    await send(after, "Second group-chat request.");
+    const nextId = await waitFor(() => laneDeliveries(after).find((delivery) => delivery.id !== orphanId)?.id);
+    const orphan = await waitFor(() => isTerminal(status(after.mailbox, orphanId)) && status(after.mailbox, orphanId));
+    const next = nextId ? await waitFor(() => status(after.mailbox, nextId) === "completed") : null;
+    details.orphan = status(after.mailbox, orphanId);
+    details.next = nextId ? status(after.mailbox, nextId) : null;
+    if (!orphan) return "The group-chat orphan still holds its lane.";
+    if (!nextId || !next) return "The next group-chat request did not run.";
+    return null;
+  });
+
+  const lostRoutineEnd = async (details: Details, refused: "message" | "chat") => {
+    const live = current;
+    if (!live) return "No instance runs.";
+    const { agents, database, errors, mailbox } = live;
+    await control({ holdTurns: false, turnMs: 100 });
+    const agent = await agentWithRunningTurn(live, `Lost ${refused} end`);
+    const { agentId } = agent;
+    await need("the first chat turn to end", () => status(mailbox, agent.deliveryId) === "completed");
+    const routineId = agents.createRoutine({
+      agentId,
+      name: "Lost checklist",
+      instruction: "Do the daily checklist.",
+      active: true,
+      timezone: "UTC",
+      schedule: { kind: "daily", time: "09:00" },
+    }).id;
+    const run = async () => {
+      const { id } = await runCauseEffect(agents.testRoutine({ agentId, routineId }));
+      return () => agents.listRoutineRuns({ agentId, routineId }, true).find((entry) => entry.id === id);
+    };
+    await control({ holdTurns: true, turnMs: 0 });
+    const lostRun = await run();
+    const turnId = await need("the turn of the routine run", () => {
+      const deliveryId = lostRun()?.deliveryId;
+      const delivery = deliveryId ? mailbox.getDelivery(deliveryId)?.delivery : null;
+      return delivery?.status === "running" && delivery.turnId;
+    });
+    const codexPid = Number(/^p(\d+)-/.exec(turnId)?.[1]);
+    const session = getString(requests("turn/start").at(-1), "threadId");
+    if (!codexPid || !session) return "The Codex process of the run is unknown.";
+    await writeFile(`${controlPath}.${session}`, JSON.stringify([{ id: turnId, status: "completed" }]));
+    await control({ holdTurns: false, turnMs: 100 });
+    let refusedSaves = 0;
+    const markTerminal = mailbox.markTerminal;
+    const persistConversationChanges = database.persistConversationChanges.bind(database);
+    mailbox.markTerminal = (id, terminal, error = null) => {
+      if (refused === "message" && refusedSaves < 2 && mailbox.getDelivery(id)?.delivery.turnId === turnId) {
+        refusedSaves += 1;
+        return Effect.fail(new StoredStateFailure({ cause: injected("lost routine message") }));
+      }
+      return markTerminal(id, terminal, error);
+    };
+    database.persistConversationChanges = (input) => {
+      if (
+        refused === "chat" &&
+        refusedSaves < 2 &&
+        input.agentId === agentId &&
+        input.eventType === "turn.reconciled-after-restart"
+      ) {
+        refusedSaves += 1;
+        throw injected("lost routine chat");
+      }
+      return persistConversationChanges(input);
+    };
+    const thread = () => agents.listTasks(agentId).tasks.find((task) => task.routineId === routineId);
+    try {
+      process.kill(codexPid, "SIGKILL");
+      await waitFor(() => lostRun()?.status === "succeeded" && !thread()?.activeTurnId, 20_000);
+    } finally {
+      mailbox.markTerminal = markTerminal;
+      database.persistConversationChanges = persistConversationChanges;
+    }
+    details.refusedSaves = refusedSaves;
+    details.lostRun = lostRun()?.status ?? null;
+    details.activeTurn = thread()?.activeTurnId ?? null;
+    details.reportedErrors = errors.filter(
+      (event) => event.code === "delivery_reconcile_failed" && event.agentId === agentId,
+    ).length;
+    if (refusedSaves !== 2) return "The recovery was not tried again after a failed save.";
+    if (details.lostRun !== "succeeded") return "The routine run did not get the end that Codex saved.";
+    if (details.activeTurn !== null) return "The side thread still shows the lost turn.";
+    if (details.reportedErrors !== 1) return "The failed recovery was not reported exactly once.";
+    const nextRun = await run();
+    await waitFor(() => nextRun()?.status === "succeeded");
+    details.nextRun = nextRun()?.status ?? null;
+    return details.nextRun === "succeeded" ? null : "The next run of the routine did not finish.";
+  };
+  await runCase("a routine run that Codex left, whose message end cannot be saved at first", (details) =>
+    lostRoutineEnd(details, "message"),
+  );
+  await runCase("a routine run that Codex left, whose chat end cannot be saved at first", (details) =>
+    lostRoutineEnd(details, "chat"),
+  );
+
+  report.passed = report.cases.length === 21 && report.cases.every((entry) => entry.passed);
   if (!report.passed) process.exitCode = 1;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

@@ -6,6 +6,7 @@ import { createMemo, createSignal, Show } from "solid-js";
 import { useText } from "../../text";
 import { ChannelAvatar } from "../channels/ChannelAvatar";
 import { SidebarAgentIndicator, SidebarWaitChip, SidebarWaitTooltip } from "./SidebarAgentIndicator";
+import { SidebarAgentThreads } from "./SidebarAgentThreads";
 import { SidebarChannelContextMenu, SidebarDeletedChannelContextMenu } from "./SidebarChannelContextMenu";
 import { SidebarFolderPinMark } from "./SidebarFolderPinItem";
 import { SidebarNameTooltip } from "./SidebarNameTooltip";
@@ -41,6 +42,11 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
       : "";
   const draggable = () => !rowProps.channel.archived && chatsDraggable() && !props.compact && !rowProps.waiting;
   const [menuOpen, setMenuOpen] = createSignal(false);
+  const [rowElement, setRowElement] = createSignal<HTMLElement>();
+  const [threadCardOpen, setThreadCardOpen] = createSignal(false);
+  const coverOpen = () => menuOpen() || threadCardOpen();
+  let dragFromThreads = false;
+  const threads = () => (props.compact || rowProps.channel.archived ? undefined : props.channelThreads);
   const title = () => rowProps.channel.title.trim();
   const previewPending = () => props.channelPreviewsPending === true && !rowProps.channel.lastMessage;
   const time = () =>
@@ -58,11 +64,14 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
     return rowProps.channel.activeTasks > 0 ? t("sidebar.channel.workingPreview", { preview: text }) : text;
   };
   const labelPreview = () => (wait()?.detail && rowProps.channel.activeTasks === 0 ? "" : `. ${preview()}`);
+  const unreadLabel = () =>
+    rowProps.channel.unreadCount > 0 ? `. ${t("sidebar.channel.unread", { count: rowProps.channel.unreadCount })}` : "";
   const row = (): JSX.Element => (
     <ContextMenu.Root modal={false} onOpenChange={setMenuOpen}>
       <ContextMenu.Trigger
         as="button"
         type="button"
+        ref={setRowElement}
         class={[
           buttonVariants({ variant: "ghost" }),
           "agent-row channel-row",
@@ -71,7 +80,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             "sidebar-agent-row-dragging": draggedChatId() === rowProps.channel.id,
           },
         ]}
-        aria-label={`${rowProps.channel.name}${title() ? `, ${title()}` : ""}${folderPinLabel()}${labelPreview()}${waitLabel()}`}
+        aria-label={`${rowProps.channel.name}${title() ? `, ${title()}` : ""}${folderPinLabel()}${labelPreview()}${waitLabel()}${unreadLabel()}`}
         aria-pressed={active() ? "true" : "false"}
         data-cuelume-navigate=""
         onClick={(event: MouseEvent) => {
@@ -113,9 +122,6 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             {preview()}
           </span>
         </span>
-        <Show when={rowProps.channel.unreadCount > 0}>
-          <span class="sr-only">{t("sidebar.channel.unread", { count: rowProps.channel.unreadCount })}</span>
-        </Show>
       </ContextMenu.Trigger>
       <Show
         when={!rowProps.channel.archived}
@@ -142,7 +148,16 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
       style={`--sidebar-drag-y: ${dragOffset(rowProps.channel.id).y}px;`}
       data-chat-id={rowProps.waiting ? undefined : rowProps.channel.id}
       draggable={draggable() ? "true" : "false"}
-      onDragStart={(event: DragEvent & { currentTarget: HTMLElement }) => startChatDragging(event, rowProps.channel.id)}
+      onPointerDown={(event: PointerEvent) => {
+        dragFromThreads = event.target instanceof Element && event.target.closest(".sidebar-threads") !== null;
+      }}
+      onDragStart={(event: DragEvent & { currentTarget: HTMLElement }) => {
+        if (dragFromThreads) {
+          event.preventDefault();
+          return;
+        }
+        startChatDragging(event, rowProps.channel.id);
+      }}
       onDragEnd={endChatDragging}
     >
       <Show
@@ -153,7 +168,7 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
             title={title()}
             preview={preview()}
             detail={stateLabel()}
-            menuOpen={menuOpen()}
+            menuOpen={coverOpen()}
           >
             {row()}
           </SidebarNameTooltip>
@@ -162,11 +177,23 @@ export function SidebarChannelRow(rowProps: { channel: ChannelSummary; waiting?:
         {(current) => (
           <SidebarWaitTooltip
             wait={current()}
-            menuOpen={menuOpen()}
+            menuOpen={coverOpen()}
             name={props.compact ? rowProps.channel.name : undefined}
           >
             {row()}
           </SidebarWaitTooltip>
+        )}
+      </Show>
+      <Show when={threads()}>
+        {(model) => (
+          <SidebarAgentThreads
+            model={model()}
+            agentId={rowProps.channel.id}
+            agentName={rowProps.channel.name}
+            row={rowElement()}
+            menuOpen={menuOpen()}
+            onCardChange={setThreadCardOpen}
+          />
         )}
       </Show>
     </div>

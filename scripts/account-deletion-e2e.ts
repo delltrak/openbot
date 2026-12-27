@@ -1,24 +1,20 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import {
-  ACCOUNT_DELETION_DELAY_DAYS,
-  type AccountDeletionStatus,
-  parseAccountDeletionStatus,
-} from "@openbot/contracts/account-deletion";
+import { ACCOUNT_DELETION_DELAY_DAYS, parseAccountDeletionStatus } from "@openbot/contracts/account-deletion";
 import { type DynamicRecord, isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { CentralAuthManager } from "../src/main/central-auth-manager";
+import { startAccountServer } from "./account-server";
+import { type E2eCheck, makeRecord } from "./e2e-report";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".openbot-build", "account-deletion-e2e");
 const MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
 const SERVER = join(ROOT, "apps", "auth-api", "scripts", "account-deletion-server.ts");
-const START_LIMIT_MS = 20_000;
 const DELAY_MS = ACCOUNT_DELETION_DELAY_DAYS * 24 * 60 * 60_000;
 const CLOCK_SLACK_MS = 60_000;
 const OWNER_EMAIL = "leaving@example.com";
@@ -26,12 +22,23 @@ const PAYER_EMAIL = "payer@example.com";
 const RETRY_EMAIL = "retry@example.com";
 const RETRY_HOST = "retry-rack";
 const FRIEND_ID = "friend";
+const AUTHOR_EMAIL = "author@example.com";
+const READER_EMAIL = "reader@example.com";
+const MANY_EMAIL = "many@example.com";
+const TEMPLATE_CONTENT = {
+  name: "Sentinel",
+  title: "",
+  description: "Keep the systems healthy.",
+  avatarSeed: "sentinel",
+  avatarHue: 150,
+  skills: [],
+  routines: [],
+};
+const MANY_TEMPLATES = 60;
 const RESEND_COOLDOWN_MS = 2 * 60_000;
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
+const checks: E2eCheck[] = [];
+const check = makeRecord(checks);
 
 function stringField(value: unknown, key: string): string {
   if (!isDynamicRecord(value)) return "";
@@ -42,6 +49,7 @@ function stringField(value: unknown, key: string): string {
 interface TickResult {
   deleted: number;
   stopped: number;
+  continued: number;
   failed: number;
 }
 
@@ -51,23 +59,10 @@ function recordOf(value: unknown): DynamicRecord {
 
 function tickResult(value: unknown): TickResult | null {
   const record = recordOf(value);
-  const { deleted, stopped, failed } = record;
-  return isNumber(deleted) && isNumber(stopped) && isNumber(failed) ? { deleted, stopped, failed } : null;
-}
-
-function startAccountServer(databasePath: string): Promise<{ child: ChildProcess; port: number }> {
-  const child = spawn(process.execPath, [SERVER, databasePath], { stdio: ["ignore", "pipe", "inherit"] });
-  return new Promise((resolvePort, reject) => {
-    const timer = setTimeout(() => reject(new Error("The account server did not start.")), START_LIMIT_MS);
-    child.once("exit", (code) => reject(new Error(`The account server stopped with code ${code}.`)));
-    if (!child.stdout) return reject(new Error("The account server has no output."));
-    createInterface({ input: child.stdout }).once("line", (line) => {
-      clearTimeout(timer);
-      const port = Number(JSON.parse(line).port);
-      if (!Number.isInteger(port)) return reject(new Error("The account server has no port."));
-      resolvePort({ child, port });
-    });
-  });
+  const { deleted, stopped, continued, failed } = record;
+  return isNumber(deleted) && isNumber(stopped) && isNumber(continued) && isNumber(failed)
+    ? { deleted, stopped, continued, failed }
+    : null;
 }
 
 function addCustomOffer(database: DatabaseSync, hostId: string, status: string) {
@@ -82,10 +77,99 @@ function addCustomOffer(database: DatabaseSync, hostId: string, status: string) 
 }
 
 function deletionRow(database: DatabaseSync, userId: string) {
-  const row = database
-    .prepare("SELECT deletion_scheduled_at, deletion_attempts, deleted_at FROM users WHERE id = ?")
-    .get(userId);
-  return isDynamicRecord(row) ? row : {};
+  return recordOf(
+    database.prepare("SELECT deletion_scheduled_at, deletion_attempts, deleted_at FROM users WHERE id = ?").get(userId),
+  );
+}
+
+function templateRows(database: DatabaseSync, userId: string) {
+  return database.prepare("SELECT * FROM agent_templates WHERE owner_user_id = ? ORDER BY id").all(userId);
+}
+
+const REMOVED_ACCOUNT_ROWS = [
+  ["account_attribution", "user_id"],
+  ["referral_codes", "user_id"],
+  ["referrals", "referred_user_id"],
+  ["referrals", "referrer_user_id"],
+  ["company_sign_in_users", "user_id"],
+  ["company_sign_in_identities", "user_id"],
+  ["feedback_daily_counts", "user_id"],
+  ["extension_sign_in_snoozes", "user_id"],
+] as const;
+
+function addAccountRows(
+  database: DatabaseSync,
+  accounts: {
+    readonly userId: string;
+    readonly inviterId: string;
+    readonly invitedId: string;
+    readonly hostId: string;
+  },
+) {
+  const { userId, inviterId, invitedId, hostId } = accounts;
+  const now = Date.now();
+  database
+    .prepare(
+      `INSERT INTO account_attribution(user_id, acquisition_source, source_platform, landing_page, first_visit_on,
+         recorded_via, created_at)
+       VALUES (?, 'direct', 'direct', '/', '2026-12-01', 'sign_in', ?)`,
+    )
+    .run(userId, now);
+  database.prepare("INSERT INTO referral_codes(user_id, code, created_at) VALUES (?, ?, ?)").run(userId, userId, now);
+  const referral = database.prepare(
+    "INSERT INTO referrals(referred_user_id, referrer_user_id, created_at) VALUES (?, ?, ?)",
+  );
+  referral.run(userId, inviterId, now);
+  referral.run(invitedId, userId, now);
+  const credit = database.prepare(
+    `INSERT INTO referral_credits(invoice_id, referrer_user_id, referred_user_id, source_currency, source_amount,
+       currency, amount, created_at)
+     VALUES (?, ?, ?, 'usd', 1000, 'usd', 100, ?)`,
+  );
+  credit.run(`in-earned-${userId}`, userId, invitedId, now);
+  credit.run(`in-paid-${userId}`, inviterId, userId, now);
+  database
+    .prepare("INSERT INTO company_sign_in_users(host_id, user_id, updated_at) VALUES (?, ?, ?)")
+    .run(hostId, userId, now);
+  database
+    .prepare("INSERT INTO company_sign_in_identities(issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?)")
+    .run("https://company.example.com", userId, userId, now);
+  database.prepare("INSERT INTO feedback_daily_counts(user_id, day, count) VALUES (?, '2026-12-01', 2)").run(userId);
+  database.prepare("INSERT INTO extension_sign_in_snoozes(user_id, snoozed_until) VALUES (?, ?)").run(userId, now);
+}
+
+function addCompanySignIn(database: DatabaseSync, hostId: string, ownerId: string) {
+  const now = Date.now();
+  database
+    .prepare(
+      `INSERT INTO company_sign_in_connections(host_id, issuer, client_id, client_secret_ciphertext,
+         updated_by_user_id, tested_at, created_at, updated_at)
+       VALUES (?, 'https://company.example.com', 'client', 'sealed', ?, ?, ?, ?)`,
+    )
+    .run(hostId, ownerId, now, now, now);
+}
+
+function accountRowCounts(database: DatabaseSync, userId: string): number[] {
+  return REMOVED_ACCOUNT_ROWS.map(
+    ([table, column]) => database.prepare(`SELECT 1 FROM ${table} WHERE ${column} = ?`).all(userId).length,
+  );
+}
+
+function referralCredits(database: DatabaseSync, userId: string) {
+  return database
+    .prepare("SELECT * FROM referral_credits WHERE referrer_user_id = ?1 OR referred_user_id = ?1 ORDER BY invoice_id")
+    .all(userId);
+}
+
+function addUnpublishedTemplates(database: DatabaseSync, userId: string, count: number) {
+  const now = Date.now();
+  const insert = database.prepare(
+    `INSERT INTO agent_templates(id, owner_user_id, source_agent_id, snapshot_json, unpublished_at, created_at, updated_at)
+     VALUES (?, ?, ?, '{}', ?, ?, ?)`,
+  );
+  for (let index = 0; index < count; index += 1) {
+    insert.run(`unpublished-${String(index).padStart(10, "0")}`, userId, `agent-${index}`, now, now, now + index);
+  }
 }
 
 function addHost(database: DatabaseSync, hostId: string, ownerId: string, memberIds: readonly string[]) {
@@ -114,7 +198,7 @@ for (const name of (await readdir(MIGRATIONS)).sort()) database.exec(await readF
 let server: ChildProcess | undefined;
 let error: string | undefined;
 try {
-  const started = await startAccountServer(databasePath);
+  const started = await startAccountServer(SERVER, [databasePath]);
   server = started.child;
   const apiUrl = `http://127.0.0.1:${started.port}`;
 
@@ -155,6 +239,174 @@ try {
       body: JSON.stringify({ now }),
     });
     return tickResult(await response.json());
+  }
+
+  async function send(method: "GET" | "POST" | "DELETE", path: string, token?: string, body?: unknown) {
+    const response = await fetch(`${apiUrl}${path}`, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: recordOf(await response.json()) };
+  }
+
+  async function publishTemplate(token: string, sourceAgentId: string): Promise<string> {
+    const answer = await send("POST", "/v1/agent-templates", token, { sourceAgentId, snapshot: TEMPLATE_CONTENT });
+    const id = stringField(answer.body, "id");
+    if (!id) throw new Error(`Could not publish the agent template (${answer.status}).`);
+    return id;
+  }
+
+  async function imagesOf(templateId: string): Promise<string[]> {
+    const { body } = await send("GET", "/test/images");
+    const keys = Array.isArray(body.keys) ? body.keys.filter(isString) : [];
+    return keys.filter((key) => key.startsWith(`agent-templates/${templateId}/`)).sort();
+  }
+
+  async function dueDeletion(token: string): Promise<number> {
+    const answer = await deletionOverHttp(token, "POST");
+    if (!answer || answer.scheduledAt === null) throw new Error("The deletion was not scheduled.");
+    return answer.scheduledAt + CLOCK_SLACK_MS;
+  }
+
+  async function checkTemplateRemoval() {
+    const author = await signIn(AUTHOR_EMAIL);
+    const reader = await signIn(READER_EMAIL);
+    const first = await publishTemplate(author.token, "shared-agent-id");
+    const second = await publishTemplate(author.token, "second-agent");
+    const unpublished = await publishTemplate(author.token, "unpublished-agent");
+    await send("DELETE", `/v1/agent-templates/${unpublished}`, author.token);
+    await send("POST", "/test/images", undefined, { key: `agent-templates/${unpublished}/left-over.avatar` });
+    const others = await publishTemplate(reader.token, "shared-agent-id");
+    const otherRows = templateRows(database, reader.userId);
+    const otherImages = await imagesOf(others);
+    const authorImages = async () =>
+      (await Promise.all([first, second, unpublished].map((id) => imagesOf(id)))).flat().length;
+
+    await dueDeletion(author.token);
+    await deletionOverHttp(author.token, "DELETE");
+    await tick(Date.now() + DELAY_MS + CLOCK_SLACK_MS);
+    check(
+      "a cancelled deletion keeps the agent templates and their images",
+      templateRows(database, author.userId).length === 3 && (await authorImages()) === 5,
+    );
+
+    const blockedAt = await dueDeletion(author.token);
+    addHost(database, "author-shared", author.userId, [reader.userId]);
+    const blocked = await tick(blockedAt);
+    check(
+      "a deletion that a blocker stops keeps the agent templates and their images",
+      blocked?.stopped === 1 && templateRows(database, author.userId).length === 3 && (await authorImages()) === 5,
+      blocked,
+    );
+    database
+      .prepare("UPDATE remote_memberships SET status = 'revoked' WHERE host_id = 'author-shared' AND user_id = ?")
+      .run(reader.userId);
+
+    const dueAt = await dueDeletion(author.token);
+    await send("POST", "/test/image-deletes", undefined, { left: 1 });
+    const failed = await tick(dueAt);
+    const failedRow = deletionRow(database, author.userId);
+    const imagesAfterFailure = await authorImages();
+    check(
+      "an image that the bucket does not delete fails the attempt and keeps the account and the template rows",
+      failed?.failed === 1 &&
+        failed.deleted === 0 &&
+        failedRow.deleted_at === null &&
+        failedRow.deletion_attempts === 1 &&
+        templateRows(database, author.userId).length === 3 &&
+        imagesAfterFailure > 0 &&
+        imagesAfterFailure < 5,
+      { tick: failed, user: failedRow, images: imagesAfterFailure },
+    );
+    await send("POST", "/test/image-deletes", undefined, {});
+    const retryAt = failedRow.deletion_scheduled_at;
+    const retried = isNumber(retryAt) ? await tick(retryAt + CLOCK_SLACK_MS) : null;
+    const links = await Promise.all([first, second].map((id) => send("GET", `/v1/agent-templates/${id}`)));
+    check(
+      "the next try removes each agent template, its link and its images, also images of an unpublished one",
+      retried?.deleted === 1 &&
+        isNumber(deletionRow(database, author.userId).deleted_at) &&
+        templateRows(database, author.userId).length === 0 &&
+        (await authorImages()) === 0 &&
+        links.every((link) => link.status === 404),
+      { tick: retried, links: links.map((link) => link.status), images: await authorImages() },
+    );
+
+    const otherLink = await send("GET", `/v1/agent-templates/${others}`);
+    check(
+      "the agent template of another user with the same local agent ID stays with its images",
+      otherLink.status === 200 &&
+        otherImages.length === 2 &&
+        JSON.stringify(templateRows(database, reader.userId)) === JSON.stringify(otherRows) &&
+        JSON.stringify(await imagesOf(others)) === JSON.stringify(otherImages),
+      { link: otherLink.status, rows: otherRows.length, images: otherImages.length },
+    );
+
+    const many = await signIn(MANY_EMAIL);
+    addUnpublishedTemplates(database, many.userId, MANY_TEMPLATES);
+    const manyDueAt = await dueDeletion(many.token);
+    const runs = [];
+    for (let run = 0; run < 3; run += 1) {
+      runs.push({
+        tick: await tick(manyDueAt),
+        rows: templateRows(database, many.userId).length,
+        attempts: deletionRow(database, many.userId).deletion_attempts,
+      });
+    }
+    check(
+      "many agent templates go over more than one run, and a run that continues uses no attempt",
+      runs.map((run) => run.tick?.continued).join() === "1,1,0" &&
+        runs.map((run) => run.rows).join() === "35,10,0" &&
+        runs.slice(0, 2).every((run) => run.attempts === 0) &&
+        runs[2]?.tick?.deleted === 1,
+      runs,
+    );
+  }
+
+  async function checkAccountRowRemoval() {
+    const [inviter, leaver, invited, stayer, other, company] = await Promise.all(
+      ["inviter", "leaver", "invited", "stayer", "other", "company"].map((name) => signIn(`${name}@rows.example.com`)),
+    );
+    if (!inviter || !leaver || !invited || !stayer || !other || !company) throw new Error("A sign-in is missing.");
+    addHost(database, "company-host", company.userId, [leaver.userId, stayer.userId]);
+    addCompanySignIn(database, "company-host", company.userId);
+    addAccountRows(database, {
+      userId: leaver.userId,
+      inviterId: inviter.userId,
+      invitedId: invited.userId,
+      hostId: "company-host",
+    });
+    addAccountRows(database, {
+      userId: stayer.userId,
+      inviterId: inviter.userId,
+      invitedId: other.userId,
+      hostId: "company-host",
+    });
+    const before = accountRowCounts(database, leaver.userId);
+    const creditsBefore = referralCredits(database, leaver.userId);
+    const run = await tick(await dueDeletion(leaver.token));
+    const after = accountRowCounts(database, leaver.userId);
+    const stayerRows = accountRowCounts(database, stayer.userId);
+    check(
+      "a deletion removes the attribution, invite, company sign-in, feedback count and snooze rows of the account",
+      run?.deleted === 1 && before.every((rows) => rows === 1) && after.every((rows) => rows === 0),
+      { tick: run, before, after },
+    );
+    check(
+      "a deletion keeps the same rows of another account",
+      stayerRows.every((rows) => rows === 1),
+      stayerRows,
+    );
+    check(
+      "a deletion keeps the invite credit records of the account, because they are money records",
+      creditsBefore.length === 2 &&
+        JSON.stringify(referralCredits(database, leaver.userId)) === JSON.stringify(creditsBefore),
+      creditsBefore,
+    );
   }
 
   const desktop = new CentralAuthManager({
@@ -353,7 +605,7 @@ try {
       .all(userId);
     check("the billing records of the deleted account stay", billing.length === 1, billing);
 
-    const payerStatus: AccountDeletionStatus | null = await deletionOverHttp(payer.token, "GET");
+    const payerStatus = await deletionOverHttp(payer.token, "GET");
     check(
       "the job cancels the deletion of an account that started to pay",
       payerStatus?.scheduledAt === null && payerStatus.blockers.paidPlans === 1,
@@ -368,6 +620,9 @@ try {
       before: userId,
       after: returning.userId,
     });
+
+    await checkTemplateRemoval();
+    await checkAccountRowRemoval();
   } finally {
     await runCauseEffect(desktop.dispose());
   }

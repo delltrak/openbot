@@ -29,6 +29,8 @@ import { WorkflowStore } from "../src/backend/workflows/workflow-store";
 import { workflowScheduleDueAt } from "../src/backend/workflows/workflow-triggers";
 import { createWorkflows, type WorkflowsHandle } from "../src/backend/workflows/workflows";
 import { exportWorkflows, importWorkflows } from "../src/main/instance-transfer-workflows";
+import { makeCheck } from "./e2e-report";
+import { node } from "./workflow-e2e-support";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/workflow-format-e2e");
 const APP_VERSION = String(JSON.parse(readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8")).version);
@@ -52,17 +54,8 @@ interface Report {
 }
 
 const report: Report = { checks: [], fixtures: [], passed: false };
-const check = (name: string, ok: boolean, detail?: unknown) => {
-  assert.ok(ok, `${name}${detail === undefined ? "" : `: ${JSON.stringify(detail)}`}`);
-  report.checks.push(name);
-};
+const check = makeCheck(report.checks);
 
-const node = (id: string, kind: WorkflowNode["kind"], x: number, fields: WorkflowNode["fields"]): WorkflowNode => ({
-  id,
-  kind,
-  at: { x, y: 0 },
-  fields,
-});
 const edge = (from: string, to: string, extra: Partial<WorkflowGraph["edges"][number]> = {}) => ({
   id: `${from}-${to}`,
   from,
@@ -428,6 +421,19 @@ const FIXTURES: Fixture[] = [
       [edge("start", "writer"), edge("clip", "writer", { type: "file" }), edge("song", "writer", { type: "file" })],
     ),
     steps: { writer: "done" },
+  },
+  {
+    title: "Agent step in its own thread",
+    pr: "workflow agent step threads",
+    format: 6,
+    graph: graphOf(
+      [
+        node("start", "trigger", 0, { trigger: "manual" }),
+        node("writer", "agent", 300, { agentId: AGENT_A, task: "Write a note.", runIn: "thread" }),
+      ],
+      [edge("start", "writer")],
+    ),
+    steps: { start: "done", writer: "done" },
   },
   {
     title: "Email",

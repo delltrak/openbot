@@ -1,5 +1,5 @@
 import type { ComputerUseCursorPoint } from "@openbot/contracts/ipc";
-import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
+import { isDynamicRecord } from "@openbot/contracts/runtime-values";
 import type { Rectangle } from "electron";
 import type { ComputerUseAgentSession, ObservedAction, ObservedPointer } from "./cua-driver-action-tap";
 import { HIGHLIGHT_OWNER_SHORT_ID } from "./cua-driver-daemon-client";
@@ -23,6 +23,7 @@ export interface ComputerUseHighlightTarget {
   title: string;
   bounds: Rectangle;
   covered: Rectangle[];
+  sessionKey?: string | undefined;
 }
 
 const LIVE_SESSION_IDLE_SECONDS = 60;
@@ -33,29 +34,21 @@ export const COMPUTER_USE_CURSOR_MAX_AGE_MS = 15_000;
 
 export const COMPUTER_USE_HIGHLIGHT_LIMIT = 8;
 
-export interface LiveSession {
-  idleSeconds: number;
-}
-
-export function liveSession(payload: unknown, maxIdleSeconds = LIVE_SESSION_IDLE_SECONDS): LiveSession | null {
+export function liveSession(payload: unknown, maxIdleSeconds: number): boolean {
   const limit = Math.min(maxIdleSeconds, LIVE_SESSION_IDLE_SECONDS);
-  if (!isDynamicRecord(payload) || !Array.isArray(payload.sessions)) return null;
-  let busiest: LiveSession | null = null;
-  for (const entry of payload.sessions) {
-    if (!isDynamicRecord(entry)) continue;
-    if (entry.client_kind === "cli" || entry.owner_short_id === HIGHLIGHT_OWNER_SHORT_ID) continue;
-    if (entry.state !== "active") continue;
-    const idle = entry.idle_seconds;
-    const idleSeconds = typeof idle === "number" ? idle : 0;
-    if (idleSeconds > limit) continue;
-    if (!busiest || idleSeconds < busiest.idleSeconds) busiest = { idleSeconds };
-  }
-  return busiest;
+  if (!isDynamicRecord(payload) || !Array.isArray(payload.sessions)) return false;
+  return payload.sessions.some(
+    (entry) =>
+      isDynamicRecord(entry) &&
+      entry.client_kind !== "cli" &&
+      entry.owner_short_id !== HIGHLIGHT_OWNER_SHORT_ID &&
+      entry.state === "active" &&
+      (typeof entry.idle_seconds !== "number" || entry.idle_seconds <= limit),
+  );
 }
 
 export interface TargetChoice {
   windows: unknown;
-  session: LiveSession | null;
   action: ObservedAction | null;
   ownPid: number;
   ownCoveringWindowIds?: ReadonlySet<number>;
@@ -116,7 +109,6 @@ function pointerIn(pointer: ObservedPointer, windows: readonly DriverWindow[]): 
 
 export function chooseTarget({
   windows,
-  session,
   action,
   ownPid,
   ownCoveringWindowIds,
@@ -124,7 +116,6 @@ export function chooseTarget({
   pointer,
   toDesktop,
 }: TargetChoice): ComputerUseHighlightTarget | null {
-  if (!session) return null;
   return targetIn(windowView(windows, ownPid, ownCoveringWindowIds, toDesktop), action, previous, pointer);
 }
 
@@ -149,12 +140,22 @@ export function chooseTargets({
     const action = session.action && recent(session.action.at, COMPUTER_USE_ACTION_MAX_AGE_MS) ? session.action : null;
     const pointer =
       session.pointer && recent(session.pointer.at, COMPUTER_USE_ACTION_MAX_AGE_MS) ? session.pointer : null;
-    const target = targetIn(view, action, previous.get(session.agentId) ?? null, pointer);
+    const target = targetIn(view, action, heldTarget(view, session, previous.get(session.agentId)), pointer);
     if (!target) continue;
     const cursor = pointer && recent(pointer.at, COMPUTER_USE_CURSOR_MAX_AGE_MS) ? pointerIn(pointer, view.all) : null;
     highlights.push({ agentId: session.agentId, target, pointer: cursor });
   }
   return highlights;
+}
+
+function heldTarget(
+  { candidates, visible }: WindowView,
+  { ownWindow, endedSessionKeys }: ComputerUseAgentSession,
+  previous: ComputerUseHighlightTarget | undefined,
+): ComputerUseHighlightTarget | null {
+  if (!previous?.sessionKey || !endedSessionKeys?.has(previous.sessionKey)) return previous ?? null;
+  const own = actedWindow(candidates, ownWindow ?? null, null);
+  return own ? asTarget(own, visible, ownWindow?.sessionKey) : null;
 }
 
 function targetIn(
@@ -164,11 +165,13 @@ function targetIn(
   pointer: ObservedPointer | null | undefined,
 ): ComputerUseHighlightTarget | null {
   const named = desktopPointAction(view.plain, pointer, action) ?? action;
+  const own = actedWindow(view.candidates, named, null);
+  if (own) return asTarget(own, view.visible, named?.sessionKey);
   const acted = actedWindow(view.candidates, named, previous);
-  if (acted) return asTarget(acted, view.visible);
+  if (acted) return asTarget(acted, view.visible, previous?.sessionKey);
   if (named) return null;
   const held = previous ? view.candidates.find((window) => window.windowId === previous.windowId) : undefined;
-  return held ? asTarget(held, view.visible) : null;
+  return held ? asTarget(held, view.visible, previous?.sessionKey) : null;
 }
 
 function desktopPointAction(
@@ -178,7 +181,13 @@ function desktopPointAction(
 ): ObservedAction | null {
   if (!pointer || pointer.windowId !== null || (action && action.at > pointer.at)) return null;
   const under = frontWindow(plain.filter((window) => contains(window.bounds, pointer.x, pointer.y)));
-  return { tool: pointer.tool, pid: under?.pid ?? null, windowId: under?.windowId ?? null, at: pointer.at };
+  return {
+    tool: pointer.tool,
+    pid: under?.pid ?? null,
+    windowId: under?.windowId ?? null,
+    at: pointer.at,
+    sessionKey: pointer.sessionKey,
+  };
 }
 
 function contains(bounds: Rectangle, x: number, y: number): boolean {
@@ -199,12 +208,17 @@ function actedWindow(
   return owned.find((window) => window.windowId === previous?.windowId) ?? null;
 }
 
-function asTarget(window: DriverWindow, visible: readonly DriverWindow[]): ComputerUseHighlightTarget {
+function asTarget(
+  window: DriverWindow,
+  visible: readonly DriverWindow[],
+  sessionKey: string | undefined,
+): ComputerUseHighlightTarget {
   return {
     windowId: window.windowId,
     title: window.title || window.appName,
     bounds: window.bounds,
     covered: coveredAreas(window, visible),
+    sessionKey,
   };
 }
 
@@ -309,8 +323,7 @@ function readWindows(payload: unknown): DriverWindow[] {
 
 function readBounds(value: unknown): Rectangle | null {
   if (!isDynamicRecord(value)) return null;
-  const record: DynamicRecord = value;
-  const { x, y, width, height } = record;
+  const { x, y, width, height } = value;
   if (typeof x !== "number" || typeof y !== "number" || typeof width !== "number" || typeof height !== "number") {
     return null;
   }

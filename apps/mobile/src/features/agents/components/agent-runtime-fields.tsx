@@ -2,14 +2,15 @@ import {
   type AgentModelOption,
   type AgentProviderId,
   type AgentReasoningEffort,
+  accountModelSpeed,
   agentProviderName,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   type ForeignProviderId,
+  fixedModelSettings,
   type ProviderAccountStatus,
   providerDisplayName,
   type UpdateAgentInput,
 } from "@openbot/contracts/ipc";
-import { CLAUDE_API_KEY_ACCOUNT_ID } from "@openbot/contracts/team-protocol/claude-api-key-v1";
 import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { planLimitWindowKind, spentUsageWindow } from "@openbot/team-client/plan-limits";
 import { useQuery } from "@tanstack/react-query";
@@ -33,6 +34,7 @@ import {
   planLimitWindowLabel,
   usePlanLimits,
 } from "@/features/servers/model/plan-limits";
+import { providerAccountName } from "@/features/servers/model/provider-account-name";
 import { useProviderAdmin, useServerCustomProviders } from "@/features/servers/model/use-server-providers";
 import { SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { SettingsPicker } from "@/features/settings/components/settings-controls";
@@ -43,9 +45,10 @@ import {
 } from "@/features/workspace/context/mobile-workspace-context";
 import { queryKeys } from "@/features/workspace/model/query-keys";
 import { RetryLine } from "@/shared/components/states/state-views";
+import { useFontScale } from "@/shared/lib/font-scale";
 import { useText } from "@/shared/lib/text";
 
-const EFFORT_LABELS = {
+export const EFFORT_LABELS = {
   none: "mobile.agent.runtime.effort.none",
   minimal: "mobile.agent.runtime.effort.minimal",
   low: "mobile.agent.runtime.effort.low",
@@ -59,6 +62,7 @@ const EFFORT_LABELS = {
 
 const CUSTOM_PROVIDER_CHOICE = "custom-endpoint";
 
+const FIXED_EFFORT_MAX_WIDTH = 160;
 const MAX_PICKER_LABEL = 28;
 function shortLabel(text: string): string {
   const characters = Array.from(text);
@@ -92,26 +96,7 @@ function useCustomEndpointIds(serverId: string, enabled: boolean): CustomEndpoin
 export function useProviderAccountName() {
   const { t } = useText();
   return (account: ProviderAccountStatus, index: number, accounts: readonly ProviderAccountStatus[]) =>
-    account.label ||
-    (accounts.some((other) => other !== account && sameEmail(other, account)) ? null : account.email) ||
-    (usesKey(account) ? keyAccountName(account, accounts) : null) ||
-    t("mobile.agent.runtime.accountNumbered", { number: index + 1 });
-
-  function keyAccountName(account: ProviderAccountStatus, accounts: readonly ProviderAccountStatus[]) {
-    const keyAccounts = accounts.filter(usesKey);
-    return keyAccounts.length > 1
-      ? t("mobile.agent.runtime.accountApiKeyNumbered", { number: keyAccounts.indexOf(account) + 1 })
-      : t("mobile.agent.runtime.accountApiKey");
-  }
-}
-
-function usesKey(account: ProviderAccountStatus): boolean {
-  return Boolean(account.usesApiKey) || account.id === CLAUDE_API_KEY_ACCOUNT_ID;
-}
-
-function sameEmail(first: ProviderAccountStatus, second: ProviderAccountStatus): boolean {
-  const email = first.email?.trim().toLowerCase();
-  return Boolean(email) && email === second.email?.trim().toLowerCase();
+    providerAccountName(t, account, index, accounts);
 }
 
 export function AgentRuntimeFields({
@@ -156,6 +141,7 @@ export function AgentRuntimeFields({
   const workspace = useMobileWorkspaceActions();
   const queryScope = useQueryScope();
   const { theme } = useUniwind();
+  const fontScale = useFontScale();
   const models = useQuery({
     queryKey: queryKeys.agentModels(queryScope, serverId),
     queryFn: () => workspace.loadAgentModels(serverId),
@@ -174,6 +160,7 @@ export function AgentRuntimeFields({
   const accountModels = poolModels.length ? [...ownModels, ...poolModels] : ownModels;
   const options = withAccountModels(models.data?.filter((option) => option.provider === provider) ?? [], accountModels);
   const selected = options.find((option) => option.id === model);
+  const accountSpeed = model === undefined ? undefined : accountModelSpeed(accounts, accountId, model);
   const enabled = available && !saving && options.length > 0;
   const showsModel = foreignProvider === undefined && (!hostDefault || provider !== undefined);
   const spentLimit = useSpentLimitText(serverId, showsModel ? provider : undefined, accountId, model);
@@ -182,12 +169,14 @@ export function AgentRuntimeFields({
       ? t("mobile.agent.runtime.workspaceOnlyUnavailable")
       : undefined;
   const openModelPicker = useAgentModelPicker((state) => state.open);
+  const fixedSettings = provider && model ? fixedModelSettings({ provider, id: model }) : null;
   const chooseModel = (next: AgentModelOption) => {
     onChange({
       ...(next.provider === provider ? {} : { provider: next.provider }),
       model: next.id,
-      reasoningEffort:
-        reasoningEffort && next.supportedReasoningEfforts.includes(reasoningEffort)
+      reasoningEffort: fixedModelSettings(next)
+        ? undefined
+        : reasoningEffort && next.supportedReasoningEfforts.includes(reasoningEffort)
           ? reasoningEffort
           : next.defaultReasoningEffort,
     });
@@ -242,7 +231,7 @@ export function AgentRuntimeFields({
                   onChange({
                     ...(next.provider === provider ? {} : { provider: next.provider }),
                     model: next.id,
-                    reasoningEffort: next.defaultReasoningEffort,
+                    reasoningEffort: fixedModelSettings(next) ? undefined : next.defaultReasoningEffort,
                   });
               }}
             />
@@ -294,7 +283,24 @@ export function AgentRuntimeFields({
             <Typography.Paragraph>{t("mobile.agent.runtime.model")}</Typography.Paragraph>
           </SettingsRow>
         ) : null}
-        {showsModel ? (
+        {showsModel && provider && fixedSettings?.effort ? (
+          <SettingsRow
+            trailing={
+              <Typography.Paragraph
+                className="text-right text-grouped-secondary"
+                style={{ maxWidth: FIXED_EFFORT_MAX_WIDTH * fontScale }}
+              >
+                {t("mobile.agent.runtime.effortFixed", {
+                  effort: t(EFFORT_LABELS[fixedSettings.effort]),
+                  provider: agentProviderName(provider),
+                })}
+              </Typography.Paragraph>
+            }
+          >
+            <Typography.Paragraph>{t("mobile.agent.runtime.reasoning")}</Typography.Paragraph>
+          </SettingsRow>
+        ) : null}
+        {showsModel && !fixedSettings && selected?.reasoningEffortConfigurable !== false ? (
           <SettingsRow
             trailing={
               <SettingsPicker<string>
@@ -327,7 +333,9 @@ export function AgentRuntimeFields({
           </SettingsRow>
         ) : null}
       </SettingsSection>
-      {fastMode && showsModel && selected?.fastServiceTier ? <AgentSpeedField {...fastMode} model={selected} /> : null}
+      {fastMode && showsModel && selected && (accountSpeed ?? selected).fastServiceTier ? (
+        <AgentSpeedField {...fastMode} model={selected} accountSpeed={accountSpeed} />
+      ) : null}
       {models.isError ? (
         <RetryLine
           message={t("mobile.agent.runtime.modelsFailed")}

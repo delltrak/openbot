@@ -3,6 +3,7 @@ import { TEAM_CLIENT_KINDS, type TeamClientUseKind } from "@openbot/contracts/te
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { Effect, Exit, Result, Semaphore } from "effect";
 import { isMissingFileError } from "../backend/file-errors";
+import { DAY_CHANGE_SPREAD_MS } from "./account-activity-reporter";
 import { readPreferenceFile, writePreferenceFile } from "./preference-file";
 
 export const SERVER_USAGE_PATH = "/v1/me/server-usage";
@@ -31,7 +32,7 @@ interface ServerUsageClient {
 
 type ServerUsageClients = Partial<Record<TeamClientUseKind, ServerUsageClient>>;
 
-export interface ServerUsageDay {
+interface ServerUsageDay {
   day: string;
   aiTasks: number;
   activeMembers: number;
@@ -66,8 +67,6 @@ export interface ServerUsageReporterOptions {
   canSend: () => boolean;
   send: (report: ServerUsageDay) => Effect.Effect<unknown, unknown>;
   now?: () => number;
-  saveDelayMs?: number;
-  checkIntervalMs?: number;
 }
 
 function usageDay(time: number): string {
@@ -131,8 +130,6 @@ export class ServerUsageReporter {
   #analyticsOn: boolean;
   readonly #send: ServerUsageReporterOptions["send"];
   readonly #now: () => number;
-  readonly #saveDelayMs: number;
-  readonly #checkIntervalMs: number;
   readonly #days = new Map<string, DayCounts>();
   readonly #writes = Semaphore.makeUnsafe(1);
   readonly #sends = Semaphore.makeUnsafe(1);
@@ -141,6 +138,7 @@ export class ServerUsageReporter {
   #stopped = false;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   #checkTimer: ReturnType<typeof setInterval> | null = null;
+  #dayChangeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: ServerUsageReporterOptions) {
     this.#path = options.path;
@@ -148,8 +146,6 @@ export class ServerUsageReporter {
     this.#analyticsOn = options.analyticsOn;
     this.#send = options.send;
     this.#now = options.now ?? Date.now;
-    this.#saveDelayMs = options.saveDelayMs ?? SAVE_DELAY_MS;
-    this.#checkIntervalMs = options.checkIntervalMs ?? CHECK_INTERVAL_MS;
     this.#today = usageDay(this.#now());
   }
 
@@ -158,7 +154,7 @@ export class ServerUsageReporter {
     if (Result.isSuccess(loaded)) this.#merge(loaded.success);
     else if (!isMissingFileError(loaded.failure.cause) && !(loaded.failure.cause instanceof SyntaxError))
       logger.warn("The server usage counts could not be read.", toLogValue(loaded.failure));
-    this.#checkTimer = setInterval(() => this.#check(), this.#checkIntervalMs);
+    this.#checkTimer = setInterval(() => this.#check(), CHECK_INTERVAL_MS);
     this.#checkTimer.unref?.();
     yield* this.sendClosedDays();
   });
@@ -242,6 +238,8 @@ export class ServerUsageReporter {
     this.#stopped = true;
     if (this.#checkTimer) clearInterval(this.#checkTimer);
     if (this.#saveTimer) clearTimeout(this.#saveTimer);
+    if (this.#dayChangeTimer) clearTimeout(this.#dayChangeTimer);
+    this.#dayChangeTimer = null;
     this.#checkTimer = null;
     this.#saveTimer = null;
     yield* this.save();
@@ -251,7 +249,7 @@ export class ServerUsageReporter {
     const today = usageDay(this.#now());
     if (today !== this.#today) {
       this.#today = today;
-      this.#check();
+      this.#checkAfterDayChange();
     }
     let counts = this.#days.get(today);
     if (!counts) {
@@ -314,8 +312,17 @@ export class ServerUsageReporter {
     this.#saveTimer = setTimeout(() => {
       this.#saveTimer = null;
       this.#run(this.save(), "The server usage counts could not be saved.");
-    }, this.#saveDelayMs);
+    }, SAVE_DELAY_MS);
     this.#saveTimer.unref?.();
+  }
+
+  #checkAfterDayChange(): void {
+    if (this.#dayChangeTimer || this.#stopped) return;
+    this.#dayChangeTimer = setTimeout(() => {
+      this.#dayChangeTimer = null;
+      this.#check();
+    }, Math.random() * DAY_CHANGE_SPREAD_MS);
+    this.#dayChangeTimer.unref?.();
   }
 
   #check(): void {

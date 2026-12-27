@@ -60,6 +60,8 @@ export const messages = {
   "mobile.agent.menu.actionFailed": "השרת לא הצליח להשלים את הפעולה הזאת. יש לנסות שוב.",
   "mobile.agent.menu.deleteTitle": "למחוק את {name}?",
   "mobile.agent.menu.deleteBody": "הפעולה מסירה את הסוכן מהשרת הזה.",
+  "mobile.agent.menu.deleteBodyWithProviderHistory":
+    "הפעולה מסירה מהאפליקציה את הסוכן ואת שיחת OpenBot שלו. התור, הזיכרונות, השגרות וסביבת העבודה שלו נמחקים. גם ההיסטוריה של הצ'אטים שלו אצל ספק ה-CLI המחובר נמחקת. Codex רק מעביר את הצ'אטים שלו לארכיון, וחלק מהיסטוריית הספק עשוי להישאר.",
   "mobile.agent.menu.markRead": "סימון כנקרא",
   "mobile.agent.menu.markUnread": "סימון כלא נקרא",
   "mobile.agent.menu.mute": "השתקה",
@@ -148,8 +150,8 @@ export const messages = {
   "mobile.agent.info.skillsUnsupported": "המארח הזה לא תומך במיומנויות. יש לעדכן את OpenBot במארח.",
   "mobile.agent.info.noSkills": "אין מיומנויות עדיין.",
   "mobile.agent.info.skillsManaged": "המיומנויות של הסוכן הזה מנוהלות במארח.",
-  "mobile.agent.info.skillsAddOnComputer":
-    "אפשר ללחוץ על + כדי ליצור מיומנות עם הסוכן הזה. מיומנויות מהחנות מוסיפים ב-OpenBot במחשב או באפליקציית האינטרנט.",
+  "mobile.agent.info.skillsAddInMarketplace":
+    "אפשר ללחוץ על + כדי ליצור מיומנות עם הסוכן הזה. מיומנויות אחרות מוסיפים מהחנות.",
   "mobile.agent.info.filesUnsupported": "המארח הזה לא תומך בניהול קבצים. יש לעדכן את OpenBot במארח.",
   "mobile.agent.info.memoryGone": "הזיכרון הזה כבר לא זמין.",
   "mobile.agent.info.routineGone": "השגרה הזאת כבר לא זמינה.",
@@ -187,6 +189,8 @@ export const messages = {
   "mobile.agent.record.saveFailed": "לא ניתן לשמור את השינויים. יש לנסות שוב.",
   "mobile.agent.record.testFailed": "לא ניתן להתחיל את ריצת הבדיקה.",
   "mobile.agent.record.memory": "זיכרון",
+  "mobile.agent.record.memoryTooLong":
+    "קצרו את הזיכרון ל־{limit} תווים, או חלקו אותו לכמה זיכרונות. זיכרון ארוך יותר לא נשמר.",
   "mobile.agent.record.deleteMemoryTitle": "למחוק את הזיכרון?",
   "mobile.agent.record.deleteMemoryBody": "הזיכרון הזה יוסר.",
   "mobile.agent.record.deleteMemory": "מחיקת זיכרון",
@@ -204,6 +208,8 @@ export const messages = {
   "mobile.agent.trigger.monthlyDescription": "בכל חודש ביום שנבחר",
   "mobile.agent.trigger.yearlyDescription": "בכל שנה בתאריך שנבחר",
   "mobile.agent.trigger.customDescription": "לפי לוח זמנים של cron",
+  "mobile.agent.trigger.interval": "מרווח זמן",
+  "mobile.agent.trigger.intervalDescription": "במרווח זמן קבוע",
   "mobile.agent.trigger.webhookDescription": "כשה-webhook הזה מקבל בקשה",
   "mobile.agent.record.eventType": "סוג אירוע",
   "mobile.agent.record.eventTypePlaceholder": "build.completed",
@@ -280,6 +286,23 @@ export const messages = {
   "mobile.agent.record.lateMonthDay": "חודשים שאין בהם יום {day} מדולגים.",
   "mobile.agent.record.cronHint":
     "חמישה שדות: דקה, שעה, יום בחודש, חודש ויום בשבוע. לדוגמה, 0 9 * * 1-5 רץ בשעה 9:00 בימי חול.",
+  "mobile.agent.record.intervalMinutes": {
+    one: "כל דקה",
+    two: "כל שתי דקות",
+    other: "כל {count} דקות",
+  },
+  "mobile.agent.record.intervalHours": {
+    one: "כל שעה",
+    two: "כל שעתיים",
+    other: "כל {count} שעות",
+  },
+  "mobile.agent.record.intervalDays": {
+    one: "כל יום",
+    two: "כל יומיים",
+    other: "כל {count} ימים",
+  },
+  "mobile.agent.record.intervalFirstRun": "הריצה הראשונה: {start}",
+  "mobile.agent.record.intervalStarted": "התחלה: {start}",
   "mobile.agent.record.problem.invalidDate": "בחודש הזה אין את היום הזה.",
   "mobile.agent.record.problem.cronRequired": "יש להזין ביטוי cron.",
   "mobile.agent.record.problem.cronTooLong": "ביטוי ה-cron ארוך מדי.",
@@ -341,6 +364,8 @@ export const messages = {
   "mobile.agent.runtime.accountApiKeyNumbered": "מפתח API {number}",
   "mobile.agent.runtime.accountApiKey": "מפתח API",
   "mobile.agent.runtime.accountUnsupported": "המארח הזה לא יכול לשנות את חשבון הסוכן מהתקן מרוחק.",
+  "mobile.agent.record.model.agent": "כמו הסוכן ({model}, {effort})",
+  "mobile.agent.record.model.own": "מודל אחר",
   "mobile.agent.runtime.model": "מודל",
   "mobile.agent.runtime.reasoning": "חשיבה",
   "mobile.agent.runtime.effort.none": "ללא",
@@ -352,6 +377,7 @@ export const messages = {
   "mobile.agent.runtime.effort.max": "מרבי",
   "mobile.agent.runtime.effort.ultra": "אולטרה",
   "mobile.agent.runtime.effort.persistent": "מתמשך",
+  "mobile.agent.runtime.effortFixed": "{effort}, נקבע על ידי {provider}",
   "mobile.agent.runtime.loadingModels": "טוען מודלים…",
   "mobile.agent.runtime.noModels": "אין מודלים זמינים לספק הזה.",
   "mobile.agent.runtime.searchModels": "חיפוש מודלים",
@@ -363,6 +389,9 @@ export const messages = {
   "mobile.agent.runtime.usageLimit": "הגעת למגבלת השימוש",
   "mobile.agent.runtime.usageLimitWindow": "מגבלת {window}",
   "mobile.agent.runtime.usageLimitResets": "{limit} · מתאפס {time}",
+  "mobile.agent.runtime.pendingWait":
+    "המודל הזה מתחיל כשהעבודה הנוכחית של הסוכן מסתיימת, גם בשרשורים צדדיים. עד אז הודעות חדשות ממתינות.",
+  "mobile.agent.runtime.keepCurrent": "להשאיר את המודל הנוכחי",
   "mobile.agent.access.title": "גישה",
   "mobile.agent.access.label": "גישת הסוכן",
   "mobile.agent.access.workspace": "סביבת עבודה בלבד",
@@ -370,8 +399,7 @@ export const messages = {
   "mobile.agent.access.full": "גישה מלאה",
   "mobile.agent.access.autoApproveLocked": "מצב טורבו פעיל במארח הזה, ולכן כל סוכן מאשר אוטומטית.",
   "mobile.agent.access.workspaceNote": "הסוכן עובד בסביבת העבודה שלו ובתיקייה המשותפת במארח.",
-  "mobile.agent.access.askNote":
-    "הסוכן שואל אותך לפני שהוא משתמש בכלי של OpenBot או מפרסם אתר, וכשהספק שלו מבקש אישור.",
+  "mobile.agent.access.askNote": "הסוכן שואל אותך לפני פעולות רגישות, כמו פרסום אתר, וכשהספק שלו מבקש אישור.",
   "mobile.agent.access.fullNote": "הסוכן פועל בלי לשאול, מלבד שאלות שהוא מפנה אליך.",
   "mobile.agent.access.fullTitle": "לתת לסוכן הזה גישה מלאה?",
   "mobile.agent.access.askTitle": "לאפשר לסוכן הזה לעבוד מחוץ לסביבת העבודה שלו?",
@@ -400,8 +428,13 @@ export const messages = {
   "mobile.agent.backupModels.intro":
     "כש-{model} מגיע למגבלת השימוש לפני ש-{name} מתחיל לכתוב, {name} שואל אותך באיזה מודל להשתמש.",
   "mobile.agent.backupModels.introAutomatic":
-    "כש-{model} מגיע למגבלת השימוש או ההוצאות, {name} עובר למודל הזמין הראשון לפי הסדר. {name} עובר גם כש-{model} נכשל בשגיאת ספק לפני ש-{name} מתחיל לכתוב.",
+    "כש-{model} מגיע למגבלת השימוש או ההוצאות, {name} עובר למודל הזמין הראשון לפי הסדר. {name} יכול לעבור גם כש-{model} נכשל בשגיאת ספק.",
+  "mobile.agent.backupModels.introLowUsage":
+    "כשנשארו {percent} או פחות ממגבלת שימוש של {model}, {name} מתחיל את ההודעה הבאה במודל הזמין הראשון לפי הסדר. הוא חוזר אל {model} אחרי האיפוס. {name} יכול לעבור גם כש-{model} נכשל בשגיאת ספק.",
   "mobile.agent.backupModels.ask": "לשאול לפני המעבר",
+  "mobile.agent.backupModels.switchAt": "מעבר כאשר",
+  "mobile.agent.backupModels.switchAtLimit": "במגבלה",
+  "mobile.agent.backupModels.switchAtPercent": "נשארו {percent}",
   "mobile.agent.backupModels.order": "סדר",
   "mobile.agent.backupModels.empty": "לא נקבע סדר. {name} מציע כל מודל זמין.",
   "mobile.agent.backupModels.add": "הוספת מודל גיבוי",
@@ -419,7 +452,7 @@ export const messages = {
     "כשמגבלת שימוש עוצרת את {name} אחרי שהתחיל לעבוד, {name} ממשיך את אותה עבודה במודל הזמין הראשון לפי הסדר. הוא חוזר ל-{model} כשהמגבלה מסתיימת, או 10 דקות אחרי שגיאת ספק.",
   "mobile.agent.busyMessage.label": "בזמן עבודה",
   "mobile.agent.busyMessage.footer":
-    "מה קורה להודעה ממך או מסוכן אחר שמגיעה כשהסוכן עובד. תור שומר אותה עד סוף התור. הכוונה מוסרת אותה לסוכן במהלך התור.",
+    "מה קורה להודעה ממך או מסוכן אחר שמגיעה כשהסוכן עובד. תור שומר אותה עד סוף התור. הכוונה מוסרת אותה לסוכן במהלך התור. כשהסוכן עובד על בקשה של סוכן אחר, ההודעה שלך ממתינה בתור.",
   "mobile.agent.busyMessage.queue": "תור",
   "mobile.agent.busyMessage.steer": "הכוונה",
   "mobile.agent.busyMessage.hostDefaultQueue": "ברירת מחדל של המארח (תור)",
@@ -575,7 +608,11 @@ export const messages = {
   "mobile.agent.usage.tokenCount": "{tokens} טוקנים",
   "mobile.agent.usage.noDailyCost": "אין הערכות עלות יומיות זמינות בטווח הזה.",
   "mobile.agent.usage.noDailyTokens": "לא נרשם שימוש יומי בטוקנים בטווח הזה.",
-  "mobile.agent.usage.selectedDay": "{date} · {tokens} טוקנים · {cost} · {sessions} סשנים",
+  "mobile.agent.usage.selectedDay": {
+    one: "{date} · {tokens} טוקנים · {cost} · סשן אחד",
+    two: "{date} · {tokens} טוקנים · {cost} · שני סשנים",
+    other: "{date} · {tokens} טוקנים · {cost} · {sessions} סשנים",
+  },
   "mobile.agent.usage.selectDay": "יש לבחור יום כדי לראות את הסיכומים שלו.",
   "mobile.agent.usage.tryOtherRange": "יש לנסות טווח תאריכים אחר כדי לראות פעילות מוקדמת יותר.",
   "mobile.agent.usage.activity": "פעילות",
@@ -827,7 +864,7 @@ export const messages = {
   "mobile.agent.deleteHistory.footer": "ההודעות בצ'אט הזה נמחקות והסוכן שוכח אותן. ההגדרות שלו נשארות.",
   "mobile.agent.deleteHistory.confirmTitle": "למחוק את היסטוריית הצ'אט עם {name}?",
   "mobile.agent.deleteHistory.confirmBody":
-    "כל ההודעות והקבצים של הצ'אט הזה יימחקו מ-OpenBot, והסוכן ישכח אותם. אי אפשר לבטל את הפעולה. שרשורים צדדיים, הוראות, מודל, כלים, זיכרונות, סביבת עבודה ודפדפן לא משתנים.",
+    "כל ההודעות והקבצים של הצ'אט הזה יימחקו מ-OpenBot, והסוכן ישכח אותם. אי אפשר לבטל את הפעולה. שרשורים צדדיים, הוראות, מודל, כלים, זיכרונות, סביבת עבודה ודפדפן לא משתנים. OpenBot מוחק גם את ההיסטוריה שספק ה-CLI שומר. חלק ממנה עשוי להישאר: Codex רק מעביר את הצ'אטים שלו לארכיון, חלק מהספקים לא יכולים למחוק את ההיסטוריה שלהם, ושרת עם גרסה ישנה יותר שומר אותה.",
   "mobile.agent.deleteHistory.confirm": "מחיקת היסטוריה",
   "mobile.agent.deleteHistory.failed": "לא ניתן למחוק את ההיסטוריה",
   "mobile.agent.deleteHistory.failedBody": "המארח לא הצליח למחוק את ההיסטוריה.",

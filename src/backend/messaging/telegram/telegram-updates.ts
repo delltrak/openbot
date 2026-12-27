@@ -1,3 +1,4 @@
+import { parseRecord } from "@openbot/contracts/json-value";
 import { type DynamicRecord, isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
 import {
   TELEGRAM_LINK_CODE_PATTERN,
@@ -10,7 +11,10 @@ export const TELEGRAM_CALLBACK_PREFIXES = { accept: "a:", decline: "d:", stop: "
 
 export const TELEGRAM_DIRECT_THREAD = "dm";
 
-const START_COMMAND = /^\/start(?:@[A-Za-z0-9_]{1,64})?(?:\s+(\S+))?\s*$/u;
+const GENERAL_TOPIC_ID = 1;
+const GENERAL_THREAD = "t0";
+
+const START_COMMAND = /^\/start(?:@[A-Za-z0-9_]{1,64})?\s+(\S+)$/u;
 
 export type TelegramUpdateEvent =
   | { type: "message"; message: InboundMessage }
@@ -18,29 +22,23 @@ export type TelegramUpdateEvent =
   | { type: "removed"; migratedTo: string | null }
   | { type: "renamed"; title: string };
 
-export interface TelegramLink {
-  title: string;
-  isDirect: boolean;
-}
-
 export function parseTelegramUpdate(body: Uint8Array): DynamicRecord | null {
-  try {
-    const value = JSON.parse(new TextDecoder().decode(body));
-    return isDynamicRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
+  return parseRecord(new TextDecoder().decode(body));
 }
 
-export function telegramLink(update: DynamicRecord): TelegramLink | null {
+function carriesLinkCode(text: string): boolean {
+  const code = START_COMMAND.exec(text.trim())?.[1];
+  return code !== undefined && TELEGRAM_LINK_CODE_PATTERN.test(code);
+}
+
+export function telegramLink(update: DynamicRecord): string | null {
   const message = update.message;
   if (!isDynamicRecord(message) || !isString(message.text) || !isDynamicRecord(message.chat)) return null;
-  const code = START_COMMAND.exec(message.text.trim())?.[1];
-  if (!code || !TELEGRAM_LINK_CODE_PATTERN.test(code)) return null;
+  if (!carriesLinkCode(message.text)) return null;
   const chat = message.chat;
   const isDirect = chat.type === "private";
   const title = isString(chat.title) && chat.title.trim() ? chat.title.trim() : isDirect ? personName(chat) : "";
-  return { title: title || String(chat.id), isDirect };
+  return title || String(chat.id);
 }
 
 export function telegramUpdateEvent(
@@ -102,7 +100,7 @@ function messageEvent(
       ? message.caption_entities
       : [];
   const isDirect = isDynamicRecord(message.chat) && message.chat.type === "private";
-  if (START_COMMAND.test(rawText.trim())) return null;
+  if (carriesLinkCode(rawText)) return null;
   const threadKey = threadKeyOf(message, state);
   state.rememberThread(messageId, threadKey);
   const reply = isDynamicRecord(message.reply_to_message) ? message.reply_to_message : null;
@@ -224,7 +222,8 @@ export function telegramPlacement(target: MessageTarget): {
   message_thread_id?: number;
   reply_parameters?: TelegramReplyParameters;
 } {
-  const [threadKey = "", replyTo = ""] = (target.replyThreadId ?? "").split(":");
+  const [, replyTo = ""] = (target.replyThreadId ?? "").split(":");
+  const threadKey = telegramThreadKey(target);
   const topic = threadKey.startsWith("t") ? Number(threadKey.slice(1)) : 0;
   const replyId = /^[0-9]+$/u.test(replyTo) ? Number(replyTo) : /^[0-9]+$/u.test(threadKey) ? Number(threadKey) : 0;
   return {
@@ -236,7 +235,8 @@ export function telegramPlacement(target: MessageTarget): {
 }
 
 export function telegramThreadKey(target: MessageTarget): string {
-  return (target.replyThreadId ?? TELEGRAM_DIRECT_THREAD).split(":")[0] ?? TELEGRAM_DIRECT_THREAD;
+  const threadKey = (target.replyThreadId ?? TELEGRAM_DIRECT_THREAD).split(":")[0] ?? TELEGRAM_DIRECT_THREAD;
+  return threadKey === `t${GENERAL_TOPIC_ID}` ? GENERAL_THREAD : threadKey;
 }
 
 function withoutMention(

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_PROVIDERS, DEFAULT_PROVIDER_ACCOUNT_ID } from "@openbot/contracts/ipc";
-import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
-import { completeLines } from "./complete-lines";
+import { readJsonLines } from "./complete-lines";
+import { isProcessAlive } from "./dev-automation/registry-files";
+import { fakeCodexProgram } from "./provider-fakes/codex-app-server";
+import { idleAgentBrowser as browser, waitForProvider as waitFor } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/codex-disconnect-own-account-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-codex-disconnect-own-"));
@@ -18,6 +19,7 @@ const accountsRoot = join(root, "provider-accounts");
 const fakeCodex = join(root, "codex");
 const turnLog = join(root, "codex-turns.jsonl");
 const startLog = join(root, "codex-starts.jsonl");
+const readLog = join(root, "codex-history-reads.jsonl");
 
 process.env.HOME = home;
 process.env.CODEX_HOME = codexHome;
@@ -31,84 +33,43 @@ const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
-const FAKE_CODEX = `#!/usr/bin/env node
-const { appendFileSync, existsSync, rmSync } = require("node:fs");
+const FAKE_CODEX = fakeCodexProgram({
+  version: "0.172.0",
+  setup: `const { appendFileSync, existsSync, readdirSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
-if (process.argv.includes("--version")) {
-  process.stdout.write("codex-cli 0.172.0\\n");
-  process.exit(0);
-}
 const added = process.env.CODEX_HOME.startsWith(${JSON.stringify(accountsRoot)});
 const signInFile = join(process.env.CODEX_HOME, "auth.json");
 if (process.argv.includes("logout")) {
   rmSync(signInFile, { force: true });
   process.exit(0);
 }
-const account = added ? "second" : "default";
-const signedIn = () => added || existsSync(signInFile);
-const config = { config: { mcp_servers: {} }, layers: [{ name: { type: "user", file: "/fake/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: {} } }] };
-let buffer = "";
-let threads = 0;
-let turns = 0;
-process.stdout.on("error", (error) => {
-  if (error.code === "EPIPE") process.exit(0);
-  throw error;
-});
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-const answer = (message) => {
-  const params = message.params || {};
-  switch (message.method) {
-    case "initialize":
+const signedOutAccount = existsSync(join(process.env.CODEX_HOME, "signed-out"));
+const account = signedOutAccount ? "signed-out" : added ? "second" : "default";
+const signedIn = () => (added && !signedOutAccount) || existsSync(signInFile);
+const hasSession = (id) => ["sessions", "archived_sessions"].some((folder) => {
+  const path = join(process.env.CODEX_HOME, folder);
+  return existsSync(path) && readdirSync(path, { recursive: true }).some((file) => file.includes(id));
+});`,
+  cases: `    case "initialize":
       appendFileSync(${JSON.stringify(startLog)}, JSON.stringify({ account, pid: process.pid }) + "\\n");
-      return write({ id: message.id, result: {} });
+      return reply(message, {});
     case "account/read":
-      return write({ id: message.id, result: { account: signedIn() ? { type: "chatgpt", email: account + "@example.com" } : null, requiresOpenaiAuth: true } });
-    case "account/rateLimits/read": return write({ id: message.id, result: { rateLimits: { limitId: "codex", primary: null, secondary: null }, rateLimitsByLimitId: null } });
-    case "model/list": return write({ id: message.id, result: { data: [{ model: "gpt-6-luna", displayName: "GPT-6 Luna" }] } });
-    case "plugin/list": return write({ id: message.id, result: { marketplaces: [] } });
-    case "config/read": return write({ id: message.id, result: config });
-    case "config/batchWrite": return write({ id: message.id, result: {} });
-    case "thread/start": return write({ id: message.id, result: { thread: { id: "thread-" + account + "-" + process.pid + "-" + (++threads), turns: [] } } });
-    case "thread/resume": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
-    case "thread/unsubscribe": return write({ id: message.id, result: { status: "Unsubscribed" } });
+      return reply(message, { account: signedIn() ? { type: "chatgpt", email: account + "@example.com" } : null, requiresOpenaiAuth: true });
     case "thread/turns/list":
-    case "thread/items/list": return write({ id: message.id, result: { data: [], nextCursor: null } });
-    case "thread/read": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
+      appendFileSync(${JSON.stringify(readLog)}, JSON.stringify({ account, threadId: params.threadId }) + "\\n");
+      if (!hasSession(params.threadId)) return write({ id: message.id, error: { code: -32600, message: "thread not loaded: " + params.threadId } });
+      return reply(message, { data: [{ id: "turn-" + params.threadId, status: "completed", items: [] }], nextCursor: null });
+    case "thread/items/list":
+      return reply(message, { data: [{ turnId: params.turnId, item: { type: "agentMessage", id: "answer-" + params.threadId, text: "Answer of " + params.threadId, phase: "final_answer" } }], nextCursor: null });
+    case "thread/start": return reply(message, { thread: { id: "thread-" + account + "-" + process.pid + "-" + (++threads), turns: [] } });
     case "turn/start": {
       const turnId = "turn-" + account + "-" + process.pid + "-" + (++turns);
-      const text = (params.input || []).map((item) => item.text || "").join("\\n");
+      const text = inputText(message);
       appendFileSync(${JSON.stringify(turnLog)}, JSON.stringify({ account, turnId, text }) + "\\n");
-      write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
-      write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
-      return setTimeout(() => {
-        const item = { type: "agentMessage", id: "message-" + turnId, text: "Done.", phase: "final_answer" };
-        write({ method: "item/completed", params: { threadId: params.threadId, turnId, item } });
-        write({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } } });
-      }, 20);
-    }
-    case "turn/interrupt": {
-      write({ id: message.id, result: {} });
-      return write({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: params.turnId, status: "interrupted" } } });
-    }
-    default:
-      return write({ id: message.id, error: { code: -32601, message: "Method not found: " + message.method } });
-  }
-};
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline);
-    buffer = buffer.slice(newline + 1);
-    if (line) {
-      const message = JSON.parse(line);
-      if (message.method && message.id !== undefined) answer(message);
-    }
-    newline = buffer.indexOf("\\n");
-  }
+      startTurn(message, turnId);
+      return setTimeout(() => finish(params.threadId, turnId), 20);
+    }`,
 });
-`;
 
 interface TurnLog {
   account: "default" | "second";
@@ -122,54 +83,12 @@ const report: {
   error?: string;
 } = { checks: [], passed: false };
 
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 30_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((done) => setTimeout(done, 25));
-  }
-}
-
 function turnLogs(): TurnLog[] {
-  return jsonLines(turnLog);
+  return readJsonLines<TurnLog>(turnLog);
 }
 
 function ownStarts(): number {
-  return jsonLines<{ account: string }>(startLog).filter((start) => start.account === "default").length;
-}
-
-function jsonLines<T = TurnLog>(path: string): T[] {
-  try {
-    return completeLines(readFileSync(path, "utf8"))
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  } catch {
-    return [];
-  }
+  return readJsonLines<{ account: string }>(startLog).filter((start) => start.account === "default").length;
 }
 
 function pass(name: string, condition: boolean, detail?: unknown) {
@@ -186,14 +105,16 @@ assert.ok(second, "The second Codex account was not created.");
 const database = new OpenBotDatabase(userData);
 const store = new AgentStore(userData, home, database);
 const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
-const agents = new AgentService({
-  store,
-  mailbox,
-  browser,
-  providerAccounts: accounts,
-  preferredProvider: "codex",
-  offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "codex"),
-});
+const createService = () =>
+  new AgentService({
+    store,
+    mailbox,
+    browser,
+    providerAccounts: accounts,
+    preferredProvider: "codex",
+    offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "codex"),
+  });
+let agents = createService();
 
 const accountOf = (agentId: string) => store.get(agentId)?.providerAccountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
 const codexRow = () => agents.getStatus().providers?.find((row) => row.id === "codex");
@@ -215,6 +136,93 @@ async function create(name: string) {
   );
   await waitFor(`${name}'s first turn to end`, () => idle(agent.id));
   return agent.id;
+}
+
+const RETIRED_SESSIONS = {
+  own: "01a2b565-0000-7000-8000-000000000001",
+  ownArchived: "01a2b565-0000-7000-8000-000000000002",
+  second: "01a2b565-0000-7000-8000-000000000003",
+  secondArchived: "01a2b565-0000-7000-8000-000000000004",
+  signedOut: "01a2b565-0000-7000-8000-000000000005",
+  missing: "01a2b565-0000-7000-8000-000000000006",
+};
+
+function writeSessionFile(accountHome: string, folder: string, name: string) {
+  mkdirSync(join(accountHome, folder), { recursive: true });
+  writeFileSync(join(accountHome, folder, name), "{}\n");
+}
+
+async function checkRetiredHistory(agentId: string, secondHome: string) {
+  const signedOut = await runCauseEffect(accounts.create("codex"));
+  assert.ok(signedOut, "The signed-out Codex account was not created.");
+  const signedOutHome = accounts.home(signedOut);
+  writeFileSync(join(signedOutHome, "signed-out"), "");
+  const day = join("sessions", "2026", "12", "27");
+  const file = (id: string) => `rollout-2026-12-27T02-48-00-${id}.jsonl`;
+  writeSessionFile(codexHome, day, file(RETIRED_SESSIONS.own));
+  writeSessionFile(codexHome, "archived_sessions", file(RETIRED_SESSIONS.ownArchived));
+  writeSessionFile(secondHome, day, file(`${RETIRED_SESSIONS.second}_${RETIRED_SESSIONS.missing}`));
+  writeSessionFile(secondHome, "archived_sessions", `${file(RETIRED_SESSIONS.secondArchived)}.zst`);
+  writeSessionFile(signedOutHome, day, file(RETIRED_SESSIONS.signedOut));
+  const threadId = await runCauseEffect(store.ensureThreadId(agentId));
+  for (const externalSessionId of Object.values(RETIRED_SESSIONS))
+    database.bindProviderSession({
+      threadId,
+      provider: "codex",
+      externalSessionId,
+      model: "gpt-5.5",
+      effort: "medium",
+    });
+  database.deactivateProviderSessions(threadId);
+  await runCauseEffect(agents.stop());
+  agents = createService();
+  const errors: string[] = [];
+  agents.on("event", (event) => {
+    if (event.type === "error") errors.push(event.message);
+  });
+  const answers = () =>
+    database
+      .readConversation(agentId, threadId)
+      .messages.filter((message) => message.text.startsWith("Answer of "))
+      .map((message) => message.text.replace("Answer of ", ""))
+      .sort();
+  const readable = [
+    RETIRED_SESSIONS.own,
+    RETIRED_SESSIONS.ownArchived,
+    RETIRED_SESSIONS.second,
+    RETIRED_SESSIONS.secondArchived,
+  ];
+  await runCauseEffect(agents.initialize());
+  await waitFor("the missed answers of both accounts", () => answers().length >= readable.length, 10_000).catch(
+    () => {},
+  );
+  const signedOutStarts = () =>
+    readJsonLines<{ account: string; pid: number }>(startLog).filter(({ account }) => account === "signed-out");
+  await waitFor(
+    "the account check and the history read of the signed-out account to end",
+    () => signedOutStarts().length >= 2 && signedOutStarts().every(({ pid }) => !isProcessAlive(pid)),
+    10_000,
+  );
+  const reads = readJsonLines<{ account: string; threadId: string }>(readLog).filter(({ threadId: id }) =>
+    Object.values(RETIRED_SESSIONS).includes(id),
+  );
+  pass(
+    "The missed answers of old sessions appear once, also from an added account",
+    answers().join() === readable.join(),
+    {
+      answers: answers(),
+    },
+  );
+  pass(
+    "Each old session is read on the account that has it, and a session in no account is not read",
+    reads.length === readable.length &&
+      reads.every(
+        ({ account, threadId: id }) =>
+          account === (id === RETIRED_SESSIONS.second || id === RETIRED_SESSIONS.secondArchived ? "second" : "default"),
+      ),
+    { reads },
+  );
+  pass("An old session of a signed-out account shows no error", errors.length === 0, { errors });
 }
 
 async function send(agentId: string, text: string) {
@@ -275,12 +283,12 @@ try {
 
   const startsBeforeRestart = ownStarts();
   await runCauseEffect(agents.restartProvider("codex"));
-  await waitFor("the restart to start a candidate and then the shared client again", () =>
-    ownStarts() >= startsBeforeRestart + 2 &&
-    codexRow()?.state === "available" &&
-    accountRow(DEFAULT_PROVIDER_ACCOUNT_ID)?.state === "signed-out"
-      ? true
-      : null,
+  await waitFor(
+    "the restart to start a candidate and then the shared client again",
+    () =>
+      ownStarts() >= startsBeforeRestart + 2 &&
+      codexRow()?.state === "available" &&
+      accountRow(DEFAULT_PROVIDER_ACCOUNT_ID)?.state === "signed-out",
   );
   pass(
     "A provider restart while the own account is signed out keeps Codex available and the added account connected",
@@ -297,8 +305,9 @@ try {
   );
 
   writeFileSync(ownSignIn, JSON.stringify({ tokens: { refresh_token: "rt-2" } }));
-  await waitFor("the own account to connect after a terminal sign-in", () =>
-    accountRow(DEFAULT_PROVIDER_ACCOUNT_ID)?.state === "connected" ? true : null,
+  await waitFor(
+    "the own account to connect after a terminal sign-in",
+    () => accountRow(DEFAULT_PROVIDER_ACCOUNT_ID)?.state === "connected",
   );
   pass(
     "A terminal sign-in connects the own account again and keeps the added account",
@@ -319,6 +328,7 @@ try {
     stillKept.status === "completed" && stillKept.turns.every((turn) => turn.account === "second"),
     stillKept,
   );
+  await checkRetiredHistory(own, accounts.home(second));
   report.passed = true;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

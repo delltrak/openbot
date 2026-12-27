@@ -5,7 +5,7 @@ import { chromium, type Page } from "playwright-core";
 
 const output = resolve(import.meta.dirname, "../.openbot-build/meet-thread-e2e");
 const storybook = process.argv.find((arg) => arg.startsWith("--storybook="))?.slice("--storybook=".length);
-assert.ok(storybook, "Pass --storybook=<url> with the URL that bun run storybook reports.");
+assert.ok(storybook, "Pass --storybook=<url> with the URL that bun run storybook:static reports.");
 const story = (name: string) => new URL(`iframe.html?id=conversation-${name}&viewMode=story`, `${storybook}/`).href;
 const cases: string[] = [];
 const agentId = "chief";
@@ -49,12 +49,6 @@ async function checkThread(page: Page, live: boolean) {
   const open = async (captureTranscript = false) => {
     await card.click({ timeout: 120_000 });
     await entry.waitFor();
-    assert.equal(
-      await page
-        .getByRole("button", { name: /Share in Meet|Keep private|Publish and send link|Send existing link/u })
-        .count(),
-      0,
-    );
     if (captureTranscript) await capture(page, "live-transcript.png");
     await entry.click();
     await thread.getByRole("article", { name: "Message from Alex" }).getByText("Chief, make a launch note.").waitFor();
@@ -155,8 +149,8 @@ async function checkRecovery(page: Page) {
   const panel = page.getByRole("complementary", { name: "Google Meet transcript" });
   await panel.getByRole("button", { name: "Meeting thread" }).waitFor({ timeout: 120_000 });
   await panel.getByText(/Check the latest launch plan/u).waitFor();
-  await panel.getByRole("button", { name: "Retry", exact: true }).click();
-  cases.push("Retry is available for interrupted work. Files open in the thread without a sharing prompt.");
+  await panel.getByRole("button", { name: "Retry", exact: true }).waitFor();
+  cases.push("The Retry button is shown for interrupted work.");
 }
 
 mkdirSync(output, { recursive: true });

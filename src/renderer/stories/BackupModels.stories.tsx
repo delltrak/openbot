@@ -9,7 +9,7 @@ import {
 import { createSignal } from "solid-js";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { STORY_AGENT_STATUS, STORY_MODELS } from "./fixtures";
+import { STORY_AGENT_STATUS, STORY_MODELS, USAGE_RESETS_AT } from "./fixtures";
 
 const meta = {
   title: "Conversation/Backup models",
@@ -36,8 +36,6 @@ const ORDER: AgentBackupModels = {
   ],
 };
 
-const RESETS_AT = Date.UTC(2026, 8, 21, 9, 0) / 1_000;
-
 const PICKER: BackupModelPicker = {
   agentStatus: STORY_AGENT_STATUS,
   modelOptions: STORY_MODELS,
@@ -55,6 +53,7 @@ function Page(props: { value: AgentBackupModels | null; picker?: BackupModelPick
         value={value()}
         source={SOURCE}
         picker={props.picker}
+        switchPercentEditable
         onChange={setValue}
       />
     </div>
@@ -67,13 +66,18 @@ export const SavedOrder: Story = { render: () => <Page value={ORDER} /> };
 
 export const SavedOrderWithEffort: Story = { render: () => <Page value={ORDER} picker={PICKER} /> };
 
+export const SwitchAtPercentLeft: Story = {
+  render: () => <Page value={{ ...ORDER, automatic: true, switchAtPercentLeft: 5 }} picker={PICKER} />,
+};
+
 export const AskCard: Story = {
   render: () => (
     <div style={{ width: "640px" }}>
       <UsageLimitAskCard
         provider="claude"
-        resetsAt={RESETS_AT}
+        resetsAt={USAGE_RESETS_AT}
         options={usageLimitAskOptions(OWN, ORDER, SOURCE)}
+        rememberable
         onSend={fn(async () => undefined)}
         onWait={fn()}
       />

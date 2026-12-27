@@ -3,6 +3,7 @@ import { Effect, Exit } from "effect";
 export const ACCOUNT_ACTIVITY_PATH = "/v1/me/activity";
 const MAX_ACCOUNTS_PER_REPORT = 50;
 const RETRY_AFTER_FAILURE_MS = 5 * 60_000;
+export const DAY_CHANGE_SPREAD_MS = 30 * 60_000;
 const DAY_FORMAT = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Warsaw",
   year: "numeric",
@@ -12,14 +13,10 @@ const DAY_FORMAT = new Intl.DateTimeFormat("en-CA", {
 
 export interface AccountActivityReporterOptions {
   send: (accounts: readonly string[]) => Effect.Effect<unknown, unknown>;
-  now?: () => number;
-  retryAfterMs?: number;
 }
 
 export class AccountActivityReporter {
   readonly #send: AccountActivityReporterOptions["send"];
-  readonly #now: () => number;
-  readonly #retryAfterMs: number;
   #day: string | null = null;
   #reported = new Set<string>();
   #pending = new Set<string>();
@@ -27,11 +24,10 @@ export class AccountActivityReporter {
   #sending: Promise<void> | null = null;
   #retryAt = 0;
   #retryTimer: ReturnType<typeof setTimeout> | null = null;
+  #dayChangeTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: AccountActivityReporterOptions) {
     this.#send = options.send;
-    this.#now = options.now ?? Date.now;
-    this.#retryAfterMs = options.retryAfterMs ?? RETRY_AFTER_FAILURE_MS;
   }
 
   record(accountId: string): void {
@@ -51,16 +47,19 @@ export class AccountActivityReporter {
   }
 
   #rollDay(): void {
-    const day = DAY_FORMAT.format(new Date(this.#now()));
+    const now = Date.now();
+    const day = DAY_FORMAT.format(new Date(now));
     if (day === this.#day) return;
+    const wasRunning = this.#day !== null;
     this.#day = day;
     this.#reported = new Set();
     this.#pending = new Set();
+    if (wasRunning && DAY_FORMAT.format(new Date(now - DAY_CHANGE_SPREAD_MS)) !== day) this.#waitAfterDayChange();
   }
 
   #flush(): void {
     this.#rollDay();
-    if (this.#sending || this.#pending.size === 0 || this.#now() < this.#retryAt) return;
+    if (this.#sending || this.#dayChangeTimer || this.#pending.size === 0 || Date.now() < this.#retryAt) return;
     const day = this.#day;
     const batch = [...this.#pending].slice(0, MAX_ACCOUNTS_PER_REPORT);
     for (const account of batch) {
@@ -72,7 +71,7 @@ export class AccountActivityReporter {
       this.#inFlight.clear();
       if (Exit.isFailure(exit)) {
         if (day === this.#day) for (const account of batch) this.#pending.add(account);
-        this.#retryAt = this.#now() + this.#retryAfterMs;
+        this.#retryAt = Date.now() + RETRY_AFTER_FAILURE_MS;
         this.#scheduleRetry();
         return;
       }
@@ -81,13 +80,22 @@ export class AccountActivityReporter {
     });
   }
 
+  #waitAfterDayChange(): void {
+    if (this.#dayChangeTimer) clearTimeout(this.#dayChangeTimer);
+    this.#dayChangeTimer = setTimeout(() => {
+      this.#dayChangeTimer = null;
+      this.#flush();
+    }, Math.random() * DAY_CHANGE_SPREAD_MS);
+    this.#dayChangeTimer.unref?.();
+  }
+
   #scheduleRetry(): void {
     if (this.#retryTimer) clearTimeout(this.#retryTimer);
     this.#retryTimer = setTimeout(() => {
       this.#retryTimer = null;
       this.#retryAt = 0;
       this.#flush();
-    }, this.#retryAfterMs);
+    }, RETRY_AFTER_FAILURE_MS);
     this.#retryTimer.unref?.();
   }
 }
@@ -105,12 +113,11 @@ export class HostAccountActivity {
   #analyticsOn: boolean;
 
   constructor(options: HostAccountActivityOptions) {
-    const { analyticsOn, resolveOwner, memberAccountId, send, ...reporter } = options;
+    const { analyticsOn, resolveOwner, memberAccountId, send } = options;
     this.#analyticsOn = analyticsOn;
     this.#resolveOwner = resolveOwner;
     this.#memberAccountId = memberAccountId;
     this.#reporter = new AccountActivityReporter({
-      ...reporter,
       send: (accounts) => (this.#analyticsOn ? send(accounts) : Effect.void),
     });
   }

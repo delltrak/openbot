@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,10 +7,6 @@ import { checkUiFoundation } from "./ui-foundation-check";
 
 const fixtureRenderer = resolve(import.meta.dirname, "../tools/ui-foundation/fixtures/renderer");
 const cleanRenderer = resolve(import.meta.dirname, "../tools/ui-foundation/fixtures/renderer-clean");
-
-function budget(label: string, actual: number, maximum = 0): string {
-  return `${label}: ${actual} (migration budget: ${maximum}; the count may only go down)`;
-}
 
 describe("ui foundation check", () => {
   it("reports every violation the fixture tree contains, and nothing its correct files do", () => {
@@ -45,27 +39,20 @@ describe("ui foundation check", () => {
         "styles/unreachable.css: .identifier-panel is not reachable from any markup; delete the rule",
         "styles/unreachable.css: .openbot-icon-undefined-glyph is not reachable from any markup; delete the rule",
         "styles/unreachable.css: .unreachable-panel is not reachable from any markup; delete the rule",
-        budget("hand-rolled composite ARIA roles", 9),
-        budget("colour literals outside the palette", 6),
-        budget("untokenized font-size", 1),
-        budget("untokenized border-radius", 1),
-        budget("untokenized transition durations", 2),
-        budget("data-testid hooks in renderer markup", 6),
+        "hand-rolled composite ARIA roles: 9",
+        "colour literals outside the palette: 6",
+        "untokenized font-size: 1",
+        "untokenized border-radius: 1",
+        "untokenized transition durations: 2",
+        "data-testid hooks in renderer markup: 3",
       ].sort(),
     );
   });
 
-  it("counts a composite role once, ignoring the copies in test files and components/ui", () => {
-    const { manualCompositeCount } = checkUiFoundation(fixtureRenderer, fixtureRenderer);
-
-    expect(manualCompositeCount).toBe(9);
-  });
-
   it("reports nothing for a renderer that breaks no check", () => {
-    const { failures, manualCompositeCount } = checkUiFoundation(cleanRenderer, cleanRenderer);
+    const { failures } = checkUiFoundation(cleanRenderer, cleanRenderer);
 
     expect(failures).toEqual([]);
-    expect(manualCompositeCount).toBe(0);
   });
 
   it("reads markup outside the walked tree for reachability", () => {
@@ -117,13 +104,13 @@ interface PluginDiagnostic {
   location?: { start?: { line?: number } };
 }
 
-function pluginDiagnostics(plugin: string, fixture: string, extension: string): PluginDiagnostic[] {
+function pluginDiagnostics(plugins: string | string[], fixture: string, extension: string): PluginDiagnostic[] {
   const workspace = mkdtempSync(resolve(tmpdir(), "ui-plugin-"));
   try {
     writeFileSync(
       resolve(workspace, "biome.json"),
       JSON.stringify({
-        plugins: [resolve(import.meta.dirname, "../tools/ui-foundation", plugin)],
+        plugins: [plugins].flat().map((plugin) => resolve(import.meta.dirname, "../tools/ui-foundation", plugin)),
         linter: { enabled: true, rules: { recommended: false } },
         formatter: { enabled: false },
         assist: { enabled: false },
@@ -177,12 +164,11 @@ it("flags hardcoded interface text on each line its fixture marks, and not on tr
   const marked = readFileSync(fixture, "utf8")
     .split("\n")
     .flatMap((line, index) => (line.trimEnd().endsWith("// flag") ? [index + 1] : []));
-  const diagnostics = pluginDiagnostics("no-hardcoded-ui-text.grit", fixture, "tsx");
+  const plugins = ["no-hardcoded-ui-text.grit", "no-hardcoded-ui-message.grit"];
+  const diagnostics = pluginDiagnostics(plugins, fixture, "tsx");
 
   expect(marked.length).toBeGreaterThan(0);
-  expect(diagnostics.map((item) => item.location?.start?.line)).toEqual(marked);
+  expect(diagnostics.map((item) => item.location?.start?.line ?? 0).sort((a, b) => a - b)).toEqual(marked);
   expect(diagnostics.every((item) => item.message.startsWith("[no-hardcoded-ui-text]"))).toBe(true);
-  expect(
-    pluginDiagnostics("no-hardcoded-ui-text.grit", resolve(cleanRenderer, "components/TranslatedText.tsx"), "tsx"),
-  ).toEqual([]);
+  expect(pluginDiagnostics(plugins, resolve(cleanRenderer, "components/TranslatedText.tsx"), "tsx")).toEqual([]);
 });

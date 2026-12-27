@@ -3,6 +3,7 @@ import {
   isFreeOpencodeModel,
   isKnownAgentProvider,
   OPENCODE_DEFAULT_FREE_MODEL,
+  providerRunsToolless,
 } from "@openbot/contracts/agent-providers";
 import {
   type AgentProviderRef,
@@ -15,11 +16,7 @@ import {
   WORKFLOW_ASSET_CLIPS_FORMAT,
   WORKFLOW_NODE_KINDS,
   type WorkflowFileMediaKind,
-  type WorkflowMediaAspect,
-  type WorkflowMediaInput,
-  type WorkflowMediaKind,
-  type WorkflowMediaMode,
-  type WorkflowMediaOption,
+  type WorkflowMediaModel,
   type WorkflowMediaPrice,
   type WorkflowMediaPriceRequest,
   type WorkflowMediaUnavailableModel,
@@ -74,6 +71,7 @@ export interface WorkflowDiscordServer {
 export interface WorkflowTelegramChat {
   connectionId: string;
   name: string;
+  direct?: boolean | undefined;
 }
 
 export interface WorkflowSlackWorkspace {
@@ -93,25 +91,10 @@ export interface WorkflowChannel {
   name: string;
 }
 
-export interface WorkflowImageModel {
-  id: string;
-  name: string;
+export interface WorkflowImageModel extends Omit<WorkflowMediaModel, "provider" | "providerModel" | "voices"> {
   provider: ProviderLogoVariant;
-  maker: string;
-  subscription: string;
   apiKey?: boolean;
-  credits?: boolean;
-  kinds: readonly WorkflowMediaKind[];
   voices?: boolean;
-  aspects?: readonly WorkflowMediaAspect[];
-  durations?: readonly number[];
-  defaultDuration?: number;
-  frameCount?: number;
-  resolutions?: readonly string[];
-  transparent?: boolean;
-  options?: readonly WorkflowMediaOption[];
-  inputs?: readonly WorkflowMediaInput[];
-  modes?: readonly WorkflowMediaMode[];
   accounts?: readonly ProviderAccountStatus[];
 }
 
@@ -133,6 +116,8 @@ export interface WorkflowCatalogs {
   mediaSize?: boolean | undefined;
   agentFiles?: boolean | undefined;
   answers?: boolean | undefined;
+  stepThread?: boolean | undefined;
+  telegramDirect?: boolean | undefined;
   preference?: CreationPreference | null | undefined;
   stepSettings?: ((stepId: string) => Promise<WorkflowStepSettings>) | undefined;
   files: readonly StoredFileRow[];
@@ -156,8 +141,9 @@ export function offeredModelProviders(catalogs: WorkflowCatalogs, current?: Agen
 }
 
 export function workflowModelProviders(catalogs: WorkflowCatalogs, current?: AgentProviderRef): AgentProviderRef[] {
-  const offered = offeredModelProviders(catalogs, current);
-  return offered.length ? offered : [...new Set(catalogs.models.map((option) => option.provider))];
+  const runsSteps = (provider: AgentProviderRef) => provider === current || providerRunsToolless(provider);
+  const offered = offeredModelProviders(catalogs, current).filter(runsSteps);
+  return offered.length ? offered : [...new Set(catalogs.models.map((option) => option.provider))].filter(runsSteps);
 }
 
 function startingModel(

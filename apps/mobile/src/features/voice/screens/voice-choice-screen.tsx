@@ -1,8 +1,14 @@
-import { CODEX_LIVE_VOICES, type CodexLiveVoice, SPEECH_VOICES } from "@openbot/contracts/ipc";
+import {
+  CODEX_LIVE_MODELS,
+  CODEX_LIVE_VOICES,
+  type CodexLiveModel,
+  type CodexLiveVoice,
+  SPEECH_VOICES,
+} from "@openbot/contracts/ipc";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { Button, Spinner, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import {
@@ -11,6 +17,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "@/features/settings/components/settings-content";
+import { SaveError } from "@/shared/components/save-error";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { Check, Play, Square } from "@/shared/ui/icons";
@@ -20,7 +27,7 @@ import { loadElevenLabsVoices, useElevenLabsVoices } from "../model/elevenlabs-v
 import type { ReplyVoiceChoice } from "../model/reply-voice";
 import { useSupertonicModel } from "../model/supertonic-model";
 import { saveVoiceSettings, useVoiceSettings } from "../model/voice-settings";
-import { ChoiceRow, gptLiveVoiceLabel, supertonicVoiceLabel } from "./voice-settings-screen";
+import { ChoiceRow, gptLiveModelLabel, gptLiveVoiceLabel, supertonicVoiceLabel } from "./voice-settings-screen";
 
 interface VoiceOption {
   id: string;
@@ -54,13 +61,27 @@ function PreviewButton({
   );
 }
 
+function useSaveChoice() {
+  const { t } = useText();
+  const [error, setError] = useState<{ text: string; cause: unknown } | null>(null);
+  const save = (saving: () => Promise<void>) => {
+    void haptics.selection();
+    setError(null);
+    void saving().catch((cause: unknown) => {
+      setError({ text: t("mobile.settings.saveFailed"), cause });
+      void haptics.notification("error");
+    });
+  };
+  return { save, saveError: <SaveError error={error?.text ?? null} cause={error?.cause} className="px-4" /> };
+}
+
 function GptLiveVoiceChoice() {
   const { t } = useText();
+  const { save, saveError } = useSaveChoice();
   const chosen = useVoiceSettings((state) => state.gptLiveVoice);
   const choose = (voice: CodexLiveVoice | null) => {
     if (voice === chosen) return;
-    void haptics.selection();
-    void saveVoiceSettings({ gptLiveVoice: voice });
+    save(() => saveVoiceSettings({ gptLiveVoice: voice }));
   };
   return (
     <SettingsContent>
@@ -75,17 +96,46 @@ function GptLiveVoiceChoice() {
           />
         ))}
       </SettingsSection>
+      {saveError}
+    </SettingsContent>
+  );
+}
+
+function GptLiveModelChoice() {
+  const { t } = useText();
+  const { save, saveError } = useSaveChoice();
+  const chosen = useVoiceSettings((state) => state.gptLiveModel);
+  const choose = (model: CodexLiveModel | null) => {
+    if (model === chosen) return;
+    save(() => saveVoiceSettings({ gptLiveModel: model }));
+  };
+  return (
+    <SettingsContent>
+      <Stack.Screen options={{ title: t("mobile.settings.voice.gptLive.model") }} />
+      <SettingsSection footer={t("mobile.settings.voice.gptLive.modelFooter")}>
+        {[null, ...CODEX_LIVE_MODELS].map((model) => (
+          <ChoiceRow
+            key={model ?? "automatic"}
+            checked={model === chosen}
+            label={gptLiveModelLabel(model, t)}
+            onPress={() => choose(model)}
+          />
+        ))}
+      </SettingsSection>
+      {saveError}
     </SettingsContent>
   );
 }
 
 export function VoiceChoiceScreen() {
   const { engine } = useLocalSearchParams<{ engine?: string }>();
+  if (engine === "gpt-live-model") return <GptLiveModelChoice />;
   return engine === "gpt-live" ? <GptLiveVoiceChoice /> : <VoiceList elevenLabs={engine === "elevenlabs"} />;
 }
 
 function VoiceList({ elevenLabs }: { elevenLabs: boolean }) {
   const { t } = useText();
+  const { save, saveError } = useSaveChoice();
   const settings = useVoiceSettings();
   const modelReady = useSupertonicModel((state) => state.phase === "ready");
   const voices = useElevenLabsVoices();
@@ -173,8 +223,7 @@ function VoiceList({ elevenLabs }: { elevenLabs: boolean }) {
               }
               onPress={() => {
                 if (option.selected) return;
-                void haptics.selection();
-                void option.select();
+                save(option.select);
               }}
             >
               <Typography.Paragraph>{option.title}</Typography.Paragraph>
@@ -182,6 +231,7 @@ function VoiceList({ elevenLabs }: { elevenLabs: boolean }) {
           ))}
         </SettingsSection>
       )}
+      {saveError}
     </SettingsContent>
   );
 }

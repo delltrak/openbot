@@ -1,3 +1,4 @@
+import { sidebarChatOrderSortsSections } from "@openbot/contracts/ipc";
 import { createContext, createEffect, createSignal, onCleanup, onSettled, useContext } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
 import { prefersReducedMotion } from "../../utils";
@@ -5,7 +6,7 @@ import { createSidebarDragEngine } from "./createSidebarDragEngine";
 import { SIDEBAR_DRAG_SELECTORS } from "./sidebar-drag-dom";
 import { SIDEBAR_NO_LIST_FILTER } from "./sidebar-list-filter";
 import { type SidebarPinnedItem, sidebarPinnedItemKey } from "./sidebar-pins";
-import { type SidebarProps, sidebarChatOrderSortsSections } from "./sidebar-types";
+import type { SidebarProps } from "./sidebar-types";
 import { createSidebarAnnouncementStore } from "./stores/announcement-store";
 import { createSidebarDataStore } from "./stores/data-store";
 import { createSidebarDragStateStore } from "./stores/drag-state-store";
@@ -38,7 +39,6 @@ export function createSidebarScope(props: SidebarProps) {
     customSectionById,
     directThreadByMember,
     filterFolders,
-    filteredAgents,
     filteredChats,
     filteredChatsBySection,
     listFilter,
@@ -55,7 +55,6 @@ export function createSidebarScope(props: SidebarProps) {
     sectionIsInside,
     sectionLabel,
     sectionParent,
-    sectionPosition,
     sectionUnreadCount,
     setListFilter,
     shownPeople,
@@ -84,6 +83,7 @@ export function createSidebarScope(props: SidebarProps) {
     deleteTarget,
     channelDeleteTarget,
     deleting,
+    leaveSectionEditor,
     openDelete,
     pending,
     releaseSectionNameInput,
@@ -255,7 +255,6 @@ export function createSidebarScope(props: SidebarProps) {
     deleting,
     chatIsFolderPinned,
     chatIsUnread,
-    chatPinnedItems,
     chatsDraggable,
     directThreadByMember,
     dragOffset: dragState.dragOffset,
@@ -268,13 +267,13 @@ export function createSidebarScope(props: SidebarProps) {
     emptyPinnedDropVisible: dragState.emptyPinnedDropVisible,
     endChatDragging,
     filterFolders,
-    filteredAgents,
     filteredChats,
     filteredChatsBySection,
     foldersSupported,
     handleListDragLeave,
     layoutDraggable,
     layoutMutable,
+    leaveSectionEditor,
     listFilter,
     listFilterCount,
     listFiltered,
@@ -300,7 +299,6 @@ export function createSidebarScope(props: SidebarProps) {
     sectionIsCollapsed,
     sectionLabel,
     sectionParent,
-    sectionPosition,
     sectionSiblingIndex,
     sectionUnreadCount,
     setAgentListElement,

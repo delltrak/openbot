@@ -1,4 +1,10 @@
 import type { ConnectorMessagingPlatform, MessagingConnection } from "@openbot/contracts/ipc";
+import {
+  type ConnectionKind,
+  connectionKind,
+  sharedOrchestrator,
+  workspaceOrchestrator,
+} from "@openbot/contracts/messaging-connections";
 import type { AppMobileMessages, MobileTextKey } from "@openbot/i18n/mobile";
 
 export const MOBILE_CONNECTOR_IDS = [
@@ -16,6 +22,12 @@ export type MobileConnectorId = (typeof MOBILE_CONNECTOR_IDS)[number];
 
 export function isMobileConnectorId(value: string | undefined): value is MobileConnectorId {
   return MOBILE_CONNECTOR_IDS.some((id) => id === value);
+}
+
+const CHAT_CONNECTORS: ReadonlySet<MobileConnectorId> = new Set(["slack", "discord", "telegram", "whatsapp"]);
+
+export function isChatConnector(id: MobileConnectorId): boolean {
+  return CHAT_CONNECTORS.has(id);
 }
 
 export type WorkspacePlatform = Exclude<ConnectorMessagingPlatform, "telegram">;
@@ -43,8 +55,6 @@ export const CONNECTOR_STATUS_KEYS = {
   unknown: "mobile.server.connectors.statusUnknown",
 } as const satisfies Record<ConnectorStatus, MobileTextKey>;
 
-export type ConnectionKind = "live" | "setup" | "paused" | "attention";
-
 export const CONNECTION_KIND_KEYS = {
   live: "mobile.server.connectors.statusConnected",
   paused: "mobile.server.connectors.statusPaused",
@@ -52,45 +62,12 @@ export const CONNECTION_KIND_KEYS = {
   attention: "mobile.server.connectors.statusAttention",
 } as const satisfies Record<ConnectionKind, MobileTextKey>;
 
-export function connectionKind(connection: MessagingConnection): ConnectionKind {
-  switch (connection.state) {
-    case "connected":
-      return "live";
-    case "paused":
-      return "paused";
-    case "connecting":
-    case "reconnecting":
-    case "rate_limited":
-      return "setup";
-    default:
-      return "attention";
-  }
-}
-
-export function workspaceOrchestrator<Agent extends { id: string }>(
-  connection: MessagingConnection,
-  agents: readonly Agent[],
-): Agent | null {
-  return agents.find((agent) => agent.id === connection.orchestratorAgentId) ?? null;
-}
-
-export function telegramOrchestrator<Agent extends { id: string }>(
-  connections: readonly MessagingConnection[],
-  agents: readonly Agent[],
-): Agent | null {
-  for (const connection of connections) {
-    const agent = agents.find((candidate) => candidate.id === connection.orchestratorAgentId);
-    if (agent) return agent;
-  }
-  return null;
-}
-
 export function attentionCount(
   platform: ConnectorMessagingPlatform,
   connections: readonly MessagingConnection[],
   agents: readonly { id: string }[],
 ): number {
-  const telegramAgent = platform === "telegram" ? telegramOrchestrator(connections, agents) : null;
+  const telegramAgent = platform === "telegram" ? sharedOrchestrator(connections, agents) : null;
   return connections.filter(
     (connection) =>
       connectionKind(connection) === "attention" ||
@@ -98,7 +75,12 @@ export function attentionCount(
   ).length;
 }
 
-function pausedOrConnected(connections: readonly MessagingConnection[]): ConnectorStatus {
+export function connectsAgain(connection: MessagingConnection): boolean {
+  return connection.state === "reconnecting" || connection.state === "connecting";
+}
+
+function linkedStatus(connections: readonly MessagingConnection[]): ConnectorStatus {
+  if (connections.some(connectsAgain)) return "attention";
   return connections.every((connection) => connectionKind(connection) === "paused") ? "paused" : "connected";
 }
 
@@ -108,14 +90,14 @@ export function messagingStatus(
   agents: readonly { id: string }[],
 ): ConnectorStatus {
   if (attentionCount(platform, connections, agents) > 0) return "attention";
-  return connections.length === 0 ? "idle" : pausedOrConnected(connections);
+  return connections.length === 0 ? "idle" : linkedStatus(connections);
 }
 
 export function whatsappAttentionCount(
   connections: readonly MessagingConnection[],
   agents: readonly { id: string }[],
 ): number {
-  const orchestrator = telegramOrchestrator(connections, agents);
+  const orchestrator = sharedOrchestrator(connections, agents);
   return connections.filter((connection) => connectionKind(connection) === "attention" || !orchestrator).length;
 }
 
@@ -124,7 +106,8 @@ export function whatsappStatus(
   agents: readonly { id: string }[],
 ): ConnectorStatus {
   if (whatsappAttentionCount(connections, agents) > 0) return "attention";
-  return connections.length === 0 ? "idle" : pausedOrConnected(connections);
+  if (connections.length === 0) return "idle";
+  return linkedStatus(connections);
 }
 
 export function whatsappPhoneNumber(digits: string): string {
@@ -133,14 +116,6 @@ export function whatsappPhoneNumber(digits: string): string {
 
 export function whatsappNumberName(connection: MessagingConnection): string {
   return connection.workspaceName || whatsappPhoneNumber(connection.workspaceId);
-}
-
-export function maskedWhatsAppNumber(digits: string): string {
-  return `+${digits.slice(0, 2)} ••• ${digits.slice(-3)}`;
-}
-
-export function groupedPairingCode(code: string): string {
-  return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
 export function isTelegramGroup(connection: MessagingConnection): boolean {

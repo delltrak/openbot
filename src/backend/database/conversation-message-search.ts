@@ -14,6 +14,7 @@ import {
   ROUTINE_RUN_EVENT_ITEM_TYPE_PREFIX,
   SETTING_LINK_ITEM_TYPE_PREFIX,
   SKILL_EVENT_ITEM_TYPE_PREFIX,
+  USAGE_READING_ITEM_TYPE,
 } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isNumber } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source-english";
@@ -24,7 +25,7 @@ import {
   requiredNumberColumn,
   requiredStringColumn,
 } from "./database-rows";
-import { COLLAPSE_WHITESPACE_FUNCTION } from "./text-functions";
+import { COLLAPSE_WHITESPACE_FUNCTION, LOWERCASE_FUNCTION } from "./text-functions";
 
 export interface MessageSearchPlan {
   readonly normalized: string;
@@ -52,7 +53,7 @@ const INDEXED_OR_PENDING_CANDIDATES = `
   WHERE thread_message_search.text MATCH ?
   UNION
   SELECT queued_message.rowid FROM thread_message_search_pending pending
-  JOIN projection_thread_messages queued_message
+  CROSS JOIN projection_thread_messages queued_message
     ON queued_message.thread_id = pending.thread_id AND queued_message.message_id = pending.message_id
   WHERE queued_message.status IS NOT 'streaming'`;
 
@@ -84,14 +85,14 @@ export function runMessageSearch(
   const { normalized, limit, offset } = plan;
   const pattern = `%${escapeLike(normalized)}%`;
   const storedText = "json_extract(message.message_json, '$.text')";
-  const textMatch = `LOWER(${storedText}) LIKE ? ESCAPE '\\'`;
+  const textMatch = `${LOWERCASE_FUNCTION}(${storedText}) LIKE ? ESCAPE '\\'`;
   const terms = normalized.split(" ");
   const longestTerm = longestSearchTerm(normalized);
   const ftsPhrase = plan.useIndex ? `"${longestTerm.replaceAll('"', '""')}"` : null;
   const ftsFilter = plan.useIndex ? `message.rowid IN (${INDEXED_OR_PENDING_CANDIDATES}) AND ` : "";
   const textFilter =
     terms.length > 1
-      ? `${ftsFilter}${textMatch} AND LOWER(${COLLAPSE_WHITESPACE_FUNCTION}(${storedText})) LIKE ? ESCAPE '\\'`
+      ? `${ftsFilter}${textMatch} AND ${LOWERCASE_FUNCTION}(${COLLAPSE_WHITESPACE_FUNCTION}(${storedText})) LIKE ? ESCAPE '\\'`
       : `${ftsFilter}${textMatch}`;
   const textParameters = [
     ...(ftsPhrase === null ? [] : [ftsPhrase]),
@@ -121,7 +122,7 @@ export function runMessageSearch(
                  AND message.author = 'system' AND message.status = 'completed'
                  AND json_extract(message.message_json, '$.source') IS 'system'
                  AND ${storedText} GLOB ?)
-               AND COALESCE(message.item_type, '') NOT IN ('commentary', '${ROUTINE_QUIET_ANSWER_ITEM_TYPE}', '${AGENT_WELCOME_ITEM_TYPE}', '${CHANNEL_RESUME_ITEM_TYPE}')
+               AND COALESCE(message.item_type, '') NOT IN ('commentary', '${ROUTINE_QUIET_ANSWER_ITEM_TYPE}', '${AGENT_WELCOME_ITEM_TYPE}', '${CHANNEL_RESUME_ITEM_TYPE}', '${USAGE_READING_ITEM_TYPE}')
                AND COALESCE(message.item_type, '') NOT LIKE '${SKILL_EVENT_ITEM_TYPE_PREFIX}%' AND COALESCE(message.item_type, '') NOT LIKE '${ROUTINE_EVENT_ITEM_TYPE_PREFIX}%'
                AND COALESCE(message.item_type, '') NOT LIKE '${ROUTINE_RUN_EVENT_ITEM_TYPE_PREFIX}%'
                AND COALESCE(message.item_type, '') NOT LIKE '${HOSTED_SITE_EVENT_ITEM_TYPE_PREFIX}%'
@@ -151,17 +152,18 @@ export function runMessageSearch(
   const total = rows[0] ? requiredNumberColumn(rows[0], "count") : 0;
   const results = rows.flatMap((row) => {
     const messageJson = optionalStringColumn(row, "message_json");
-    if (messageJson === null) return [];
+    const [message] = messageJson === null ? [] : decodeConversationMessageJson(messageJson);
+    if (!message) return [];
     const taskId = optionalStringColumn(row, "task_id");
     return [
       {
         agentId: requiredStringColumn(row, "agent_id"),
-        message: decodeConversationMessageJson(messageJson),
+        message,
         ...(taskId === null ? {} : { taskId }),
       },
     ];
   });
-  const nextOffset = offset + results.length;
+  const nextOffset = offset + rows.filter((row) => row.message_json !== null).length;
   return {
     results,
     total,

@@ -1,10 +1,12 @@
 import type { AppTextKey } from "@openbot/i18n";
-import { createEffect, createSignal, For, onCleanup, onSettled } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onSettled, untrack } from "solid-js";
 import { stillFacesEnabled } from "../../document-rendering";
 import { PlushLoader } from "../../plush-loader";
 import { useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
 import { AppLoadingMark } from "./AppLoadingShell";
+import { LayersLoadingScreen } from "./LayersLoadingScreen";
+import type { AppWindowView } from "./window-drawing";
 
 const STATUS_INTERVAL_MS = 2400;
 const EXIT_LIMIT_MS = 500;
@@ -22,13 +24,15 @@ const STATUS_LINES = [
   "webClient.loadingLine.almost",
 ] as const satisfies readonly AppTextKey[];
 
+export type LoadingScene = "layers" | "pile" | "thinking" | "quiet";
+
 export interface AppLoadingScreenProps {
   ready?: boolean | undefined;
   onExited?: (() => void) | undefined;
   /** Mount the underlying views as the overlay begins to fade. */
   onMountViews?: (() => void) | undefined;
-  scene?: "pile" | "thinking" | "quiet";
-  /** Accessible description of what is loading. */
+  scene?: LoadingScene | undefined;
+  appWindow?: AppWindowView | undefined;
   label?: string;
   /** Fixed status for the thinking or quiet scene. */
   title?: string;
@@ -39,6 +43,11 @@ export interface AppLoadingScreenProps {
 }
 
 export function AppLoadingScreen(props: AppLoadingScreenProps) {
+  const layers = untrack(() => props.scene === "layers");
+  return layers ? <LayersLoadingScreen {...props} /> : <PlushLoadingScreen {...props} />;
+}
+
+function PlushLoadingScreen(props: AppLoadingScreenProps) {
   const { t } = useText();
   const [statusIndex, setStatusIndex] = createSignal(0);
   const [exiting, setExiting] = createSignal(false);

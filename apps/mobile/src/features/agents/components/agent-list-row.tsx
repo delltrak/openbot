@@ -13,22 +13,24 @@ import { BloubAvatar } from "@/features/agents/components/bloub-avatar";
 import { AgentDragPreview, useChatDrag, useHoldMenu } from "@/features/agents/components/chat-drag";
 import { ChatLinkPressable } from "@/features/agents/components/chat-link-pressable";
 import { useChatRowBackground } from "@/features/agents/components/chat-list-pane-context";
-import { CHAT_ROW_AVATAR_SIZE, ChatRowHeading, ChatRowTime } from "@/features/agents/components/chat-row";
+import {
+  CHAT_ROW_AVATAR_SIZE,
+  CHAT_ROW_LEFT_INSET,
+  CHAT_ROW_RIGHT_INSET,
+  ChatRowHeading,
+  ChatRowTime,
+} from "@/features/agents/components/chat-row";
 import { useChatRowDormant } from "@/features/agents/components/chat-row-activation";
 import { useAgentChatPrefetch } from "@/features/agents/components/use-agent-chat-prefetch";
+import { useAgentRowState } from "@/features/agents/components/use-agent-row-state";
 import { useChatFolderPinMark } from "@/features/agents/components/use-chat-folder-pin";
 import { useChatPinToggle } from "@/features/agents/components/use-chat-pin-toggle";
-import { agentOpenHref, useAgentOpenThread } from "@/features/agents/components/use-waiting-thread";
+import { agentOpenHref } from "@/features/agents/components/use-waiting-thread";
 import { useWaitingChannel, waitingChannelHref } from "@/features/channels/components/use-waiting-channel";
-import {
-  agentListWaitReason,
-  useAgentListUnreadCount,
-  useAgentListUnreadThreadCount,
-  useAgentRowActivity,
-} from "@/features/workspace/components/use-agent-activity";
+import { usePrimaryAgentId } from "@/features/servers/model/use-primary-agent";
 import { useAgentRecord } from "@/features/workspace/components/use-agent-record";
 import { type MobileAgent, useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
-import { agentActivityMood, type MobileAgentActivity } from "@/features/workspace/model/agent-activity";
+import type { MobileAgentActivity } from "@/features/workspace/model/agent-activity";
 import { canToggleChatPin } from "@/features/workspace/model/agent-pins";
 import { isAndroid, longPressDelay } from "@/shared/lib/platform";
 import { fitTallScript } from "@/shared/lib/tall-script";
@@ -48,15 +50,9 @@ function agentRowHref(
 
 interface AgentListRowProps {
   agent: MobileAgent;
-  leftInset?: number;
-  rightInset?: number;
 }
 
-export const AgentListRow = memo(function AgentListRow({
-  agent: listed,
-  leftInset = 20,
-  rightInset = 20,
-}: AgentListRowProps) {
+export const AgentListRow = memo(function AgentListRow({ agent: listed }: AgentListRowProps) {
   const agent = useAgentRecord(listed);
   const pinBlocked = useMobileWorkspaceSelector(
     ({ pinnedAgentIds, pinnedChannelIds }) => !canToggleChatPin(pinnedAgentIds, pinnedChannelIds, agent.id),
@@ -84,8 +80,6 @@ export const AgentListRow = memo(function AgentListRow({
       <AgentRowBody
         agent={agent}
         dormant={dormant}
-        leftInset={leftInset}
-        rightInset={rightInset}
         menuKey={menuKey}
         onMenuClose={closeMenu}
         onLongPress={holdMenu.onLongPress}
@@ -99,8 +93,6 @@ export const AgentListRow = memo(function AgentListRow({
 const AgentRowBody = memo(function AgentRowBody({
   agent,
   dormant,
-  leftInset,
-  rightInset,
   menuKey,
   onMenuClose,
   onLongPress,
@@ -109,8 +101,6 @@ const AgentRowBody = memo(function AgentRowBody({
 }: {
   agent: MobileAgent;
   dormant: boolean;
-  leftInset: number;
-  rightInset: number;
   menuKey: number;
   onMenuClose: () => void;
   onLongPress: () => void;
@@ -120,16 +110,12 @@ const AgentRowBody = memo(function AgentRowBody({
   const { t } = useText();
   const background = useChatRowBackground(agent.id);
   const folderPinned = useChatFolderPinMark(agent.serverId, "agent", agent.id);
+  const primary = usePrimaryAgentId(agent.serverId) === agent.id;
   const agentChatPreview = useAgentChatPreview(agent);
-  const activity = useAgentRowActivity(agent.id);
+  const { activity, waitReason, mood, unreadThreads, unreadTotal, openThreadTaskId, unreadInThreads } =
+    useAgentRowState(agent);
   const waitingChannel = useWaitingChannel(activity, agent.serverId);
   const lastMessage = useMemo(() => markdownPreviewText(agent.preview), [agent.preview]);
-  const unreadCount = useAgentListUnreadCount(agent.id);
-  const unreadThreads = useAgentListUnreadThreadCount(agent.id);
-  const unreadTotal = unreadCount + unreadThreads;
-  const waitReason = agentListWaitReason(activity);
-  const mood = agentActivityMood(activity);
-  const { taskId: openThreadTaskId, unreadInThreads } = useAgentOpenThread(agent, activity, unreadCount, unreadThreads);
   const previewLine = waitingChannel
     ? t("mobile.chat.channelWork.waiting", { channel: waitingChannel.name })
     : unreadInThreads
@@ -149,7 +135,6 @@ const AgentRowBody = memo(function AgentRowBody({
       size={CHAT_ROW_AVATAR_SIZE}
       animateIdle={false}
       paused={dormant}
-      rings
       thinkingDots={false}
       activityMood={mood}
     />
@@ -174,11 +159,11 @@ const AgentRowBody = memo(function AgentRowBody({
   const row = (
     <ChatLinkPressable
       chatId={waitingChannel?.id ?? openThreadTaskId ?? agent.id}
-      accessibilityLabel={
-        folderPinned
-          ? `${agentListStateLabel(t, openLabel, waitReason, unreadTotal, unreadInThreads)}, ${t("mobile.agent.pin.pinnedInFolder")}`
-          : agentListStateLabel(t, openLabel, waitReason, unreadTotal, unreadInThreads)
-      }
+      accessibilityLabel={[
+        agentListStateLabel(t, openLabel, waitReason, unreadTotal, unreadInThreads),
+        ...(folderPinned ? [t("mobile.agent.pin.pinnedInFolder")] : []),
+        ...(primary ? [t("followUps.primary")] : []),
+      ].join(", ")}
       accessibilityRole="button"
       accessibilityActions={[{ name: "pin", label: t("mobile.agent.pin.pinNamed", { name: agent.name }) }]}
       onAccessibilityAction={(event) => {
@@ -197,8 +182,8 @@ const AgentRowBody = memo(function AgentRowBody({
           style={{
             backgroundColor: background,
             opacity: pressed ? 0.58 : 1,
-            paddingLeft: leftInset,
-            paddingRight: rightInset,
+            paddingLeft: CHAT_ROW_LEFT_INSET,
+            paddingRight: CHAT_ROW_RIGHT_INSET,
           }}
         >
           {avatar}
@@ -207,6 +192,7 @@ const AgentRowBody = memo(function AgentRowBody({
               name={agent.name}
               title={agent.title.trim()}
               folderPinned={folderPinned}
+              primary={primary}
               trailing={waitReason ? <AgentWaitChip reason={waitReason} /> : <ChatRowTime label={agent.updatedLabel} />}
             />
             <Typography.Paragraph

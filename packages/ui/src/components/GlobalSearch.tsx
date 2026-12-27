@@ -1,5 +1,6 @@
 import { agentMentionRank } from "@openbot/contracts/agent-mention-rank";
 import { expandAttachmentReferences } from "@openbot/contracts/attachment-references";
+import { withChatPageTitles } from "@openbot/contracts/chat-page-links";
 import { expandChatTagReferences } from "@openbot/contracts/chat-tag-references";
 import type { AppTextKey } from "@openbot/i18n";
 import {
@@ -73,7 +74,6 @@ export interface GlobalSearchAction {
   group: "actions" | "settings";
   icon: typeof Settings;
   detail?: string | undefined;
-  keywords?: string;
   run: () => void;
 }
 
@@ -106,7 +106,6 @@ type PagedSearch<T> = (query: string, cursor?: string) => Promise<GlobalSearchPa
 type MessageHit = { agentId: string; message: AgentMessage };
 
 interface GlobalSearchProps {
-  open: boolean;
   openedByKeyboard?: boolean;
   isToggleShortcut?: (event: KeyboardEvent) => boolean;
   agents: AgentProfile[];
@@ -154,7 +153,7 @@ function isSearchTab(value: string): value is SearchTab {
 
 function messagePreview(message: AgentMessage): string {
   return expandAttachmentReferences(
-    expandChatTagReferences(message.body, (reference) =>
+    expandChatTagReferences(withChatPageTitles(message.body), (reference) =>
       reference.kind === "quote" ? `“${reference.name}”` : undefined,
     ),
   )
@@ -213,9 +212,7 @@ function resultSearchText(result: ResultData): string {
     case "routine":
       return normalizedSearchText(`${result.routine.name} ${result.routine.detail}`);
     case "action":
-      return normalizedSearchText(
-        `${result.action.label} ${result.action.detail ?? ""} ${result.action.keywords ?? ""}`,
-      );
+      return normalizedSearchText(`${result.action.label} ${result.action.detail ?? ""}`);
   }
 }
 
@@ -602,7 +599,7 @@ export function GlobalSearch(props: GlobalSearchProps) {
       const search = props.onSearchMessages;
       const value = normalizedQuery();
       const category = tab();
-      if (!props.open || !search || !value || (category !== "all" && category !== "messages")) return null;
+      if (!search || !value || (category !== "all" && category !== "messages")) return null;
       return { search, query: value };
     },
     (hit) => `${hit.agentId}:${hit.message.id}`,
@@ -612,7 +609,7 @@ export function GlobalSearch(props: GlobalSearchProps) {
       const search = props.onSearchFiles;
       const value = normalizedQuery();
       const category = tab();
-      if (!props.open || !search || (category === "all" ? !value : category !== "files")) return null;
+      if (!search || (category === "all" ? !value : category !== "files")) return null;
       return { search, query: value };
     },
     (file) => `${file.agentId}:${file.messageId}:${file.id}`,
@@ -717,15 +714,9 @@ export function GlobalSearch(props: GlobalSearchProps) {
     );
   };
 
-  createEffect(
-    () => props.open,
-    (open) => {
-      if (!open) return;
-      setTab("all");
-      setQuery("");
-      requestAnimationFrame(() => input?.focus());
-    },
-  );
+  onSettled(() => {
+    requestAnimationFrame(() => input?.focus());
+  });
   createEffect(
     () => `${tab()} ${normalizedQuery()}`,
     () => {
@@ -799,7 +790,7 @@ export function GlobalSearch(props: GlobalSearchProps) {
   }
 
   return (
-    <Dialog.Root open={props.open} onOpenChange={props.onOpenChange}>
+    <Dialog.Root open onOpenChange={props.onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay class="global-search-overlay" data-instant={openedByKeyboard ? "" : undefined} />
         <Dialog.Content

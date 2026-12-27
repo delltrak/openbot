@@ -1,37 +1,21 @@
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { exportPKCS8, generateKeyPair } from "jose";
-import { type Unstable_DevWorker, unstable_dev } from "wrangler";
-import WebSocket from "ws";
+import type { Unstable_DevWorker } from "wrangler";
+import { createChecks, reportChecks } from "./e2e-checks.ts";
 import type { ProbeRequest, ProbeResult } from "./host-live-worker";
+import { type LiveClient, liveClient, upgradeReply, upgradeStatus } from "./live-socket-client.ts";
+import { prepareProbeWorker, probeCaller } from "./probe-stack.ts";
+import { localRateLimiters } from "./scale-step-stack.ts";
+import { quote, ticketKeys, tokenHash } from "./test-keys.ts";
 
-const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, "../../..");
-const APP = join(ROOT, "apps", "auth-api");
-const PROBE_WORKER = join(APP, "scripts", "host-live-worker.ts");
-const MIGRATIONS = join(APP, "migrations");
-const WRANGLER = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
+const PROBE_WORKER = join(import.meta.dirname, "host-live-worker.ts");
 const OUT = join(ROOT, ".openbot-build", "host-live");
 const FAR_FUTURE = 4_102_444_800_000;
 const MESSAGE_LIMIT_MS = 10_000;
 const OFFLINE_LIMIT_MS = 5_000;
 const STATE_POLL_MS = 100;
-const RATE_LIMITERS = [
-  "MARKETPLACE_INGRESS_RATE_LIMITER",
-  "MARKETPLACE_MUTATION_RATE_LIMITER",
-  "MARKETPLACE_UPLOAD_RATE_LIMITER",
-  "SITE_REPORT_RATE_LIMITER",
-  "GITHUB_TOKEN_RATE_LIMITER",
-  "LIVE_ACTIVITY_RATE_LIMITER",
-  "FEEDBACK_RATE_LIMITER",
-  "WATCH_TICKET_RATE_LIMITER",
-  "NEAR_RELAY_RATE_LIMITER",
-  "NEAR_CREATE_RATE_LIMITER",
-];
 const READ_CASES = [
   { id: "slow-read", kinds: ["host", "account"], expected: 101 },
   { id: "timeout", kinds: ["account"], expected: 503 },
@@ -43,6 +27,7 @@ const READ_CASES = [
   { id: "expired-cache", kinds: ["account"], expected: 401 },
   { id: "idle-session", kinds: ["account"], expected: 503 },
 ] as const;
+const EXPIRY_SET_BY_PROBE: ReadonlySet<string> = new Set(["expired-session", "expired-cache", "idle-session"]);
 const OUTAGE_HOST = "outage-rotation";
 const DELETED_HOST = "outage-deletion";
 const UNREAD_HOST = "outage-unread";
@@ -56,7 +41,6 @@ const MEMBERS = [
 ] as const;
 const HOST_ID = "host-presence";
 const MACHINE_TOKEN = "host-presence-machine-token-0123456789";
-const TICKET_KEY_ID = "ticket-presence-1";
 const SIGNAL_URL = "wss://signal.host-live.test";
 const PUSH_HOST_ID = "host-push";
 const STRICT_LIMIT_HOST_ID = "host-push-limited";
@@ -65,46 +49,53 @@ const PUSH_NEW_TOKEN = "host-push-new-machine-token-0123456789";
 const LIMITED_TOKEN = "host-push-limited-machine-token-0123456789";
 const ROTATED_HOST_ID = "host-push-rotated";
 const ROTATED_TOKEN = "host-push-rotated-machine-token-0123456789";
+const SOURCE_HOST_ID = "host-push-source";
+const SOURCE_TOKEN = "host-push-source-machine-token-0123456789";
+const UNSYNCED_HOST_ID = "host-push-unsynced";
+const UNSYNCED_TOKEN = "host-push-unsynced-machine-token-0123456789";
+const ROLLED_BACK_HOST_ID = "host-push-rolled-back";
+const ROLLED_BACK_TOKEN = "host-push-rolled-back-machine-token-0123456789";
+const HIBERNATE_HOST_ID = "host-push-hibernate";
+const HIBERNATE_TOKEN = "host-push-hibernate-machine-token-0123456789";
+const HUNG_HOST_ID = "host-push-hung";
+const HUNG_TOKEN = "host-push-hung-machine-token-0123456789";
 const PUSH_HOSTS = [
   [PUSH_HOST_ID, PUSH_TOKEN],
   [STRICT_LIMIT_HOST_ID, LIMITED_TOKEN],
   [ROTATED_HOST_ID, ROTATED_TOKEN],
+  [SOURCE_HOST_ID, SOURCE_TOKEN],
+  [UNSYNCED_HOST_ID, UNSYNCED_TOKEN],
+  [ROLLED_BACK_HOST_ID, ROLLED_BACK_TOKEN],
+  [HIBERNATE_HOST_ID, HIBERNATE_TOKEN],
+  [HUNG_HOST_ID, HUNG_TOKEN],
 ] as const;
 const HOST_LIVE_CREDENTIAL_CLOSE_CODE = 4003;
 const STRICT_LIMIT = 2;
 const PUSH_CONCURRENCY_LIMIT = 6;
 const SLOW_PUSHES = 10;
 const SLOW_APNS_MS = 300;
+const HIBERNATED_AFTER_MS = 12_500;
 const DEVICES = {
   sent: "a".repeat(64),
   gone: "b".repeat(64),
   rejected: "c".repeat(64),
   unavailable: "d".repeat(64),
   slow: "e".repeat(64),
+  idle: "1".repeat(64),
+  hung: "f".repeat(64),
+  hungBody: "0".repeat(64),
 } as const;
 
-const steps: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  steps.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-  console.log(`${passed ? "ok" : "FAIL"} ${name}${passed ? "" : ` ${JSON.stringify(detail ?? null)}`}`);
-}
+const { checks, check } = createChecks();
 
 const sessionToken = (userId: string) => `presence-session-token-${userId}-0123456789`;
 const readToken = (id: string) => `presence-machine-token-${id}-0123456789`;
-
-function tokenHash(token: string): string {
-  return createHash("sha256").update(token).digest("base64url");
-}
-
-function quote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
 
 function seedSql(): string {
   return [
     ...USERS.flatMap((userId) => [
       `INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (${quote(userId)}, ${quote(`email:${userId}@example.test`)}, ${quote(`${userId}@example.test`)}, ${quote(userId)}, 1, 1);`,
-      `INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at, revoked_at) VALUES (${quote(`auth-${userId}`)}, ${quote(userId)}, ${quote(tokenHash(sessionToken(userId)))}, ${FAR_FUTURE}, 1, ${Date.now()}, NULL);`,
+      `INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at, revoked_at) VALUES (${quote(`auth-${userId}`)}, ${quote(userId)}, ${quote(tokenHash(sessionToken(userId)))}, ${EXPIRY_SET_BY_PROBE.has(userId) ? 0 : FAR_FUTURE}, 1, ${Date.now()}, NULL);`,
     ]),
     `INSERT INTO remote_hosts(host_id, owner_user_id, name, machine_token_hash, device_public_key, auth_epoch, created_at, updated_at) VALUES (${quote(HOST_ID)}, 'alice', ${quote(HOST_ID)}, ${quote(tokenHash(MACHINE_TOKEN))}, 'host-presence-device-key', 1, 1, 1);`,
     ...[...PUSH_HOSTS, ...PROBE_IDS.map((id) => [id, readToken(id)] as const)].map(
@@ -116,17 +107,6 @@ function seedSql(): string {
         `INSERT INTO remote_memberships(membership_id, host_id, user_id, role, status, created_at, updated_at) VALUES (${quote(`${HOST_ID}:${userId}`)}, ${quote(HOST_ID)}, ${quote(userId)}, ${quote(role)}, 'active', 1, 1);`,
     ),
   ].join("\n");
-}
-
-async function ticketVars(): Promise<Record<string, string>> {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  return {
-    REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({ ...privateJwk, kid: TICKET_KEY_ID }),
-    REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...publicJwk, kid: TICKET_KEY_ID }] }),
-    REMOTE_TICKET_KEY_ID: TICKET_KEY_ID,
-  };
 }
 
 interface FakeApns {
@@ -151,6 +131,13 @@ const apns = createServer((request, response) => {
   fakeApns.maxInFlight = Math.max(fakeApns.maxInFlight, fakeApns.inFlight);
   request.resume();
   request.on("end", () => {
+    if (device === DEVICES.hung || device === DEVICES.hungBody) fakeApns.inFlight -= 1;
+    if (device === DEVICES.hung) return;
+    if (device === DEVICES.hungBody) {
+      response.writeHead(400, { "content-type": "application/json" });
+      response.write('{"reason":');
+      return;
+    }
     const answer = apnsAnswer(device);
     const reply = () => {
       fakeApns.inFlight -= 1;
@@ -177,150 +164,63 @@ async function apnsVars(): Promise<Record<string, string>> {
   };
 }
 
-async function prepareProbe(): Promise<() => Promise<Unstable_DevWorker>> {
-  const work = join(OUT, "probe");
-  await rm(work, { recursive: true, force: true });
-  await mkdir(work, { recursive: true });
-  const state = join(work, "state");
-  const config = join(work, "wrangler.jsonc");
-  await writeFile(
-    config,
-    JSON.stringify({
-      name: "host-live-e2e",
-      main: PROBE_WORKER,
-      compatibility_date: "2026-08-18",
-      compatibility_flags: ["nodejs_compat"],
-      define: { "import.meta.env.PROD": "false", "import.meta.env.DEV": "true", "import.meta.env.SSR": "true" },
-      d1_databases: [
-        { binding: "DB", database_name: "openbot-auth", database_id: "host-live-e2e", migrations_dir: MIGRATIONS },
+const rateLimiters = await localRateLimiters(9_400);
+const startProbe = await prepareProbeWorker({
+  work: join(OUT, "probe"),
+  name: "host-live-e2e",
+  main: PROBE_WORKER,
+  seeds: { "openbot-auth": seedSql() },
+  config: {
+    durable_objects: {
+      bindings: [
+        { name: "HOST_STATE", class_name: "MeasuredHostState" },
+        { name: "HOST_STATE_PUSH", class_name: "PushHostState" },
+        { name: "HOST_STATE_SOURCE", class_name: "SourceHostState" },
+        { name: "HOST_STATE_ROLLED_BACK", class_name: "RolledBackHostState" },
+        { name: "HOST_STATE_THROWS", class_name: "ThrowingHostState" },
+        { name: "ACCOUNT_LIVE", class_name: "MeasuredAccountLive" },
+        { name: "APNS_PROVIDER_TOKEN", class_name: "ApnsProviderToken" },
+        { name: "TRUTH_COUNTERS", class_name: "ProbeTruthCounterSink" },
       ],
-      durable_objects: {
-        bindings: [
-          { name: "HOST_STATE", class_name: "MeasuredHostState" },
-          { name: "HOST_STATE_PUSH", class_name: "PushHostState" },
-          { name: "HOST_STATE_THROWS", class_name: "ThrowingHostState" },
-          { name: "ACCOUNT_LIVE", class_name: "MeasuredAccountLive" },
-          { name: "APNS_PROVIDER_TOKEN", class_name: "ApnsProviderToken" },
-          { name: "TRUTH_COUNTERS", class_name: "ProbeTruthCounterSink" },
+    },
+    migrations: [
+      {
+        tag: "host-live-v1",
+        new_sqlite_classes: [
+          "MeasuredHostState",
+          "PushHostState",
+          "SourceHostState",
+          "RolledBackHostState",
+          "ThrowingHostState",
+          "MeasuredAccountLive",
+          "ApnsProviderToken",
+          "ProbeTruthCounterSink",
         ],
       },
-      migrations: [
-        {
-          tag: "host-live-v1",
-          new_sqlite_classes: [
-            "MeasuredHostState",
-            "PushHostState",
-            "ThrowingHostState",
-            "MeasuredAccountLive",
-            "ApnsProviderToken",
-            "ProbeTruthCounterSink",
-          ],
-        },
-      ],
-      r2_buckets: ["AVATARS", "SKILLS", "SITES"].map((binding) => ({
-        binding,
-        bucket_name: `host-live-e2e-${binding.toLowerCase()}`,
-      })),
-      ratelimits: [
-        ...RATE_LIMITERS.map((binding, index) => ({
-          name: binding,
-          namespace_id: String(9_400 + index),
-          simple: { limit: 100_000, period: 60 },
-        })),
-        {
-          name: "STRICT_LIVE_ACTIVITY_RATE_LIMITER",
-          namespace_id: String(9_400 + RATE_LIMITERS.length),
-          simple: { limit: STRICT_LIMIT, period: 60 },
-        },
-      ],
-      vars: {
-        REMOTE_SIGNAL_URL: SIGNAL_URL,
-        ...(await ticketVars()),
-        ...(await apnsVars()),
-        PROBE_STRICT_LIMIT_HOST_ID: STRICT_LIMIT_HOST_ID,
-        SITE_REPORT_HASH_SECRET: "host-live-e2e-secret-not-for-production",
-        AUTH_EXPOSE_DEVELOPMENT_CODE: "true",
-        TRUTH_COUNTER_SINK: "object",
+    ],
+    r2_buckets: ["AVATARS", "SKILLS", "SITES"].map((binding) => ({
+      binding,
+      bucket_name: `host-live-e2e-${binding.toLowerCase()}`,
+    })),
+    ratelimits: [
+      ...rateLimiters,
+      {
+        name: "STRICT_LIVE_ACTIVITY_RATE_LIMITER",
+        namespace_id: String(9_400 + rateLimiters.length),
+        simple: { limit: STRICT_LIMIT, period: 60 },
       },
-    }),
-  );
-  const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
-  const wrangler = (args: string[]) => run(WRANGLER, args, { cwd: work, env, maxBuffer: 64 * 1024 * 1024 });
-  await wrangler(["d1", "migrations", "apply", "openbot-auth", "--local", "--persist-to", state, "-c", config]);
-  const seed = join(work, "seed.sql");
-  await writeFile(seed, seedSql());
-  await wrangler(["d1", "execute", "openbot-auth", "--local", "--persist-to", state, "-c", config, "--file", seed]);
-  return () =>
-    unstable_dev(PROBE_WORKER, {
-      config,
-      persistTo: state,
-      local: true,
-      logLevel: "error",
-      experimental: { disableExperimentalWarning: true },
-    });
-}
-
-interface LiveClient {
-  socket: WebSocket;
-  next(): Promise<string>;
-  closed: Promise<{ code: number; reason: string }>;
-}
-
-function liveClient(url: string, headers: Record<string, string>): Promise<LiveClient> {
-  return new Promise((resolveOpen, rejectOpen) => {
-    const socket = new WebSocket(url, { headers });
-    const queue: string[] = [];
-    const waiters: ((message: string) => void)[] = [];
-    socket.on("message", (data) => {
-      const text = data.toString();
-      const waiter = waiters.shift();
-      if (waiter) waiter(text);
-      else queue.push(text);
-    });
-    const closed = new Promise<{ code: number; reason: string }>((resolveClose) => {
-      socket.on("close", (code, reason) => resolveClose({ code, reason: reason.toString() }));
-    });
-    socket.on("unexpected-response", (_request, response) => rejectOpen(new Error(`status ${response.statusCode}`)));
-    socket.on("error", rejectOpen);
-    socket.on("open", () =>
-      resolveOpen({
-        socket,
-        closed,
-        next: () => {
-          const queued = queue.shift();
-          if (queued !== undefined) return Promise.resolve(queued);
-          return new Promise((resolveMessage, rejectMessage) => {
-            const timer = setTimeout(() => rejectMessage(new Error("No message.")), MESSAGE_LIMIT_MS);
-            waiters.push((message) => {
-              clearTimeout(timer);
-              resolveMessage(message);
-            });
-          });
-        },
-      }),
-    );
-  });
-}
-
-async function upgradeStatus(url: string, headers: Record<string, string>): Promise<number> {
-  return (await upgradeReply(url, headers)).status;
-}
-
-function upgradeReply(url: string, headers: Record<string, string>): Promise<{ status: number; retryAfter?: string }> {
-  return new Promise((resolveStatus) => {
-    const socket = new WebSocket(url, { headers });
-    socket.on("unexpected-response", (_request, response) => {
-      const retryAfter = response.headers["retry-after"];
-      resolveStatus({ status: response.statusCode ?? 0, ...(retryAfter === undefined ? {} : { retryAfter }) });
-      socket.terminate();
-    });
-    socket.on("open", () => {
-      resolveStatus({ status: 101 });
-      socket.close();
-    });
-    socket.on("error", () => resolveStatus({ status: 0 }));
-  });
-}
+    ],
+    vars: {
+      REMOTE_SIGNAL_URL: SIGNAL_URL,
+      ...(await ticketKeys("ticket-presence-1")),
+      ...(await apnsVars()),
+      PROBE_STRICT_LIMIT_HOST_ID: STRICT_LIMIT_HOST_ID,
+      SITE_REPORT_HASH_SECRET: "host-live-e2e-secret-not-for-production",
+      AUTH_EXPOSE_DEVELOPMENT_CODE: "true",
+      TRUTH_COUNTER_SINK: "object",
+    },
+  },
+});
 
 interface PresenceMessage {
   type?: string;
@@ -338,7 +238,6 @@ function parsed(text: string): PresenceMessage {
   }
 }
 
-const startProbe = await prepareProbe();
 const worker = await startProbe();
 const origin = `http://${worker.address}:${worker.port}`;
 const accountUrl = (caps: boolean) => `ws://${worker.address}:${worker.port}/v1/live${caps ? "?caps=presence" : ""}`;
@@ -346,20 +245,12 @@ const hostUrl = `ws://${worker.address}:${worker.port}/v2/remote/hosts/${HOST_ID
 const hostHeaders = (token = MACHINE_TOKEN) => ({ Authorization: `Bearer ${token}` });
 const bearer = (userId: string) => ({ Authorization: `Bearer ${sessionToken(userId)}` });
 
-async function probe(request: ProbeRequest, service = worker): Promise<ProbeResult> {
-  const response = await service.fetch(`http://${service.address}:${service.port}/__probe`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  const text = await response.text();
-  if (!response.ok) throw new Error(`Probe failed with ${response.status}: ${text.slice(0, 2_000)}`);
-  return JSON.parse(text);
-}
+const probe = (request: ProbeRequest, service = worker) =>
+  probeCaller<ProbeRequest, ProbeResult>(service, "/__probe")(request);
 
-const opened: LiveClient[] = [];
-async function open(url: string, headers: Record<string, string>): Promise<LiveClient> {
-  const client = await liveClient(url, headers);
+const opened: LiveClient<string>[] = [];
+async function open(url: string, headers: Record<string, string>): Promise<LiveClient<string>> {
+  const client = await liveClient(url, headers, String);
   opened.push(client);
   return client;
 }
@@ -378,7 +269,7 @@ async function alarmRan(after: number): Promise<boolean> {
   return false;
 }
 
-async function nextIsPong(client: LiveClient): Promise<string> {
+async function nextIsPong(client: LiveClient<string>): Promise<string> {
   client.socket.send("ping");
   return client.next();
 }
@@ -410,7 +301,7 @@ function helloFeatures(text: string): unknown[] | null {
   return value.type === "state" && Array.isArray(value.features) ? value.features : null;
 }
 
-function sendPush(client: LiveClient, id: string, device: string) {
+function sendPush(client: LiveClient<string>, id: string, device: string) {
   client.socket.send(
     JSON.stringify({
       token: device,
@@ -427,7 +318,7 @@ function sendPush(client: LiveClient, id: string, device: string) {
   );
 }
 
-async function results(client: LiveClient, count: number): Promise<Map<string, HostLiveActivityResult>> {
+async function results(client: LiveClient<string>, count: number): Promise<Map<string, HostLiveActivityResult>> {
   const found = new Map<string, HostLiveActivityResult>();
   while (found.size < count) {
     const result = liveActivityResult(await client.next());
@@ -436,7 +327,11 @@ async function results(client: LiveClient, count: number): Promise<Map<string, H
   return found;
 }
 
-async function pushResult(client: LiveClient, id: string, device: string): Promise<HostLiveActivityResult | null> {
+async function pushResult(
+  client: LiveClient<string>,
+  id: string,
+  device: string,
+): Promise<HostLiveActivityResult | null> {
   sendPush(client, id, device);
   return (await results(client, 1)).get(id) ?? null;
 }
@@ -552,6 +447,85 @@ async function livePushChecks() {
   );
   const afterClose = await hostState(PUSH_HOST_ID, true);
   check("credential close writes 0 rows", afterClose.rowsWritten === 0, afterClose);
+}
+
+async function pushHibernationChecks() {
+  const pusher = await open(pushHostUrl(HIBERNATE_HOST_ID), { ...hostHeaders(HIBERNATE_TOKEN), ...pushOn });
+  await pusher.next();
+  const awake = await probe({ op: "host", hostId: HIBERNATE_HOST_ID, push: true });
+  const answered = await pushResult(pusher, "push-hibernate", DEVICES.idle);
+  await new Promise((resolveWait) => setTimeout(resolveWait, HIBERNATED_AFTER_MS));
+  const idle = await probe({ op: "host", hostId: HIBERNATE_HOST_ID, push: true });
+  check("socket push answers 204 before the object hibernates", isOutcome(answered, 204, null), answered);
+  check(
+    "the object hibernates after APNs answers, with no wait for the request timeout",
+    awake.instance !== undefined && idle.instance !== undefined && awake.instance !== idle.instance,
+    { awake: awake.instance, idle: idle.instance },
+  );
+  const reply = await nextIsPong(pusher);
+  check("the socket stays open while the object hibernates", reply === "pong", reply);
+}
+
+async function hungPushChecks() {
+  const pusher = await open(pushHostUrl(HUNG_HOST_ID), { ...hostHeaders(HUNG_TOKEN), ...pushOn });
+  await pusher.next();
+  sendPush(pusher, "push-hung", DEVICES.hung);
+  sendPush(pusher, "push-hung-body", DEVICES.hungBody);
+  const hung = await results(pusher, 2);
+  check(
+    "socket push answers 503 when APNs does not answer",
+    isOutcome(hung.get("push-hung") ?? null, 503, "live_activity_unavailable"),
+    hung.get("push-hung"),
+  );
+  check(
+    "socket push answers 400 when the APNs error body does not end",
+    isOutcome(hung.get("push-hung-body") ?? null, 400, "live_activity_rejected"),
+    hung.get("push-hung-body"),
+  );
+}
+
+async function sourcePushChecks() {
+  const pushSource = { "x-probe-push": "source" };
+  const unsynced = await open(pushHostUrl(UNSYNCED_HOST_ID), { ...hostHeaders(UNSYNCED_TOKEN), ...pushSource });
+  await unsynced.next();
+  const fallback = await pushResult(unsynced, "push-unsynced", DEVICES.sent);
+  check("an object with no host truth checks the credential in D1", isOutcome(fallback, 204, null), fallback);
+
+  await probe({ op: "sync-source", hostId: SOURCE_HOST_ID });
+  const source = await open(pushHostUrl(SOURCE_HOST_ID), { ...hostHeaders(SOURCE_TOKEN), ...pushSource });
+  await source.next();
+  await probe({ op: "rotate", hostId: SOURCE_HOST_ID, hash: tokenHash("host-push-source-new-token-0123456789") });
+  const own = await pushResult(source, "push-source", DEVICES.sent);
+  check("an object with host truth checks the credential with no D1 read", isOutcome(own, 204, null), own);
+
+  await probe({ op: "sync-source", hostId: SOURCE_HOST_ID });
+  const refused = await pushResult(source, "push-source-rotated", DEVICES.sent);
+  check(
+    "the next push after the host truth gets a new credential answers 401",
+    isOutcome(refused, 401, "host_unauthorized"),
+    refused,
+  );
+  const closed = await source.closed;
+  check(
+    "the object closes the socket of the old credential with 4003",
+    closed.code === HOST_LIVE_CREDENTIAL_CLOSE_CODE,
+    closed,
+  );
+
+  const newToken = "host-push-rolled-back-new-token-0123456789";
+  await probe({ op: "sync-source", hostId: ROLLED_BACK_HOST_ID, rolledBack: true });
+  await probe({ op: "rotate", hostId: ROLLED_BACK_HOST_ID, hash: tokenHash(newToken) });
+  const rolledBack = await open(pushHostUrl(ROLLED_BACK_HOST_ID), {
+    ...hostHeaders(newToken),
+    "x-probe-push": "rolled-back",
+  });
+  await rolledBack.next();
+  const accepted = await pushResult(rolledBack, "push-rolled-back", DEVICES.sent);
+  check(
+    "with the host truth off, an old row in the object does not refuse a new credential",
+    isOutcome(accepted, 204, null),
+    accepted,
+  );
 }
 
 async function checkCredentialOutage(service: Unstable_DevWorker) {
@@ -759,6 +733,10 @@ try {
   const plain = await worker.fetch(`${origin}/v2/remote/hosts/${HOST_ID}/live`, { headers: hostHeaders() });
   check("plain GET answers 426", plain.status === 426, plain.status);
 
+  const idlePushChecks = Promise.all([pushHibernationChecks(), hungPushChecks()]).then(
+    () => null,
+    (error: Error) => error.message,
+  );
   const alice = await open(accountUrl(true), bearer("alice"));
   const bob = await open(accountUrl(true), bearer("bob"));
   const erin = await open(accountUrl(false), bearer("erin"));
@@ -908,6 +886,9 @@ try {
   const aliceRows = (await probe({ op: "user", userId: "alice" })).rowsWritten;
   check("presence writes 0 account live rows", aliceRows === 0, aliceRows);
   await livePushChecks();
+  await sourcePushChecks();
+  const idlePushFailure = await idlePushChecks;
+  check("the idle push checks completed", idlePushFailure === null, idlePushFailure);
 } catch (error) {
   check("run completed", false, error instanceof Error ? error.message : String(error));
 } finally {
@@ -927,8 +908,5 @@ try {
   await delayed.stop();
 }
 
-await mkdir(OUT, { recursive: true });
-const passed = steps.every((step) => step.passed);
-await writeFile(join(OUT, "report.json"), `${JSON.stringify({ passed, steps }, null, 2)}\n`);
-console.log(`${passed ? "PASS" : "FAIL"} host live (${steps.length} checks), report ${join(OUT, "report.json")}`);
+const passed = await reportChecks(OUT, checks);
 process.exitCode = passed ? 0 : 1;

@@ -21,15 +21,11 @@ import { haptics } from "@/shared/lib/haptics";
 import { showConfirmSheet } from "@/shared/lib/state-feedback";
 import { useText } from "@/shared/lib/text";
 import { ImagePlus, Paperclip, X } from "@/shared/ui/icons";
-import {
-  AttachmentThumbnail,
-  localAttachmentPreview,
-  showsAsImage,
-  useAttachmentFile,
-} from "../components/attachment-preview";
+import { AttachmentThumbnail, localAttachmentPreview, useAttachmentFile } from "../components/attachment-preview";
 import { useChatAttachments } from "../components/use-chat-attachments";
 import type { ChatQueueController } from "../components/use-chat-queue";
 import { useQueuedChat } from "../context/queued-messages-context";
+import { showsAsImage } from "../model/attachment-groups";
 import { useComposerDraftSetter } from "../model/composer-drafts";
 
 export function QueuedMessageEditScreen() {
@@ -98,9 +94,8 @@ export function QueuedMessageEditScreen() {
     [queue, exitAfter],
   );
   usePreventRemove(Boolean(edit) && !leaving, ({ repeat }) => {
-    const go = repeat;
     const release = () =>
-      releaseThenExit(go, () => {
+      releaseThenExit(repeat, () => {
         showFailureAlert(
           undefined,
           "queue",
@@ -108,7 +103,7 @@ export function QueuedMessageEditScreen() {
           t("mobile.chat.queue.stillHoldingMessage"),
           [
             { text: t("mobile.chat.queue.keepEditing"), style: "cancel" },
-            { text: t("mobile.chat.queue.leaveAnyway"), onPress: () => exitAfter(null, go) },
+            { text: t("mobile.chat.queue.leaveAnyway"), onPress: () => exitAfter(null, repeat) },
           ],
         );
       });
@@ -262,14 +257,14 @@ function QueuedEditAttachments({
 }: {
   queue: ChatQueueController;
   kept: AttachmentSummary[];
-  onPreparingChange?: (preparing: boolean) => void;
+  onPreparingChange: (preparing: boolean) => void;
 }) {
   const { t } = useText();
   const muted = useThemeColor("muted");
   const attachments = useChatAttachments(queue.attachments, queue.changeAttachments, queue.attachmentSupport);
   const busy = queue.busy || attachments.preparing || Boolean(queue.edit?.pendingSave);
   useEffect(() => {
-    onPreparingChange?.(attachments.preparing);
+    onPreparingChange(attachments.preparing);
   }, [attachments.preparing, onPreparingChange]);
   return (
     <SettingsSection title={t("mobile.chat.queue.attachments")}>

@@ -7,44 +7,11 @@ import { hostListResponse } from "../src/server/host-list-route";
 import { RemoteControlPlane } from "../src/server/remote-control-plane";
 import type { AuthUser, WorkerBindings } from "../src/server/types";
 import { createWorkerHandler } from "../src/server/worker-handler";
+import { CountedStatement } from "./counted-bindings";
 
 const realNow = Date.now.bind(Date);
 let clockOffsetMs = 0;
 Date.now = () => realNow() + clockOffsetMs;
-
-class CountedStatement implements D1PreparedStatement {
-  constructor(
-    readonly source: D1PreparedStatement,
-    readonly sql: string,
-    readonly record: (sql: string) => void,
-  ) {}
-
-  bind(...values: unknown[]): D1PreparedStatement {
-    return new CountedStatement(this.source.bind(...values), this.sql, this.record);
-  }
-
-  async first<T>(column?: string): Promise<T | null> {
-    this.record(this.sql);
-    return column === undefined ? this.source.first<T>() : this.source.first<T>(column);
-  }
-
-  async run<T>(): Promise<D1Result<T>> {
-    this.record(this.sql);
-    return this.source.run<T>();
-  }
-
-  async all<T>(): Promise<D1Result<T>> {
-    this.record(this.sql);
-    return this.source.all<T>();
-  }
-
-  raw<T = unknown[]>(options: { columnNames: true }): Promise<[string[], ...T[]]>;
-  raw<T = unknown[]>(options?: { columnNames?: false }): Promise<T[]>;
-  async raw<T = unknown[]>(options?: { columnNames?: boolean }): Promise<[string[], ...T[]] | T[]> {
-    this.record(this.sql);
-    return options?.columnNames ? this.source.raw<T>({ columnNames: true }) : this.source.raw<T>();
-  }
-}
 
 function sourceStatements(statements: D1PreparedStatement[], record: (sql: string) => void): D1PreparedStatement[] {
   return statements.map((statement) => {
@@ -61,7 +28,7 @@ class CountedSession implements D1DatabaseSession {
   ) {}
 
   prepare(query: string): D1PreparedStatement {
-    return new CountedStatement(this.source.prepare(query), query, this.record);
+    return new CountedStatement(this.source.prepare(query), query, () => this.record(query));
   }
 
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
@@ -80,7 +47,7 @@ class CountedDatabase implements D1Database {
   ) {}
 
   prepare(query: string): D1PreparedStatement {
-    return new CountedStatement(this.source.prepare(query), query, this.record);
+    return new CountedStatement(this.source.prepare(query), query, () => this.record(query));
   }
 
   batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
@@ -232,22 +199,23 @@ async function probe(request: ProbeRequest, env: ProbeBindings): Promise<ProbeRe
     const release = Promise.withResolvers<void>();
     let reads = 0;
     const copy = new HostListCopy({
-      async read(user, bookmark) {
+      async read(user, client) {
         const first = ++reads === 1;
         const body = await Effect.runPromise(plane.listHostsWithTransfers(user));
         if (first) {
           snapshot.resolve();
           await release.promise;
         }
-        return { body, bookmark };
+        return { body, bookmark: client.main, hostBookmark: client.host };
       },
     });
     const { user, hostId } = request;
     const rename = (name: string) =>
       env.DB.prepare("UPDATE remote_hosts SET name = ? WHERE host_id = ?").bind(name, hostId).run();
-    const earlier = copy.list(user, null, Date.now());
-    const joined = copy.list(user, null, Date.now());
-    const next = "00000000-00000002";
+    const none = { main: null, host: null };
+    const earlier = copy.list(user, none, Date.now());
+    const joined = copy.list(user, none, Date.now());
+    const next = { main: "00000000-00000002", host: null };
     try {
       await Promise.race([
         snapshot.promise,
@@ -259,7 +227,7 @@ async function probe(request: ProbeRequest, env: ProbeBindings): Promise<ProbeRe
       const recent = await copy.list(user, next, Date.now());
       release.resolve();
       const original = await earlier;
-      const cached = await copy.list(user, null, Date.now());
+      const cached = await copy.list(user, none, Date.now());
       const repeated = await copy.list(user, next, Date.now());
       return {
         ok: true,

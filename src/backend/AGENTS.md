@@ -64,7 +64,8 @@ a new install's, and that a second start changes nothing.
 
 - The released schemas come from the release tags, not from this build:
   `released-schemas/releases.json`. A release that does not change the schema does not change the
-  file. After a release that does, the `Check` job of CI fails (`--check`) until you run
+  file. After a release that does, the `released-schemas` job of the release opens a PR with the new file.
+  Until it merges, the `Released database schemas` job of CI fails (`--check`). When there is no PR, run
   `bun scripts/released-schema-fixtures.ts`. Do not edit the file by hand.
 - A migration that changes, moves or deletes rows adds a function for its version to `ROW_CHANGES` in
   `migration-harness.ts`. The function makes the same change on the rows that the test read before the
@@ -74,6 +75,11 @@ a new install's, and that a second start changes nothing.
   CHECK ties two columns together.
 - Keep the focused migration test of each version: the harness proves that nothing else is lost, not
   every case of one migration.
+- Do not loop a focused test over every version. Migrations run in order, so an older source gives the
+  migration the same tables as a newer one until a version changes those tables. Name the tables that the
+  migration reads or writes in `schemaVersionsThatChange` (`migration-harness.ts`): it returns the first
+  version, each version that changed one of them, and the last version. The harness upgrades every
+  shipped version.
 
 ### Large tables
 
@@ -83,6 +89,12 @@ user's computer, and it must finish with the disk that is free.
 After start, OpenBot replaces each imported Codex and Claude row of `provider_history_staging` with a
 hash, in small transactions, only at schema 64 or later: an older release cannot read a hash row, so
 the marker migration 64 makes it refuse the file. The file keeps its size; SQLite uses the free pages again.
+The rows of the other providers (ACP agents and Pi) stay in full while something can read them. One minute after
+start and every 6 hours, OpenBot deletes the rows of a session in small transactions when the session is
+inactive, its import is `complete` and not older than the end of the session, and the thread has a newer
+session or the work steps file of the session decodes (`deleteRetiredProviderHistory` in `provider-history-import.ts`). Do not use `imported` to find these rows: it
+stays 0 for a session that saves its own turns. The import and turn records stay, so the next start does not
+read the session again. When you change this delete, run `bun scripts/retired-provider-history-e2e.ts`.
 After that, it removes from each old thread event the `changedMessages` items that a replay does not
 need (`database/thread-event-compaction.ts`): one thread at a time, in small transactions, with each
 done thread in `thread_event_compaction` (migration 65, which older releases refuse). It also deletes a
@@ -144,7 +156,7 @@ Two rules those controllers depend on and a reader cannot infer. They hold the c
 closed database after `close()`. And a projection controller does not open a transaction of its own.
 Four places do, and each is load-bearing: `dispatch` and `deleteEventsAndReceipt` let a projector
 nest another dispatch inside the caller's transaction, and `ThreadReplay.rebuildThreadProjection` and
-the facade's `persistConversationAndMailbox` hold the dispatch inside each of them in one
+the facade's `persistConversationChangesAndMailbox` hold the dispatch inside each of them in one
 transaction. Remove one of these four and the replay or the mailbox write silently stops being
 atomic.
 

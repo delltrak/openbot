@@ -1,5 +1,15 @@
 import type { McpServerConfig, McpTestResult } from "@openbot/contracts/ipc";
-import { Alert, AlertContent, AlertDescription, AlertIcon, AlertTitle, Button, OctagonX, Puzzle } from "@openbot/ui";
+import {
+  Alert,
+  AlertContent,
+  AlertDescription,
+  AlertIcon,
+  AlertTitle,
+  Button,
+  ExternalLink,
+  OctagonX,
+  Puzzle,
+} from "@openbot/ui";
 import type { JSX } from "@solidjs/web";
 import { createSignal, createStore, onCleanup, Show } from "solid-js";
 import { useText } from "../../text";
@@ -17,7 +27,6 @@ export interface McpConnectBaseProps {
   onTest: (config: McpServerConfig) => Promise<McpTestResult>;
   onConnected: (config: McpServerConfig) => void;
   onCancel: () => void;
-  connectOnOpen?: boolean | undefined;
   alternative?: JSX.Element;
   stepper?: JSX.Element;
 }
@@ -83,7 +92,6 @@ export interface McpConnectShellProps
   children?: JSX.Element;
   action: JSX.Element;
   onSubmit: () => void;
-  wide?: boolean | undefined;
   onCancelBusy?: (() => void) | undefined;
 }
 
@@ -93,6 +101,24 @@ export function McpConnectMark(props: { iconUrl: string | null | undefined }) {
   return (
     <Show when={url()} fallback={<Puzzle aria-hidden="true" />} keyed>
       {(src) => <img src={src} alt="" onError={() => setFailed(src)} />}
+    </Show>
+  );
+}
+
+export function McpConnectDocs(props: {
+  url: string | null | undefined;
+  label: string;
+  onOpenUrl: ((url: string) => void) | undefined;
+}) {
+  const page = () => (props.onOpenUrl ? props.url : undefined);
+  return (
+    <Show when={page()}>
+      {(url) => (
+        <Button class="mcp-connect-docs" type="button" variant="link" onClick={() => props.onOpenUrl?.(url())}>
+          {props.label}
+          <ExternalLink aria-hidden="true" />
+        </Button>
+      )}
     </Show>
   );
 }
@@ -110,7 +136,6 @@ export function McpConnectShell(props: McpConnectShellProps) {
     <WizardDialog
       open={props.open}
       nested
-      wide={props.wide}
       closeLabel={t("mcp.connect.close", { name: props.subject.name })}
       closeDisabled={stuck()}
       dismissible={!props.busy()}

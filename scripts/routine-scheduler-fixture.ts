@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { redactText } from "@openbot/logging";
-import { Effect } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { ConversationRuntime } from "../src/backend/agent/conversation-runtime";
+import { MailboxSync } from "../src/backend/agent/mailbox-sync";
 import {
   type RoutineHooks,
   RoutineScheduler,
@@ -30,6 +31,7 @@ type TestHooks = Partial<
     | "routineThread"
     | "forkRun"
     | "checkScriptSkips"
+    | "endNoticeShown"
   >
 >;
 
@@ -41,6 +43,7 @@ export function startTestScheduler(services: Services, options: TestHooks = {}) 
     hasRoutine: () => true,
     ownsRoutine: () => true,
     isSideThread: idle,
+    wokenWaitClosed: () => null,
     requireKnownAgent: ignore,
     emit: ignore,
   };
@@ -52,7 +55,13 @@ export function startTestScheduler(services: Services, options: TestHooks = {}) 
   const hooks: RoutineHooks = {
     listAgents: () => store.list(),
     excludedAgents: () => new Set(),
-    isRunning: idle,
+    redactMcp: redactText,
+    awaitsRecovery: idle,
+    continuedRunEnded: ignore,
+    hasOwnModel: idle,
+    waitsForBackup: idle,
+    archiveFinishedRoutine: ignore,
+    endNoticeShown: () => Effect.void,
     usageLimited: idle,
     emit: ignore,
     emitQueue: ignore,
@@ -76,6 +85,32 @@ export function startTestScheduler(services: Services, options: TestHooks = {}) 
   return { scheduler, timer };
 }
 
+export function startTestMailboxSync(services: Services) {
+  const { store, mailbox, conversation } = services;
+  const { scheduler, timer } = startTestScheduler(services);
+  const scope = Scope.makeUnsafe();
+  const sync = new MailboxSync({
+    database: store.database,
+    mailbox,
+    conversation,
+    routines: scheduler,
+    scope: () => scope,
+    hooks: {
+      emit: () => {},
+      emitError: () => {},
+      queueHold: () => null,
+      channelRequests: () => [],
+      threadRequestsChanged: () => {},
+    },
+  });
+  const stop = async () => {
+    timer.dispose();
+    conversation.dispose();
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+  };
+  return { sync, stop };
+}
+
 const defaultProfile = {
   name: "Schedule fixture",
   description: "Synthetic schedule fixture",
@@ -84,8 +119,7 @@ const defaultProfile = {
 
 interface ProfileOptions {
   profile?: typeof defaultProfile;
-  newAgent?: boolean;
-  hooks?: Pick<TestHooks, "emit" | "redactMcp">;
+  hooks?: Pick<TestHooks, "emit" | "redactMcp" | "checkScriptSkips">;
 }
 
 export async function openFixture(root: string, options: ProfileOptions = {}) {
@@ -109,7 +143,7 @@ export async function openFixture(root: string, options: ProfileOptions = {}) {
     await runCauseEffect(store.initialize());
     await runCauseEffect(mailbox.initialize());
     const profile = options.profile ?? defaultProfile;
-    const existing = options.newAgent ? undefined : store.list().at(0);
+    const existing = store.list().at(0);
     const agent = existing ?? (await runCauseEffect(store.createAgent({ ...profile, avatarHue: null })));
     const conversation = new ConversationRuntime(
       store,
@@ -137,7 +171,6 @@ export async function openFixture(root: string, options: ProfileOptions = {}) {
       store,
       limited,
       runs: new AgentRoutineStore(database),
-      timer,
       conversation,
     };
   } catch (failure) {

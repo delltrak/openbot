@@ -1,7 +1,8 @@
+import { articleGradient, articleGradientCss } from "@openbot/brand/article-gradient";
 import { createSignal, For, lazy, onSettled, Show } from "solid-js";
-import { articleGradient, articleGradientCss } from "../../lib/article-gradient";
 import { articleArtPath } from "../../lib/content-collection";
 import { NEWS_COLLECTION } from "../../lib/news";
+import { watchNearViewport } from "../content/watchNearViewport";
 
 const AgentAvatar = lazy(() =>
   import("@openbot/ui/features/agents/AgentAvatar").then((module) => ({ default: module.AgentAvatar })),
@@ -82,22 +83,7 @@ export function AgentHoneycomb(props: { rows: HoneycombCell[][]; stillUnder: () 
       window.clearTimeout(timer);
     };
   });
-  onSettled(() => {
-    if (!comb || !globalThis.IntersectionObserver) {
-      setNear(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        setNear(true);
-        observer.disconnect();
-      },
-      { rootMargin: "400px 0px" },
-    );
-    observer.observe(comb);
-    return () => observer.disconnect();
-  });
+  onSettled(() => (comb ? watchNearViewport(comb, () => setNear(true)) : undefined));
   const [hovered, setHovered] = createSignal<number | null>(null);
   return (
     <div ref={comb} class="agent-honeycomb">

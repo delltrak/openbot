@@ -178,24 +178,8 @@ export class BrowserPictureInPicture {
     this.#close("hide");
   }
 
-  destroy(): void {
-    this.close();
-  }
-
   #close(type: "dock" | "hide"): void {
-    const window = this.#window;
-    if (!window || window.isDestroyed()) {
-      this.#options.onEvent({ type });
-      return;
-    }
-    this.#closing = true;
-    this.#stopHoverTracking();
-    this.#options.browser.setPictureInPictureOverlayView(null);
-    this.#controlsView?.webContents.close();
-    this.#controlsView = null;
-    this.#options.browser.setPictureInPictureWindow(null);
-    window.destroy();
-    this.#window = null;
+    this.close();
     this.#options.onEvent({ type });
   }
 

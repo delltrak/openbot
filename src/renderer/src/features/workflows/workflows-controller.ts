@@ -19,6 +19,7 @@ import {
   type WorkflowSaveResult,
   type WorkflowStep,
   type WorkflowSummary,
+  workflowGitHubItemUrl,
 } from "@openbot/contracts/ipc";
 import {
   WORKFLOW_PRESENCE_LIMITS,
@@ -32,11 +33,7 @@ import type { WorkflowCanvasProps } from "@openbot/ui/features/workflows/Workflo
 import { showWorkflowDeleteToast } from "@openbot/ui/features/workflows/WorkflowDeleteUndoToast";
 import type { WorkflowCanvasTabs } from "@openbot/ui/features/workflows/WorkflowTabs";
 import type { WorkflowBuild } from "@openbot/ui/features/workflows/workflow-build";
-import {
-  EMPTY_GITHUB_HISTORY,
-  githubItemUrl,
-  type WorkflowGitHubCanvas,
-} from "@openbot/ui/features/workflows/workflow-github";
+import { EMPTY_GITHUB_HISTORY, type WorkflowGitHubCanvas } from "@openbot/ui/features/workflows/workflow-github";
 import { stableJson } from "@openbot/ui/features/workflows/workflow-history";
 import { mergeWorkflowGraphs } from "@openbot/ui/features/workflows/workflow-merge";
 import type {
@@ -57,6 +54,7 @@ import { useText } from "@openbot/ui/text";
 import { createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js";
 import { agentAskedHere } from "../../agent-requests";
 import type { DesktopAnalyticsScope, WorkflowAnalyticsAction } from "../../analytics";
+import { readStored, writeStored } from "../../stored-value";
 import { webhookFailureCode } from "../../webhook-failure-code";
 import { createGitHubConnector } from "../connectors/github-connector";
 import { unavailableGitHubConnectorPort } from "../connectors/github-connector-port";
@@ -66,6 +64,7 @@ import type { WorkflowHost } from "./workflows-port";
 const CACHED_WORKFLOWS = 20;
 const SAVE_DELAY_MS = 400;
 const REFRESH_DELAY_MS = 50;
+const GITHUB_CATALOG_REFRESH_MS = 60_000;
 const UPDATING_DELAY_MS = 400;
 const SAVE_RETRY_DELAYS_MS = [1_000, 4_000] as const;
 const VERSION_CLOCK_MARGIN_MS = 60_000;
@@ -150,6 +149,20 @@ const sameQueued = (left: WorkflowQueuedEvent, right: WorkflowQueuedEvent | unde
   left.item === right.item &&
   left.receivedAt === right.receivedAt;
 
+const sameGitHubCatalog = (left: WorkflowGitHubCatalog | undefined, right: WorkflowGitHubCatalog | undefined) =>
+  left?.connected === right?.connected &&
+  left?.repositories.length === right?.repositories.length &&
+  (left?.repositories ?? []).every((repository, index) => {
+    const other = right?.repositories[index];
+    return (
+      repository.fullName === other?.fullName &&
+      repository.private === other.private &&
+      repository.canWrite === other.canWrite &&
+      repository.events === other.events &&
+      repository.receiving === other.receiving
+    );
+  });
+
 const sameRunPage = (left: RunPageLike, right: RunPageLike): boolean =>
   left.nextBefore === right.nextBefore &&
   left.queuedTotal === right.queuedTotal &&
@@ -167,35 +180,18 @@ const sameRunPage = (left: RunPageLike, right: RunPageLike): boolean =>
   });
 
 const lastWorkflowKey = (hostKey: string) => `openbot:last-workflow:${hostKey}`;
-function readLastWorkflow(hostKey: string): string | undefined {
-  try {
-    return window.localStorage.getItem(lastWorkflowKey(hostKey)) ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
 function rememberLastWorkflow(hostKey: string, workflowId: string): void {
-  try {
-    if (window.localStorage.getItem(lastWorkflowKey(hostKey)) !== workflowId) {
-      window.localStorage.setItem(lastWorkflowKey(hostKey), workflowId);
-    }
-  } catch {}
+  const key = lastWorkflowKey(hostKey);
+  if (readStored(key) !== workflowId) writeStored(key, workflowId);
 }
 
 const tabsKey = (hostKey: string) => `openbot:workflow-tabs:${hostKey}`;
 function readTabs(hostKey: string | undefined): readonly string[] {
   if (hostKey === undefined) return [];
-  try {
-    return (window.localStorage.getItem(tabsKey(hostKey)) ?? "").split("\n").filter((id) => id !== "");
-  } catch {
-    return [];
-  }
+  return (readStored(tabsKey(hostKey)) ?? "").split("\n").filter((id) => id !== "");
 }
 function rememberTabs(hostKey: string | undefined, ids: readonly string[]): void {
-  if (hostKey === undefined) return;
-  try {
-    window.localStorage.setItem(tabsKey(hostKey), ids.join("\n"));
-  } catch {}
+  if (hostKey !== undefined) writeStored(tabsKey(hostKey), ids.join("\n"));
 }
 
 export function createWorkflowsController(
@@ -231,6 +227,10 @@ export function createWorkflowsController(
   };
   const report = (error: unknown) => {
     toast.error(errorMessage(error, t("workflow.page.failed")));
+  };
+  const reportAndIgnore = (error: unknown): undefined => {
+    report(error);
+    return undefined;
   };
   const reported = <T>(call: Promise<T>) =>
     call.catch((error: unknown) => {
@@ -386,11 +386,12 @@ export function createWorkflowsController(
       : Promise.resolve(EMPTY_GITHUB_HISTORY);
 
   const unavailableGitHub = unavailableGitHubConnectorPort();
-  const connector = createGitHubConnector(
-    () => (host.githubManageSupported() ? host.githubConnector : unavailableGitHub),
-    () => host.hostName(),
+  const connector = createGitHubConnector(() =>
+    host.githubManageSupported() ? host.githubConnector : unavailableGitHub,
   );
-  const [githubCatalog, setGitHubCatalog] = createSignal<WorkflowGitHubCatalog>();
+  const [githubCatalog, setGitHubCatalog] = createSignal<WorkflowGitHubCatalog | undefined>(undefined, {
+    equals: sameGitHubCatalog,
+  });
   const [githubOptions, setGitHubOptions] = createSignal<ReadonlyMap<string, WorkflowGitHubRepositoryOptions>>(
     new Map(),
   );
@@ -745,31 +746,22 @@ export function createWorkflowsController(
       if (!disposed) setLevels(next);
     }, report);
   };
+  const readInto = <T>(read: Promise<T>, set: (next: T) => void) => {
+    read.then((next) => {
+      if (!disposed) set(next);
+    }, report);
+  };
   const readPlaces = () => {
-    host.places().then((next) => {
-      if (!disposed) setPlaces(next);
-    }, report);
-    host.channels().then((next) => {
-      if (!disposed) setChannels(next);
-    }, report);
-    host.discordServers().then((next) => {
-      if (!disposed) setDiscord(next);
-    }, report);
-    host.telegramChats().then((next) => {
-      if (!disposed) setTelegram(next);
-    }, report);
-    host.slackWorkspaces().then((next) => {
-      if (!disposed) setSlack(next);
-    }, report);
-    host.emailMailboxes().then((next) => {
-      if (!disposed) setEmail(next);
-    }, report);
+    readInto(host.places(), setPlaces);
+    readInto(host.channels(), setChannels);
+    readInto(host.discordServers(), setDiscord);
+    readInto(host.telegramChats(), setTelegram);
+    readInto(host.slackWorkspaces(), setSlack);
+    readInto(host.emailMailboxes(), setEmail);
     if (picturesWanted) readPictures();
   };
   const readPictures = () => {
-    host.pictures().then((next) => {
-      if (!disposed) setPictures(next);
-    }, report);
+    readInto(host.pictures(), setPictures);
   };
   const pictures = () => {
     if (!picturesWanted) {
@@ -937,6 +929,13 @@ export function createWorkflowsController(
     });
     const stopFolders = host.onFoldersChanged(readFolders);
     const stopSpots = host.onSpot(receiveSpot);
+    const showsGitHubTrigger = () =>
+      untrack(stored)?.detail.graph.nodes.some(
+        (node) => node.kind === "trigger" && node.fields.trigger === "github",
+      ) === true;
+    const catalogTimer = setInterval(() => {
+      if (document.visibilityState !== "hidden" && showsGitHubTrigger()) readGitHubCatalog();
+    }, GITHUB_CATALOG_REFRESH_MS);
     window.addEventListener("focus", onFocus);
     window.addEventListener("pagehide", leaveSpot);
     window.addEventListener("pagehide", keepPendingDeletes);
@@ -947,6 +946,7 @@ export function createWorkflowsController(
       stopSpots();
       leaveSpot();
       stopSpotSweep();
+      clearInterval(catalogTimer);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("pagehide", leaveSpot);
       window.removeEventListener("pagehide", keepPendingDeletes);
@@ -967,7 +967,7 @@ export function createWorkflowsController(
   const openFirst = async () => {
     const ticket = ++opens;
     const asked = untrack(() => requested?.workflowId());
-    const remembered = hostKey === undefined ? undefined : readLastWorkflow(hostKey);
+    const remembered = hostKey === undefined ? undefined : (readStored(lastWorkflowKey(hostKey)) ?? undefined);
     const known = asked ?? (current === "" ? remembered : current);
     if (known !== undefined) {
       if (asked !== undefined) requested?.taken();
@@ -1069,7 +1069,7 @@ export function createWorkflowsController(
     },
     opening: connector.busy,
     openItem: (item) => {
-      host.openUrl(githubItemUrl(item)).catch(report);
+      host.openUrl(workflowGitHubItemUrl(item)).catch(report);
     },
     runLastEvent: (nodeId) => {
       start("run", (workflowId) =>
@@ -1234,8 +1234,11 @@ export function createWorkflowsController(
     onStopRun: (runId) => {
       tracked("stop_run", () => host.workflows.stopRun(runId)).catch(report);
     },
-    onRetry: (stepId) => {
-      start("retry_step", () => host.workflows.retryStep({ stepId, requestId: crypto.randomUUID() }));
+    onRetry: (stepId, onRetried) => {
+      start("retry_step", async () => {
+        const step = await host.workflows.retryStep({ stepId, requestId: crypto.randomUUID() });
+        onRetried?.(step.runId);
+      });
     },
     onDecide: (stepId, approved) =>
       reported(tracked(approved ? "approve" : "reject", () => host.workflows.decide({ stepId, approved }))),
@@ -1315,35 +1318,21 @@ export function createWorkflowsController(
     },
     get onStopAllRuns() {
       if (!host.concurrencySupported()) return undefined;
-      return (workflowId: string) =>
-        host.workflows.stopAllRuns(workflowId).catch((error: unknown) => {
-          report(error);
-          return undefined;
-        });
+      return (workflowId: string) => host.workflows.stopAllRuns(workflowId).catch(reportAndIgnore);
     },
     get onRunQueued() {
       if (!host.concurrencySupported()) return undefined;
       return (workflowId: string, queueId: string) =>
-        host.workflows.runQueued({ workflowId, queueId }).catch((error: unknown) => {
-          report(error);
-          return undefined;
-        });
+        host.workflows.runQueued({ workflowId, queueId }).catch(reportAndIgnore);
     },
     get onRemoveQueued() {
       if (!host.concurrencySupported()) return undefined;
       return (workflowId: string, queueId: string) =>
-        host.workflows.removeQueued({ workflowId, queueId }).catch((error: unknown) => {
-          report(error);
-          return undefined;
-        });
+        host.workflows.removeQueued({ workflowId, queueId }).catch(reportAndIgnore);
     },
     get onClearQueue() {
       if (!host.concurrencySupported()) return undefined;
-      return (workflowId: string) =>
-        host.workflows.clearQueue(workflowId).catch((error: unknown) => {
-          report(error);
-          return undefined;
-        });
+      return (workflowId: string) => host.workflows.clearQueue(workflowId).catch(reportAndIgnore);
     },
     get onQueryQueue() {
       if (!host.concurrencySupported()) return undefined;

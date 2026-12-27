@@ -5,8 +5,7 @@ import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { For, Show } from "solid-js";
 import { AgentAvatar } from "../agents/AgentAvatar";
-import { fileBadge } from "../conversation/AttachmentCards";
-import { attachmentReferenceBadge, attachmentReferenceTone } from "../conversation/AttachmentReference";
+import { FileBadge } from "./FileList";
 import { fileTypeOf, type StoredFileRow } from "./files-view";
 import { FavoriteMenuItem, FolderNameField } from "./LibraryFolderTree";
 import type { LibraryDropMark } from "./library-folder-drag";
@@ -53,17 +52,7 @@ function PeekFile(props: { file: StoredFileRow; pictureUrl: (file: StoredFileRow
       class="library-folder-card-sheet"
       data-picture-id={props.file.previewKind === "image" && !props.file.previewUrl ? props.file.id : undefined}
     >
-      <Show
-        when={picture()}
-        fallback={
-          <span
-            class="files-file-visual library-folder-card-badge"
-            data-file-tone={attachmentReferenceTone(props.file.name)}
-          >
-            {attachmentReferenceBadge(props.file.name) ?? fileBadge(props.file)}
-          </span>
-        }
-      >
+      <Show when={picture()} fallback={<FileBadge file={props.file} class="library-folder-card-badge" />}>
         {(url) => <img src={url()} alt="" loading="lazy" draggable="false" />}
       </Show>
     </span>

@@ -4,7 +4,7 @@ import { useText } from "@openbot/ui/text";
 import { createEffect, onSettled } from "solid-js";
 import { selectionShortcut } from "../../global-shortcut-preference";
 import { usePlatform } from "../../platform";
-import { selectionSpeechControls } from "./selection-speech-preference";
+import { selectionModelKeptLoaded, selectionSpeechControls } from "./selection-speech-preference";
 import { readAloud, setSelectionPlaybackRate, stopSelectionSpeech } from "./speech-playback";
 import { speechPort } from "./speech-port";
 import { stopSpokenReply } from "./speech-replies";
@@ -12,8 +12,7 @@ import { stopSpokenReply } from "./speech-replies";
 const TOAST_ID = "selection-speech";
 
 export function SelectionSpeechHost(props: { onOpenSettings: () => void }) {
-  const port = speechPort()?.selectionSpeech;
-  if (!port) return null;
+  const port = speechPort().selectionSpeech;
   const platform = usePlatform();
   const { t } = useText();
   let generation = 0;
@@ -53,7 +52,11 @@ export function SelectionSpeechHost(props: { onOpenSettings: () => void }) {
       platform.appInfoLoadedFromHost()
         ? {
             config: selectionShortcut.enabled()
-              ? { shortcut: selectionShortcut.shortcut(), controls: selectionSpeechControls() }
+              ? {
+                  shortcut: selectionShortcut.shortcut(),
+                  controls: selectionSpeechControls(),
+                  keepLoaded: selectionModelKeptLoaded(),
+                }
               : null,
             change: selectionShortcut.pending(),
           }
@@ -74,16 +77,16 @@ export function SelectionSpeechHost(props: { onOpenSettings: () => void }) {
 
   onSettled(() => {
     const unsubscribeSettings = port.onOpenSettings(() => props.onOpenSettings());
-    const unsubscribeControls = port.onControls(({ id, speed, voice }) => {
+    const unsubscribeControls = port.onControls(({ id, ...controls }) => {
       if (!active) {
         void port.finish({ id, outcome: "finished" }).catch(() => undefined);
         return;
       }
       if (id === active.id) {
-        setSelectionPlaybackRate(id, speed);
+        setSelectionPlaybackRate(id, controls.speed);
         return;
       }
-      const next = { ...active, id, speed, voice };
+      const next = { ...active, ...controls, id };
       void play(next).catch(() => finish(id, "failed"));
     });
     const unsubscribe = port.onReading((request) => {

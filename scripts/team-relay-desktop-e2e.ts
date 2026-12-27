@@ -26,6 +26,7 @@ interface BridgeMessage {
   remoteFingerprint?: string;
   candidates?: number;
   data?: string;
+  received?: number;
 }
 
 async function connectDesktop({ scenario, signalUrl, host, client }: DesktopConnection) {
@@ -49,6 +50,15 @@ async function connectDesktop({ scenario, signalUrl, host, client }: DesktopConn
   port1.onmessage = (event: MessageEvent<BridgeMessage>) => messages.push(event.data);
   window.postMessage("openbot-team-webrtc-port", "*", [port2]);
   await next("bridge-ready");
+  const hellos: string[] = [];
+  const nativeSend = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    if (typeof data === "string" && data.startsWith('{"type":"hello"')) {
+      const { peer, appVersion } = JSON.parse(data);
+      hellos.push(`${peer} ${appVersion}`);
+    }
+    nativeSend.call(this, data);
+  };
   const connect = (peer: string, token: string) =>
     send({
       type: "connect",
@@ -56,10 +66,12 @@ async function connectDesktop({ scenario, signalUrl, host, client }: DesktopConn
       peer,
       signalUrl,
       token,
+      appVersion: "0.96.7",
       iceTransportPolicy: scenario === "blocked" ? "relay" : "all",
     });
   connect("host", host);
   await next("signal-ready", "host");
+  if (hellos.join() !== "host 0.96.7") throw new Error(`The host sent another hello: ${hellos.join()}.`);
   const reorder = scenario === "early-candidate" || scenario === "candidate-before-answer";
   const direct = scenario === "direct" || reorder;
   const sendCandidateFirst = (delay: "offer" | "answer") => {
@@ -114,6 +126,7 @@ async function connectDesktop({ scenario, signalUrl, host, client }: DesktopConn
   if (scenario === "stalled") RTCPeerConnection.prototype.createOffer = () => new Promise<never>(() => {});
   connect("client", client);
   const incoming = await next("incoming-peer");
+  if (!hellos.includes("client undefined")) throw new Error(`The client sent its version: ${hellos.join()}.`);
   if (scenario === "both-failed") {
     await next("peer-disconnected", "client");
     if (messages.some((event) => event.type === "peer-connected")) throw new Error("A failed relay connected.");
@@ -135,6 +148,19 @@ async function connectDesktop({ scenario, signalUrl, host, client }: DesktopConn
   if ((await next("data", incoming.peerId)).data !== "first") throw new Error("The RPC changed.");
   send({ type: "send", peerId: incoming.peerId, channel: "events", data: "response" });
   if ((await next("data", "client")).data !== "response") throw new Error("The event changed.");
+  const readLink = async () => {
+    const earlier = messages.findIndex((event) => event.type === "link-reading");
+    if (earlier >= 0) messages.splice(earlier, 1);
+    send({ type: "read-link", peerId: "client" });
+    return (await next("link-reading", "client")).received ?? 0;
+  };
+  const firstReading = await readLink();
+  send({ type: "send", peerId: "client", channel: "events", data: "link check" });
+  const readingLimit = Date.now() + 10_000;
+  while ((await readLink()) <= firstReading || !messages.some((event) => event.data === "link check")) {
+    if (Date.now() > readingLimit) throw new Error("A working link gave no new packets.");
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  }
   if (scenario === "candidate-before-answer") {
     const checkRemoteCandidates = () => {
       if (

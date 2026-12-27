@@ -1,21 +1,23 @@
-import { execFile } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { DASHBOARD_ARTIFACT_DESCRIPTION } from "@openbot/contracts/artifact-links";
-import { type Unstable_DevWorker, unstable_dev } from "wrangler";
+import type { Unstable_DevWorker } from "wrangler";
 import type { CatalogFlags, ProbeOptions, ProbeRequest, SeedIds } from "./catalog-site-reads-worker";
+import { createChecks, reportChecks } from "./e2e-checks.ts";
+import { probeCaller, startProbeWorker } from "./probe-stack.ts";
+import { quote } from "./test-keys.ts";
 
-const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, "../../..");
 const APP = join(ROOT, "apps", "auth-api");
 const OUT = join(ROOT, ".openbot-build", "catalog-site-reads");
-const MIGRATIONS = join(APP, "migrations");
 const ENTRY = join(APP, "scripts", "catalog-site-reads-worker.ts");
-const WRANGLER = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
 const OWNER = "catalog-owner";
 const SITE = "site-probe";
 const UPLOADS = ["up-off", "up-on", "up-end-off", "up-end-on", "up-gone-off", "up-gone-on", "up-race-on"] as const;
+const SITE_OWNER = "site-owner";
+const SITE_SERVER = "site-server";
+const NEIGHBOUR_SITES = 400;
+const OWN_SITE_READ_LIMIT = 60;
 const INDEX = { path: "index.html", body: "<h1>", mimeType: "text/html" };
 const SCRIPT = { path: "app.js", body: "go()", mimeType: "text/javascript" };
 const MANIFEST = [INDEX, SCRIPT].map((file) => ({
@@ -37,14 +39,10 @@ interface ProbeResult {
   ids?: SeedIds;
   paths?: string[];
   d1: D1Call[];
+  rowsRead: number;
 }
 
-const steps: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  steps.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
-
-const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
+const { checks, check } = createChecks();
 
 function seedSql(): string {
   const now = Date.now();
@@ -67,59 +65,45 @@ function seedSql(): string {
     rows.push(
       `INSERT INTO site_deployments(id, site_id, user_id, status, file_count, total_bytes, manifest_json, site_title, site_description, site_framework, site_spa_fallback, idempotency_key, request_hash, created_at, upload_expires_at) VALUES (${quote(uploadId)}, ${quote(SITE)}, ${quote(OWNER)}, 'uploading', ${MANIFEST.length}, ${totalBytes}, ${quote(manifest)}, 'Probe', 'Probe site', 'vanilla', 0, ${quote(uploadId)}, 'hash', ${now}, ${expires});`,
     );
+  for (const user of [SITE_OWNER, "site-neighbour"])
+    rows.push(
+      `INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (${quote(user)}, ${quote(`email:${user}@example.test`)}, ${quote(`${user}@example.test`)}, ${quote(user)}, 1, 1);`,
+    );
+  const siteInsert =
+    "INSERT INTO hosted_sites(id, user_id, hostname, title, description, framework, status, created_at, updated_at, expires_at, server_id)";
+  rows.push(
+    `${siteInsert} WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${NEIGHBOUR_SITES}) SELECT 'neighbour-' || i, 'site-neighbour', 'neighbour-' || i, 'Neighbour', '', 'vanilla', 'active', ${now}, ${now}, ${expires}, NULL FROM n;`,
+  );
+  for (const [id, user, serverId] of [
+    ["own-unlinked-1", SITE_OWNER, null],
+    ["own-unlinked-2", SITE_OWNER, null],
+    ["own-linked", SITE_OWNER, SITE_SERVER],
+    ["neighbour-linked", "site-neighbour", SITE_SERVER],
+  ] as const)
+    rows.push(
+      `${siteInsert} VALUES (${quote(id)}, ${quote(user)}, ${quote(id)}, 'Site', '', 'vanilla', 'active', ${now}, ${now}, ${expires}, ${serverId === null ? "NULL" : quote(serverId)});`,
+    );
   return rows.join("\n");
 }
 
-async function startProbe(): Promise<Unstable_DevWorker> {
-  const work = join(OUT, "probe");
-  await rm(work, { recursive: true, force: true });
-  await mkdir(work, { recursive: true });
-  const state = join(work, "state");
-  const config = join(work, "wrangler.jsonc");
-  await writeFile(
-    config,
-    JSON.stringify({
-      name: "catalog-site-reads",
-      main: ENTRY,
-      compatibility_date: "2026-08-18",
-      compatibility_flags: ["nodejs_compat"],
-      define: { "import.meta.env.PROD": "false", "import.meta.env.DEV": "true", "import.meta.env.SSR": "true" },
-      d1_databases: [
-        { binding: "DB", database_name: "openbot-auth", database_id: "catalog-site-reads", migrations_dir: MIGRATIONS },
-      ],
+function startProbe(): Promise<Unstable_DevWorker> {
+  return startProbeWorker({
+    work: join(OUT, "probe"),
+    name: "catalog-site-reads",
+    main: ENTRY,
+    seeds: { "openbot-auth": seedSql() },
+    config: {
       r2_buckets: [
         { binding: "SKILLS", bucket_name: "catalog-site-reads-skills" },
         { binding: "SITES", bucket_name: "catalog-site-reads-sites" },
       ],
-    }),
-  );
-  const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
-  const wrangler = (args: string[]) => run(WRANGLER, args, { cwd: work, env, maxBuffer: 64 * 1024 * 1024 });
-  await wrangler(["d1", "migrations", "apply", "openbot-auth", "--local", "--persist-to", state, "-c", config]);
-  const seed = join(work, "seed.sql");
-  await writeFile(seed, seedSql());
-  await wrangler(["d1", "execute", "openbot-auth", "--local", "--persist-to", state, "-c", config, "--file", seed]);
-  return unstable_dev(ENTRY, {
-    config,
-    persistTo: state,
-    local: true,
-    logLevel: "error",
-    experimental: { disableExperimentalWarning: true },
+    },
   });
 }
 
 function caller(worker: Unstable_DevWorker) {
-  return async (options: ProbeOptions, request: ProbeRequest): Promise<ProbeResult> => {
-    const response = await worker.fetch("http://probe.test/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ options, request }),
-    });
-    const text = await response.text();
-    if (!response.headers.get("content-type")?.includes("application/json"))
-      throw new Error(`Probe failed with ${response.status}: ${text.slice(0, 2_000)}`);
-    return JSON.parse(text);
-  };
+  const call = probeCaller<{ options: ProbeOptions; request: ProbeRequest }, ProbeResult>(worker);
+  return (options: ProbeOptions, request: ProbeRequest) => call({ options, request });
 }
 
 type Probe = ReturnType<typeof caller>;
@@ -406,6 +390,31 @@ async function longSearchesAnswer(probe: Probe, ids: Awaited<ReturnType<typeof s
   );
 }
 
+async function siteListsReadOwnSites(probe: Probe) {
+  const lists = [
+    { scope: { kind: "unlinked", userId: SITE_OWNER }, ids: ["own-unlinked-1", "own-unlinked-2"], used: 2 },
+    {
+      scope: { kind: "account", userId: SITE_OWNER },
+      ids: ["own-linked", "own-unlinked-1", "own-unlinked-2"],
+      used: 2,
+    },
+    { scope: { kind: "server", userId: SITE_OWNER, serverId: SITE_SERVER }, ids: ["own-linked"], used: 1 },
+  ] as const;
+  for (const { scope, ids, used } of lists) {
+    const result = await probe(UPLOADS_ON, { op: "sites-list", scope });
+    check(
+      `sites: the ${scope.kind} list has the sites of its owner`,
+      result.ok && JSON.stringify(result.value) === JSON.stringify({ ids, used }),
+      result.value,
+    );
+    check(
+      `sites: the ${scope.kind} list does not read the sites of other users`,
+      result.ok && result.rowsRead > 0 && result.rowsRead <= OWN_SITE_READ_LIMIT,
+      { rowsRead: result.rowsRead },
+    );
+  }
+}
+
 await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
 const worker = await startProbe();
@@ -454,21 +463,10 @@ try {
   await uploadReads(probe);
   await endedUploadsStop(probe);
   await longSearchesAnswer(probe, ids);
+  await siteListsReadOwnSites(probe);
 } catch (error) {
   failure = error;
 } finally {
   await worker.stop();
 }
-const passed = failure === null && steps.length > 0 && steps.every((step) => step.passed);
-const report = {
-  passed,
-  ...(failure === null ? {} : { failure: failure instanceof Error ? failure.stack : String(failure) }),
-  steps,
-};
-await writeFile(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-for (const step of steps) process.stdout.write(`${step.passed ? "PASS" : "FAIL"} ${step.name}\n`);
-process.stdout.write(`Report: ${join(OUT, "report.json")}\n`);
-if (!passed) {
-  if (failure !== null) process.stderr.write(`${String(failure)}\n`);
-  process.exit(1);
-}
+if (!(await reportChecks(OUT, checks, { failure }))) process.exit(1);

@@ -48,9 +48,7 @@ import { Effect, Result, Schema } from "effect";
 import {
   createLocalJWKSet,
   createRemoteJWKSet,
-  customFetch,
   decodeJwt,
-  type FetchImplementation,
   type JSONWebKeySet,
   type JWTVerifyGetKey,
   errors as joseErrors,
@@ -233,6 +231,8 @@ export class RemoteTokenService {
     string,
     { expiresAt: number; hostId: string; sessionId: string; authEpoch: number }
   >();
+  readonly #trustedResumeTokensByHost = new Map<string, Set<string>>();
+  readonly #trustedResumeTokensBySession = new Map<string, Set<string>>();
   #trusted: ((entry: TrustedResumeTokenEntry) => void) | null = null;
   #trustedResumeTokensPrunedAt = Number.NEGATIVE_INFINITY;
   #trustedResumeTokenOrder: MapIterator<string> | null = null;
@@ -240,58 +240,45 @@ export class RemoteTokenService {
   constructor(
     config: Pick<
       RemoteApiConfig,
-      | "ticketJwks"
-      | "ticketJwksUrl"
-      | "sessionSecret"
-      | "turnSecret"
-      | "turnHosts"
-      | "turnPort"
-      | "turnTlsPort"
-      | "signalId"
+      "ticketJwks" | "ticketJwksUrl" | "sessionSecret" | "turnSecret" | "turnPort" | "turnTlsPort" | "signalId"
     >,
-    validateResumeClaims: (claims: RemoteTicketClaims) => Effect.Effect<boolean, RemoteTokenUnavailableError> = () =>
-      Effect.succeed(false),
+    validateResumeClaims: (claims: RemoteTicketClaims) => Effect.Effect<boolean, RemoteTokenUnavailableError>,
     options: {
-      fetch?: FetchImplementation;
-      turnHost?: (hostId: string) => string;
-      validateSlackRoute?: (hostId: string, teams: SlackRouteTeam[]) => Effect.Effect<string[], RemoteTokenError>;
-      validateTelegramRoute?: (
+      turnHost: (hostId: string) => string;
+      validateSlackRoute: (hostId: string, teams: SlackRouteTeam[]) => Effect.Effect<string[], RemoteTokenError>;
+      validateTelegramRoute: (
         hostId: string,
         chats: TelegramRouteChat[],
       ) => Effect.Effect<TelegramRouteChat[], RemoteTokenError>;
-      linkTelegramChat?: (
+      linkTelegramChat: (
         botId: string,
         chatId: string,
         code: string,
       ) => Effect.Effect<TelegramLinkAnswer, RemoteTokenError>;
-      validateDiscordRoute?: (hostId: string, guilds: DiscordRouteGuild[]) => Effect.Effect<string[], RemoteTokenError>;
-      validateWebhookRoute?: (hostId: string, routes: WebhookRoute[]) => Effect.Effect<string[], RemoteTokenError>;
-    } = {},
+      validateDiscordRoute: (hostId: string, guilds: DiscordRouteGuild[]) => Effect.Effect<string[], RemoteTokenError>;
+      validateWebhookRoute: (hostId: string, routes: WebhookRoute[]) => Effect.Effect<string[], RemoteTokenError>;
+    },
   ) {
     if (config.ticketJwks) {
       this.#remoteTicketKey = null;
       this.#ticketKey = createLocalJWKSet(parseJwks(config.ticketJwks));
     } else {
-      const remoteTicketKey = createRemoteJWKSet(
-        new URL(config.ticketJwksUrl ?? invalidJwksConfiguration()),
-        options.fetch ? { [customFetch]: options.fetch } : undefined,
-      );
+      const remoteTicketKey = createRemoteJWKSet(new URL(config.ticketJwksUrl ?? invalidJwksConfiguration()));
       this.#remoteTicketKey = remoteTicketKey;
       this.#ticketKey = remoteTicketKey;
     }
     this.#sessionSecret = new TextEncoder().encode(config.sessionSecret);
     this.#signalId = config.signalId;
     this.#turnSecret = config.turnSecret;
-    const localTurnHost = config.turnHosts[0] ?? "";
-    this.#turnHost = options.turnHost ?? (() => localTurnHost);
+    this.#turnHost = options.turnHost;
     this.#turnPort = config.turnPort;
     this.#turnTlsPort = config.turnTlsPort;
     this.#validateResumeClaims = validateResumeClaims;
-    this.#validateSlackRoute = options.validateSlackRoute ?? (() => Effect.succeed([]));
-    this.#validateTelegramRoute = options.validateTelegramRoute ?? (() => Effect.succeed([]));
-    this.#linkTelegramChat = options.linkTelegramChat ?? (() => Effect.succeed(null));
-    this.#validateDiscordRoute = options.validateDiscordRoute ?? (() => Effect.succeed([]));
-    this.#validateWebhookRoute = options.validateWebhookRoute ?? (() => Effect.succeed([]));
+    this.#validateSlackRoute = options.validateSlackRoute;
+    this.#validateTelegramRoute = options.validateTelegramRoute;
+    this.#linkTelegramChat = options.linkTelegramChat;
+    this.#validateDiscordRoute = options.validateDiscordRoute;
+    this.#validateWebhookRoute = options.validateWebhookRoute;
   }
 
   readonly initialize = Effect.fn("RemoteTokens.initialize")(() =>
@@ -584,19 +571,22 @@ export class RemoteTokenService {
   );
 
   revokeHost(hostId: string, authEpoch: number): void {
-    for (const [jti, token] of this.#trustedResumeTokens) {
-      if (token.hostId === hostId && token.authEpoch < authEpoch) this.#trustedResumeTokens.delete(jti);
+    const byHost = this.#trustedResumeTokensByHost.get(hostId);
+    if (!byHost) return;
+    for (const jti of [...byHost]) {
+      const token = this.#trustedResumeTokens.get(jti);
+      if (token && token.authEpoch < authEpoch) this.#deleteTrustedResumeToken(jti);
     }
   }
 
   revokeSession(sessionId: string): void {
-    for (const [jti, token] of this.#trustedResumeTokens) {
-      if (token.sessionId === sessionId) this.#trustedResumeTokens.delete(jti);
-    }
+    const bySession = this.#trustedResumeTokensBySession.get(sessionId);
+    if (!bySession) return;
+    for (const jti of [...bySession]) this.#deleteTrustedResumeToken(jti);
   }
 
   revokeRefusedTrust(refused: (token: TrustedResumeTokenEntry[1]) => boolean): void {
-    for (const [jti, token] of this.#trustedResumeTokens) if (refused(token)) this.#trustedResumeTokens.delete(jti);
+    for (const [jti, token] of this.#trustedResumeTokens) if (refused(token)) this.#deleteTrustedResumeToken(jti);
   }
 
   #trustResumeToken(claims: RemoteTicketClaims): void {
@@ -606,22 +596,56 @@ export class RemoteTokenService {
       sessionId: claims.sessionId,
       authEpoch: claims.authEpoch,
     };
-    this.#storeTrustedResumeToken(claims.jti, token);
-    this.#trusted?.([claims.jti, token]);
-  }
-
-  #storeTrustedResumeToken(jti: string, token: TrustedResumeTokenEntry[1]): void {
     this.#pruneTrustedResumeTokensOnSchedule(Math.floor(Date.now() / 1_000));
-    this.#setTrustedResumeToken(jti, token);
+    this.#setTrustedResumeToken(claims.jti, token);
+    this.#trusted?.([claims.jti, token]);
   }
 
   #setTrustedResumeToken(jti: string, token: TrustedResumeTokenEntry[1]): void {
     while (this.#trustedResumeTokens.size >= MAXIMUM_TRUSTED_RESUME_TOKENS) {
       const oldest = this.#oldestTrustedResumeToken();
       if (!oldest) break;
-      this.#trustedResumeTokens.delete(oldest);
+      this.#deleteTrustedResumeToken(oldest);
     }
+    this.#addTrustedResumeToken(jti, token);
+  }
+
+  #addTrustedResumeToken(jti: string, token: TrustedResumeTokenEntry[1]): void {
+    const existing = this.#trustedResumeTokens.get(jti);
+    if (existing) this.#unindexTrustedResumeToken(jti, existing);
     this.#trustedResumeTokens.set(jti, token);
+    let byHost = this.#trustedResumeTokensByHost.get(token.hostId);
+    if (!byHost) {
+      byHost = new Set();
+      this.#trustedResumeTokensByHost.set(token.hostId, byHost);
+    }
+    byHost.add(jti);
+    let bySession = this.#trustedResumeTokensBySession.get(token.sessionId);
+    if (!bySession) {
+      bySession = new Set();
+      this.#trustedResumeTokensBySession.set(token.sessionId, bySession);
+    }
+    bySession.add(jti);
+  }
+
+  #deleteTrustedResumeToken(jti: string): void {
+    const existing = this.#trustedResumeTokens.get(jti);
+    if (!existing) return;
+    this.#trustedResumeTokens.delete(jti);
+    this.#unindexTrustedResumeToken(jti, existing);
+  }
+
+  #unindexTrustedResumeToken(jti: string, token: TrustedResumeTokenEntry[1]): void {
+    const byHost = this.#trustedResumeTokensByHost.get(token.hostId);
+    if (byHost) {
+      byHost.delete(jti);
+      if (byHost.size === 0) this.#trustedResumeTokensByHost.delete(token.hostId);
+    }
+    const bySession = this.#trustedResumeTokensBySession.get(token.sessionId);
+    if (bySession) {
+      bySession.delete(jti);
+      if (bySession.size === 0) this.#trustedResumeTokensBySession.delete(token.sessionId);
+    }
   }
 
   #oldestTrustedResumeToken(): string | undefined {
@@ -651,10 +675,6 @@ export class RemoteTokenService {
     return imported;
   }
 
-  forgetTrustedResumeTokens(): void {
-    this.#trustedResumeTokens.clear();
-  }
-
   onTrustedResumeToken(listener: ((entry: TrustedResumeTokenEntry) => void) | null): void {
     this.#trusted = listener;
   }
@@ -672,7 +692,7 @@ export class RemoteTokenService {
   #pruneTrustedResumeTokens(nowSeconds = Math.floor(Date.now() / 1_000)): void {
     this.#trustedResumeTokensPrunedAt = nowSeconds;
     for (const [jti, token] of this.#trustedResumeTokens) {
-      if (token.expiresAt <= nowSeconds) this.#trustedResumeTokens.delete(jti);
+      if (token.expiresAt <= nowSeconds) this.#deleteTrustedResumeToken(jti);
     }
   }
 

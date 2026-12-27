@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { openBotToolFailure, openBotToolResult } from "../src/backend/agent/routine-tools";
+import { openBotToolFailure, openBotToolResult } from "../src/backend/agent/openbot-tool-result";
 import { discoverTools, resolveDeferredTool, visibleDynamicTools } from "../src/backend/agent/tool-catalog";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import {
@@ -14,6 +14,7 @@ import {
   isRecord,
 } from "../src/backend/protocol";
 import { requireProviderDriver } from "../src/backend/provider-drivers";
+import { mcpServerConfig } from "./mcp-e2e-support";
 import { measuredPiCli, takeInceptionKey, usageTokens } from "./pi-measured-cli";
 import { stopClients } from "./provider-fakes/host";
 
@@ -72,19 +73,13 @@ const client = requireProviderDriver("inception").createClient(smokeCli, 120_000
   apiKey: (provider) => (provider === "inception" ? KEY : null),
   customProviders: () => [],
   mcpServers: () => [
-    {
+    mcpServerConfig({
       id: "smoke-files",
       name: "smoke-files",
       transport: "stdio",
-      enabled: true,
       command: process.execPath,
       args: ["-e", "setInterval(() => {}, 1e6)"],
-      env: [],
-      envPassthrough: [],
-      workingDirectory: "",
-      url: "",
-      headers: [],
-    },
+    }),
   ],
   providerStateDirectory: join(root, "state"),
 });

@@ -475,6 +475,16 @@ export const GalleryVerticalEnd: readonly IconShape[] = [
   ["rect", { "data-icon-motion": "down", x: "2", y: "8", width: "16", height: "10", rx: "2.75" }],
   ["path", { d: "M4 5h12M6 2h8" }],
 ];
+export const Gamepad: readonly IconShape[] = [
+  [
+    "path",
+    {
+      d: "M6.5 4.25h7c2.35 0 3.6 1.65 4.15 4l1.05 5.4c.46 2.45-2.22 3.77-3.95 2.05l-2.2-2.2h-5.1l-2.2 2.2c-1.73 1.72-4.41.4-3.95-2.05l1.05-5.4c.55-2.35 1.8-4 4.15-4Z",
+    },
+  ],
+  ["path", { d: "M4.6 9h3.8M6.5 7.1v3.8" }],
+  ["path", { d: "M12.5 10.1h.01M14.75 7.85h.01", "stroke-width": "2" }],
+];
 export const Gauge: readonly IconShape[] = [
   ["path", { d: "M4 16a8 8 0 1 1 12 0Z" }],
   ["path", { "data-icon-motion": "needle", d: "M10 12l4-5" }],
@@ -869,10 +879,6 @@ export const Pencil: readonly IconShape[] = [
 export const PencilLine: readonly IconShape[] = [
   ["path", { "data-icon-motion": "reply-line", d: "M10.5 17H18" }],
   ["path", { "data-icon-motion": "write", d: "M3 12 13 2a2 2 0 0 1 2.8 0L17 3.2a2 2 0 0 1 0 2.8L7 16l-5 1ZM11 4l4 4" }],
-];
-export const PictureInPicture2: readonly IconShape[] = [
-  ["path", { d: "M8.5 17H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v2" }],
-  ["rect", { "data-icon-motion": "grow", x: "10.5", y: "10.5", width: "7.5", height: "6.5", rx: "1.75" }],
 ];
 export const Pin: readonly IconShape[] = [
   ["path", { "data-icon-motion": "land", d: "M8 5.5 13 2l5 5-3.5 5-1.5 4-9-9ZM8.5 11.5 2 18" }],

@@ -3,9 +3,9 @@ import type { messages as source } from "../../en/error/skill";
 
 export const messages = {
   "error.skill.symlinks": "스킬 패키지에는 심볼릭 링크를 포함할 수 없어요.",
-  "error.skill.expandedTooLarge": "압축을 푼 스킬은 10MB보다 작아야 해요.",
+  "error.skill.expandedTooLarge": "압축을 푼 스킬은 {limit}MB보다 작아야 해요.",
   "error.skill.irregularEntry": "스킬 패키지에는 일반 파일과 폴더만 포함할 수 있어요.",
-  "error.skill.packageTooLarge": "스킬 패키지는 10MB보다 작아야 해요.",
+  "error.skill.packageTooLarge": "스킬 패키지는 {limit}MB보다 작아야 해요.",
   "error.skill.missingSkillFile": "스킬 패키지의 루트에 SKILL.md가 있어야 해요.",
   "error.skill.frontmatterMissing": "SKILL.md는 YAML 프런트매터로 시작해야 해요.",
   "error.skill.metadataInvalid": "SKILL.md 메타데이터가 올바르지 않아요.",
@@ -20,7 +20,6 @@ export const messages = {
   "error.skill.frontmatterInvalid": "SKILL.md 프런트매터가 올바른 YAML이 아니에요.",
   "error.skill.descriptionLength": "SKILL.md에는 1자 이상 {limit}자 이하의 설명이 필요해요.",
   "error.skill.nameMismatch": 'SKILL.md에는 폴더 이름과 같은 "name: {slug}"가 필요해요.',
-  "error.skill.draftExpired": "선택한 스킬 패키지가 만료되었어요. 다시 선택해 주세요.",
   "error.skill.localHasNoVersion": "로컬 스킬에는 게시된 버전이 없어요.",
   "error.skill.publishLocalFirst": "이 에이전트를 게시하기 전에 로컬 스킬을 먼저 따로 게시해 주세요.",
   "error.skill.bundleMismatch": "다운로드한 스킬이 서명된 카탈로그 기록과 일치하지 않아요.",
@@ -29,8 +28,12 @@ export const messages = {
   "error.skill.replaceModified": "이 스킬에 로컬 변경 사항이 있어요. 계속하려면 교체를 확인해 주세요.",
   "error.skill.removeModified": "이 스킬에 로컬 변경 사항이 있어요. 삭제하려면 제거를 확인해 주세요.",
   "error.skill.notFound": "스킬을 찾을 수 없어요.",
+  "error.skill.folderSkillToggle":
+    "OpenBot이 설치한 스킬이 아니라서 켜거나 끌 수 없어요. {location}에서 편집하거나 제거해 주세요.",
   "error.skill.disableModified":
     "이 스킬에 로컬 변경 사항이 있어요. 비활성화하기 전에 두 제공자 사본을 저장하거나 조정해 주세요.",
+  "error.skill.disableDifferentChanges":
+    "이 스킬은 서로 다른 두 가지 방식으로 변경되었어요. 에이전트에게 한 버전만 남기도록 요청한 다음 스킬을 다시 꺼 주세요.",
   "error.skill.disableNeedsRepair": "이 스킬을 비활성화하려면 먼저 복구해야 해요.",
   "error.skill.enableNeedsRepair": "이 스킬을 활성화하려면 먼저 복구해야 해요.",
   "error.skill.providerFolderOccupied":
@@ -38,6 +41,7 @@ export const messages = {
   "error.skill.chooseLocalAgent": "먼저 로컬 에이전트를 선택해 주세요.",
   "error.skill.localLibraryUnavailable": "로컬 스킬 라이브러리를 사용할 수 없어요.",
   "error.skill.lockInvalid": "설치된 스킬 기록이 올바르지 않아요. 변경하지 않고 그대로 두었어요.",
+  "error.skill.recordDamaged": "이 스킬의 설치 기록이 손상되었어요. 스킬을 복구하거나 제거하세요.",
   "error.skill.installPathSymlink": "스킬 설치 경로에는 심볼릭 링크를 포함할 수 없어요.",
   "error.skill.duplicateSlug": '"{slug}"라는 이름의 스킬이 두 개 있어요. 게시하기 전에 하나의 이름을 바꿔 주세요.',
   "error.skill.publishNeedsRepair": "{name}에 로컬 변경 사항이 있거나 게시하기 전에 복구가 필요해요.",
@@ -46,12 +50,16 @@ export const messages = {
   "error.skill.tooManySkills": "에이전트에는 스킬을 최대 {limit}개까지 둘 수 있어요.",
   "error.skill.ownSkillExists":
     "이 에이전트에는 이미 {slug}(이)라는 자체 스킬이 있어요. 에이전트에게 그 스킬의 이름을 바꾸거나 삭제해 달라고 요청한 다음 이 스킬을 다시 추가해 주세요.",
+  "error.skill.ownCopyOlder":
+    "이 에이전트의 자체 {slug} 스킬은 이 스킬의 이전 수정본이에요. 그 파일을 이 수정본으로 바꾼 다음 스킬을 다시 추가해 주세요.",
   "error.skill.managedSlug":
     "OpenBot은 모든 에이전트에 자체 {slug} 스킬을 제공해요. 이 스킬에는 다른 이름을 지정해 주세요.",
   "error.skill.templateMarkdownTooLarge": "{name}: SKILL.md가 64KB보다 커요. 게시하기 전에 줄여 주세요.",
   "error.skill.localNoRevisions": "로컬 스킬에 게시된 수정본이 없어요.",
   "error.skill.localNotFound": "이 로컬 스킬은 없어요. 로컬 스킬 목록에서 ID를 확인해 주세요.",
   "error.skill.localRevisionNotFound": "이 로컬 스킬에는 수정본 {revision}이(가) 없어요. 최신 수정본은 {latest}이에요.",
+  "error.skill.localRevisionDamaged":
+    "이 스킬의 수정본 {revision}이(가) 손상됐어요. 스킬 폴더에서 다시 저장해 주세요. 저장되지 않으면 폴더를 복사하고 스킬을 제거한 다음 복사본으로 다시 만들어 주세요.",
   "error.skill.localRevisionAhead":
     "이 스킬의 수정본 {revision}은(는) 아직 없어요. 최신 수정본은 {latest}이에요. expectedRevision을 {latest}(으)로 설정해 주세요.",
   "error.skill.localRevisionChanged":

@@ -1,4 +1,4 @@
-import type { HostUpdateStatus, UpdateRestartMode } from "@openbot/contracts/ipc";
+import { type HostUpdateStatus, hostUpdateAvailable, type UpdateRestartMode } from "@openbot/contracts/ipc";
 import { toast } from "@openbot/ui";
 import {
   type ServerUpdateBusy,
@@ -8,7 +8,7 @@ import {
   type ServerUpdateStage,
   type ServerUpdateView,
 } from "@openbot/ui/features/servers/ServerUpdateDialog";
-import { restartReasonKey } from "@openbot/ui/features/updates/restart-reasons";
+import { restartReasonKeys, restartWaitingKey } from "@openbot/ui/features/updates/restart-reasons";
 import { currentText } from "@openbot/ui/text";
 import { createEffect, createRoot, createSignal, createStore, onSettled, untrack } from "solid-js";
 import type { HostRestartView } from "../updates/host-restart-toast";
@@ -78,20 +78,9 @@ export function serverUpdateStatus(serverId: string): HostUpdateStatus | null {
   return flows[serverId]?.status ?? null;
 }
 
-function updatable(status: HostUpdateStatus): boolean {
-  return (
-    status.remoteUpdates === "allowed" &&
-    status.availableVersion !== null &&
-    status.availableVersion !== status.currentVersion &&
-    status.phase !== "unsupported" &&
-    status.phase !== "up-to-date" &&
-    status.errorCode !== "install_failed"
-  );
-}
-
 function note(target: ServerUpdateTarget, status: HostUpdateStatus): void {
   const id = target.serverId;
-  const version = updatable(status) ? status.availableVersion : null;
+  const version = hostUpdateAvailable(status) ? status.availableVersion : null;
   if (version) known.set(id, { target, status });
   else known.delete(id);
   if (untrack(() => available[id]) === (version ?? undefined)) return;
@@ -150,7 +139,7 @@ export async function showServerUpdate(serverId: string): Promise<void> {
   const entry = known.get(serverId);
   if (!entry) return;
   const status = await readStatus(entry.target);
-  if (status && updatable(status) && !runtimes.has(serverId)) begin(entry.target, status);
+  if (status && hostUpdateAvailable(status) && !runtimes.has(serverId)) begin(entry.target, status);
 }
 
 function begin(target: ServerUpdateTarget, status: HostUpdateStatus): void {
@@ -449,8 +438,8 @@ function noticeLine(id: string): string {
   switch (stageOf(flow)) {
     case "waiting":
       return flow.status.restart?.waitingFor.length
-        ? t("server.update.dialog.restartWaiting", {
-            reasons: format.list(flow.status.restart.waitingFor.map((reason) => t(restartReasonKey(reason)))),
+        ? t(restartWaitingKey(flow.status.restart.waitingFor), {
+            reasons: format.list(restartReasonKeys(flow.status.restart.waitingFor).map((key) => t(key))),
           })
         : t("server.update.dialog.restartSoon");
     case "restarting":

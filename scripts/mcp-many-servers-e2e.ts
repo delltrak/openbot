@@ -5,167 +5,73 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type { McpServerConfig, McpSignInState } from "@openbot/contracts/ipc";
+import { isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
+import { TEAM_PROTOCOL_VERSION_HEADER } from "@openbot/contracts/team-protocol";
+import { CHAT_COLORS_CAPABILITY } from "@openbot/contracts/team-protocol/chat-colors-v1";
 import {
-  TEAM_APP_VERSION_HEADER,
-  TEAM_CAPABILITIES_HEADER,
-  TEAM_PROTOCOL_VERSION_HEADER,
-} from "@openbot/contracts/team-protocol";
-import { teamCapabilitiesForProtocol } from "@openbot/contracts/team-protocol/current";
+  decodeTeamProtocolSupportExpanded,
+  teamCapabilitiesForProtocol,
+} from "@openbot/contracts/team-protocol/current";
+import { LIBRARY_FOLDERS_EVENTS_CAPABILITY } from "@openbot/contracts/team-protocol/library-folders-events-v1";
 import {
   MCP_FROZEN_SERVERS_LIST_LIMIT,
   MCP_MANY_SERVERS_CAPABILITY,
   MCP_MANY_SERVERS_LIST_LIMIT,
 } from "@openbot/contracts/team-protocol/mcp-many-servers-v1";
+import { MCP_SERVERS_EVENTS_CAPABILITY } from "@openbot/contracts/team-protocol/mcp-servers-events-v1";
 import { MCP_SIGN_IN_ROUTES } from "@openbot/contracts/team-protocol/mcp-sign-in-v1";
 import { MCP_ROUTES, mcpResponse } from "@openbot/contracts/team-protocol/mcp-v1";
 import { teamSideRouteCodec } from "@openbot/contracts/team-protocol/side-routes";
 import { TEAM_PROTOCOL_V9 } from "@openbot/contracts/team-protocol/v9";
+import { TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
 import { sourceText } from "@openbot/i18n/source";
-import { plugin } from "bun";
 import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
-import type { TeamApiBrowser, TeamApiMcpSignIns } from "../src/main/team-api/dependencies";
+import type { TeamApiMcpSignIns } from "../src/main/team-api/dependencies";
+import { type E2eStep, makeStep } from "./e2e-report";
+import { stubElectron } from "./electron-stub";
+import { mcpServerConfig } from "./mcp-e2e-support";
+import { idleAgentBrowser, idleTeamBrowser, unusedInCheck } from "./provider-fakes/host";
+import { createTeamApiCall, login, openEventSocket, stopTeamApiHost } from "./team-api-test-client";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/mcp-many-servers-e2e");
 const HOST_VERSION = "0.0.0-e2e";
 const OWNER = { username: "owner-user", password: "owner-password-123" };
 const STEP_DEADLINE_MS = 60_000;
+const EVENT_DEADLINE_MS = 10_000;
 
-plugin({
-  name: "mcp-many-servers-electron-boundary",
-  setup(build) {
-    class Inert {}
-    build.module("electron", () => ({
-      loader: "object",
-      exports: {
-        app: { getPath: () => tmpdir(), getVersion: () => HOST_VERSION, isPackaged: false, on: () => undefined },
-        BrowserWindow: Object.assign(class extends Inert {}, { getAllWindows: () => [] }),
-        MessageChannelMain: class extends Inert {},
-        Notification: Object.assign(class extends Inert {}, { isSupported: () => false }),
-        clipboard: {},
-        dialog: {},
-        ipcMain: { handle: () => undefined, removeHandler: () => undefined, on: () => undefined },
-        nativeImage: {},
-        net: {},
-        powerMonitor: { on: () => undefined },
-        safeStorage: { isEncryptionAvailable: () => false },
-        screen: {},
-        session: {},
-        shell: { openExternal: async () => undefined },
-        systemPreferences: {},
-        webContents: { getAllWebContents: () => [] },
-      },
-    }));
-  },
-});
+stubElectron("mcp-many-servers-electron-boundary", HOST_VERSION);
 
 const { TeamApiServer } = await import("../src/main/team-api-server");
 const { TeamStore } = await import("../src/main/team-store");
 
-interface Step {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-  error?: string;
-}
-
-const report: { passed: boolean; unverified: string[]; steps: Step[] } = {
+const report: { passed: boolean; unverified: string[]; steps: E2eStep[] } = {
   passed: false,
   unverified: [
     "The WebRTC transports. They pass the same codec option as the HTTP transport, which this check drives.",
+    "The agent tool and the Marketplace refresh. The event steps call AgentService.setMcpServerEnabled, which goes to the same McpGateway.setEnabled as openbot.set_mcp_server_enabled, and stop at the event and the list that a client reads after it.",
     "A real released client build. This check sends the current capability list without `mcp-many-servers-v1`.",
   ],
   steps: [],
 };
 
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-  process.stdout.write(`- ${name}\n`);
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const value = await Promise.race([
-      run(),
-      new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`No result within ${STEP_DEADLINE_MS} ms.`)), STEP_DEADLINE_MS);
-      }),
-    ]);
-    report.steps.push({ name, passed: true, detail: value });
-    return value;
-  } catch (error) {
-    report.steps.push({ name, passed: false, error: error instanceof Error ? error.message : String(error) });
-    throw error;
-  } finally {
-    clearTimeout(deadline);
-  }
-}
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-const agentBrowser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-const teamBrowser: TeamApiBrowser = {
-  listTabs: () => [],
-  getControlState: () => ({ sessions: [] }),
-  open: unused,
-  activate: unused,
-  navigate: unused,
-  reload: unused,
-  stop: unused,
-  answerPermission: unused,
-  takeUserControl: unused,
-  startTeach: unused,
-  stopTeach: () => [],
-  releaseUserControl: () => {},
-  releaseUserControlHeldBy: () => {},
-  releaseUserControlRefused: () => {},
-  close: unused,
-  capturePreview: unused,
-  setVisible: unused,
-  getDisplayState: () => ({ tabs: [], activeTabId: null }),
-  loadUrl: unused,
-  isPrivate: () => false,
-  startView: unused,
-  dispatchViewInput: unused,
-  copyViewSelection: unused,
-  answerViewDialog: unused,
-  importSignIn: unused,
-  answerHttpSignIn: unused,
-  changeElementNotes: unused,
-  takeElementNotes: unused,
-};
+const step = makeStep(report.steps, { deadlineMs: STEP_DEADLINE_MS });
 
 const signIns: TeamApiMcpSignIns = {
-  start: unused,
+  start: unusedInCheck,
   status: () => ({ tabId: null, result: null }),
   cancel: () => undefined,
   signOut: () => Effect.sync((): McpSignInState[] => signInList()),
   list: () => signInList(),
   app: () => ({ redirectUrl: null, app: null }),
-  saveApp: unused,
-  removeApp: unused,
+  saveApp: unusedInCheck,
+  removeApp: unusedInCheck,
 };
 
 function signInList(): McpSignInState[] {
@@ -200,12 +106,12 @@ async function startHost(): Promise<Host> {
   await runCauseEffect(mailbox.initialize());
   await runCauseEffect(team.initialize());
   if (!team.getIdentity()) await runCauseEffect(team.configure("E2E Host", OWNER.username, OWNER.password));
-  const agents = new AgentService({ store: agentStore, mailbox, browser: agentBrowser, sidebarLayout: sidebar });
+  const agents = new AgentService({ store: agentStore, mailbox, browser: idleAgentBrowser, sidebarLayout: sidebar });
   const server = new TeamApiServer({
     store: team,
     agents,
     mailbox,
-    browser: teamBrowser,
+    browser: idleTeamBrowser,
     sidebarLayout: sidebar,
     appVersion: HOST_VERSION,
     mcpServers: agents,
@@ -219,9 +125,7 @@ async function stopHost(): Promise<void> {
   if (!host) return;
   const stopping = host;
   host = null;
-  await Effect.runPromise(stopping.server.stop()).catch(() => undefined);
-  await runCauseEffect(stopping.agents.stop()).catch(() => undefined);
-  stopping.database.close();
+  await stopTeamApiHost(stopping);
 }
 
 function current(): Host {
@@ -232,50 +136,64 @@ function current(): Host {
 const CURRENT = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V9);
 const RELEASED = CURRENT.filter((capability) => capability !== MCP_MANY_SERVERS_CAPABILITY);
 
-async function call(
-  method: string,
-  path: string,
-  input: { token?: string; body?: unknown; capabilities?: readonly string[] } = {},
-): Promise<{ status: number; body: unknown }> {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    [TEAM_PROTOCOL_VERSION_HEADER]: String(TEAM_PROTOCOL_V9),
-    [TEAM_APP_VERSION_HEADER]: HOST_VERSION,
-    [TEAM_CAPABILITIES_HEADER]: (input.capabilities ?? CURRENT).join(","),
-  };
-  if (input.body !== undefined) headers["Content-Type"] = "application/json";
-  if (input.token) headers.Authorization = `Bearer ${input.token}`;
-  const response = await fetch(`http://127.0.0.1:${current().port}${path}`, {
-    method,
-    headers,
-    body: input.body === undefined ? null : JSON.stringify(input.body),
-  });
-  const body = await response.text();
-  return { status: response.status, body: body ? JSON.parse(body) : null };
+const call = createTeamApiCall({ port: () => current().port, version: HOST_VERSION, protocol: TEAM_PROTOCOL_V9 });
+
+interface EventClient {
+  close(): void;
+  count(type: string): number;
+  waitForMore(type: string, than: number): Promise<void>;
 }
 
-async function login(credentials: { username: string; password: string }): Promise<string> {
-  const response = await call("POST", TEAM_API_ROUTES.auth.login, { body: credentials });
-  assert.equal(response.status, 200, `Sign-in returned ${response.status}.`);
-  const body = response.body;
-  assert.ok(typeof body === "object" && body !== null && "sessionToken" in body);
-  return String(body.sessionToken);
+async function openEvents(token: string, capabilities: readonly string[]): Promise<EventClient> {
+  const counts = new Map<string, number>();
+  const waiters = new Set<() => void>();
+  const socket = await openEventSocket(current().port, token, (value) => {
+    if (isDynamicRecord(value) && typeof value.type === "string")
+      counts.set(value.type, (counts.get(value.type) ?? 0) + 1);
+    for (const wake of waiters) wake();
+  });
+  const count = (type: string) => counts.get(type) ?? 0;
+  const waitForMore = (type: string, than: number) =>
+    new Promise<void>((ready, reject) => {
+      const finish = () => {
+        clearTimeout(timer);
+        waiters.delete(wake);
+      };
+      const wake = () => {
+        if (count(type) <= than) return;
+        finish();
+        ready();
+      };
+      const timer = setTimeout(() => {
+        finish();
+        reject(new Error(`No ${type} event within ${EVENT_DEADLINE_MS} ms.`));
+      }, EVENT_DEADLINE_MS);
+      waiters.add(wake);
+      wake();
+    });
+  socket.send(
+    JSON.stringify({
+      type: "agent-event-scope",
+      includeConversations: false,
+      capabilities: [CHAT_COLORS_CAPABILITY, LIBRARY_FOLDERS_EVENTS_CAPABILITY, ...capabilities],
+    }),
+  );
+  await waitForMore("chat-colors-changed", 0);
+  return { close: () => socket.close(), count, waitForMore };
+}
+
+async function deliverPending(clients: readonly EventClient[]): Promise<void> {
+  const before = clients.map((client) => client.count("library-folders-changed"));
+  current().agents.notifyLibraryFoldersChanged();
+  await Promise.all(clients.map((client, index) => client.waitForMore("library-folders-changed", before[index] ?? 0)));
 }
 
 function httpServer(index: number): McpServerConfig {
-  return {
-    id: "",
+  return mcpServerConfig({
     name: `server-${String(index).padStart(3, "0")}`,
-    transport: "http",
     enabled: false,
-    command: "",
-    args: [],
-    env: [],
-    envPassthrough: [],
-    workingDirectory: "",
     url: `https://mcp-${index}.example.com/mcp`,
-    headers: [],
-  };
+  });
 }
 
 function currentList(path: string, response: { status: number; body: unknown }): McpServerConfig[] {
@@ -311,8 +229,53 @@ function needsUpdate(response: { status: number; body: unknown }, label: string)
 try {
   assert.equal(INPUT_LIMITS.mcpServers, MCP_MANY_SERVERS_LIST_LIMIT, "The store and the wire limits differ.");
   host = await startHost();
-  const token = await login(OWNER);
+  const token = await login(call, OWNER);
   const released = { token, capabilities: RELEASED };
+
+  await step(
+    "each change of the list sends one mcp-servers-changed event, only to a client that asks for it",
+    async () => {
+      const compatibility = await fetch(`http://127.0.0.1:${current().port}${TEAM_API_ROUTES.compatibility}`, {
+        headers: { [TEAM_PROTOCOL_VERSION_HEADER]: String(TEAM_PROTOCOL_V10) },
+      });
+      const support = decodeTeamProtocolSupportExpanded(await compatibility.json());
+      assert.equal(support.capabilities.includes(MCP_SERVERS_EVENTS_CAPABILITY), true, "The host does not offer it.");
+      const listening = await openEvents(token, [MCP_SERVERS_EVENTS_CAPABILITY]);
+      const older = await openEvents(token, []);
+      const clients = [listening, older];
+      const enabled = async () => {
+        const rows = currentList(MCP_ROUTES.list, await call("GET", MCP_ROUTES.list, { token }));
+        return rows.map((server) => server.enabled);
+      };
+      const events: Record<string, number> = {};
+      const change = async (name: string, run: () => Promise<unknown>, expected: boolean[]) => {
+        const before = listening.count("mcp-servers-changed");
+        await run();
+        await deliverPending(clients);
+        events[name] = listening.count("mcp-servers-changed") - before;
+        assert.equal(events[name], 1, `${name}: the host sent ${events[name]} events.`);
+        assert.deepEqual(await enabled(), expected, `${name}: the list is not current.`);
+      };
+      const post = async (path: string, body: unknown) => currentList(path, await call("POST", path, { token, body }));
+      const onHost = (mcpServerId: string, on: boolean) =>
+        runCauseEffect(current().agents.setMcpServerEnabled({ mcpServerId, enabled: on }));
+      try {
+        await change("add", () => post(MCP_ROUTES.save, { config: httpServer(0) }), [false]);
+        const added = current().agents.listMcpServers()[0];
+        assert.ok(added, "The added server is not in the list.");
+        const mcpServerId = added.id;
+        await change("turn on, Team API", () => post(MCP_ROUTES.toggle, { mcpServerId, enabled: true }), [true]);
+        await change("turn off, host", () => onHost(mcpServerId, false), [false]);
+        await change("turn on, host", () => onHost(mcpServerId, true), [true]);
+        await change("turn off, Team API", () => post(MCP_ROUTES.toggle, { mcpServerId, enabled: false }), [false]);
+        await change("remove", () => post(MCP_ROUTES.remove, { mcpServerId }), []);
+        assert.equal(older.count("mcp-servers-changed"), 0, "A client without the capability got the event.");
+        return events;
+      } finally {
+        for (const client of clients) client.close();
+      }
+    },
+  );
 
   await step("a released client adds 32 servers and reads them with the frozen codec", async () => {
     for (let index = 1; index <= MCP_FROZEN_SERVERS_LIST_LIMIT; index += 1) {
@@ -407,7 +370,7 @@ try {
   await step("the 100 servers stay after a restart", async () => {
     await stopHost();
     host = await startHost();
-    const again = await login(OWNER);
+    const again = await login(call, OWNER);
     const rows = currentList(MCP_ROUTES.list, await call("GET", MCP_ROUTES.list, { token: again }));
     assert.deepEqual(
       rows.map((server) => server.id),

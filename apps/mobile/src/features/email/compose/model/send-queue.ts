@@ -1,13 +1,15 @@
 import type { EmailDraftRef, EmailSendInput, EmailSendResult } from "@openbot/contracts/ipc";
+import { replacedEmailSender } from "@openbot/team-client/email-host-calls";
+import { EMAIL_ERROR_KEYS } from "@openbot/user-errors/email";
 import type { useToast } from "heroui-native";
 import { AppState } from "react-native";
-import { EMAIL_ERROR_KEYS } from "@/features/email/accounts/email-account-text";
 import type { MobileEmailHost } from "@/features/email/api/email-host";
 import { clearSendStatus, recipientsOf, showSending, showSent } from "@/features/email/model/send-status";
 import { currentText } from "@/shared/lib/text";
 import { plainRef } from "./compose-reply";
 
 const UNDO_SEND_MS = 5_000;
+const SENDER_REPLACED_MS = 15_000;
 
 type ToastManager = ReturnType<typeof useToast>["toast"];
 
@@ -47,13 +49,27 @@ async function sendWithDraft(entry: QueuedSend): Promise<EmailSendResult> {
   return result;
 }
 
+function warnWhenSenderReplaced({ host, input, toast }: QueuedSend, result: EmailSendResult): void {
+  void replacedEmailSender(host, input, result)
+    .then((address) => {
+      if (address === null) return;
+      const { t } = currentText();
+      toast.show({
+        variant: "warning",
+        label: t("mobile.emailCompose.senderReplaced", { address }),
+        description: t("mobile.emailCompose.senderReplacedHint", { alias: input.from }),
+        duration: SENDER_REPLACED_MS,
+      });
+    })
+    .catch(() => undefined);
+}
+
 function deliver(entry: QueuedSend): void {
   if (!queued.delete(entry)) return;
   clearTimeout(entry.timer);
-  const undelivered = (description: string) => {
-    const { t } = currentText();
+  const undelivered = (description?: string, label = currentText().t("mobile.emailCompose.failed")) => {
     clearSendStatus(entry.id);
-    entry.toast.show({ variant: "danger", label: t("mobile.emailCompose.failed"), description });
+    entry.toast.show({ variant: "danger", label, ...(description === undefined ? {} : { description }) });
     entry.restore(entry.draft.catch(() => null));
   };
   void sendWithDraft(entry)
@@ -62,7 +78,9 @@ function deliver(entry: QueuedSend): void {
       if (result.ok) {
         showSent(entry.id);
         entry.onSent();
-      } else undelivered(t(EMAIL_ERROR_KEYS[result.error]));
+        warnWhenSenderReplaced(entry, result);
+      } else if (result.error === "maybe-sent") undelivered(undefined, t(EMAIL_ERROR_KEYS[result.error]));
+      else undelivered(t(EMAIL_ERROR_KEYS[result.error]));
     })
     .catch((error: unknown) => {
       const { t, errorMessage } = currentText();

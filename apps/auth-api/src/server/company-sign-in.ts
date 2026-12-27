@@ -1,6 +1,8 @@
 import { MOBILE_COMPANY_SIGN_IN_RETURN } from "@openbot/contracts/company-sign-in";
+import type { CompanySignInSettings } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { isValidHostname, normalizeEmailAddress } from "@openbot/contracts/validation";
+import { sourceText } from "@openbot/i18n/source";
 import { Effect, Schema } from "effect";
 import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
 import { decodeBase64Url, deriveSecret, encodeBase64Url, hmacSha256, randomToken, sha256 } from "./crypto";
@@ -89,23 +91,6 @@ function invalid(message: string): CompanySignInError {
 
 function tooManySignInAttempts(): CompanySignInError {
   return new CompanySignInError(429, "rate_limited", "Too many sign-in attempts. Try again later.");
-}
-
-interface CompanySignInConnection {
-  issuer: string;
-  clientId: string;
-  domains: string[];
-  enabled: boolean;
-  testedAt: number;
-  scimTokenCreatedAt: number | null;
-}
-
-export interface CompanySignInSettings {
-  redirectUri: string;
-  scimUrl: string;
-  domainRecord: { name: string; value: string };
-  domainCheck: boolean;
-  connection: CompanySignInConnection | null;
 }
 
 export interface CompanySignInTestInput {
@@ -853,7 +838,7 @@ export class CompanySignInService {
       return yield* new CompanySignInError(
         403,
         "browser_extension_not_allowed",
-        "This browser extension cannot sign in to OpenBot.",
+        sourceText("error.auth.browserExtensionNotListed"),
       );
     }
     if (!TOKEN_PATTERN.test(input.clientChallenge)) {

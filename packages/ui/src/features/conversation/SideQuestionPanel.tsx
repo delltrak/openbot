@@ -1,4 +1,4 @@
-import type { InstalledSkill } from "@openbot/contracts/ipc";
+import type { AvatarColor, InstalledSkill } from "@openbot/contracts/ipc";
 import { ArrowUp, Button, MessageCircleQuestionMark, X } from "@openbot/ui";
 import type { AgentMessage, AgentProfile, ComposerMcpServer } from "@openbot/ui/data";
 import { AgentActivityIndicator, nextAgentActivityLabel } from "@openbot/ui/features/conversation/AgentActivity";
@@ -13,6 +13,7 @@ import type { JSX } from "@solidjs/web";
 import { For, onSettled, Show } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
 import { createComposerRowsResize } from "./createComposerRowsResize";
+import type { SendShortcut } from "./send-shortcut";
 
 export interface SideQuestionExchange {
   id: string;
@@ -25,6 +26,7 @@ export interface SideQuestionExchange {
 export interface SideQuestionPanelProps {
   agent: AgentProfile;
   bubbleStyle?: ChatBubbleStyle | undefined;
+  ownChatColor?: AvatarColor | undefined;
   agents: AgentProfile[];
   exchanges: readonly SideQuestionExchange[];
   skills?: InstalledSkill[] | undefined;
@@ -33,10 +35,12 @@ export interface SideQuestionPanelProps {
   error: string | null;
   draft: string;
   focusRequest: number;
+  sendShortcut?: SendShortcut | undefined;
   onDraftChange: (value: string) => void;
   onAsk: (question: string) => void;
   onClosePanel: () => void;
   onOpenLink: (url: string) => void;
+  mailLinks?: boolean | undefined;
   resizer?: JSX.Element;
   macWindowControls?: boolean | undefined;
   remoteContent?: boolean | undefined;
@@ -78,13 +82,14 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
     if (!question || asking()) return;
     props.onAsk(question);
   };
+  const bubbleStyle = () => props.bubbleStyle ?? "classic";
   const author = (message: AgentMessage) =>
     message.author === "you"
       ? ownMessageAuthor({
           name: t("chat.message.you"),
-          style: props.bubbleStyle ?? "classic",
+          style: bubbleStyle(),
           agent: props.agent,
-          chatColor: undefined,
+          chatColor: bubbleStyle() === "classic" ? undefined : props.ownChatColor,
         })
       : { kind: "agent" as const, name: props.agent.name, agent: props.agent };
   return (
@@ -133,6 +138,7 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
                     skills={props.skills}
                     onSelectAgent={() => undefined}
                     onOpenLink={props.onOpenLink}
+                    mailLinks={props.mailLinks}
                     onPreview={() => undefined}
                     onAttachmentAction={() => undefined}
                     macWindowControls={props.macWindowControls}
@@ -189,6 +195,7 @@ export function SideQuestionPanel(props: SideQuestionPanelProps) {
               ariaLabel={t("conversation.sideQuestion.placeholder")}
               disabled={false}
               focusRequest={props.focusRequest}
+              sendShortcut={props.sendShortcut}
               onSubmit={ask}
               onValueChange={props.onDraftChange}
             />

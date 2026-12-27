@@ -29,7 +29,7 @@ const FIRST_SYNC_MS = 180_000;
 const NEXT_PAGE_PREFETCH_MS = 3_000;
 const SETTLE_TRIES = 4;
 const SETTLE_WAIT_MS = 2_000;
-const THREAD_FILE = "email-threads.bin";
+const THREAD_FOLDER = "email-threads";
 
 async function fileExists(path: string): Promise<boolean> {
   return access(path).then(
@@ -254,18 +254,11 @@ async function main(): Promise<void> {
         return JSON.stringify({ folders: overview.folders.length, roles });
       });
 
-      await step("one-mailbox-limit", async () => {
+      await step("duplicate-mailbox", async () => {
         const second = await Effect.runPromise(
-          service.addAccount({
-            address: `second-${marker}@example.invalid`,
-            name: "OpenBot Smoke",
-            username: `second-${marker}@example.invalid`,
-            password: marker,
-            imap,
-            smtp,
-          }),
+          service.addAccount({ address, name: "OpenBot Smoke", username, password, imap, smtp }),
         );
-        if (second.ok || second.error !== "duplicate") throw new Error("a second mailbox was accepted");
+        if (second.ok || second.error !== "duplicate") throw new Error("the same mailbox was accepted twice");
         const overview = await Effect.runPromise(service.overview());
         if (overview.accounts.length !== 1) throw new Error("the account count is wrong");
         return JSON.stringify({ refused: second.error });
@@ -478,7 +471,8 @@ async function main(): Promise<void> {
       await step("thread-cache-restart", async () => {
         const before = await timedThread();
         await service.dispose();
-        if (!(await fileExists(join(directory, THREAD_FILE)))) throw new Error("the conversation cache was not saved");
+        if (!(await fileExists(join(directory, THREAD_FOLDER))))
+          throw new Error("the conversation cache was not saved");
         service = makeService();
         service.start();
         const after = await timedThread();
@@ -675,7 +669,7 @@ async function main(): Promise<void> {
       await step("email-off-deletes-cache", async () => {
         await timedThread();
         await Effect.runPromise(service.setSettings({ enabled: false }));
-        const kept = await fileExists(join(directory, THREAD_FILE));
+        const kept = await fileExists(join(directory, THREAD_FOLDER));
         await Effect.runPromise(service.setSettings({ enabled: true }));
         if (kept) throw new Error("turning Email off kept the conversation cache");
         return "deleted";
@@ -687,7 +681,7 @@ async function main(): Promise<void> {
         const removed = await Effect.runPromise(service.removeAccount({ accountId: accountId() }));
         if (!removed.ok) throw new Error(`remove failed: ${removed.error}`);
         await service.dispose();
-        if (await fileExists(join(directory, THREAD_FILE)))
+        if (await fileExists(join(directory, THREAD_FOLDER)))
           throw new Error("removing the mailbox kept the conversation cache");
         return "folder, tag and account removed";
       });

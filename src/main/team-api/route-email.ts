@@ -3,6 +3,7 @@ import type {
   EmailErrorCode,
   EmailListPage,
   EmailMessage,
+  EmailSendResult,
   EmailThread,
   EmailThreadSummary,
 } from "@openbot/contracts/ipc";
@@ -13,6 +14,8 @@ import {
   EMAIL_LINK_ROUTES,
   EMAIL_LINKS_CAPABILITY,
   EMAIL_ROUTES,
+  EMAIL_SEND_REFUSALS_CAPABILITY,
+  EMAIL_SENT_FROM_ROUTE,
   EMAIL_SENT_RECIPIENT_CAPABILITY,
   EMAIL_SIGNATURE_CARD_ROUTES,
   EMAIL_SIGNATURE_CARDS_CAPABILITY,
@@ -52,11 +55,23 @@ import type { TeamApiEmail } from "./dependencies";
 import { seesEveryMailbox, singleMailboxOverview, singleMailboxTemplates } from "./email-single-mailbox";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
-import { readJson, requireAdmin, WEBRTC_FRAME_BODY_BUDGET } from "./request-helpers";
+import {
+  fittedToFrame,
+  jsonBytes,
+  parsedInput,
+  readJson,
+  requireAdmin,
+  WEBRTC_FRAME_BODY_BUDGET,
+} from "./request-helpers";
 
 const DRAFT_PATHS: ReadonlySet<string> = new Set(Object.values(EMAIL_DRAFTS_ROUTES));
 const LINK_PATHS: ReadonlySet<string> = new Set(Object.values(EMAIL_LINK_ROUTES));
-const EMAIL_PATHS: ReadonlySet<string> = new Set([...Object.values(EMAIL_ROUTES), ...DRAFT_PATHS, ...LINK_PATHS]);
+const EMAIL_PATHS: ReadonlySet<string> = new Set([
+  ...Object.values(EMAIL_ROUTES),
+  ...DRAFT_PATHS,
+  ...LINK_PATHS,
+  EMAIL_SENT_FROM_ROUTE,
+]);
 const CARD_PATHS: ReadonlySet<string> = new Set(Object.values(EMAIL_SIGNATURE_CARD_ROUTES));
 const TEMPLATE_PATHS: ReadonlySet<string> = new Set([...Object.values(EMAIL_TEMPLATE_ROUTES), ...CARD_PATHS]);
 
@@ -74,14 +89,34 @@ const EMAIL_ERROR_STATUS: Record<EmailErrorCode, number> = {
   missing: 404,
   "too-large": 413,
   "files-gone": 409,
+  "sender-refused": 502,
+  "recipient-refused": 502,
+  "message-refused": 502,
+  busy: 502,
+  "maybe-sent": 502,
 };
 
-function parse<A>(decode: (value: unknown) => A, body: unknown): A {
-  try {
-    return decode(body);
-  } catch (error) {
-    throw new HttpError(400, error instanceof Error ? error.message : "Invalid email request.");
+function earlierSendError(code: EmailErrorCode): EmailErrorCode {
+  switch (code) {
+    case "sender-refused":
+    case "recipient-refused":
+    case "message-refused":
+    case "busy":
+      return "server";
+    case "maybe-sent":
+      return "timeout";
+    default:
+      return code;
   }
+}
+
+function sendResultFor(result: EmailSendResult, capabilities: ReadonlySet<string>): EmailSendResult {
+  if (result.ok || capabilities.has(EMAIL_SEND_REFUSALS_CAPABILITY)) return result;
+  return { ok: false, error: earlierSendError(result.error) };
+}
+
+function parse<A>(decode: (value: unknown) => A, body: unknown): A {
+  return parsedInput(decode, body, "Invalid email request.");
 }
 
 async function run<A>(operation: Effect.Effect<A, EmailError>): Promise<A> {
@@ -93,13 +128,8 @@ async function run<A>(operation: Effect.Effect<A, EmailError>): Promise<A> {
   }
 }
 
-function bytesOf(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value));
-}
-
 function fitted<A>(value: A): A {
-  if (bytesOf(value) > WEBRTC_FRAME_BODY_BUDGET) throw new HttpError(413, sourceText("error.email.tooLargeToSend"));
-  return value;
+  return fittedToFrame(value, sourceText("error.email.tooLargeToSend"));
 }
 
 function cursorAfter(dropped: readonly EmailThreadSummary[], folderPath: string): number | null {
@@ -110,24 +140,16 @@ function cursorAfter(dropped: readonly EmailThreadSummary[], folderPath: string)
 }
 
 function fittedList(page: EmailListPage, folderPath: string): EmailListPage {
-  let bytes = bytesOf(page);
+  let bytes = jsonBytes(page);
   if (bytes <= WEBRTC_FRAME_BODY_BUDGET) return page;
   const threads = [...page.threads];
   const dropped: EmailThreadSummary[] = [];
   while (threads.length > 1 && bytes > WEBRTC_FRAME_BODY_BUDGET) {
     const thread = threads.pop();
     if (thread) dropped.push(thread);
-    bytes -= bytesOf(thread) + 1;
+    bytes -= jsonBytes(thread) + 1;
   }
-  return fitted({ threads, next: cursorAfter(dropped, folderPath) ?? page.next });
-}
-
-function oldestIndex(messages: readonly EmailMessage[]): number {
-  return messages.reduce(
-    (oldest, message, index, all) =>
-      Date.parse(message.at) < Date.parse(all[oldest]?.at ?? message.at) ? index : oldest,
-    0,
-  );
+  return fitted({ ...page, threads, next: cursorAfter(dropped, folderPath) ?? page.next });
 }
 
 function withoutRich({ html: _html, inline: _inline, ...message }: EmailMessage): EmailMessage {
@@ -141,7 +163,7 @@ function oldestFirst(messages: readonly EmailMessage[]): number[] {
 }
 
 function fittedThread(thread: EmailThread): EmailThread {
-  let bytes = bytesOf(thread);
+  let bytes = jsonBytes(thread);
   if (bytes <= WEBRTC_FRAME_BODY_BUDGET) return thread;
   const messages = [...thread.messages];
   for (const index of oldestFirst(messages)) {
@@ -149,12 +171,12 @@ function fittedThread(thread: EmailThread): EmailThread {
     if (bytes <= WEBRTC_FRAME_BODY_BUDGET) break;
     if (!message?.html) continue;
     const plain = withoutRich(message);
-    bytes -= bytesOf(message) - bytesOf(plain);
+    bytes -= jsonBytes(message) - jsonBytes(plain);
     messages[index] = plain;
   }
   while (messages.length > 1 && bytes > WEBRTC_FRAME_BODY_BUDGET) {
-    const [dropped] = messages.splice(oldestIndex(messages), 1);
-    bytes -= bytesOf(dropped) + 1;
+    const [dropped] = messages.splice(oldestFirst(messages)[0] ?? 0, 1);
+    bytes -= jsonBytes(dropped) + 1;
   }
   return fitted({ ...thread, messages });
 }
@@ -219,7 +241,7 @@ export async function routeEmail(
     case EMAIL_ROUTES.apply:
       return json(200, await run(email.apply(parse(parseEmailChange, body))));
     case EMAIL_ROUTES.send:
-      return json(200, await run(email.send(parse(parseEmailSend, body))));
+      return json(200, sendResultFor(await run(email.send(parse(parseEmailSend, body))), capabilities));
     case EMAIL_DRAFTS_ROUTES.saveDraft:
       return json(200, await run(email.saveDraft(parse(parseEmailDraft, body))));
     case EMAIL_DRAFTS_ROUTES.deleteDraft:
@@ -257,6 +279,8 @@ export async function routeEmail(
       return json(200, await run(email.messageLink(parse(parseEmailMessageLink, body))));
     case EMAIL_LINK_ROUTES.locate:
       return json(200, fitted(await run(email.locate(parse(parseEmailLocate, body)))));
+    case EMAIL_SENT_FROM_ROUTE:
+      return json(200, await run(email.sentFrom(parse(parseEmailLocate, body))));
     case EMAIL_ROUTES.attachment:
       return sendEmailFile(response, await run(email.attachment(parse(parseEmailAttachment, body))));
   }

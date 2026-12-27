@@ -8,18 +8,12 @@ import {
 import { type AppTextKey, type AppTranslate, matchingSourceKeys, sourceTextValues } from "@openbot/i18n";
 import { currentText } from "@openbot/ui/text";
 
-export type {
-  McpServerConfig,
-  McpSignInState,
-  McpTestResult,
-} from "@openbot/contracts/ipc";
-export { isMcpHeaderName, mcpConfigErrors, mcpConfigIsValid, normalizeMcpConfig } from "@openbot/contracts/ipc";
-
 export type McpStatusVariant = "success-light" | "destructive-light" | "warning-light" | "secondary";
 
 export type McpFailureKind =
   | "sign-in"
   | "sign-in-app"
+  | "known-apps-only"
   | "refused"
   | "url"
   | "timeout"
@@ -31,12 +25,14 @@ const FAILURE_KINDS: Partial<Record<string, McpFailureKind>> = {
   "error.backend.mcpSignInRequired": "sign-in",
   "error.backend.mcpSignInOnHost": "sign-in",
   "error.backend.mcpSignInTimedOut": "sign-in",
+  "error.backend.mcpSignInReturnTaken": "sign-in",
   "error.backend.mcpSignInRefused": "sign-in",
   "error.mcp.signInOnHost": "sign-in",
   "error.backend.mcpSignInAppNeeded": "sign-in-app",
   "error.backend.mcpRegistrationUnavailable": "sign-in-app",
   "error.backend.mcpSignInNotAccepted": "refused",
   "error.backend.mcpSignInAccountRefused": "refused",
+  "error.backend.mcpSignInUnsavedAccountRefused": "refused",
   "error.backend.mcpServerHttpCredentials": "refused",
   "error.backend.mcpServerBearerKey": "refused",
   "error.backend.mcpRegistrationRefused": "refused",
@@ -49,8 +45,12 @@ const FAILURE_KINDS: Partial<Record<string, McpFailureKind>> = {
   "error.backend.mcpSignInResponseTimedOut": "timeout",
   "error.backend.mcpServerExited": "startup",
   "error.backend.mcpServerExitedWithOutput": "startup",
+  "error.backend.mcpServerExitedWithCode": "startup",
+  "error.backend.mcpServerExitedSilentlyWithCode": "startup",
   "error.backend.mcpServerDownloadFailed": "startup",
+  "error.backend.mcpServerCaFileUnusable": "startup",
   "error.backend.mcpCommandNotFound": "startup",
+  "error.backend.mcpPaperDesktopMissing": "startup",
   "error.backend.mcpRemoteBridge": "startup",
   "error.backend.mcpServerUnreachable": "unreachable",
   "error.backend.mcpServerBlocksNetwork": "unreachable",
@@ -60,6 +60,7 @@ const FAILURE_KINDS: Partial<Record<string, McpFailureKind>> = {
 const FAILURE_LABELS = {
   "sign-in": "mcp.status.signInNeeded",
   "sign-in-app": "mcp.status.signInAppNeeded",
+  "known-apps-only": "mcp.status.refused",
   refused: "mcp.status.refused",
   url: "mcp.status.checkUrl",
   timeout: "mcp.status.noAnswer",
@@ -71,6 +72,10 @@ const FAILURE_LABELS = {
 export function mcpFailureKind(sourceText: string): McpFailureKind {
   const key = matchingSourceKeys(sourceText)[0];
   return (key && FAILURE_KINDS[key]) || "other";
+}
+
+export function isMcpRegistrationRefused(sourceText: string): boolean {
+  return matchingSourceKeys(sourceText)[0] === "error.backend.mcpRegistrationRefused";
 }
 
 export function isMcpSignInOnHost(sourceText: string): boolean {
@@ -116,14 +121,9 @@ export function mcpSignInRecord(states: readonly McpSignInState[]): Record<strin
   return Object.fromEntries(states.map((state) => [state.mcpServerId, state]));
 }
 
-export function mcpTestMessage(test: McpTestState, t: AppTranslate, hostName?: string | undefined): string {
+export function mcpTestMessage(test: McpTestState, t: AppTranslate): string {
   if (test.status === "testing") return t("common.connecting");
-  if (test.status === "signing-in") {
-    const count = MCP_SIGN_IN_TIMEOUT_MS / 60_000;
-    return hostName
-      ? t("mcp.panel.signInWaitingOn", { count, host: hostName })
-      : t("mcp.panel.signInWaiting", { count });
-  }
+  if (test.status === "signing-in") return t("mcp.panel.signInWaiting", { count: MCP_SIGN_IN_TIMEOUT_MS / 60_000 });
   if (test.status === "failed") return test.error;
   if (listsNoTools(test)) return t("mcp.test.noTools");
   return t("mcp.test.connected", { count: test.toolCount });

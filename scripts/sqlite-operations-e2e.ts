@@ -9,6 +9,7 @@ import { AgentMemoryStore } from "../src/backend/agent-memory-store";
 import { AgentRoutineStore } from "../src/backend/agent-routine-store";
 import { AgentStore } from "../src/backend/agent-store";
 import { checkDatabaseIntegrityInWorker } from "../src/backend/database/database-check-worker";
+import { FIRST_RETENTION_PRUNE_CURSOR, type RetentionPruneCursor } from "../src/backend/database/retention-pruner";
 import { withTransaction } from "../src/backend/database/sqlite-transaction";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { openHarnessDatabase, seedEveryTable } from "../src/backend/migration-harness";
@@ -168,7 +169,8 @@ async function scale(_root: string, database: OpenBotDatabase, store: AgentStore
     assert.deepEqual(database.readConversationMessages(agentId, threadId, [deleted.id]), []);
     profile?.phase("cleared history");
   }
-  if (!benchmark) database.pruneRetention();
+  let pruneCursor: RetentionPruneCursor | null = benchmark ? null : FIRST_RETENTION_PRUNE_CURSOR;
+  while (pruneCursor) pruneCursor = database.pruneRetentionBatch(pruneCursor).next;
   assert.equal(
     database.readConversationMessages(agentId, threadId, ["m13"])[0]?.text,
     benchmark ? "Reply 35" : "Reply 1",
@@ -362,6 +364,27 @@ if (!benchmark)
       ["m1", "m2", "m3", "m4"],
     );
     assert.deepEqual(database.readConversationRecoveryMessages("other", threadId), []);
+    const settled = pending.map((entry): ConversationMessage => {
+      if (entry.questionPrompt)
+        return { ...entry, questionPrompt: { ...entry.questionPrompt, resolution: { status: "expired" } } };
+      if (entry.nearPayment) return { ...entry, nearPayment: { ...entry.nearPayment, state: "uncertain" } };
+      if (entry.subagents)
+        return { ...entry, subagents: entry.subagents.map((task) => ({ ...task, status: "completed" })) };
+      return { ...entry, status: "streaming" };
+    });
+    database.persistConversationChanges({
+      agentId: agent.id,
+      threadId,
+      activeTurnId: null,
+      changedMessages: [{ ...reply, status: "interrupted" }, ...settled],
+      eventType: "conversation.snapshot-updated",
+    });
+    assert.deepEqual(
+      database.readConversationRecoveryMessages(agent.id, threadId).map((row) => row.id),
+      ["m5"],
+    );
+    database.deleteThreadHistory({ agentId: agent.id, threadId });
+    assert.deepEqual(database.readConversationRecoveryMessages(agent.id, threadId), []);
   });
 if (!benchmark) await exercise("settings", settings);
 if (!benchmark) await exercise("automation", automation);

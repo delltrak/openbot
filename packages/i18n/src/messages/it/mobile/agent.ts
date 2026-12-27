@@ -61,6 +61,8 @@ export const messages = {
   "mobile.agent.menu.actionFailed": "Il server non è riuscito a eseguire questa azione. Prova di nuovo.",
   "mobile.agent.menu.deleteTitle": "Vuoi eliminare {name}?",
   "mobile.agent.menu.deleteBody": "Questo rimuove l'agente da questo server.",
+  "mobile.agent.menu.deleteBodyWithProviderHistory":
+    "Questo rimuove dall’app l’agente e la sua conversazione OpenBot. Coda, memorie, routine e workspace dell’agente vengono eliminati. Viene eliminata anche la cronologia delle sue chat salvata dal provider CLI collegato. Codex archivia soltanto le sue chat e parte della cronologia del provider può restare.",
   "mobile.agent.menu.markRead": "Segna come letta",
   "mobile.agent.menu.markUnread": "Segna come da leggere",
   "mobile.agent.menu.mute": "Silenzia",
@@ -162,8 +164,8 @@ export const messages = {
   "mobile.agent.info.skillsUnsupported": "Questo host non supporta le skill. Aggiorna OpenBot sull’host.",
   "mobile.agent.info.noSkills": "Non ci sono ancora skill.",
   "mobile.agent.info.skillsManaged": "Le skill di questo agente sono gestite sull'host.",
-  "mobile.agent.info.skillsAddOnComputer":
-    "Usa + per creare una skill con questo agente. Aggiungi le skill del marketplace in OpenBot su un computer o nell'app web.",
+  "mobile.agent.info.skillsAddInMarketplace":
+    "Usa + per creare una skill con questo agente. Aggiungi altre skill dal Marketplace.",
   "mobile.agent.info.filesUnsupported": "Questo host non supporta la gestione dei file. Aggiorna OpenBot sull’host.",
   "mobile.agent.info.memoryGone": "Questa memoria non esiste più.",
   "mobile.agent.info.routineGone": "Questa routine non esiste più.",
@@ -201,6 +203,8 @@ export const messages = {
   "mobile.agent.record.saveFailed": "Salvataggio delle modifiche non riuscito. Prova di nuovo.",
   "mobile.agent.record.testFailed": "Impossibile avviare l’esecuzione di prova.",
   "mobile.agent.record.memory": "Memoria",
+  "mobile.agent.record.memoryTooLong":
+    "Accorcia la memoria a {limit} caratteri o dividila in più memorie. Una memoria più lunga non viene salvata.",
   "mobile.agent.record.deleteMemoryTitle": "Vuoi eliminare la memoria?",
   "mobile.agent.record.deleteMemoryBody": "La memoria sarà rimossa.",
   "mobile.agent.record.deleteMemory": "Elimina la memoria",
@@ -218,6 +222,8 @@ export const messages = {
   "mobile.agent.trigger.monthlyDescription": "Ogni mese in un giorno scelto",
   "mobile.agent.trigger.yearlyDescription": "Ogni anno in una data scelta",
   "mobile.agent.trigger.customDescription": "Secondo una pianificazione cron",
+  "mobile.agent.trigger.interval": "Intervallo",
+  "mobile.agent.trigger.intervalDescription": "A intervalli fissi",
   "mobile.agent.trigger.webhookDescription": "Ogni volta che questo webhook riceve una richiesta",
   "mobile.agent.record.eventType": "Categoria dell’evento",
   "mobile.agent.record.eventTypePlaceholder": "build.completed",
@@ -305,6 +311,20 @@ export const messages = {
   "mobile.agent.record.lateMonthDay": "Se un mese non ha il giorno {day}, viene saltato.",
   "mobile.agent.record.cronHint":
     "Cinque campi: minuto, ora, giorno del mese, mese e giorno della settimana. Per esempio, 0 9 * * 1-5 viene eseguito alle 9:00 nei giorni feriali.",
+  "mobile.agent.record.intervalMinutes": {
+    one: "Una volta al minuto",
+    other: "Una volta ogni {count} minuti",
+  },
+  "mobile.agent.record.intervalHours": {
+    one: "Una volta all’ora",
+    other: "Una volta ogni {count} ore",
+  },
+  "mobile.agent.record.intervalDays": {
+    one: "Una volta al giorno",
+    other: "Una volta ogni {count} giorni",
+  },
+  "mobile.agent.record.intervalFirstRun": "Prima esecuzione: {start}",
+  "mobile.agent.record.intervalStarted": "Inizio: {start}",
   "mobile.agent.record.problem.invalidDate": "In questo mese quel giorno non esiste.",
   "mobile.agent.record.problem.cronRequired": "Inserisci un’espressione cron.",
   "mobile.agent.record.problem.cronTooLong": "L’espressione cron è troppo lunga.",
@@ -369,6 +389,8 @@ export const messages = {
   "mobile.agent.runtime.accountApiKey": "Chiave API",
   "mobile.agent.runtime.accountUnsupported":
     "Questo host non può modificare l'account dell'agente da un dispositivo remoto.",
+  "mobile.agent.record.model.agent": "Come l’agente ({model}, {effort})",
+  "mobile.agent.record.model.own": "Altro modello",
   "mobile.agent.runtime.model": "Modello",
   "mobile.agent.runtime.reasoning": "Ragionamento",
   "mobile.agent.runtime.effort.none": "Nessuno",
@@ -380,6 +402,7 @@ export const messages = {
   "mobile.agent.runtime.effort.max": "Massimo",
   "mobile.agent.runtime.effort.ultra": "Ultra",
   "mobile.agent.runtime.effort.persistent": "Persistente",
+  "mobile.agent.runtime.effortFixed": "{effort}, fissato da {provider}",
   "mobile.agent.runtime.loadingModels": "Sto caricando i modelli…",
   "mobile.agent.runtime.noModels": "Per questo provider non ci sono modelli disponibili.",
   "mobile.agent.runtime.searchModels": "Cerca modelli",
@@ -391,6 +414,9 @@ export const messages = {
   "mobile.agent.runtime.usageLimit": "Limite di utilizzo raggiunto",
   "mobile.agent.runtime.usageLimitWindow": "Limite ({window})",
   "mobile.agent.runtime.usageLimitResets": "{limit} · Si azzera il {time}",
+  "mobile.agent.runtime.pendingWait":
+    "Questo modello inizia quando il lavoro attuale dell’agente finisce, anche nei thread laterali. Fino ad allora i nuovi messaggi aspettano.",
+  "mobile.agent.runtime.keepCurrent": "Mantieni il modello attuale",
   "mobile.agent.access.title": "Accesso",
   "mobile.agent.access.label": "Accesso dell’agente",
   "mobile.agent.access.workspace": "Limitato al workspace",
@@ -399,7 +425,7 @@ export const messages = {
   "mobile.agent.access.autoApproveLocked": "Su questo host è attiva la modalità Turbo: ogni agente approva da solo.",
   "mobile.agent.access.workspaceNote": "L'agente lavora nel suo workspace e nella cartella condivisa sull'host.",
   "mobile.agent.access.askNote":
-    "L'agente ti chiede prima di usare un tool di OpenBot o pubblicare un sito, e quando il suo provider chiede un'approvazione.",
+    "L'agente ti chiede prima di azioni delicate, come pubblicare un sito, e quando il suo provider chiede un'approvazione.",
   "mobile.agent.access.fullNote": "L'agente agisce senza chiedere, tranne per le domande che ti pone.",
   "mobile.agent.access.fullTitle": "Dare accesso completo a questo agente?",
   "mobile.agent.access.askTitle": "Far lavorare questo agente fuori dal suo workspace?",
@@ -425,8 +451,13 @@ export const messages = {
   "mobile.agent.backupModels.intro":
     "Quando {model} raggiunge il limite di utilizzo prima che {name} inizi a scrivere, {name} ti chiede quale modello usare.",
   "mobile.agent.backupModels.introAutomatic":
-    "Quando {model} raggiunge il limite di utilizzo o di spesa, {name} passa al primo modello disponibile nell'ordine. {name} cambia modello anche quando {model} fallisce per un errore del provider prima che {name} inizi a scrivere.",
+    "Quando {model} raggiunge il limite di utilizzo o di spesa, {name} passa al primo modello disponibile nell'ordine. {name} può cambiare modello anche quando {model} fallisce per un errore del provider.",
+  "mobile.agent.backupModels.introLowUsage":
+    "Quando a {model} resta {percent} o meno di un limite di utilizzo, {name} inizia il messaggio successivo con il primo modello disponibile nell'ordine. Torna a {model} dopo il ripristino. {name} può cambiare modello anche quando {model} fallisce per un errore del provider.",
   "mobile.agent.backupModels.ask": "Chiedi prima di cambiare",
+  "mobile.agent.backupModels.switchAt": "Cambia a",
+  "mobile.agent.backupModels.switchAtLimit": "Al limite",
+  "mobile.agent.backupModels.switchAtPercent": "{percent} rimasto",
   "mobile.agent.backupModels.order": "Ordine",
   "mobile.agent.backupModels.empty": "Nessun ordine impostato. {name} propone ogni modello disponibile.",
   "mobile.agent.backupModels.add": "Aggiungi modello di riserva",
@@ -444,7 +475,7 @@ export const messages = {
     "Se un limite di utilizzo ferma {name} dopo l'inizio del lavoro, {name} continua lo stesso lavoro con il primo modello disponibile nell'ordine. Torna a {model} quando il limite termina, o 10 minuti dopo un errore del provider.",
   "mobile.agent.busyMessage.label": "Mentre lavora",
   "mobile.agent.busyMessage.footer":
-    "Cosa fa un tuo messaggio, o quello di un altro agente, quando arriva mentre l'agente lavora. Accoda lo tiene finché il turno non finisce. Indirizza lo consegna all'agente durante il turno.",
+    "Cosa fa un tuo messaggio, o quello di un altro agente, quando arriva mentre l'agente lavora. Accoda lo tiene finché il turno non finisce. Indirizza lo consegna all'agente durante il turno. Mentre l'agente lavora alla richiesta di un altro agente, il tuo messaggio resta in coda.",
   "mobile.agent.busyMessage.queue": "Accoda",
   "mobile.agent.busyMessage.steer": "Indirizza",
   "mobile.agent.busyMessage.hostDefaultQueue": "Predefinita dell'host (Accoda)",
@@ -608,7 +639,10 @@ export const messages = {
   "mobile.agent.usage.tokenCount": "{tokens} token",
   "mobile.agent.usage.noDailyCost": "In questo intervallo non ci sono stime giornaliere della spesa.",
   "mobile.agent.usage.noDailyTokens": "In questo intervallo non risulta alcun consumo giornaliero di token.",
-  "mobile.agent.usage.selectedDay": "{date} · {sessions} sessioni · {tokens} token · {cost}",
+  "mobile.agent.usage.selectedDay": {
+    one: "{date} · {sessions} sessione · {tokens} token · {cost}",
+    other: "{date} · {sessions} sessioni · {tokens} token · {cost}",
+  },
   "mobile.agent.usage.selectDay": "Seleziona un giorno per vedere i suoi totali.",
   "mobile.agent.usage.tryOtherRange": "Prova un altro intervallo di date per vedere l’attività precedente.",
   "mobile.agent.usage.activity": "Attività",
@@ -857,7 +891,7 @@ export const messages = {
     "I messaggi di questa chat vengono eliminati e l'agente li dimentica. La sua configurazione resta.",
   "mobile.agent.deleteHistory.confirmTitle": "Eliminare la cronologia della chat con {name}?",
   "mobile.agent.deleteHistory.confirmBody":
-    "Tutti i messaggi e i file di questa chat vengono eliminati da OpenBot e l'agente li dimentica. Non puoi annullare. Thread secondari, istruzioni, modello, strumenti, memorie, spazio di lavoro e browser non cambiano.",
+    "Tutti i messaggi e i file di questa chat vengono eliminati da OpenBot e l'agente li dimentica. Non puoi annullare. Thread secondari, istruzioni, modello, strumenti, memorie, spazio di lavoro e browser non cambiano. OpenBot elimina anche la cronologia salvata dal provider CLI. Una parte può restare: Codex archivia soltanto le sue chat, alcuni provider non possono eliminare la propria e un server con una versione precedente la conserva.",
   "mobile.agent.deleteHistory.confirm": "Elimina cronologia",
   "mobile.agent.deleteHistory.failed": "Impossibile eliminare la cronologia",
   "mobile.agent.deleteHistory.failedBody": "L'host non ha potuto eliminare la cronologia.",

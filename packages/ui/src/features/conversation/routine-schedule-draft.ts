@@ -8,10 +8,14 @@ import {
   type RoutineClock,
   type RoutineDraftKind,
   type RoutineHoursWindow,
+  type RoutineIntervalDraft,
   type RoutineScheduleDraft,
   routineDateKey,
   routineHourlyMinute,
+  routineIntervalStarted,
+  routineIntervalStartFormat,
   routineRunsPerDay,
+  routineTimeMinutes,
   sameRoutineDays,
 } from "@openbot/team-client/routine-schedule-draft";
 import { currentText } from "../../text";
@@ -20,7 +24,7 @@ import {
   type RoutineSelectOption,
   type RoutineText,
   routineClockText,
-  routineTimeMinutes,
+  routineScheduleSummary,
   routineWeekdayText,
 } from "./routine-schedule-ui";
 
@@ -28,17 +32,12 @@ export {
   isRoutineDraftKind,
   parseRoutineDateKey,
   ROUTINE_EVERY_DAY,
-  ROUTINE_EVERY_HOURS,
   ROUTINE_WORKDAYS,
   type RoutineClock,
   type RoutineDraftKind,
   type RoutineHoursWindow,
   type RoutineScheduleDraft,
   routineDateKey,
-  routineHourlyCron,
-  routineHourlyMinute,
-  routineRunsPerDay,
-  routineYearlyDaysInMonth,
   switchDraftKind,
   toggleRoutineDay,
 } from "@openbot/team-client/routine-schedule-draft";
@@ -58,6 +57,27 @@ export const ROUTINE_DRAFT_KINDS: RoutineDraftKindOption[] = [
   { value: "custom", label: "routine.kind.custom" },
 ];
 
+const ROUTINE_INTERVAL_KIND: RoutineDraftKindOption = { value: "interval", label: "routine.kind.interval" };
+
+export function routineDraftKindOptions(
+  draft: RoutineScheduleDraft,
+  kinds: RoutineDraftKindOption[],
+): RoutineDraftKindOption[] {
+  return draft.kind === "interval" ? [...kinds, ROUTINE_INTERVAL_KIND] : kinds;
+}
+
+export function routineIntervalStartText(
+  draft: RoutineIntervalDraft,
+  now: Date,
+  timeZone: string | undefined,
+  text: RoutineText = currentText(),
+): string {
+  const start = text.format.date(new Date(draft.anchorAt), routineIntervalStartFormat(timeZone));
+  return routineIntervalStarted(draft, now)
+    ? text.t("routine.picker.intervalStarted", { start })
+    : text.t("routine.picker.intervalFirstRun", { start });
+}
+
 export function routineMonthDayOptions(text: RoutineText = currentText()): RoutineSelectOption[] {
   return Array.from({ length: 31 }, (_, index) => ({
     value: String(index + 1),
@@ -72,14 +92,12 @@ export function routineEveryHoursOptions(text: RoutineText = currentText()): Rou
   }));
 }
 
-const sameDays = sameRoutineDays;
-
 type RoutineNamedDaySet = "everyDay" | "weekdays" | "weekends";
 
 function routineNamedDaySet(days: number[]): RoutineNamedDaySet | null {
-  if (sameDays(days, ROUTINE_EVERY_DAY)) return "everyDay";
-  if (sameDays(days, ROUTINE_WORKDAYS)) return "weekdays";
-  if (sameDays(days, [0, 6])) return "weekends";
+  if (sameRoutineDays(days, ROUTINE_EVERY_DAY)) return "everyDay";
+  if (sameRoutineDays(days, ROUTINE_WORKDAYS)) return "weekdays";
+  if (sameRoutineDays(days, [0, 6])) return "weekends";
   return null;
 }
 
@@ -195,22 +213,20 @@ export function routineDateChipLabel(value: string, today: Date, text: RoutineTe
     : text.format.date(date, { month: "short", day: "numeric", year: "numeric" });
 }
 
-const YEARLY_CALENDAR_YEAR = ROUTINE_YEARLY_CALENDAR_YEAR;
-
 export function routineYearlyDateKey(month: number, day: number): string {
-  return routineDateKey(new Date(YEARLY_CALENDAR_YEAR, month - 1, day));
+  return routineDateKey(new Date(ROUTINE_YEARLY_CALENDAR_YEAR, month - 1, day));
 }
 
 export function isRoutineYearlyCalendarYear(date: Date): boolean {
-  return date.getFullYear() === YEARLY_CALENDAR_YEAR;
+  return date.getFullYear() === ROUTINE_YEARLY_CALENDAR_YEAR;
 }
 
 export function routineYearlyCalendarDate(month: number, day: number): Date {
-  return new Date(YEARLY_CALENDAR_YEAR, month, day);
+  return new Date(ROUTINE_YEARLY_CALENDAR_YEAR, month, day);
 }
 
 function monthDate(month: number): Date {
-  return new Date(YEARLY_CALENDAR_YEAR, month >= 1 && month <= 12 ? month - 1 : 0, 1);
+  return new Date(ROUTINE_YEARLY_CALENDAR_YEAR, month >= 1 && month <= 12 ? month - 1 : 0, 1);
 }
 
 export function routineMonthName(month: number, text: RoutineText = currentText()): string {
@@ -277,6 +293,8 @@ export function routineDraftSummary(draft: RoutineScheduleDraft, text: RoutineTe
       });
     case "custom":
       return t("routine.draftSummary.custom", { expression: draft.expression });
+    case "interval":
+      return routineScheduleSummary(draft, false, text);
   }
 }
 

@@ -3,9 +3,16 @@ import {
   EMAIL_SECURITY,
   type EmailDetectResult,
   type EmailSecurity,
-  type EmailServer,
   isEmailAddress,
 } from "@openbot/contracts/ipc";
+import {
+  DEFAULT_IMAP_DRAFT,
+  DEFAULT_SMTP_DRAFT,
+  EMAIL_PROVIDER_NAMES,
+  type EmailServerDraft,
+  emailServerDraft,
+  emailServerOf,
+} from "@openbot/team-client/email-server-draft";
 import {
   Button,
   ChevronDown,
@@ -19,36 +26,23 @@ import {
   SelectValue,
 } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
-import { createSignal, createStore, createUniqueId, Show } from "solid-js";
-import { EMAIL_ERROR_KEYS, EMAIL_PROVIDER_NAMES, type EmailModel } from "./email-model";
-
-interface ServerDraft {
-  host: string;
-  port: string;
-  security: EmailSecurity;
-}
+import { EMAIL_ERROR_KEYS } from "@openbot/user-errors/email";
+import { createEffect, createSignal, createStore, createUniqueId, Show, untrack } from "solid-js";
+import type { EmailConnectDraft, EmailModel } from "./email-model";
 
 interface ConnectDraft {
   address: string;
   password: string;
   username: string;
-  imap: ServerDraft;
-  smtp: ServerDraft;
+  imap: EmailServerDraft;
+  smtp: EmailServerDraft;
 }
 
+const CONNECT_ERROR_KEYS = { ...EMAIL_ERROR_KEYS, "app-password": "error.email.appPasswordRefused" } as const;
 const SECURITY_OPTIONS: EmailSecurity[] = [...EMAIL_SECURITY];
-const DEFAULT_IMAP: ServerDraft = { host: "", port: "993", security: "tls" };
-const DEFAULT_SMTP: ServerDraft = { host: "", port: "465", security: "tls" };
 
-function serverDraft(server: EmailServer): ServerDraft {
-  return { host: server.host, port: String(server.port), security: server.security };
-}
-
-function serverOf(draft: ServerDraft): EmailServer | null {
-  const host = draft.host.trim();
-  const port = Number(draft.port.trim());
-  if (host === "" || !Number.isInteger(port) || port < 1 || port > EMAIL_LIMITS.port) return null;
-  return { host, port, security: draft.security };
+function sameServer(left: EmailServerDraft, right: EmailServerDraft): boolean {
+  return left.host.trim() === right.host && left.port === right.port && left.security === right.security;
 }
 
 function SecuritySelect(props: {
@@ -81,9 +75,9 @@ function SecuritySelect(props: {
 
 function ServerFields(props: {
   label: string;
-  value: ServerDraft;
+  value: EmailServerDraft;
   disabled: boolean;
-  onChange: (change: Partial<ServerDraft>) => void;
+  onChange: (change: Partial<EmailServerDraft>) => void;
   mount: HTMLElement | undefined;
 }) {
   const { t } = useText();
@@ -129,17 +123,19 @@ export function ConnectAccount(props: {
 }) {
   const { t } = useText();
   const errorId = `email-connect-error-${createUniqueId()}`;
+  const model = untrack(() => props.model);
+  const kept = model.connectDraft();
   const [draft, setDraft] = createStore<ConnectDraft>({
-    address: "",
+    address: kept?.address ?? "",
     password: "",
-    username: "",
-    imap: { ...DEFAULT_IMAP },
-    smtp: { ...DEFAULT_SMTP },
+    username: kept?.username ?? "",
+    imap: { ...(kept?.imap ?? DEFAULT_IMAP_DRAFT) },
+    smtp: { ...(kept?.smtp ?? DEFAULT_SMTP_DRAFT) },
   });
-  const [detected, setDetected] = createSignal<EmailDetectResult | null>(null);
-  const [detectedFor, setDetectedFor] = createSignal("");
+  const [detected, setDetected] = createSignal<EmailDetectResult | null>(kept?.detected ?? null);
+  const [detectedFor, setDetectedFor] = createSignal(kept?.detectedFor ?? "");
   const [detecting, setDetecting] = createSignal(false);
-  const [servers, setServers] = createSignal(false);
+  const [servers, setServers] = createSignal(kept?.servers ?? false);
   const [checking, setChecking] = createSignal(false);
   const [error, setError] = createSignal("");
 
@@ -147,8 +143,8 @@ export function ConnectAccount(props: {
   const ready = () => detectedFor() !== "" && detectedFor() === address() && !detecting();
   const oauthOnly = () => ready() && detected()?.auth === "oauth-only";
   const appPassword = () => ready() && detected()?.auth === "app-password";
-  const imap = () => serverOf(draft.imap);
-  const smtp = () => serverOf(draft.smtp);
+  const imap = () => emailServerOf(draft.imap);
+  const smtp = () => emailServerOf(draft.smtp);
   const canConnect = () =>
     ready() && !oauthOnly() && draft.password !== "" && imap() !== null && smtp() !== null && !checking();
   const found = () => {
@@ -157,6 +153,31 @@ export function ConnectAccount(props: {
     const provider = result.providerId === null ? undefined : EMAIL_PROVIDER_NAMES[result.providerId];
     return provider ? t("email.connect.found", { provider }) : t("email.connect.foundServer");
   };
+
+  const canDetectAgain = () => {
+    const result = detected();
+    return (
+      (!result?.imap || !result.smtp) &&
+      sameServer(draft.imap, DEFAULT_IMAP_DRAFT) &&
+      sameServer(draft.smtp, DEFAULT_SMTP_DRAFT)
+    );
+  };
+
+  createEffect(
+    (): EmailConnectDraft => {
+      const settled = !detecting() && !canDetectAgain();
+      return {
+        address: draft.address,
+        username: draft.username,
+        imap: { ...draft.imap },
+        smtp: { ...draft.smtp },
+        detected: settled ? detected() : null,
+        detectedFor: settled ? detectedFor() : "",
+        servers: servers(),
+      };
+    },
+    (next) => model.keepConnectDraft(next),
+  );
 
   const detect = async () => {
     const typed = address();
@@ -169,8 +190,8 @@ export function ConnectAccount(props: {
     setDetecting(false);
     setDetected(result);
     setDraft((current) => {
-      current.imap = result?.imap ? serverDraft(result.imap) : { ...DEFAULT_IMAP };
-      current.smtp = result?.smtp ? serverDraft(result.smtp) : { ...DEFAULT_SMTP };
+      current.imap = result?.imap ? emailServerDraft(result.imap) : { ...DEFAULT_IMAP_DRAFT };
+      current.smtp = result?.smtp ? emailServerDraft(result.smtp) : { ...DEFAULT_SMTP_DRAFT };
     });
     if (!result?.imap || !result.smtp) setServers(true);
   };
@@ -192,10 +213,11 @@ export function ConnectAccount(props: {
     });
     setChecking(false);
     if (code === null) {
+      model.keepConnectDraft(null);
       props.onDone?.();
       return;
     }
-    setError(code === "duplicate" ? t("email.connect.taken", { address: typed }) : t(EMAIL_ERROR_KEYS[code]));
+    setError(code === "duplicate" ? t("email.connect.taken", { address: typed }) : t(CONNECT_ERROR_KEYS[code]));
   };
 
   return (

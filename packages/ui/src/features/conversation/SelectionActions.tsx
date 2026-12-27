@@ -24,6 +24,7 @@ import { Portal } from "@solidjs/web";
 import type { Element as SolidElement } from "solid-js";
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import { useText } from "../../text";
+import type { TooltipPosition, TooltipRect } from "./AnchoredTooltip";
 
 const MESSAGE_TEXT_SELECTOR = "[data-selection-message-id]";
 const FILE_TEXT_SELECTOR = "[data-selection-file-quote]";
@@ -43,21 +44,6 @@ export interface MessageTextSelection {
 
 export type QuoteShortcutModifier = "meta" | "ctrl";
 
-export interface SelectionRect {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-  width: number;
-  height: number;
-}
-
-export interface SelectionActionsPosition {
-  top: number;
-  left: number;
-  placement: "top" | "bottom";
-}
-
 export function messageTextSelection(selection: Selection | null): MessageTextSelection | null {
   if (selection?.rangeCount !== 1 || selection.isCollapsed) return null;
   const range = selection.getRangeAt(0);
@@ -75,10 +61,10 @@ export function messageTextSelection(selection: Selection | null): MessageTextSe
 }
 
 export function selectionActionsPosition(
-  rects: SelectionRect[],
-  toolbar: Pick<SelectionRect, "width" | "height">,
+  rects: TooltipRect[],
+  toolbar: Pick<TooltipRect, "width" | "height">,
   viewport: { width: number; height: number },
-): SelectionActionsPosition {
+): TooltipPosition {
   const firstLine = rects[0];
   const lastLine = rects[rects.length - 1];
   if (!firstLine || !lastLine) return { top: VIEWPORT_MARGIN, left: VIEWPORT_MARGIN, placement: "bottom" };
@@ -121,8 +107,8 @@ export function MessageSelectionActions(props: {
   const [documentHolds, setDocumentHolds] = createSignal(true);
   let lastContextKey: string | undefined;
 
-  const clearSelection = () => {
-    if (!selection()) return;
+  const clearSelection = (active = selection()) => {
+    if (!active) return;
     setSelection(null);
     clearPersistentHighlight();
   };
@@ -155,17 +141,10 @@ export function MessageSelectionActions(props: {
   };
 
   createEffect(
-    () => props.contextKey,
-    (contextKey) => {
-      if (lastContextKey !== undefined && contextKey !== lastContextKey) clearSelection();
+    () => ({ contextKey: props.contextKey, disabled: props.disabled, active: selection() }),
+    ({ contextKey, disabled, active }) => {
+      if (disabled || (lastContextKey !== undefined && contextKey !== lastContextKey)) clearSelection(active);
       lastContextKey = contextKey;
-    },
-  );
-
-  createEffect(
-    () => props.disabled && selection(),
-    (active) => {
-      if (active) clearSelection();
     },
   );
 
@@ -254,8 +233,8 @@ export function SelectionActionsBar(props: {
   const [expanded, setExpanded] = createSignal(false);
   const [mode, setMode] = createSignal<"idle" | "sending" | "error">("idle");
   const [lastInstruction, setLastInstruction] = createSignal("");
-  const [position, setPosition] = createSignal<SelectionActionsPosition | null>(null);
-  const [highlightRects, setHighlightRects] = createSignal<SelectionRect[]>([]);
+  const [position, setPosition] = createSignal<TooltipPosition | null>(null);
+  const [highlightRects, setHighlightRects] = createSignal<TooltipRect[]>([]);
   const [barWidth, setBarWidth] = createSignal<number | null>(null);
   const [typingWidth, setTypingWidth] = createSignal<number | null>(null);
   let bar: HTMLDivElement | undefined;
@@ -287,9 +266,7 @@ export function SelectionActionsBar(props: {
 
   const updateGeometry = () => {
     if (!bar || !props.selection.range.startContainer.isConnected) return;
-    const rects = Array.from(props.selection.range.getClientRects())
-      .map(rectValue)
-      .filter((rect) => rect.width > 0);
+    const rects = Array.from(props.selection.range.getClientRects()).filter((rect) => rect.width > 0);
     if (rects.length === 0) return;
     setHighlightRects(rects);
     const bounds = bar.getBoundingClientRect();
@@ -676,11 +653,13 @@ function lineBreaks(value: string): number {
 function rangeIntersectsInteractiveContent(range: Range, root: HTMLElement): boolean {
   return Array.from(root.querySelectorAll(INTERACTIVE_SELECTOR)).some((element) => {
     if (element.matches(SELECTABLE_INLINE_SELECTOR)) return false;
-    try {
-      return range.intersectsNode(element);
-    } catch {
+    if (
+      root.matches(MESSAGE_TEXT_SELECTOR) &&
+      element.matches(".message-citation, .message-citation-mark, .message-reference-chip") &&
+      !element.contains(range.commonAncestorContainer)
+    )
       return false;
-    }
+    return range.intersectsNode(element);
   });
 }
 
@@ -712,15 +691,4 @@ function clearPersistentHighlight(): void {
   } catch {
     return;
   }
-}
-
-function rectValue(rect: DOMRect): SelectionRect {
-  return {
-    top: rect.top,
-    right: rect.right,
-    bottom: rect.bottom,
-    left: rect.left,
-    width: rect.width,
-    height: rect.height,
-  };
 }

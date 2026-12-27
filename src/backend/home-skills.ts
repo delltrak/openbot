@@ -6,7 +6,7 @@ import { Effect, Option, Schema } from "effect";
 import { readSkillFrontmatter } from "./skill-frontmatter";
 
 export const HOME_SKILL_FOLDER = ".agents/skills";
-const MAX_HOME_SKILLS = 200;
+export const MAX_SESSION_HOME_SKILLS = 200;
 export const SKILL_OWNERSHIP_MARKER = ".openbot-managed.json";
 const MAX_SKILL_FILE_BYTES = 256 * 1024;
 
@@ -24,8 +24,8 @@ class HomeSkillReadFailed extends Schema.TaggedError<HomeSkillReadFailed>()("Hom
 const optionalRead = <A>(operation: () => Promise<A>) =>
   Effect.tryPromise({ try: operation, catch: (cause) => new HomeSkillReadFailed({ cause }) }).pipe(Effect.option);
 
-export function homeSkillRoot(home = homedir()): string {
-  return join(home, HOME_SKILL_FOLDER);
+export function homeSkillRoot(): string {
+  return join(homedir(), HOME_SKILL_FOLDER);
 }
 
 function isHomeSkillSlug(slug: string): boolean {
@@ -63,10 +63,11 @@ export const userSkillFolderNames = Effect.fn("HomeSkills.userFolderNames")(func
   return names;
 });
 
-export const listHomeSkills = Effect.fn("HomeSkills.list")(function* () {
+export const listHomeSkills = Effect.fn("HomeSkills.list")(function* (limit: number) {
   const root = homeSkillRoot();
   const skills: HomeSkill[] = [];
-  for (const slug of [...(yield* skillFolderNames(root))].slice(0, MAX_HOME_SKILLS)) {
+  for (const slug of yield* skillFolderNames(root)) {
+    if (skills.length >= limit) break;
     const directory = join(root, slug);
     const file = join(directory, "SKILL.md");
     const size = yield* optionalRead(() => stat(file));

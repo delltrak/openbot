@@ -31,6 +31,7 @@ import { ArrowLeft, Ellipsis, Trash2 as Trash } from "@/shared/ui/icons";
 import type { ChatTarget } from "../model/chat-target";
 
 const TITLE_PILL_MAX_WIDTH = 200;
+const EDGE_BELOW_STATUS_BAR = 82;
 
 interface ChatHeaderProps {
   target: ChatTarget;
@@ -38,10 +39,10 @@ interface ChatHeaderProps {
   foreground: ViewStyle["backgroundColor"];
   liquidGlassAvailable: boolean;
   topInset: number;
+  chatBackground?: string;
   onBack: () => void;
   needsAction?: boolean;
   channelBrowser?: { agentId: string; agentIds: readonly string[]; tabId?: string } | null;
-  accessibilityHidden?: boolean;
   title?: string;
   kicker?: string;
   actionsMenu?: { label: string; actions: MenuAction[]; onPressAction: (id: string) => void } | null;
@@ -55,10 +56,10 @@ export const ChatHeader = memo(function ChatHeader({
   foreground,
   liquidGlassAvailable,
   topInset,
+  chatBackground,
   onBack,
   needsAction = false,
   channelBrowser = null,
-  accessibilityHidden = false,
   title,
   kicker,
   actionsMenu,
@@ -371,6 +372,7 @@ export const ChatHeader = memo(function ChatHeader({
       moreButton(BAR_BUTTON_SIZE)
     );
 
+  const edgeHeight = topInset + EDGE_BELOW_STATUS_BAR;
   if (isIOS) {
     return (
       <>
@@ -378,14 +380,14 @@ export const ChatHeader = memo(function ChatHeader({
           <Stack.Toolbar.Button
             icon="chevron.backward"
             accessibilityLabel={t("common.back")}
-            hidden={splitDetailRoot || accessibilityHidden}
+            hidden={splitDetailRoot}
             onPress={goBack}
           />
         </Stack.Toolbar>
         {verticalBar ? null : (
           <Stack.Title asChild>
             <View className="flex-row" style={{ height: NATIVE_BAR_HEIGHT }}>
-              {accessibilityHidden ? null : titlePill}
+              {titlePill}
             </View>
           </Stack.Title>
         )}
@@ -395,40 +397,33 @@ export const ChatHeader = memo(function ChatHeader({
               icon="trash"
               accessibilityLabel={deleteAction.label}
               disabled={deleteAction.disabled}
-              hidden={accessibilityHidden}
               onPress={deleteAction.onPress}
             />
           ) : actionsMenu ? null : !verticalBar ? (
-            <Stack.Toolbar.View hidesSharedBackground hidden={accessibilityHidden || moreHidden}>
+            <Stack.Toolbar.View hidesSharedBackground hidden={moreHidden}>
               <View style={{ width: NATIVE_BAR_HEIGHT, height: NATIVE_BAR_HEIGHT }}>
                 {moreButton(NATIVE_BAR_HEIGHT)}
               </View>
             </Stack.Toolbar.View>
           ) : (
-            <Stack.Toolbar.Menu
-              icon="ellipsis"
-              accessibilityLabel={moreLabel}
-              hidden={accessibilityHidden || moreHidden}
-            >
+            <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel={moreLabel} hidden={moreHidden}>
               {attention ? <Stack.Toolbar.Badge style={{ backgroundColor: String(warning) }} /> : null}
               {toolbarMenuItems(moreActions, onMoreAction)}
             </Stack.Toolbar.Menu>
           )}
           {actionsMenu ? (
-            <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel={actionsMenu.label} hidden={accessibilityHidden}>
+            <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel={actionsMenu.label}>
               {toolbarMenuItems(actionsMenu.actions, actionsMenu.onPressAction)}
             </Stack.Toolbar.Menu>
           ) : null}
         </Stack.Toolbar>
         <SheetScrollEdgeEffect
-          style={{ height: topInset + 82, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
+          style={{ height: edgeHeight, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
         />
         {verticalBar ? (
           <View
             className="absolute z-20 flex-row justify-center"
             pointerEvents="box-none"
-            accessibilityElementsHidden={accessibilityHidden}
-            importantForAccessibility={accessibilityHidden ? "no-hide-descendants" : "auto"}
             style={{ top: barTop, left: insets.left + 16, right: insets.right + 16, height: BAR_BUTTON_SIZE }}
           >
             {titlePill}
@@ -438,15 +433,14 @@ export const ChatHeader = memo(function ChatHeader({
     );
   }
 
+  const barTopOffset = topInset + (splitShown ? NATIVE_BAR_BUTTON_TOP : 8);
   return (
     <>
       <View
         className="absolute inset-x-0 z-20 flex-row items-center gap-2"
         pointerEvents="box-none"
-        accessibilityElementsHidden={accessibilityHidden}
-        importantForAccessibility={accessibilityHidden ? "no-hide-descendants" : "auto"}
         style={{
-          top: topInset + (splitShown ? NATIVE_BAR_BUTTON_TOP : 8),
+          top: barTopOffset,
           minHeight: BAR_BUTTON_SIZE,
           paddingLeft: insets.left + 16,
           paddingRight: insets.right + 16,
@@ -473,7 +467,13 @@ export const ChatHeader = memo(function ChatHeader({
         {deleteButton ?? trailingButtons}
       </View>
       <SheetScrollEdgeEffect
-        style={{ height: topInset + 82, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
+        style={{ height: edgeHeight, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
+        androidBarCover={{
+          color: chatBackground,
+          height: edgeHeight,
+          statusBarHeight: topInset,
+          barBottom: barTopOffset + BAR_BUTTON_SIZE,
+        }}
       />
     </>
   );

@@ -22,6 +22,15 @@ const storedLocalServerSchema = Schema.Struct({
   serverId: Schema.NullOr(Schema.String),
   fingerprint: Schema.NullOr(Schema.String),
   publicKey: Schema.NullOr(Schema.String),
+  pendingKey: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        ownerId: Schema.String,
+        publicKey: Schema.String,
+        accepted: Schema.Boolean,
+      }),
+    ),
+  ),
 });
 
 const registryFileSchema = Schema.Struct({
@@ -56,10 +65,6 @@ export class LocalServerRegistry {
 
   get removedHostIds(): readonly string[] {
     return this.#removedHostIds;
-  }
-
-  get readOnly(): boolean {
-    return this.#readOnly;
   }
 
   readonly load = Effect.fn("LocalServerRegistry.load")(function* (this: LocalServerRegistry) {

@@ -1,19 +1,17 @@
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { ACCOUNT_BOOKMARK_HEADER } from "@openbot/contracts/account-bookmark";
 import { CREDIT_MEDIA_REQUEST_PART } from "@openbot/contracts/credit-media";
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
-import { plugin } from "bun";
 import { getPlatformProxy } from "wrangler";
+import { applyLocalD1Migrations } from "../../../scripts/local-worker-storage.ts";
+import { bookmarkAt, versionOf } from "./replicated-d1";
+import { ticketKeys, tokenHash } from "./test-keys";
+import { type LoadedRoute, mockWorkerModules } from "./worker-modules";
 
-const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, "../../..");
 const OUT_DIR = join(ROOT, ".openbot-build", "d1-replica-reads-all-e2e");
-const WRANGLER = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
 const API = "https://account.openbot.test";
 const GATEWAY = "https://openbot-media-gateway.internal";
 const REQUESTS_PER_TYPE = 10;
@@ -117,13 +115,8 @@ async function measure() {
       d1_databases: databases.map((database) => ({ ...database, migrations_dir: MIGRATIONS })),
     }),
   );
-  const wranglerEnv = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
   for (const database of databases)
-    await run(
-      WRANGLER,
-      ["d1", "migrations", "apply", database.database_name, "--local", "--persist-to", state, "-c", config],
-      { cwd: work, env: wranglerEnv, maxBuffer: 64 * 1024 * 1024 },
-    );
+    await applyLocalD1Migrations({ config, persistTo: state, database: database.database_name });
   const proxy = await getPlatformProxy<{ PRIMARY: D1Database; REPLICA: D1Database }>({
     configPath: config,
     persist: { path: join(state, "v3") },
@@ -178,14 +171,6 @@ async function measure() {
 
   function isReadOnly(sql: string): boolean {
     return READ_ONLY_SQL.test(sql) && !WRITE_KEYWORD.test(sql);
-  }
-
-  function bookmarkAt(version: number): string {
-    return `${version.toString(16).padStart(8, "0")}-00000000-00000000-${"0".repeat(32)}`;
-  }
-
-  function versionOf(bookmark: string): number {
-    return Number.parseInt(bookmark.slice(0, 8), 16);
   }
 
   interface Router {
@@ -328,11 +313,6 @@ async function measure() {
     await wrote([{ sql, values }]);
   }
 
-  function tokenHash(token: string): string {
-    return createHash("sha256").update(token).digest("base64url");
-  }
-
-  const ticketKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const apnsKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const apnsPkcs8 = Buffer.from(await crypto.subtle.exportKey("pkcs8", apnsKeys.privateKey)).toString("base64");
   const bucket = { get: async () => null, put: async () => null, delete: async () => undefined };
@@ -379,14 +359,7 @@ async function measure() {
     REMOTE_SIGNAL_URL: "wss://signal.openbot.test",
     REMOTE_SIGNAL_HOMES: SIGNAL_HOMES,
     REMOTE_AUTH_WEBHOOK_SECRET: WEBHOOK_SECRET,
-    REMOTE_TICKET_KEY_ID: "ticket-1",
-    REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({
-      ...(await crypto.subtle.exportKey("jwk", ticketKeys.privateKey)),
-      kid: "ticket-1",
-    }),
-    REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({
-      keys: [{ ...(await crypto.subtle.exportKey("jwk", ticketKeys.publicKey)), kid: "ticket-1" }],
-    }),
+    ...(await ticketKeys()),
     STRIPE_SECRET_KEY: "sk_test_d1_replica_reads",
     HOSTED_SERVERS_ENABLED: "true",
     HOSTED_SERVER_TEMPLATE: "tpl_1",
@@ -402,11 +375,9 @@ async function measure() {
     },
   };
 
-  const outbound: string[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) => {
       const url = String(input instanceof Request ? input.url : input);
-      outbound.push(new URL(url).host);
       if (url.startsWith("https://api.stripe.com/"))
         return Response.json({ object: "list", data: [], has_more: false, url: "/v1/prices" });
       return Response.json({});
@@ -415,29 +386,13 @@ async function measure() {
   );
 
   const background: Promise<unknown>[] = [];
-  plugin({
-    name: "worker-route-modules",
-    setup(build) {
-      build.module("cloudflare:workers", () => ({
-        exports: {
-          env,
-          waitUntil: (promise: Promise<unknown>) => {
-            background.push(promise.catch(() => undefined));
-          },
-        },
-        loader: "object",
-      }));
-      build.module("@tanstack/solid-router", () => ({
-        exports: { createFileRoute: (path: string) => (options: unknown) => ({ path, options }) },
-        loader: "object",
-      }));
+  mockWorkerModules({
+    env,
+    waitUntil: (promise) => {
+      background.push(promise.catch(() => undefined));
     },
   });
 
-  type Handler = (input: { request: Request; params: Record<string, string> }) => Promise<Response>;
-  interface LoadedRoute {
-    Route: { options: { server: { handlers: Record<string, Handler> } } };
-  }
   const ROUTES: [method: string, pattern: RegExp, file: string, params: string[]][] = [
     ["GET", /^\/v1\/me$/u, "v1/me.ts", []],
     ["GET", /^\/v1\/me\/credits\/?$/u, "v1/me/credits/index.ts", []],
@@ -790,7 +745,6 @@ async function measure() {
       codes[String(sample.status)] = (codes[String(sample.status)] ?? 0) + 1;
       answered[type] = codes;
       for (const statement of sample.statements) statement.type = type;
-      world.type = type;
     }
   }
 
@@ -884,7 +838,6 @@ async function measure() {
   }
 
   world.type = "lag";
-  await catchUp();
   world.lag = true;
   const fresh = await signIn("fresh@example.test");
   const freshHosts = fresh.token ? await send("/v2/remote/hosts", { token: fresh.token }) : null;
@@ -1097,8 +1050,6 @@ async function measure() {
   }
   sourceIpLimits.refuse = false;
 
-  await catchUp();
-  world.lag = false;
   world.type = "session changes";
   await seed(
     "INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1422,9 +1373,7 @@ async function measure() {
       JSON.stringify(transferIds(transfersRoute, "transfers")) === JSON.stringify(["transfer-new", "transfer-old"]),
     { status: transfersRoute.status, body: transfersRoute.body },
   );
-  await catchUp();
   const serverless = await signIn("serverless@example.test");
-  await catchUp();
   const serverlessList = serverless.token ? await send("/v2/remote/hosts", { token: serverless.token }) : null;
   check(
     "a host list of an account with no server answers its pending transfer from the same host statement and one sender read",
@@ -1445,7 +1394,6 @@ async function measure() {
     method: "POST",
     token: MEMBER_TOKEN,
   });
-  await catchUp();
   const afterDecline = await send("/v2/remote/hosts", { token: MEMBER_TOKEN });
   check(
     "a declined transfer leaves the host list at the next read",

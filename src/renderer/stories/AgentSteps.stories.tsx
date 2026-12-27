@@ -1,5 +1,6 @@
+import type { AgentStep } from "@openbot/ui/data";
 import { AgentActivityIndicator } from "@openbot/ui/features/conversation/AgentActivity";
-import { type AgentStep, AgentStepsDisclosure } from "@openbot/ui/features/conversation/AgentSteps";
+import { AgentStepsDisclosure } from "@openbot/ui/features/conversation/AgentSteps";
 import { createSignal, onSettled } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { STORY_AGENTS } from "./fixtures";
@@ -99,7 +100,7 @@ export const Finished: Story = {
       <AgentStepsDisclosure
         steps={[...STEPS, ...MEMORY]}
         defaultOpen={false}
-        facts={{ durationMs: 74_000, failed: 1 }}
+        facts={{ durationMs: 74_000, failed: 1, closesTurn: true }}
       />
     </div>
   ),
@@ -129,7 +130,7 @@ export const FailedSteps: Story = {
     <div style={{ width: "640px" }}>
       <AgentStepsDisclosure
         steps={[
-          { id: "p1", kind: "progress", text: "Working through the next tool-assisted step…" },
+          { id: "p1", kind: "progress", text: "Looking for the right tool…" },
           {
             id: "p2",
             kind: "progress",
@@ -137,7 +138,7 @@ export const FailedSteps: Story = {
             error:
               "Error: ENOENT: no such file or directory, open '/Users/me/project/config/settings.json'\n    at Object.openSync (node:fs:573:3)",
           },
-          { id: "p3", kind: "progress", text: "Working through the next tool-assisted step…" },
+          { id: "p3", kind: "progress", text: "Using “save_issue” in linear…" },
           {
             id: "p4",
             kind: "progress",
@@ -146,7 +147,7 @@ export const FailedSteps: Story = {
           },
         ]}
         defaultOpen
-        facts={{ durationMs: 42_000, failed: 2 }}
+        facts={{ durationMs: 42_000, failed: 2, closesTurn: true }}
       />
     </div>
   ),

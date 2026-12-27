@@ -18,10 +18,9 @@ import { localeName } from "@/features/chat/model/language-names";
 import { HeaderChoiceMenu } from "@/features/settings/components/header-choice-menu";
 import { SettingsContent, SettingsNote, SettingsSection } from "@/features/settings/components/settings-content";
 import { SaveError } from "@/shared/components/save-error";
-import { SheetFormField } from "@/shared/components/sheet-form-field";
+import { ScreenSearchField } from "@/shared/components/screen-search-field";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
-import { isIOS } from "@/shared/lib/platform";
 import { showConfirmSheet } from "@/shared/lib/state-feedback";
 import { currentText, useText } from "@/shared/lib/text";
 import { CircleAlert, CircleArrowDown, CircleCheck, Cloud, Server, Smartphone, Square } from "@/shared/ui/icons";
@@ -41,7 +40,7 @@ import {
 } from "../model/voice-models";
 import { useVoiceServer } from "../model/voice-server";
 import { isRecognitionEngine, saveVoiceSettings, useVoiceSettings } from "../model/voice-settings";
-import { useLanguageListText } from "./voice-languages-screen";
+import { languageListText } from "./voice-languages-screen";
 
 const LEADING = 22;
 const METRICS_WIDTH = 92;
@@ -105,7 +104,6 @@ function useModelRow(model: VoiceModel) {
     ready,
     unsupported,
     needsSetup: needsKey || needsServer,
-    needsKey,
     inUse: chosen && ready && !needsKey && !needsServer,
   };
 }
@@ -324,7 +322,7 @@ function ModelDetails({
         ? t("mobile.settings.voice.models.server")
         : t("mobile.settings.voice.models.onPhone");
   const meta = [size, place].filter((part): part is string => part !== null).join(" · ");
-  const removable = model.download !== null && ready && !inUse;
+  const removable = model.download !== null && ready;
   const hasSetup = model.setup !== undefined && ready;
   const downloading = state.phase === "downloading";
   const action = unsupported ? null : downloading ? (
@@ -516,7 +514,7 @@ export function VoiceModelsScreen() {
   const kind: VoiceModelKind = param === "speak" ? "speak" : "listen";
   const { t } = useText();
   const languages = usePreferredLanguages();
-  const languageText = useLanguageListText(languages);
+  const languageText = languageListText(languages, t);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [open, setOpen] = useState<string | null>(null);
@@ -567,28 +565,7 @@ export function VoiceModelsScreen() {
           setFilter(next);
         }}
       />
-      {isIOS ? (
-        <Stack.SearchBar
-          placeholder={placeholder}
-          autoCapitalize="none"
-          hideWhenScrolling={false}
-          hideNavigationBar={false}
-          onChangeText={(event) => setSearch(event.nativeEvent.text)}
-          onCancelButtonPress={() => setSearch("")}
-        />
-      ) : (
-        <SheetFormField
-          label={placeholder}
-          hideLabel
-          appearance="soft"
-          placeholder={placeholder}
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="search"
-          value={search}
-          onChangeText={setSearch}
-        />
-      )}
+      <ScreenSearchField placeholder={placeholder} value={search} onChange={setSearch} returnKeyType="search" />
       {words.length === 0 ? (
         <View className="gap-2">
           <Typography type="body-xs" numberOfLines={1} className="px-4 text-grouped-secondary">

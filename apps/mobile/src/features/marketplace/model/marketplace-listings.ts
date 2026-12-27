@@ -1,10 +1,10 @@
-import {
-  type AvatarHue,
-  type MarketplaceAgentSummary,
-  type MarketplaceSkillSummary,
-  type McpServerConfig,
-  SKILL_CATEGORIES,
-  type SkillCategory,
+import type {
+  AvatarHue,
+  LibrarySkill,
+  MarketplaceAgentSummary,
+  MarketplaceSkillSummary,
+  McpServerConfig,
+  SkillCategory,
 } from "@openbot/contracts/ipc";
 import { OUTLOOK_CALENDAR_SLUG, OUTLOOK_MAIL_SLUG } from "@openbot/contracts/outlook-mcp";
 import type { MobileTextKey, MobileTranslate } from "@openbot/i18n/mobile";
@@ -37,7 +37,8 @@ export type MarketplaceListing =
       avatarHue: AvatarHue | null;
       agent: MarketplaceAgentSummary;
     })
-  | (ListingBase & { kind: "skill"; installs: number; skill: MarketplaceSkillSummary })
+  | (ListingBase & { kind: "skill"; source: "catalog"; installs: number; skill: MarketplaceSkillSummary })
+  | (ListingBase & { kind: "skill"; source: "library"; installs: 0 })
   | (ListingBase & { kind: "app"; source: "plugin"; plugin: MobilePlugin })
   | (ListingBase & { kind: "app"; source: "connector"; connector: MobileConnectorId; connected: boolean })
   | (ListingBase & { kind: "app"; source: "custom"; server: McpServerConfig });
@@ -60,9 +61,25 @@ export function agentListing(apiUrl: string, agent: MarketplaceAgentSummary): Ma
   };
 }
 
+export function librarySkillListing(skill: LibrarySkill): MarketplaceListing {
+  return {
+    kind: "skill",
+    source: "library",
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    category: null,
+    creatorName: "",
+    imageUrl: null,
+    featured: false,
+    installs: 0,
+  };
+}
+
 export function skillListing(apiUrl: string, skill: MarketplaceSkillSummary): MarketplaceListing {
   return {
     kind: "skill",
+    source: "catalog",
     id: skill.id,
     name: skill.name,
     description: skill.description,
@@ -180,8 +197,6 @@ export function matchesQuery(listing: MarketplaceListing, query: string): boolea
     text.toLocaleLowerCase().includes(needle),
   );
 }
-
-export const MARKETPLACE_CATEGORIES: readonly SkillCategory[] = SKILL_CATEGORIES;
 
 export const CATEGORY_LABELS = {
   coding: "mobile.marketplace.category.coding",

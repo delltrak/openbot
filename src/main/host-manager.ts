@@ -16,6 +16,8 @@ import {
   writeProtocolJson,
 } from "./host-update-files";
 
+const HOST_ABORT_RETRY_MS = 3_600_000;
+
 export interface HostManagerOperations {
   stageLatest: () => Promise<string | null>;
   install: (version: string) => Promise<void>;
@@ -28,7 +30,7 @@ class HostMaintenanceError extends Schema.TaggedError<HostMaintenanceError>()("H
   cause: Schema.Defect(),
 }) {}
 
-const { io: maintenanceCall } = causeHelpers(HostMaintenanceError);
+const { io: maintenanceCall, rewrap } = causeHelpers(HostMaintenanceError);
 class HostInstallation extends Context.Service<
   HostInstallation,
   {
@@ -97,9 +99,7 @@ export class HostManager {
   ): Effect.fn.Return<void, HostMaintenanceError, HostInstallation> {
     if (phase !== this.#state.phase) this.#phaseStartedAt = this.#now();
     this.#state = { ...this.#state, phase, error, updatedAt: this.#now() };
-    yield* writeProtocolJson(join(this.#directory, "state.json"), this.#state).pipe(
-      Effect.mapError(({ cause }) => new HostMaintenanceError({ cause })),
-    );
+    yield* writeProtocolJson(join(this.#directory, "state.json"), this.#state).pipe(rewrap);
   });
 
   readonly #abortEffect = Effect.fn("HostManager.abort")(function* (
@@ -113,15 +113,14 @@ export class HostManager {
           )
         : null;
     this.#state = { ...this.#state, version };
+    this.#nextCheck = this.#now() + HOST_ABORT_RETRY_MS;
     yield* this.#publishEffect("aborted", error);
   });
 
   readonly #cycle = Effect.fn("HostManager.cycle")(function* (
     this: HostManager,
   ): Effect.fn.Return<void, HostMaintenanceError, HostInstallation> {
-    const config = yield* readHostConfig(this.#directory, this.#hostUid).pipe(
-      Effect.mapError(({ cause }) => new HostMaintenanceError({ cause })),
-    );
+    const config = yield* readHostConfig(this.#directory, this.#hostUid).pipe(rewrap);
     if (!config?.managed) {
       this.#idle.clear();
       this.#lastTick = null;
@@ -131,7 +130,7 @@ export class HostManager {
     if (!this.#initialized) {
       const attempt1 = yield* Effect.gen({ self: this }, function* () {
         this.#state = yield* readOwnedJson(join(this.#directory, "state.json"), this.#hostUid, hostStateSchema).pipe(
-          Effect.mapError(({ cause }) => new HostMaintenanceError({ cause })),
+          rewrap,
         );
       }).pipe(Effect.result);
       if (Result.isFailure(attempt1)) {
@@ -146,8 +145,10 @@ export class HostManager {
       if (this.#state.phase !== "released") yield* this.#publishEffect("idle");
       this.#phaseStartedAt = this.#now();
     }
-    if (this.#state.phase === "failed" || this.#state.phase === "aborted") return;
+    if (this.#state.phase === "failed") return;
+    if (this.#state.phase === "aborted" && this.#now() < this.#nextCheck) return;
     return yield* Effect.gen({ self: this }, function* () {
+      if (this.#state.phase === "aborted") yield* this.#publishEffect("idle");
       if (this.#state.phase === "released") {
         yield* this.#checkHealthEffect(config);
         return;
@@ -183,12 +184,8 @@ export class HostManager {
     uid: number,
   ): Effect.fn.Return<HostTenantStatus | null, HostMaintenanceError, HostInstallation> {
     return yield* Effect.gen({ self: this }, function* () {
-      const directory = yield* verifyTenantDirectory(this.#directory, uid, this.#hostUid).pipe(
-        Effect.mapError(({ cause }) => new HostMaintenanceError({ cause })),
-      );
-      const status = yield* readOwnedJson(join(directory, "status.json"), uid, tenantStatusSchema).pipe(
-        Effect.mapError(({ cause }) => new HostMaintenanceError({ cause })),
-      );
+      const directory = yield* verifyTenantDirectory(this.#directory, uid, this.#hostUid).pipe(rewrap);
+      const status = yield* readOwnedJson(join(directory, "status.json"), uid, tenantStatusSchema).pipe(rewrap);
       const age = this.#now() - status.heartbeatAt;
       return status.uid === uid && age >= 0 && age <= HOST_HEARTBEAT_TIMEOUT_MS ? status : null;
     }).pipe(Effect.catch(() => Effect.succeed(null)));
@@ -249,9 +246,7 @@ export class HostManager {
       yield* this.#publishEffect("stopping");
       return;
     }
-    const currentConfig = yield* readHostConfig(this.#directory, this.#hostUid).pipe(
-      Effect.mapError(({ cause }) => new HostMaintenanceError({ cause })),
-    );
+    const currentConfig = yield* readHostConfig(this.#directory, this.#hostUid).pipe(rewrap);
     if (!currentConfig?.managed || JSON.stringify(currentConfig.tenants) !== JSON.stringify(config.tenants)) {
       return yield* new HostMaintenanceError({ cause: new Error("Host configuration changed during maintenance.") });
     }

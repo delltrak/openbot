@@ -2,6 +2,13 @@ import type { PartialTranslation } from "../../message";
 import type { messages as source } from "../en/chat";
 
 export const messages = {
+  "chat.link.copy": "Bağlantıyı kopyala",
+  "chat.link.copyApp": "Uygulama bağlantısını kopyala",
+  "chat.link.copied": "Bağlantı kopyalandı",
+  "chat.link.copyFailed": "Bağlantı kopyalanamadı.",
+  "chat.link.noServer": "Bu sohbetin OpenBot sunucusunun üyesi değilsin.",
+  "chat.link.noAgent": "OpenBot bu ajanı bulamıyor. Silindi ya da onu göremiyorsun.",
+  "chat.link.openFailed": "Sohbet açılamadı.",
   "chat.activity.workingOnIt": "İş üzerinde çalışılıyor…",
   "chat.activity.thinking": "Üzerinde düşünülüyor…",
   "chat.activity.connectingDots": "Parçalar birleştiriliyor…",
@@ -14,7 +21,9 @@ export const messages = {
   "chat.activity.cookingUp": "Faydalı bir şeyler pişiriliyor…",
   "chat.activity.status": "{name} iş başında: {label}",
   "chat.activity.waitingFor": "{provider} bekleniyor…",
+  "chat.activity.startingProvider": "{provider} başlatılıyor…",
   "chat.activity.backgroundWork": "Arka plan işi bekleniyor…",
+  "chat.activity.stopBackgroundWork": "Arka plan işini durdur",
   "chat.activity.waitingStatus": "{name}, {provider} için bekliyor",
   "chat.activity.retryWait": "{provider} meşgul. Sonraki deneme {time} sonra",
   "chat.activity.retryNow": "{provider} yeniden deneniyor…",
@@ -65,6 +74,7 @@ export const messages = {
   "chat.subagents.progress": "{finished}/{total}",
   "chat.subagents.progressLabel": "Biten alt ajanlar",
   "chat.subagents.done": { one: "{count} bitti", other: "{count} bitti" },
+  "chat.subagents.stopped": { one: "{count} durduruldu", other: "{count} durduruldu" },
   "chat.subagents.failed": { one: "{count} başarısız", other: "{count} başarısız" },
   "chat.subagents.state.running": "Çalışıyor",
   "chat.subagents.state.completed": "Bitti",
@@ -114,6 +124,7 @@ export const messages = {
   "chat.awaiting.count": "{done}/{total}",
   "chat.awaiting.summary": "{total} yanıtın {done} tanesi geldi",
   "chat.awaiting.ended": "İstekler sona erdi",
+  "chat.awaiting.allIn": "Tüm yanıtlar alındı",
   "chat.awaiting.endedCount": "{done} yanıtlandı · {failed} başarısız",
   "chat.awaiting.endedSummary": "{done} yanıtlandı, {failed} başarısız",
   "chat.awaiting.state.asked": "Soru iletildi",
@@ -127,6 +138,7 @@ export const messages = {
   "chat.awaiting.limited": "{name} kullanım sınırını bekliyor",
   "chat.awaiting.dismiss": "Bu listeyi kapat",
   "chat.awaiting.stop": "Durdur",
+  "chat.awaiting.openChannel": "Kanalı aç",
   "chat.waits.label": "Açık beklemeler",
   "chat.waits.title": { one: "{count} açık bekleme", other: "{count} açık bekleme" },
   "chat.waits.active": "{state}: {note}",
@@ -180,6 +192,10 @@ export const messages = {
     "Bir sahip veya yöneticiden sınırı artırmasını isteyin ya da gelecek ayı bekleyin.",
   "chat.googleAppsStop.credits":
     "Gmail, Google Calendar ve Google Drive her ay {free} ücretsiz çağrıdan sonra kredi gerektirir.",
+  "chat.googleAppsStop.creditsNoCount":
+    "Gmail, Google Calendar ve Google Drive her ay ücretsiz çağrılardan sonra kredi gerektirir.",
+  "chat.googleAppsStop.search": "Bir arama {search} çağrı sayılır.",
+  "chat.googleAppsStop.resets": "Yeni ücretsiz çağrılar {date} tarihinde başlar.",
   "chat.googleAppsStop.balance": "Bu sunucuda {amount} var.",
   "chat.googleAppsStop.creditsMember": "Bir sahip veya yöneticiden kredi satın almasını isteyin.",
   "chat.googleAppsStop.thanks": "Teşekkürler!",
@@ -209,6 +225,7 @@ export const messages = {
     "Bu ajanın yedek modelleri Windows ve Linux'ta Yalnızca çalışma alanı ile çalışmaz. Bunları kullanmak için ajan ayarlarında İzinler'i Tam erişim olarak değiştirin veya Claude ya da ChatGPT'den bir yedek model ekleyin.",
   "chat.marker.marketplaceSuggestion": "Bir Pazaryeri uygulaması önerildi",
   "chat.marker.settingLink": "Bir ayar gösterildi",
+  "chat.marker.usageReading": "Kullanım kontrol edildi",
   "chat.marker.dashboardPage": "Bir Pano sayfası gösterildi",
   "chat.marker.customWidgetCreated":
     "Ana ekran widget’ı {name} oluşturuldu. Eklemek için telefonunuzda OpenBot’u açın.",
@@ -504,6 +521,7 @@ export const messages = {
   "chat.selection.send": "Düzenleme talimatını gönder",
   "chat.row.label": "{name} tarafından gönderilen mesaj",
   "chat.row.pinned": "Sabitlendi",
+  "chat.row.stillWorking": "Hâlâ bunun üzerinde çalışıyor",
   "chat.row.openChat": "{name} ile olan sohbeti aç",
   "chat.row.reactions": "Verilen tepkiler: {emoji}",
   "chat.row.agentReaction": "{name} {emoji} tepkisi verdi",
@@ -528,7 +546,7 @@ export const messages = {
   "chat.send.failed": "Gönderilmedi",
   "chat.send.unconfirmed": "Onaylanmadı. Yeniden göndermeden önce sohbeti kontrol edin.",
   "chat.send.edit": "Düzenle",
-  "chat.send.dismiss": "Kapat",
+  "chat.send.dismiss": "Mesaj kutusuna taşı",
   "chat.send.waitingForFailed": "Gönderilemeyen mesajı bekliyor",
   "chat.history.olderFailed": "Eski mesajlar yüklenemedi.",
   "chat.messageUnavailable": "Bu mesaja artık ulaşılamıyor.",
@@ -553,7 +571,6 @@ export const messages = {
   "chat.suggestion.detailsNamed": "{name} uygulamasını Pazaryerinde aç",
   "chat.suggestion.dismissed": "{name} önerisi kapatıldı.",
   "chat.suggestion.undo": "Geri al",
-  "chat.suggestion.localOnly": "{name} bağlantısını kendi bilgisayarınızdaki OpenBot'ta kurun.",
   "chat.suggestion.unavailable": "Bu sunucu {name} uygulamasını bağlayamaz.",
   "chat.suggestion.notAllowed": "{name} uygulamasını yalnızca sunucu sahibi veya bir yönetici bağlayabilir.",
   "chat.mcpSignIn.notNeeded": "{name} artık oturum açmadan çalışıyor.",
@@ -573,8 +590,7 @@ export const messages = {
   "chat.reference.open.tab": "{name} tarayıcı sekmesini göster",
   "chat.reference.open.thread": "{name} mesaj dizisini aç",
   "chat.feedbackSent.title": "Geri bildirimin için teşekkürler 🙏",
-  "chat.feedbackSent.badge": "Gönderildi",
-  "chat.feedbackSent.body": "OpenBot ekibi okuyup ilgilenecek 💜",
+  "chat.feedbackSent.body": "OpenBot ekibi okuyacak. Daha önce bildirildiyse o issue'ya bağlayacağız 💜",
   "chat.feedbackSent.openNamed": "GitHub'da #{number} numaralı issue'yu aç",
   "chat.feedbackSent.remove": "Kaldır",
   "chat.feedbackSent.removeConfirm":
@@ -598,8 +614,14 @@ export const messages = {
   "chat.feedbackSent.removeNotFound": "OpenBot bu raporu sohbette bulamıyor.",
   "chat.feedbackSent.removeMoved":
     "OpenBot bu raporu kaldıramıyor. Rapor GitHub'da başka bir yere taşındı. OpenBot ekibinden kaldırmasını isteyin.",
+  "chat.feedbackKnown.title": "Bunu zaten takip ediyoruz",
+  "chat.feedbackKnown.body":
+    "Bunu daha önce biri bildirdi. Bildiriminiz, ekibin ne kadar yaygın olduğunu görmesine yardımcı olur.",
+  "chat.feedbackKnown.issueBody": "Bildiriminiz #{number} numaralı issue'ya bağlandı. İlerlemeyi oradan takip edin.",
+  "chat.feedbackDone.title": "Bu tamamlandı 🎉",
+  "chat.feedbackDone.body": "Bunu en yeni OpenBot sürümüyle veya bir sonrakiyle alırsınız.",
+  "chat.feedbackDone.versionBody": "OpenBot {version} sürümünde var. Almak için OpenBot'u güncelleyin.",
   "chat.feedbackWithdrawn.title": "Rapor kaldırıldı",
-  "chat.feedbackWithdrawn.badge": "Kaldırıldı",
   "chat.feedbackWithdrawn.body":
     "Raporunuz artık GitHub'da değil. Düzeltilmiş bir rapor göndermek için ajandan isteyin.",
   "chat.remoteContent.pictureNotLoaded":
@@ -611,4 +633,14 @@ export const messages = {
   "chat.remoteContent.pageStatic":
     "Bu sunucuda uzak içerik kapalı olduğu için betikler ve uzak içerik olmadan gösteriliyor.",
   "chat.remoteContent.runPage": "Sayfayı çalıştır",
+  "chat.teammateReply.status": "Durum",
+  "chat.teammateReply.result": "Sonuç",
+  "chat.teammateReply.evidence": "Kanıt",
+  "chat.teammateReply.unblock": "Engeli kaldırmak için",
+  "chat.teammateReply.next": "Sonraki adım",
+  "chat.teammateReply.done": "tamamlandı",
+  "chat.teammateReply.partial": "kısmen",
+  "chat.teammateReply.blocked": "engellendi",
+  "chat.teammateReply.paused": "duraklatıldı",
+  "chat.teammateReply.noReply": "yanıt yok",
 } as const satisfies PartialTranslation<typeof source>;

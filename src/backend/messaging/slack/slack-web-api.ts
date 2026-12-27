@@ -9,9 +9,17 @@ const { io: slackIo } = causeHelpers(MessagingAdapterError);
 const SLACK_API_ORIGIN = "https://slack.com";
 
 const AUTH_ERRORS = new Set(["invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive"]);
+export const SLACK_SIDE_ERRORS: ReadonlySet<string> = new Set([
+  "internal_error",
+  "fatal_error",
+  "service_unavailable",
+  "request_timeout",
+]);
+export const SLACK_LIMIT_CODES: ReadonlySet<string> = new Set(["ratelimited", "rate_limited", "http_429"]);
 const RATE_LIMIT_RETRIES = 3;
 const RATE_LIMIT_NOTICE_MS = 5_000;
 const REDIRECT_LIMIT = 3;
+const CALL_TIMEOUT_MS = 60_000;
 
 const SlackEnvelope = Schema.Record(Schema.String, Schema.Unknown);
 type SlackResponse = typeof SlackEnvelope.Type & { ok: true };
@@ -29,20 +37,17 @@ export interface SlackWebApiOptions {
   token: string;
   origin?: string | undefined;
   rateLimited?(retryAt: string): void;
-  delay?(milliseconds: number): Promise<void>;
 }
 
 export class SlackWebApi {
   readonly #token: string;
   readonly #origin: string;
   readonly #rateLimited: (retryAt: string) => void;
-  readonly #delay: ((milliseconds: number) => Promise<void>) | undefined;
 
   constructor(options: SlackWebApiOptions) {
     this.#token = options.token;
     this.#origin = options.origin ?? SLACK_API_ORIGIN;
     this.#rateLimited = options.rateLimited ?? (() => undefined);
-    this.#delay = options.delay;
   }
 
   readonly call = Effect.fnUntraced(function* (
@@ -58,27 +63,6 @@ export class SlackWebApi {
     }
     const { payload } = yield* this.#send(method, body, options.rateLimitRetries ?? RATE_LIMIT_RETRIES);
     return payload;
-  });
-
-  readonly upload = Effect.fnUntraced(function* (
-    this: SlackWebApi,
-    method: string,
-    params: Record<string, string>,
-    file: { field: string; name: string; type: string; bytes: Uint8Array },
-  ) {
-    const body = new FormData();
-    for (const [key, value] of Object.entries(params)) body.set(key, value);
-    body.set(file.field, new Blob([new Uint8Array(file.bytes)], { type: file.type }), file.name);
-    return yield* slackRequest(
-      `${this.#origin}/api/${method}`,
-      {
-        method: "POST",
-        headers: { authorization: `Bearer ${this.#token}` },
-        body,
-        redirect: "error",
-      },
-      (response) => slackPayload(method, response),
-    );
   });
 
   readonly authTest = Effect.fnUntraced(function* (this: SlackWebApi) {
@@ -120,11 +104,15 @@ export class SlackWebApi {
             const payload = yield* slackPayload(method, response);
             return { retry: false as const, payload, response };
           }),
+      ).pipe(
+        Effect.timeoutOrElse({
+          duration: CALL_TIMEOUT_MS,
+          orElse: () => slackFailure(new DOMException(`Slack ${method} did not answer in time`, "TimeoutError")),
+        }),
       );
       if (!result.retry) return { payload: result.payload, response: result.response };
       if (result.waitMs > RATE_LIMIT_NOTICE_MS) this.#rateLimited(new Date(Date.now() + result.waitMs).toISOString());
-      const delay = this.#delay;
-      yield* delay ? slackIo(() => delay(result.waitMs)) : Effect.sleep(result.waitMs);
+      yield* Effect.sleep(result.waitMs);
     }
   });
 

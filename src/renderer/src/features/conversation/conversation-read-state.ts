@@ -17,6 +17,7 @@ import {
   ROUTINE_RUN_EVENT_ITEM_TYPE_PREFIX,
   SETTING_LINK_ITEM_TYPE_PREFIX,
   SKILL_EVENT_ITEM_TYPE_PREFIX,
+  USAGE_READING_ITEM_TYPE,
 } from "@openbot/contracts/ipc";
 import type { AgentMessage } from "@openbot/ui/data";
 
@@ -36,6 +37,7 @@ export function isRoutineEventItem(message: { itemType?: string | undefined }): 
     message.itemType?.startsWith(DASHBOARD_PAGE_EVENT_ITEM_TYPE_PREFIX) === true ||
     message.itemType?.startsWith(CUSTOM_WIDGET_EVENT_ITEM_TYPE_PREFIX) === true ||
     message.itemType?.startsWith(MODEL_SWITCH_ITEM_TYPE_PREFIX) === true ||
+    message.itemType === USAGE_READING_ITEM_TYPE ||
     message.itemType === CONTEXT_RESET_ITEM_TYPE
   );
 }
@@ -62,20 +64,11 @@ export function isIncomingAgentMessage(message: AgentMessage): boolean {
 export function latestIncomingConversationMessage<
   Message extends { author: ConversationMessageAuthor; itemType?: string | undefined },
 >(messages: readonly Message[]): Message | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message && isIncomingConversationMessage(message)) return message;
-  }
-  return undefined;
+  return messages.findLast(isIncomingConversationMessage);
 }
 
 export function latestVisibleAgentMessageId(messages: readonly AgentMessage[] | undefined): string | null {
-  if (!messages) return null;
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message && isIncomingAgentMessage(message)) return message.id;
-  }
-  return null;
+  return messages?.findLast(isIncomingAgentMessage)?.id ?? null;
 }
 
 export function readStateForMessages(
@@ -165,8 +158,7 @@ export function markedUnreadState<Message extends { id: string }>(
   };
 }
 
-export function retainedAutoReadState(entry: AgentAutoReadEntry | undefined): ConversationReadState | null {
-  if (!entry) return null;
+export function retainedAutoReadState(entry: AgentAutoReadEntry): ConversationReadState | null {
   return entry.status === "succeeded" ? entry.state : entry.optimisticState;
 }
 

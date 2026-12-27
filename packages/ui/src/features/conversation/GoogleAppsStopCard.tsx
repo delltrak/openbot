@@ -1,12 +1,15 @@
-import { GOOGLE_APP_NAMES, type GoogleApp, type GoogleAppsStop } from "@openbot/contracts/google-apps-usage";
-import { Button } from "@openbot/ui";
-import { AgentAvatar } from "@openbot/ui/features/agents/AgentAvatar";
+import {
+  GOOGLE_APP_NAMES,
+  GOOGLE_APPS_SEARCH_CALLS,
+  type GoogleApp,
+  type GoogleAppsStop,
+} from "@openbot/contracts/google-apps-usage";
+import { Button, CreditCard } from "@openbot/ui";
 import { CreditAmount } from "@openbot/ui/features/credits/CreditIcon";
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { For, Show } from "solid-js";
 import { CreditsBuyButton } from "../credits/CreditsRailChip";
-import type { CreditsHoldAgent } from "./CreditsHoldCard";
 import { UiBlockCard } from "./ui-blocks/UiBlockCard";
 
 const AMOUNT_MARK = "";
@@ -16,10 +19,10 @@ export type GoogleAppsStopPhase = "stopped" | "thanks";
 export interface GoogleAppsStopCardProps {
   stop: GoogleAppsStop;
   app: GoogleApp;
-  agent: CreditsHoldAgent | undefined;
   admin: boolean;
   phase: GoogleAppsStopPhase;
-  freeCalls: number;
+  freeCalls?: number | undefined;
+  resetsAt: number;
   limitCredits?: number | null | undefined;
   balance?: number | null | undefined;
   onClose: () => void;
@@ -45,15 +48,21 @@ function WithAmount(props: { text: string; credits: number }) {
 }
 
 function StoppedText(props: GoogleAppsStopCardProps) {
-  const { t } = useText();
+  const { t, format } = useText();
   const limit = () => (typeof props.limitCredits === "number" ? props.limitCredits : null);
   const balance = () => (typeof props.balance === "number" ? props.balance : null);
+  const needsCredits = () =>
+    props.freeCalls === undefined
+      ? t("chat.googleAppsStop.creditsNoCount")
+      : t("chat.googleAppsStop.credits", { free: format.number(props.freeCalls) });
+  const resetDay = () => format.date(props.resetsAt, { month: "long", day: "numeric", timeZone: "UTC" });
   return (
     <Show
       when={props.stop === "limit"}
       fallback={
         <>
-          {t("chat.googleAppsStop.credits", { free: props.freeCalls })}
+          {needsCredits()} {t("chat.googleAppsStop.search", { search: format.number(GOOGLE_APPS_SEARCH_CALLS) })}{" "}
+          {t("chat.googleAppsStop.resets", { date: resetDay() })}
           <Show when={balance() !== null}>
             {" "}
             <WithAmount text={t("chat.googleAppsStop.balance", { amount: AMOUNT_MARK })} credits={balance() ?? 0} />
@@ -89,23 +98,14 @@ export function GoogleAppsStopCard(props: GoogleAppsStopCardProps) {
 
   return (
     <UiBlockCard
-      class="approval-card credits-hold-card"
+      class="approval-card"
       status="pending"
-      icon={
-        <AgentAvatar
-          agent={props.agent}
-          mood={thanked() ? "responded" : "working"}
-          workingFaces
-          transition="dissolve"
-          motion="always"
-          class="credits-hold-avatar"
-        />
-      }
+      icon={<CreditCard />}
       title={title()}
       subtitle={subtitle()}
       actions={
         <>
-          <Button variant="secondary" size="sm" type="button" onClick={() => props.onClose()}>
+          <Button variant="ghost" size="sm" type="button" onClick={() => props.onClose()}>
             {closeLabel()}
           </Button>
           <Show when={buy()}>

@@ -1,18 +1,17 @@
-import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { type Options, query } from "@anthropic-ai/claude-agent-sdk";
 import { AGENT_PROVIDERS, defaultProviderModel } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n";
-import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
-import type { AgentClient, DiagnosticOrigin } from "../src/backend/agent-client";
-import type { ClaudeCliInfo } from "../src/backend/cli";
-import type { AppServerNotification, AppServerRequest, RequestId, ResponseDecoder } from "../src/backend/protocol";
-import { providerSync } from "../src/backend/provider-client-effects";
-import type { ReadProviderHistory } from "../src/backend/provider-history";
-import { completeLines } from "./complete-lines";
+import type { AgentCliInfo } from "../src/backend/cli";
+import { getRecord, getString } from "../src/backend/protocol";
+import { readJsonLines } from "./complete-lines";
+import { isProcessAlive } from "./dev-automation/registry-files";
+import { ClaudeStandIn } from "./provider-fakes/agent-stand-in";
+import { claudeProgram, claudeTranscript } from "./provider-fakes/claude-program";
+import { idleAgentBrowser as browser, waitForProvider as waitFor } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/claude-process-crash-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-claude-process-crash-"));
@@ -39,31 +38,11 @@ const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
-const STAND_IN_CLAUDE = `#!${process.execPath}
-const fs = require("node:fs");
-const { join } = require("node:path");
-const { randomUUID } = require("node:crypto");
-const args = process.argv.slice(2);
-if (args.includes("--version")) {
-  process.stdout.write("2.1.327 (Claude Code)\\n");
-  process.exit(0);
-}
-const option = (name) => {
-  const index = args.findIndex((arg) => arg === name || arg.startsWith(name + "="));
-  if (index < 0) return null;
-  return args[index] === name ? (args[index + 1] ?? null) : args[index].slice(name.length + 1);
-};
-const sessionId = option("--resume") ?? option("--session-id") ?? randomUUID();
-const transcript = join(${JSON.stringify(projectsDir)}, sessionId + ".jsonl");
+const STAND_IN_CLAUDE = claudeProgram({
+  version: "2.1.327",
+  body: `${claudeTranscript(projectsDir)}
 const log = (entry) => fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify({ pid: process.pid, ...entry }) + "\\n");
 log({ start: true });
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-let parentUuid = null;
-const save = (entry) => {
-  fs.appendFileSync(transcript, JSON.stringify({ ...entry, parentUuid, sessionId, timestamp: new Date().toISOString(), isSidechain: false }) + "\\n");
-  parentUuid = entry.uuid;
-};
-const frame = (message) => ({ ...message, parent_tool_use_id: null, session_id: sessionId });
 const begin = (message, text) => {
   save({ type: "user", uuid: message.uuid, message: message.message });
   write(frame({ type: "stream_event", uuid: randomUUID(), user_message_uuid: message.uuid, user_message_uuids: [message.uuid],
@@ -111,97 +90,8 @@ const turn = (message) => {
   }
   begin(message, "Done.");
   finish(message, "Done.");
-};
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline).trim();
-    buffer = buffer.slice(newline + 1);
-    newline = buffer.indexOf("\\n");
-    if (!line) continue;
-    const message = JSON.parse(line);
-    if (message.type === "control_request")
-      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
-    else if (message.type === "user") turn(message);
-  }
+};`,
 });
-process.stdin.on("end", () => process.exit(0));
-`;
-
-interface ClientEvents {
-  notification: [notification: AppServerNotification];
-  request: [request: AppServerRequest];
-  exit: [error: Error];
-  diagnostic: [message: string, origin?: DiagnosticOrigin];
-}
-
-class ClaudeStandIn extends EventEmitter<ClientEvents> implements AgentClient {
-  readonly provider = "claude";
-  readonly contextCompaction = "native";
-  readonly #real: InstanceType<typeof ClaudeAgentClient>;
-  readonly readHistory: ReadProviderHistory;
-
-  constructor(cli: ClaudeCliInfo) {
-    super();
-    this.#real = new ClaudeAgentClient(cli);
-    this.readHistory = this.#real.readHistory;
-    this.#real.on("notification", (notification) => this.emit("notification", notification));
-    this.#real.on("request", (request) => this.emit("request", request));
-    this.#real.on("diagnostic", (message) => this.emit("diagnostic", message));
-    this.#real.on("exit", (error) => this.emit("exit", error));
-  }
-
-  get running(): boolean {
-    return this.#real.running;
-  }
-
-  start(): void {
-    this.#real.start();
-  }
-
-  stop() {
-    return this.#real.stop();
-  }
-
-  canReleaseProcess = () => this.#real.canReleaseProcess();
-
-  releaseThread(externalThreadId: string) {
-    return this.#real.releaseThread(externalThreadId);
-  }
-
-  releaseIdleThreads() {
-    return this.#real.releaseIdleThreads();
-  }
-
-  request<T>(method: string, params: unknown, decoder: ResponseDecoder<T>, timeoutMs?: number) {
-    if (!this.#real.running) return this.#real.request(method, params, decoder, timeoutMs);
-    switch (method) {
-      case "account/read":
-        return providerSync(() => decoder({ account: { type: "claude", email: "claude@example.com" } }));
-      case "account/rateLimits/read":
-        return providerSync(() => decoder({ rateLimits: null, rateLimitsByLimitId: null }));
-      case "model/list":
-        return providerSync(() => decoder({ data: [{ model: CLAUDE_MODEL, displayName: "Claude" }] }));
-      default:
-        return this.#real.request(method, params, decoder, timeoutMs);
-    }
-  }
-
-  notify(): void {
-    this.#real.notify();
-  }
-
-  respond(id: RequestId, result: unknown): void {
-    this.#real.respond(id, result);
-  }
-
-  respondError(id: RequestId, error: Parameters<AgentClient["respondError"]>[1]): void {
-    this.#real.respondError(id, error);
-  }
-}
 
 interface CaseResult {
   status: string | null;
@@ -213,7 +103,16 @@ interface CaseResult {
   providerErrors: string[];
 }
 
+interface StartResult {
+  starts: number;
+  loopTurns: number;
+  refusedAfterStop: number;
+  aliveAfterStop: number;
+  startedAfterStop: boolean;
+}
+
 const report: {
+  startsTogether?: StartResult;
   crashAfterText?: CaseResult;
   crashAtStart?: CaseResult;
   crashTwice?: CaseResult;
@@ -222,57 +121,87 @@ const report: {
   error?: string;
 } = { passed: false, failures: [] };
 
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 30_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((done) => setTimeout(done, 25));
-  }
-}
-
-const standInLog = (): { pid: number; start?: true; prompt?: string }[] =>
-  existsSync(logPath)
-    ? completeLines(readFileSync(logPath, "utf8"))
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-    : [];
+const standInLog = () => readJsonLines<{ pid: number; start?: true; prompt?: string }>(logPath);
 
 await writeFile(claudeExecutable, STAND_IN_CLAUDE, { mode: 0o755 });
 const database = new OpenBotDatabase(userData);
 const store = new AgentStore(userData, home, database);
 const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
+let claudeCli: AgentCliInfo | null = null;
 const agents = new AgentService({
   store,
   mailbox,
   browser,
   preferredProvider: "claude",
   offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "claude"),
-  clientFactory: (_provider, cli) => new ClaudeStandIn(cli),
+  clientFactory: (_provider, cli) => {
+    claudeCli = cli;
+    return new ClaudeStandIn(new ClaudeAgentClient(cli), CLAUDE_MODEL);
+  },
 });
+function countLoopTurns() {
+  let turn = 0;
+  let pending = setImmediate(function next() {
+    turn += 1;
+    pending = setImmediate(next);
+  });
+  return { current: () => turn, stop: () => clearImmediate(pending) };
+}
+
+async function startTogether(cli: AgentCliInfo): Promise<StartResult> {
+  const loop = countLoopTurns();
+  const startTurns: number[] = [];
+  const pids: number[] = [];
+  const recordStart = (options: Options): Options => {
+    const spawnProcess = options.spawnClaudeCodeProcess;
+    if (!spawnProcess) throw new Error("OpenBot does not start this Claude process.");
+    return {
+      ...options,
+      spawnClaudeCodeProcess: (launch) => {
+        startTurns.push(loop.current());
+        const child = spawnProcess(launch);
+        if (!("pid" in child) || typeof child.pid !== "number") throw new Error("A Claude process has no PID.");
+        pids.push(child.pid);
+        return child;
+      },
+    };
+  };
+  const openClient = () => {
+    const client = new ClaudeAgentClient(cli, ({ prompt, options }) =>
+      query({ prompt, options: recordStart(options ?? {}) }),
+    );
+    client.start();
+    return client;
+  };
+  const startThread = (client: ReturnType<typeof openClient>) =>
+    runCauseEffect(
+      client.request("thread/start", { cwd: root, model: CLAUDE_MODEL, developerInstructions: "" }, (value) =>
+        getString(getRecord(value, "thread"), "id"),
+      ),
+    );
+  const [first, second, stopped] = [openClient(), openClient(), openClient()];
+  try {
+    await Promise.all([first, second, first, second, first, second].map(startThread));
+    const together = [...startTurns];
+    const waiting = Promise.allSettled([stopped, stopped, stopped, stopped].map(startThread));
+    await runCauseEffect(stopped.stop());
+    const refusedAfterStop = (await waiting).filter((start) => start.status === "rejected").length;
+    const stoppedPids = pids.slice(together.length);
+    await waitFor("the stopped processes to end", () => !stoppedPids.some(isProcessAlive), 5_000).catch(() => {});
+    const startedAfterStop = Boolean(await startThread(first));
+    return {
+      starts: together.length,
+      loopTurns: new Set(together).size,
+      refusedAfterStop,
+      aliveAfterStop: stoppedPids.filter(isProcessAlive).length,
+      startedAfterStop,
+    };
+  } finally {
+    loop.stop();
+    await Promise.all([first, second, stopped].map((client) => runCauseEffect(client.stop()).catch(() => {})));
+  }
+}
+
 const errors: { agentId: string | null; message: string }[] = [];
 agents.on("event", (event) => {
   if (event.type === "error") errors.push({ agentId: event.agentId ?? null, message: event.message });
@@ -354,6 +283,15 @@ try {
   if (leaked(report.crashTwice)) report.failures.push("crash twice: the shown error has the CLI's crash text.");
   report.crashAtStart = await runCase("crash-at-start");
   check("crash at start", report.crashAtStart);
+  if (!claudeCli) throw new Error("No Claude client was made.");
+  report.startsTogether = await startTogether(claudeCli);
+  const { starts, loopTurns, refusedAfterStop, aliveAfterStop, startedAfterStop } = report.startsTogether;
+  if (starts !== 6) report.failures.push(`starts together: ${starts} processes, not 6.`);
+  if (loopTurns !== starts)
+    report.failures.push(`starts together: ${starts} processes started in ${loopTurns} event loop turns.`);
+  if (refusedAfterStop === 0) report.failures.push("starts together: a stop refused no waiting start.");
+  if (aliveAfterStop > 0) report.failures.push(`starts together: ${aliveAfterStop} processes run after the stop.`);
+  if (!startedAfterStop) report.failures.push("starts together: no start after the stop.");
   report.passed = report.failures.length === 0;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

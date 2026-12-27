@@ -1,3 +1,4 @@
+import type { WorkflowStepStartWait } from "@openbot/contracts/ipc";
 import {
   BoardProvider,
   createBoard,
@@ -24,10 +25,9 @@ export function NodeGallery(props: {
   locked?: readonly string[];
   catalogs?: WorkflowCatalogs;
   github?: WorkflowGitHubCanvas;
-  runOnApprove?: boolean;
   fields?: Record<string, WfnFields>;
-  answer?: (id: string) => string | undefined;
   progress?: (id: string) => WorkflowAgentProgress | undefined;
+  startWait?: Record<string, WorkflowStepStartWait>;
   children: JSX.Element;
 }) {
   const [run, setRun] = createStore<{ status: Record<string, WfnRunStatus> }>({
@@ -58,7 +58,7 @@ export function NodeGallery(props: {
         setRun((draft) => {
           draft.status[id] = "done";
         });
-        const value = props.answer?.(id) ?? answer(id);
+        const value = answer(id);
         if (value !== undefined) gallery.board.record(id, value);
       }, 1400),
     );
@@ -72,19 +72,15 @@ export function NodeGallery(props: {
     fields: untrack(() => props.fields),
     locked: untrack(() => props.locked),
     status: (id) => run.status[id],
+    waiting: (id) => props.startWait?.[id] !== undefined,
+    startWait: (id) => props.startWait?.[id],
     progress: (id) => props.progress?.(id),
     error: (id) => props.errors?.[id],
     retry: runStep,
     retryResult: () => undefined,
     pendingOf: (id) => props.pending?.[id] ?? [],
     runStep,
-    decide: (id, approved) => {
-      if (!props.runOnApprove || !approved) return;
-      setRun((draft) => {
-        draft.status[id] = "done";
-      });
-      for (const edge of props.edges ?? []) if (edge.from === id) runStep(edge.to);
-    },
+    decide: () => undefined,
     schedule: () => STORY_SEED.schedule,
   });
   return (

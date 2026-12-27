@@ -1,5 +1,3 @@
-// @vitest-environment node
-
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -9,7 +7,7 @@ import {
   openHarnessDatabase,
   query,
   readTableRows,
-  releasedDatabaseCases,
+  schemaVersionsThatChange,
   seedEveryTable,
   type TableRows,
 } from "./migration-harness";
@@ -17,11 +15,7 @@ import { LATEST_SCHEMA_VERSION, migrateOpenBotDatabase, NewerDatabaseError } fro
 
 const VERSION = 87;
 const END_COLUMNS = ["ends_at", "ended_at", "end_reason"];
-const SOURCES = new Set([VERSION - 1]);
-for (const released of releasedDatabaseCases()) {
-  const version = released.migrations.at(-1);
-  if (version && version >= 8 && version < VERSION) SOURCES.add(version);
-}
+const SOURCES = schemaVersionsThatChange({ tables: ["projection_agent_routines"], from: 8, through: 86 });
 
 const databases: DatabaseSync[] = [];
 afterEach(() => {
@@ -61,7 +55,7 @@ function expectHealthy(db: DatabaseSync): void {
 }
 
 describe("agent routine end time migration", () => {
-  it.each([...SOURCES])("keeps all data from schema %i and gives no routine an end time", (version) => {
+  it.each(SOURCES)("keeps all data from schema %i and gives no routine an end time", (version) => {
     const db = open(version);
     const before = readTableRows(db);
     expect(before.get("projection_agent_routines")?.rows.length).toBeGreaterThan(0);

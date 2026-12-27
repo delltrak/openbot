@@ -18,18 +18,20 @@ import {
 import { ClientComputerHub } from "../src/main/client-computer-hub";
 import { RemoteComputerUse, remoteComputerUseId } from "../src/main/client-computer-use";
 import { computerUseTrayItems } from "../src/main/computer-use-tray-menu";
+import { shippedCuaDriverPath } from "../src/main/cua-driver-artifact";
 import { CuaDriverDaemonClient } from "../src/main/cua-driver-daemon-client";
 import { CuaDriverRuntime } from "../src/main/cua-driver-runtime";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".openbot-build", "client-computer-use-e2e");
-const DRIVER = join(ROOT, "build", "cua-driver", process.platform, process.arch, "cua-driver");
+const DRIVER = shippedCuaDriverPath(join(ROOT, "build", "cua-driver"), process.platform, process.arch);
 const SERVER_ID = "server-vps";
 const MEMBER_ID = "member-bob";
 const SESSION_ID = "session-bob-desktop";
 const AGENT = { id: "agent-ada", name: "Ada" };
 const AGENT_COLOR = "#3B82F6";
 const TAP_ID = remoteComputerUseId(SERVER_ID, AGENT.id);
+const NAMED_SESSION = { session: "read" };
 const TRAY_LABELS = {
   heading: "Computer Use",
   more: "More agents",
@@ -300,6 +302,7 @@ async function main() {
       { afterAlways: summary(afterAlways), failing: summary(failing), asked: asked.length },
     );
 
+    await tool({ action: "computer_use", tool: "list_windows", arguments: NAMED_SESSION });
     await Effect.runPromise(bridge.stop(TAP_ID));
     const trayAfterStop = await until(() => !trayLabels().some((label) => label.includes("Ada")));
     const endedByStop = await until(
@@ -319,10 +322,11 @@ async function main() {
 
     answers.push("allow");
     const resumed = await tool({ action: "computer_use", tool: "list_windows", arguments: {} });
+    const resumedNamed = await tool({ action: "computer_use", tool: "list_windows", arguments: NAMED_SESSION });
     check(
-      "after a new approval the agent can use the computer again in a new session",
-      resumed.success && asked.length === 5 && bridge.active(),
-      { resumed: summary(resumed) },
+      "after a new approval the agent can use the computer again in a new session, also with its old session name",
+      resumed.success && resumedNamed.success && asked.length === 5 && bridge.active(),
+      { resumed: summary(resumed), resumedNamed: summary(resumedNamed) },
     );
 
     const parallel = await Promise.all([
@@ -382,7 +386,7 @@ async function main() {
         const stopOnCall = runtime.onToolCall(() => Effect.runFork(Fiber.interrupt(call)));
         await Effect.runPromise(Fiber.await(call));
         stopOnCall();
-        if (events.at(-1) !== undefined && "cancel" in (events.at(-1) ?? {})) cancelled++;
+        if ("cancel" in (events.at(-1) ?? {})) cancelled++;
         settings.sharing = false;
         client.reconcile();
         await until(() => !bridge.active() && shared() === null);

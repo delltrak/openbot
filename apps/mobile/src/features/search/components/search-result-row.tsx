@@ -3,10 +3,10 @@ import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import { type ReactNode, useMemo } from "react";
 import { Pressable, View } from "react-native";
-import { BloubAvatar } from "@/features/agents/components/bloub-avatar";
+import { AgentAvatar } from "@/features/agents/components/agent-avatar";
 import { openChatFromPane, useChatListPane } from "@/features/agents/components/chat-list-pane-context";
 import { ChannelAvatar } from "@/features/channels/components/channel-avatar";
-import { showsAsImage } from "@/features/chat/components/attachment-preview";
+import { showsAsImage } from "@/features/chat/model/attachment-groups";
 import {
   type MobileSearchResult,
   type MobileSearchSettingId,
@@ -44,6 +44,7 @@ import {
   UsersRound,
   Vibrate,
   Workflow as WorkflowIcon,
+  Zap,
 } from "@/shared/ui/icons";
 
 const AVATAR_SIZE = 44;
@@ -121,25 +122,12 @@ function RowIcon({ icon: Icon }: { icon: OpenBotIcon }) {
   );
 }
 
-function AgentAvatar({ agent }: { agent: MobileAgent }) {
-  return (
-    <BloubAvatar
-      agentId={agent.id}
-      serverId={agent.serverId}
-      hue={agent.avatarHue}
-      color={agent.avatarColor}
-      seed={agent.avatarSeed}
-      size={AVATAR_SIZE}
-      animateIdle={false}
-    />
-  );
-}
-
 const SETTING_ICON = {
   profile: UserRound,
   sessions: MonitorSmartphone,
   appearance: Palette,
   animations: Sparkles,
+  lowPower: Zap,
   gestures: Hand,
   language: Languages,
   haptics: Vibrate,
@@ -167,6 +155,8 @@ function openSetting(id: MobileSearchSettingId, serverId: string, pushFromAgentL
       return router.push("/settings/appearance");
     case "animations":
       return router.push("/settings/animations");
+    case "lowPower":
+      return router.push("/settings/low-power");
     case "gestures":
       return router.push("/settings/gestures");
     case "language":
@@ -245,7 +235,7 @@ export function MobileSearchResultRow({
       const { agent } = result;
       return (
         <SearchRow
-          leading={<AgentAvatar agent={agent} />}
+          leading={<AgentAvatar agent={agent} size={AVATAR_SIZE} />}
           title={agent.name}
           detail={agent.title.trim() || agent.preview}
           trailing={agent.updatedLabel}
@@ -278,7 +268,7 @@ export function MobileSearchResultRow({
       const { agent, message, from } = result;
       return (
         <SearchRow
-          leading={<AgentAvatar agent={agent} />}
+          leading={<AgentAvatar agent={agent} size={AVATAR_SIZE} />}
           title={agent.name}
           detail={
             from === "agent"

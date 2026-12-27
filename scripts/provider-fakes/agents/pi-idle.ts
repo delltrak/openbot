@@ -1,30 +1,15 @@
-import { appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
-import { isDynamicRecord, type DynamicRecord as RpcRecord } from "@openbot/contracts/runtime-values";
+import { PI_MCP_SERVER_VARIABLE } from "../../../src/backend/pi-mcp-names";
+import { answer, log, type RpcRecord, refuse, serveFakePi, write } from "../pi-agent";
+
+const BACKGROUND_PROMPT = "start background work";
 
 const sessionArgument = process.argv.indexOf("--session");
 let sessionFile =
   sessionArgument >= 0
     ? String(process.argv[sessionArgument + 1])
     : join(process.env.FAKE_DIR ?? process.cwd(), `pi-${process.pid}.jsonl`);
-
-function log(entry: RpcRecord): void {
-  const path = process.env.FAKE_LOG;
-  if (path) appendFileSync(path, `${JSON.stringify({ ...entry, pid: process.pid })}\n`);
-}
-
-function write(record: RpcRecord): void {
-  process.stdout.write(`${JSON.stringify(record)}\n`);
-}
-
-function answer(command: RpcRecord, data: RpcRecord = {}): void {
-  write({ type: "response", id: command.id, command: command.type, success: true, data });
-}
-
-function refuse(command: RpcRecord, error: string): void {
-  write({ type: "response", id: command.id, command: command.type, success: false, error });
-}
 
 const handlers: Record<string, (command: RpcRecord) => void> = {
   get_state: (command) => answer(command, { sessionFile, isStreaming: false, isCompacting: false }),
@@ -34,8 +19,18 @@ const handlers: Record<string, (command: RpcRecord) => void> = {
     answer(command, { cancelled: false });
   },
   get_session_stats: (command) => refuse(command, "No stats."),
+  set_thinking_level: (command) => {
+    log({ event: "set_thinking_level", level: String(command.level), sessionFile });
+    answer(command);
+  },
+  compact: (command) => {
+    log({ event: "compact", sessionFile });
+    answer(command);
+  },
   prompt: (command) => {
     log({ event: "prompt", sessionFile });
+    restartServers();
+    if (String(command.message).includes(BACKGROUND_PROMPT)) startBackgroundWork();
     answer(command, { disposition: "started" });
     write({
       type: "message_end",
@@ -46,22 +41,35 @@ const handlers: Record<string, (command: RpcRecord) => void> = {
   abort: (command) => answer(command),
 };
 
-let exited = false;
-function exit(reason: string): void {
-  if (exited) return;
-  exited = true;
-  log({ event: "exit", reason, sessionFile });
-  process.exit(0);
+const SERVER = "setInterval(() => undefined, 60_000)";
+let restartedServers = false;
+
+function startServer(script: string, env: NodeJS.ProcessEnv): void {
+  spawn(process.execPath, ["-e", script], { env, stdio: "ignore" });
 }
 
+function restartServers(): void {
+  if (restartedServers) return;
+  restartedServers = true;
+  startServer(SERVER, process.env);
+  startServer(`${SERVER}; "marked"`, { ...process.env, [PI_MCP_SERVER_VARIABLE]: "1" });
+}
+
+function startBackgroundWork(): void {
+  const marker = join(process.env.FAKE_DIR ?? process.cwd(), "background-work");
+  const work = spawn("sh", ["-c", 'while [ -e "$0" ]; do sleep 0.1; done', marker], { stdio: "ignore" });
+  work.once("exit", () => {
+    log({ event: "background_end", sessionFile });
+    write({ type: "agent_start" });
+    write({
+      type: "message_end",
+      message: { role: "assistant", content: [{ type: "text", text: "background work done" }], stopReason: "stop" },
+    });
+    write({ type: "agent_settled" });
+  });
+}
+
+startServer(SERVER, process.env);
+
 log({ event: "start", sessionFile });
-process.on("SIGTERM", () => exit("SIGTERM"));
-createInterface({ input: process.stdin })
-  .on("line", (line) => {
-    const command = line.trim() ? JSON.parse(line) : null;
-    if (!isDynamicRecord(command)) return;
-    const handler = handlers[String(command.type)];
-    if (handler) handler(command);
-    else refuse(command, `The fake Pi does not implement ${String(command.type)}.`);
-  })
-  .on("close", () => exit("stdin"));
+serveFakePi(handlers, (reason) => log({ event: "exit", reason, sessionFile }));

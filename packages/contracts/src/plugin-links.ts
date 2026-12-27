@@ -46,10 +46,7 @@ export function parsePluginUrl(value: string): string {
     throw new Error("The OpenBot plugin link is invalid.");
   }
 
-  const canonical =
-    url.protocol === "https:" &&
-    url.origin === OPENBOT_PLUGIN_ORIGIN &&
-    url.pathname.startsWith(OPENBOT_PLUGIN_PATH_PREFIX);
+  const canonical = url.origin === OPENBOT_PLUGIN_ORIGIN && url.pathname.startsWith(OPENBOT_PLUGIN_PATH_PREFIX);
   const customScheme = url.protocol === "openbot:" && url.hostname === OPENBOT_PLUGIN_HOST;
   if (
     (!canonical && !customScheme) ||
@@ -71,15 +68,6 @@ export function parsePluginUrl(value: string): string {
   const slug = segments[0] ?? "";
   assertPluginSlug(slug);
   return slug;
-}
-
-export function isPluginUrl(value: string): boolean {
-  try {
-    parsePluginUrl(value);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function assertPluginSlug(slug: string): void {

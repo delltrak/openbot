@@ -58,6 +58,7 @@ import type { ShownTaskReport } from "../src/backend/agent-tasks/agent-tasks";
 import { LiveActivityPushService } from "../src/main/live-activity-push";
 import { PushNotificationStore } from "../src/main/push-notification-store";
 import { type NotificationRelayRequest, PushNotificationService } from "../src/main/push-notifications";
+import { type E2eStep, makeStep } from "./e2e-report";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/thread-notifications-e2e");
 const STEP_DEADLINE_MS = 20_000;
@@ -90,12 +91,14 @@ const readOptions = {
 const events = new EventEmitter<{ event: [AgentEvent] }>();
 const shownReports = new EventEmitter<{ taskReportShown: [ShownTaskReport] }>();
 const shownTurns = new Set<string>();
+const teammateTasks = new Set<string>();
 const taskReports = {
   on: (_name: "taskReportShown", listener: (report: ShownTaskReport) => void) =>
     shownReports.on("taskReportShown", listener),
   off: (_name: "taskReportShown", listener: (report: ShownTaskReport) => void) =>
     shownReports.off("taskReportShown", listener),
   taskReportShownInMainChat: (taskId: string, turnId: string) => shownTurns.has(`${taskId}:${turnId}`),
+  startedByTeammate: (taskId: string) => teammateTasks.has(taskId),
 };
 const state: {
   unread: number;
@@ -435,15 +438,8 @@ function phoneSources(options: {
 
 const target = (threadId: string | null): OutsideTarget => ({ agentId: AGENT, serverId: SERVER, threadId });
 
-const steps: { name: string; passed: boolean; detail?: unknown }[] = [];
-async function step(name: string, run: () => Promise<unknown>): Promise<void> {
-  try {
-    steps.push({ name, passed: true, detail: await run() });
-  } catch (error) {
-    steps.push({ name, passed: false, detail: error instanceof Error ? error.message : String(error) });
-    throw error;
-  }
-}
+const steps: E2eStep[] = [];
+const step = makeStep(steps, { log: false });
 
 let passed = false;
 try {
@@ -512,6 +508,31 @@ try {
       `${OLD_PHONE} reply ${MAIN_THREAD}`,
     ]);
     return { said };
+  });
+
+  await step("a thread that works for a teammate notifies only a failure and an answer to the user", async () => {
+    const worked = (turnId: string, origin: "user" | "agent", status?: string): AgentEvent => ({
+      type: "thread-turn-completed",
+      taskId: SIDE_TASK,
+      routine: false,
+      turn: { ...turn(SIDE_THREAD, turnId, status), origin },
+    });
+    const kinds = async (event: AgentEvent, requestId: number) => {
+      const from = sent.length;
+      events.emit("event", event);
+      return sendsUntilPrompt(from, OLD_PHONE, requestId);
+    };
+    assert.deepEqual(await kinds(worked("turn-own", "agent"), 9_101), [`${NEW_PHONE} reply ${SIDE_THREAD}`]);
+    teammateTasks.add(SIDE_TASK);
+    try {
+      assert.deepEqual(await kinds(worked("turn-worked", "agent"), 9_102), []);
+      assert.deepEqual(await kinds(worked("turn-asked", "user"), 9_103), [`${NEW_PHONE} reply ${SIDE_THREAD}`]);
+      assert.deepEqual(await kinds(worked("turn-broken", "agent", "failed"), 9_104), [
+        `${NEW_PHONE} failed ${SIDE_THREAD}`,
+      ]);
+    } finally {
+      teammateTasks.delete(SIDE_TASK);
+    }
   });
 
   await step("the phone that turns thread replies off gets the other notifications only", async () => {

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { createOpenBotLogger } from "@openbot/logging";
 import { type Browser, chromium, type FrameLocator, type Page } from "playwright-core";
+import { freePort } from "./free-port";
 
 const logger = createOpenBotLogger("landing-demo-e2e");
 
@@ -41,17 +41,6 @@ const SCENE_TIMEOUT_MS = 40_000;
 
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
-
-const freePort = () =>
-  new Promise<number>((done, fail) => {
-    const server = createServer();
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      assert.ok(address && typeof address === "object");
-      server.close(() => done(address.port));
-    });
-  });
 
 function waitForSite(child: ChildProcess, address: string): Promise<void> {
   return new Promise((done, fail) => {
@@ -190,7 +179,7 @@ try {
     const contextAfter = (await contextMeter(app).getAttribute("aria-label")) ?? "";
     const unread: Record<string, boolean> = {};
     for (const agent of AGENTS.slice(1)) {
-      unread[agent] = (await agentRow(app, agent).textContent())?.includes("1 new reply") === true;
+      unread[agent] = (await agentRow(app, agent).getAttribute("aria-label"))?.includes("1 new reply") === true;
     }
     assert.deepEqual(unread, { Scout: true, Forge: true, Pulse: true });
     const models: Record<string, string> = { Atlas: await modelLabel(app) };
@@ -223,7 +212,8 @@ try {
 
     const leftUnread: Record<string, string> = {};
     for (const agent of ["Scout", "Forge"]) {
-      leftUnread[agent] = (await agentRow(app, agent).textContent())?.match(/\d+ new repl(y|ies)/u)?.[0] ?? "none";
+      leftUnread[agent] =
+        (await agentRow(app, agent).getAttribute("aria-label"))?.match(/\d+ new repl(y|ies)/u)?.[0] ?? "none";
       await agentRow(app, agent).click();
       await app.getByRole("heading", { name: agent, level: 1 }).waitFor();
       const ending = SCENE_ENDINGS[agent];
@@ -245,8 +235,8 @@ try {
     });
     await agentRow(early.app, "Scout").click();
     await early.app.getByRole("heading", { name: "Scout", level: 1 }).waitFor();
-    await agentRow(early.app, "Atlas")
-      .filter({ hasText: /new repl/u })
+    await chatList(early.app)
+      .getByRole("button", { name: /^Atlas, .*new repl/u })
       .waitFor();
     await early.app.getByText(SCENE_ANSWERS.Scout ?? "").waitFor({ timeout: SCENE_TIMEOUT_MS });
     await agentRow(early.app, "Atlas").click();
@@ -257,24 +247,37 @@ try {
     assert.equal(await early.app.getByRole("button", { name: "Done", exact: true }).count(), 0);
     assert.equal(await early.app.getByRole("button", { name: "Stop agent" }).count(), 0);
     await early.page.locator(".landing-app-preview").screenshot({ path: resolve(OUT, "desktop-left-mid-scene.png") });
+    for (let opening = 1; opening <= 2; opening += 1) {
+      await early.app
+        .getByRole("navigation", { name: "Pages" })
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
+      await early.app.getByRole("heading", { name: "General", exact: true, level: 2 }).waitFor();
+      if (opening === 1)
+        await early.page.locator(".landing-app-preview").screenshot({ path: resolve(OUT, "desktop-settings.png") });
+      await early.app.getByRole("button", { name: "Close", exact: true }).first().click();
+      await early.app.getByRole("heading", { name: "Atlas", level: 1 }).waitFor();
+    }
     assert.deepEqual(early.errors, []);
     await early.page.context().close();
 
+    const below = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" });
+    const belowPage = await below.newPage();
+    await belowPage.goto(`${origin}/#teams`);
+    await belowPage.waitForFunction(() => {
+      const top = document.querySelector("#teams")?.getBoundingClientRect().top;
+      return document.readyState === "complete" && top !== undefined && top >= 0 && top < window.innerHeight;
+    });
+    assert.equal(
+      await belowPage.locator(IFRAME).getAttribute("src"),
+      null,
+      "The demo loads before it is near the screen.",
+    );
+    await belowPage.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    await belowPage.locator('.landing-app-preview[data-preview-state="shown"]').waitFor({ timeout: SCENE_TIMEOUT_MS });
+    await below.close();
+
     const mobile = await openDemo(browser, origin, { width: 390, height: 844 }, "no-preference");
-    const mobileList = await mobile.app.getByRole("navigation", { name: "Chat list" }).boundingBox();
-    assert.ok(mobileList, "The phone chat list has no box.");
-    const mobileAvatars: { agent: string; x: number; y: number }[] = [];
-    for (const agent of AGENTS) {
-      const box = await agentRow(mobile.app, agent).boundingBox();
-      assert.ok(box, `${agent} has no box on the phone.`);
-      assert.ok(
-        box.y >= mobileList.y && box.y + box.height <= mobileList.y + mobileList.height,
-        `${agent} is outside the phone agent row.`,
-      );
-      mobileAvatars.push({ agent, x: Math.round(box.x), y: Math.round(box.y) });
-    }
-    const avatarTops = mobileAvatars.map((avatar) => avatar.y);
-    assert.ok(Math.max(...avatarTops) - Math.min(...avatarTops) < 8, JSON.stringify(mobileAvatars));
     await mobile.app
       .getByRole("region", { name: "Answers sent" })
       .getByText(AUTO_ANSWER)
@@ -284,6 +287,19 @@ try {
       .waitFor({ timeout: SCENE_TIMEOUT_MS });
     await mobile.page.locator(".landing-app-preview").screenshot({ path: resolve(OUT, "mobile-autoplay-end.png") });
     await mobile.page.screenshot({ path: resolve(OUT, "mobile-page.png") });
+    await mobile.app
+      .getByRole("navigation", { name: "Pages" })
+      .getByRole("button", { name: "Agents", exact: true })
+      .click();
+    const mobileAgents: { agent: string; x: number; y: number }[] = [];
+    for (const agent of AGENTS) {
+      const row = agentRow(mobile.app, agent);
+      await row.waitFor();
+      const box = await row.boundingBox();
+      assert.ok(box && box.width > 0, `${agent} is not in the phone agent list.`);
+      mobileAgents.push({ agent, x: Math.round(box.x), y: Math.round(box.y) });
+    }
+    await mobile.page.locator(".landing-app-preview").screenshot({ path: resolve(OUT, "mobile-agents.png") });
     assert.deepEqual(mobile.errors, []);
     await mobile.page.context().close();
 
@@ -310,7 +326,7 @@ try {
       context: { before: contextBefore, after: contextAfter },
       unread,
       unreadAfterLeavingMidStream: leftUnread,
-      mobileAvatars,
+      mobileAgents,
       screenshots: [
         "desktop-question.png",
         "desktop-autoplay-end.png",
@@ -320,8 +336,10 @@ try {
         "desktop-typed-reply.png",
         "desktop-channel.png",
         "desktop-left-mid-scene.png",
+        "desktop-settings.png",
         "mobile-autoplay-end.png",
         "mobile-page.png",
+        "mobile-agents.png",
         "desktop-reduced-motion.png",
       ],
     };
@@ -336,7 +354,9 @@ try {
   throw error;
 } finally {
   if (site) {
-    const exited = new Promise<void>((done) => (site.exitCode === null ? site.once("exit", () => done()) : done()));
+    const exited = new Promise<void>((done) =>
+      site.exitCode === null && site.signalCode === null ? site.once("exit", () => done()) : done(),
+    );
     site.kill("SIGTERM");
     await exited;
   }

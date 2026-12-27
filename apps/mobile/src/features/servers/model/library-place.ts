@@ -3,12 +3,12 @@ import {
   type LibraryFolder,
   type LibraryFoldersSnapshot,
   libraryFolderBranch,
-  libraryFolderHeight,
   libraryFolderOfFile,
   libraryFolderPath,
   type StoredFileRow,
 } from "@openbot/contracts/ipc";
 import { useSyncExternalStore } from "react";
+import { createListeners } from "@/shared/lib/listeners";
 
 export type LibraryPlace =
   | { kind: "all" }
@@ -19,18 +19,11 @@ export type LibraryPlace =
 const ALL_FILES: LibraryPlace = { kind: "all" };
 
 const places = new Map<string, LibraryPlace>();
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+const { subscribe, notify } = createListeners();
 
 export function setLibraryPlace(serverId: string, place: LibraryPlace): void {
   places.set(serverId, place);
-  for (const listener of listeners) listener();
+  notify();
 }
 
 export function useLibraryPlace(serverId: string): LibraryPlace {
@@ -80,14 +73,9 @@ export function childFolders(
   return folders.filter((folder) => folder.agentId === agentId && folder.parentId === parentId);
 }
 
-export function canHoldFolder(
-  folders: readonly LibraryFolder[],
-  parentId: string | undefined,
-  movedId?: string,
-): boolean {
+export function canHoldFolder(folders: readonly LibraryFolder[], parentId: string | undefined): boolean {
   const level = libraryFolderPath(folders, parentId).length;
-  const height = movedId === undefined ? 0 : libraryFolderHeight(folders, movedId);
-  return level + 1 + height <= LIBRARY_FOLDER_LIMITS.levels && folders.length < LIBRARY_FOLDER_LIMITS.folders;
+  return level + 1 <= LIBRARY_FOLDER_LIMITS.levels && folders.length < LIBRARY_FOLDER_LIMITS.folders;
 }
 
 export function folderFileCount(

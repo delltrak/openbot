@@ -1,5 +1,8 @@
+import { approvalCommandText, shortPath } from "@openbot/team-client/approval-command";
 import { approvalToolKey } from "@openbot/team-client/approval-tool";
 import { feedbackApproval } from "@openbot/team-client/feedback-approval";
+import { approvalIsCut } from "@openbot/team-client/runtime-attention";
+import { skillEditsApproval } from "@openbot/team-client/skill-edits-approval";
 import { Button, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -7,18 +10,14 @@ import { ScrollView, View } from "react-native";
 import { useCSSVariable } from "uniwind";
 import { showWarningAlert } from "@/features/analytics/failure-reports";
 import { useChatCardSurface } from "@/features/chat/components/chat-bubble-fill";
-import { approvalCommandText, approvalTitle, shortPath } from "@/features/chat/model/approval-text";
+import { approvalTitle } from "@/features/chat/model/approval-text";
 import {
   phoneNetwork,
   refreshPhoneNetwork,
   subscribePhoneNetwork,
 } from "@/features/support/model/phone-network-capture";
 import { showPhoneFeedback } from "@/features/support/model/support-log-capture";
-import {
-  approvalIsPartial,
-  InactiveRequestError,
-  type PendingApproval,
-} from "@/features/workspace/model/pending-approvals";
+import { InactiveRequestError, type PendingApproval } from "@/features/workspace/model/pending-approvals";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { Folder, ShieldAlert } from "@/shared/ui/icons";
@@ -52,16 +51,17 @@ export function ChatApprovalCard({
   readsWhole: boolean;
   loadWhole: () => Promise<void>;
 }) {
-  const { t, errorMessage, sourceText } = useText();
+  const { t, format, errorMessage, sourceText } = useText();
   const card = useChatCardSurface();
   const [foreground, muted] = useThemeColor(["foreground", "muted"]);
   const [warningText] = useCSSVariable(["--openbot-warning-text"]);
   const [pending, setPending] = useState<PendingAnswer | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [wholeFailed, setWholeFailed] = useState(false);
-  const partial = approvalIsPartial(approval);
+  const partial = approvalIsCut(approval);
   const disabled = !canAnswer || pending !== null;
   const report = feedbackApproval(approval);
+  const skillEdits = skillEditsApproval(approval);
   const reading = partial && readsWhole && canAnswer;
   const phoneReport = report?.phone === true;
   const { agentId, requestId } = approval;
@@ -120,7 +120,7 @@ export function ChatApprovalCard({
         : wholeFailed
           ? t("mobile.chat.approval.loadFailed")
           : t("mobile.chat.approval.loading")
-    : report
+    : report || skillEdits
       ? null
       : approval.kind === "command"
         ? t("mobile.chat.approval.effect.command", names)
@@ -129,6 +129,11 @@ export function ChatApprovalCard({
           : t("mobile.chat.approval.effect.permissions", names);
   const hasDetails =
     !report && (Boolean(approval.command) || approval.kind === "file-change" || permissionDetails.length > 0);
+  const reason = skillEdits
+    ? t("mobile.chat.approval.skill.editsLost", { files: format.list(skillEdits.files) })
+    : approval.reason
+      ? sourceText(approval.reason)
+      : null;
   const reportText = report?.text
     .split("\n\n")
     .map((part) => sourceText(part))
@@ -158,13 +163,19 @@ export function ChatApprovalCard({
       ? t("common.sending")
       : report
         ? t("mobile.chat.approval.report.send")
-        : t("mobile.chat.approval.allow");
+        : skillEdits
+          ? skillEdits.replaceWith === null
+            ? t("mobile.chat.approval.skill.remove")
+            : t("mobile.agent.skill.replace")
+          : t("mobile.chat.approval.allow");
   const declineLabel =
     pending === "decline"
       ? t("common.sending")
       : report
         ? t("mobile.chat.approval.report.dontSend")
-        : t("mobile.chat.approval.deny");
+        : skillEdits
+          ? t("mobile.chat.approval.skill.keepEdits")
+          : t("mobile.chat.approval.deny");
 
   const forRequest = allowsForRequest && !report && !partial && approvalToolKey(approval) !== null;
   const forRequestButton = () =>
@@ -264,7 +275,7 @@ export function ChatApprovalCard({
                 {approvalTitle(approval, t)}
               </Typography.Paragraph>
             </View>
-            {approval.reason ? <Typography.Paragraph>{sourceText(approval.reason)}</Typography.Paragraph> : null}
+            {reason ? <Typography.Paragraph>{reason}</Typography.Paragraph> : null}
           </View>
         )}
 

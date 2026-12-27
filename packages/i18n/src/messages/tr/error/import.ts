@@ -15,8 +15,13 @@ export const messages = {
   "error.import.routineLimit": "{name}: yalnızca ilk {limit} rutin içe aktarılır.",
   "error.import.routineInvalid":
     "{name}: “{routine}” rutininin adı, metni veya zamanlaması geçersiz olduğu için atlandı.",
-  "error.import.memoriesSkipped": "{name}: {skipped} anı boş veya {limit} karakterden uzun olduğu için atlandı.",
+  "error.import.memoriesSkipped": {
+    one: "{name}: {count} anı boş veya {limit} karakterden uzun olduğu için atlandı.",
+    other: "{name}: {count} anı boş veya {limit} karakterden uzun olduğu için atlandı.",
+  },
   "error.import.memoryLimit": "{name}: yalnızca ilk {limit} anı içe aktarılır.",
+  "error.import.memoryInclusionReset":
+    "{name}: OpenBot her sohbette kullanılan anıları geri yükleyemedi, bu yüzden onları yeniden seçti.",
   "error.import.manifestMissing": "Dışa aktarım {manifest} içermeli.",
   "error.import.skillFolderMissing": "{name}: {skill} beceri klasörü SKILL.md içermiyor.",
   "error.import.avatarSkipped": "{name}: avatar, 512 KB altında bir PNG, JPEG veya WebP olmadığı için atlandı.",
@@ -39,8 +44,25 @@ export const messages = {
   "error.import.zipInvalid":
     "Seçilen dosya geçerli bir .zip değil. Grok Bot hâlâ kaydediyorsa bekleyin ve yeniden seçin.",
   "error.import.entryDamaged": "Dosya, dışa aktarımda bozuk.",
-  "error.import.foldersSkipped":
-    ".git ve node_modules klasörlerindeki {number} dosya dışarıda bırakıldı. Bir araç bunları yeniden oluşturabilir.",
+  "error.import.foldersSkipped": {
+    one: ".git ve node_modules klasörlerindeki {count} dosya dışarıda bırakıldı. Bir araç bunu yeniden oluşturabilir.",
+    other:
+      ".git ve node_modules klasörlerindeki {count} dosya dışarıda bırakıldı. Bir araç bunları yeniden oluşturabilir.",
+  },
+  "error.import.fullPathsSkipped": {
+    one: "Adı tam bir bilgisayar yolu olduğu için {count} dosya dışarıda bırakıldı.",
+    other: "Adları tam bilgisayar yolları olduğu için {count} dosya dışarıda bırakıldı.",
+  },
+  "error.import.fullPathSkillsSkipped": {
+    one: "{name}: klasör adı tam bir bilgisayar yolu olduğu için {count} beceri dışarıda bırakıldı.",
+    other: "{name}: klasör adları tam bilgisayar yolları olduğu için {count} beceri dışarıda bırakıldı.",
+  },
+  "error.import.onlyFullPaths":
+    "Dışa aktarmadaki tüm dosya adları tam bilgisayar yolları olduğu için hiçbir şey içe aktarılamaz. Dışa aktarmayı OpenBot dışa aktarma ajanıyla yeniden yapın.",
+  "error.import.transferChannelThreadsLeftOut":
+    "{name} kanalının mesaj dizileri taşınmaz, yalnızca ana sohbeti taşınır.",
+  "error.import.transferFoldersLeftOut":
+    "node_modules, .venv ve .git gibi klasörler çalışma alanı dosyalarının dışında bırakılır.",
   "error.import.empty": "Dışa aktarılan içerik boş.",
   "error.import.remoteZipTooLarge":
     "Katılınan bir sunucuya içe aktarmak için dışa aktarım 100 MB altında bir .zip olmalı.",
@@ -69,9 +91,15 @@ export const messages = {
   "error.import.transferSettingsInvalid": "Dosyadaki uygulama ayarları geçersiz, bu yüzden içe aktarılmıyor.",
   "error.import.transferModelMissing":
     '{name}: "{model}" modeli burada henüz kullanılamıyor, bu yüzden ajan varsayılan modeli kullanıyor. Sağlayıcısı hazır olduğunda modeli yeniden seçin.',
+  "error.import.transferModelWaits":
+    '{name}: ajan "{model}" modelini koruyor. Ajanı kullanmak için {provider} sağlayıcısını bağlayın.',
   "error.import.transferSettingSkipped": "{name} içe aktarılmadı. {reason}",
+  "error.import.transferRoutineModelMissing":
+    '{name}: "{routine}" rutininin "{model}" modeli burada henüz kullanılamıyor, bu yüzden rutin ajanın modelini kullanıyor.',
   "error.import.transferRunsSkipped": '{name}: "{routine}" rutininin çalıştırma geçmişi içe aktarılmadı.',
   "error.import.transferSharedSkillsSkipped": "Paylaşılan beceriler okunamadı, bu yüzden dosyada değiller.",
+  "error.import.transferThreadModelMissing":
+    '{name}: "{thread}" mesaj dizisinin "{model}" modeli burada henüz kullanılamıyor, bu yüzden mesaj dizisi ajanın modelini kullanıyor.',
   "error.import.transferSharedSkillsNotAdded": "Dosyadaki paylaşılan beceriler bu sunucuya eklenemedi.",
   "error.import.transferMemberPreferencesSkipped": {
     one: "{count} üyenin seçimleri kaydedilemedi.",
@@ -86,9 +114,22 @@ export const messages = {
   "error.import.transferRoutineFlowSkipped": "İçe aktarma bir rutin akışını dışarıda bıraktı. {reason}",
   "error.import.transferCustomAgentCommand":
     '{name}: özel ajanlar bir komut çalıştırdıkları için içe aktarılmaz. "{command}" komutunu kontrol edin ve ajanı Ayarlar\'da yeniden ekleyin.',
+  "error.import.transferOlderSkillLimit":
+    "Daha eski bir OpenBot sürümü her ajanın yalnızca ilk {limit} becerisini içe aktarır.",
   "error.import.transferSkillLimit":
     "{name}: bir ajan en fazla {limit} beceriye sahip olabildiği için {total} becerisinden yalnızca ilk {limit} tanesi dosyada.",
-  "error.import.transferFilesGone": "Dışa aktarma sürerken {number} dosya silindi, bu yüzden dosyada değiller.",
+  "error.import.transferFilesGone": {
+    one: "Dışa aktarma sürerken {count} dosya silindi, bu yüzden dosyada değil.",
+    other: "Dışa aktarma sürerken {count} dosya silindi, bu yüzden dosyada değiller.",
+  },
+  "error.import.transferFileBusy":
+    "Başka bir program “{item}” öğesini kullanıyor, bu yüzden dışa aktarma onu okuyamıyor. O programı kapatın ve yeniden deneyin.",
+  "error.import.transferFileNoAccess":
+    "OpenBot'un “{item}” öğesini okuma izni yok. İzinleri değiştirin ve yeniden deneyin.",
+  "error.import.transferFilePathLong":
+    "“{item}” yolu çok uzun, bu yüzden dışa aktarma onu okuyamıyor. Yolu kısaltmak için taşıyın veya yeniden adlandırın, sonra yeniden deneyin.",
+  "error.import.transferFileUnreadable":
+    "Dışa aktarma “{item}” öğesini okuyamıyor. Onu kullanan programları kapatın veya bu klasörün dışına taşıyın, sonra yeniden deneyin.",
   "error.import.transferProviderKey": "{name}: API anahtarını Ayarlar'da yeniden girin.",
   "error.import.transferAgentEnv": "{name}: {names} değerlerini Ayarlar'da yeniden girin.",
   "error.import.transferMcpValues":
@@ -97,10 +138,18 @@ export const messages = {
     "{name}: uygulama kapalı olarak eklendi. Yeniden bağlayın, ardından Pazaryeri, Uygulamalar bölümünde açın.",
   "error.import.transferValuesCleared":
     "{name}: bağımsız değişkenlerinden veya adresinden gizli bilgi içerebilecek değerler kaldırıldı. Bunları Ayarlar'da yeniden girin.",
-  "error.import.transferSharedKept":
-    "Paylaşılan klasördeki {number} dosya zaten burada, bu yüzden oldukları gibi korunuyor.",
+  "error.import.transferSharedKept": {
+    one: "Paylaşılan klasördeki {count} dosya zaten burada, bu yüzden olduğu gibi korunuyor.",
+    other: "Paylaşılan klasördeki {count} dosya zaten burada, bu yüzden oldukları gibi korunuyor.",
+  },
   "error.import.transferPartSkipped":
     "Dosyanın bazı bölümleri içe aktarılamadı. Diğer bölümler bu sunucuda, bu yüzden dosyayı yeniden içe aktarmayın.",
   "error.import.transferStalled":
     "Sunucu yanıt vermediği için yükleme durdu. Bağlantıyı kontrol edin, sonra tekrar deneyin.",
+  "error.import.transferDiskFull":
+    "Sunucuda aktarım dosyası için yeterli boş disk alanı yok. Sunucuda yer açın, sonra yeniden deneyin.",
+  "error.import.transferQuotaReached":
+    "Sunucu depolama sınırına ulaştı, bu yüzden aktarım dosyasını kaydedemiyor. Sunucuda yer açın, sonra yeniden deneyin.",
+  "error.import.transferStillPreparing":
+    "Sunucu dosyayı hâlâ hazırlıyor. Birkaç dakika bekleyin, sonra aynı seçimlerle yeniden deneyin.",
 } as const satisfies PartialTranslation<typeof source>;

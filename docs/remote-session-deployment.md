@@ -278,6 +278,14 @@ What moves when a machine stops:
   `goAway` get `go-away` and follow it within 5 seconds. Signal sends the `go-away` and `resume-from`
   capabilities in `ready` only to peers that announced `goAway`. Old hosts and clients see no change.
   Without `REMOTE_ADMIN_TOKEN`, the route gives 404. The steps are in the `signal-deploy` skill.
+- Connected hosts: `POST /internal/connected-hosts` on the public port, with the bearer token
+  `REMOTE_FLEET_TOKEN` (at least 32 bytes). Body: `{ "hostIds": [...] }`, at most 2,000 IDs. The answer
+  is `{ "connected": [...], "versions": { "<id>": "0.96.7" }, "single": true }`: the asked IDs that have a
+  socket on this home, and the OpenBot version of each one that sent `appVersion` in its `hello`. Only a
+  hosted server sends it. The answer never gives an ID that the request does not have. `single` is
+  `false` while two processes of a handoff listen, because each process knows only its own hosts. A
+  wrong token, or no `REMOTE_FLEET_TOKEN`, gives 404. The [server
+  watch](hosted-servers.md#server-watch) uses this route. All homes have the same token.
 - The entry: each minute the account Worker checks `/health/ready` of the machine that
   `signal.openbot.run` gives. When it fails three checks 20 seconds apart, the Worker sets the record to
   the address of the first other home in `REMOTE_SIGNAL_HOMES` that answers. When no machine answers,
@@ -466,6 +474,21 @@ GitHub stays on `signal.openbot.run`, and `hooks.openbot.run` has no GitHub loca
 Rollback: set `TELEGRAM_WEBHOOK_ORIGIN` and the Slack request URLs back to `signal.openbot.run` first,
 then remove the `hooks` records, then the Nginx file. A Signal rollback needs no other
 change; an old Signal ignores `home`.
+
+## Public MCP address
+
+`POST /v1/mcp/<route ID>` passes requests to the MCP server of a host
+([Public address of OpenBot](openbot-mcp-remote.md#public-address-of-openbot)). It needs no new DNS name, D1 table or secret.
+Deploy it before the app release that uses it, each step with approval:
+
+1. Nginx on each home: install the changed vhosts, run `nginx -t`, and reload. On `signal2`, change
+   each `proxy_pass` to `http://127.0.0.1:8091`. The `/v1/mcp/` location has no access log and keeps
+   bodies out of temporary files.
+2. Signal: stage the new commit and hand off one home at a time, then the entry last.
+3. Check `curl -sS -o /dev/null -w '%{http_code}' https://signal.openbot.run/v1/mcp/x` on each home. The
+   new Signal gives `405`, an old one gives `404`.
+
+With an old Signal, a new key fails with "The public HTTPS address is not ready". No key is created.
 
 ## Ingress socket on the host home
 

@@ -32,7 +32,6 @@ interface CronSpec {
   day: CronField;
   month: CronField;
   weekday: CronField;
-  exactTimes?: Set<string>;
 }
 
 export class RoutineInputError extends Error {}
@@ -133,6 +132,16 @@ export function routineOnceInstant(schedule: Extract<RoutineSchedule, { kind: "o
   throw new RoutineInputError(sourceText("error.backend.routineNoOccurrence"));
 }
 
+export function routineOnceCompleted(routine: {
+  active: boolean;
+  timezone: string;
+  schedule: RoutineSchedule;
+  updatedAt: string;
+}): boolean {
+  if (routine.active || routine.schedule.kind !== "once") return false;
+  return Date.parse(routine.updatedAt) >= routineOnceInstant(routine.schedule, routine.timezone).getTime();
+}
+
 const MAX_GAP_MINUTES = 3 * 60;
 
 export function normalizeRoutineSchedule(schedule: RoutineSchedule, now = new Date()): RoutineSchedule {
@@ -188,32 +197,16 @@ function scheduleCronSpec(schedule: Exclude<RoutineSchedule, { kind: "interval" 
           schedule.time.unit === "hours" ? steppedValues(0, 23, schedule.time.amount) : steppedValues(0, 23, 1);
         return cronSpec(field(minutes), field(hours), day, field(schedule.months), weekday);
       }
-      const parsed = [parseTime(schedule.time.time)];
-      return cronSpec(
-        field([...new Set(parsed.map(([, minute]) => minute))]),
-        field([...new Set(parsed.map(([hour]) => hour))]),
-        day,
-        field(schedule.months),
-        weekday,
-        new Set(parsed.map(([hour, minute]) => `${hour}:${minute}`)),
-      );
+      const [hour, minute] = parseTime(schedule.time.time);
+      return cronSpec(field([minute]), field([hour]), day, field(schedule.months), weekday);
     }
     case "custom":
       return parseCron(schedule.expression);
   }
 }
 
-function cronSpec(
-  minute: CronField,
-  hour: CronField,
-  day: CronField,
-  month: CronField,
-  weekday: CronField,
-  exactTimes?: Set<string>,
-): CronSpec {
-  const result: CronSpec = { minute, hour, day, month, weekday };
-  if (exactTimes) result.exactTimes = exactTimes;
-  return result;
+function cronSpec(minute: CronField, hour: CronField, day: CronField, month: CronField, weekday: CronField): CronSpec {
+  return { minute, hour, day, month, weekday };
 }
 
 function nextCronOccurrence(spec: CronSpec, timezone: string, after: Date): Date {
@@ -263,7 +256,6 @@ function occurrenceOnDay(
     if (hour * 60 + 59 < startMinute) continue;
     for (const minute of spec.minute.values) {
       if (hour * 60 + minute < startMinute) continue;
-      if (spec.exactTimes && !spec.exactTimes.has(`${hour}:${minute}`)) continue;
       const [first, ...repeated] = zonedDateTimeCandidates({ ...date, hour, minute }, timezone);
       if (first && first.getTime() > after) return new Date(Math.min(first.getTime(), secondPass));
       for (const instant of repeated) {
@@ -315,7 +307,7 @@ function zonedParts(date: Date, timezone: string): Readonly<CalendarParts> {
   return parts;
 }
 
-function formattedZonedParts(date: Date, timezone: string): CalendarParts {
+export function formattedZonedParts(date: Date, timezone: string): CalendarParts {
   let formatter = formatterCache.get(timezone);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat("en-US", {
@@ -339,6 +331,38 @@ function formattedZonedParts(date: Date, timezone: string): CalendarParts {
     hour: Number(values.hour),
     minute: Number(values.minute),
   };
+}
+
+const DAY_MS = 86_400_000;
+const DAYS_OF_A_YEAR = Array.from({ length: 366 }, (_, day) => day);
+const sameClockCache = new Map<string, boolean>();
+
+export function sameZoneClock(left: string, right: string): boolean {
+  if (left === right) return true;
+  const pair = `${left} ${right}`;
+  const known = sameClockCache.get(pair);
+  if (known !== undefined) return known;
+  const same = sameClockForAYear(left, right);
+  sameClockCache.set(pair, same);
+  return same;
+}
+
+function sameClockForAYear(left: string, right: string): boolean {
+  try {
+    const now = Date.now();
+    const leftClock = zoneClock(left);
+    const rightClock = zoneClock(right);
+    return DAYS_OF_A_YEAR.every((day) => {
+      const instant = now + day * DAY_MS;
+      return leftClock.format(instant) === rightClock.format(instant);
+    });
+  } catch {
+    return false;
+  }
+}
+
+function zoneClock(timeZone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-US", { timeZone, day: "numeric", hour: "numeric", minute: "numeric" });
 }
 
 const validTimezones = new Set<string>();
@@ -396,7 +420,8 @@ function parseCronField(
     if (rangeSource === undefined)
       throw new RoutineInputError(sourceText("error.backend.routineCronValueInvalid", { field: label }));
     const step = stepSource === undefined ? 1 : Number(stepSource);
-    if (!Number.isInteger(step) || step < 1) throw new RoutineInputError(`The cron ${label} step is invalid.`);
+    if (!Number.isInteger(step) || step < 1)
+      throw new RoutineInputError(sourceText("error.backend.routineCronValueInvalid", { field: label }));
     let start: number;
     let end: number;
     if (rangeSource === "*") {
@@ -405,7 +430,7 @@ function parseCronField(
     } else if (rangeSource.includes("-")) {
       const [rangeStart, rangeEnd, ...extra] = rangeSource.split("-").map(Number);
       if (rangeStart === undefined || rangeEnd === undefined || extra.length > 0)
-        throw new RoutineInputError(`The cron ${label} range is invalid.`);
+        throw new RoutineInputError(sourceText("error.backend.routineCronValueInvalid", { field: label }));
       start = rangeStart;
       end = rangeEnd;
     } else {

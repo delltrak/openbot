@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
-import { type Unstable_DevWorker, unstable_dev } from "wrangler";
+import type { Unstable_DevWorker } from "wrangler";
 import type { HostTruthOutboxRow } from "../src/server/host-truth-object";
+import type { D1Call } from "./host-state-object-worker";
 import type {
   D1Session,
   ProbeAccountChange,
@@ -20,15 +18,13 @@ import type {
   ProbeRequest,
   SignalCall,
 } from "./host-truth-source-worker";
+import { probeCaller, startProbeWorker } from "./probe-stack.ts";
+import { quote, ticketKeys, tokenHash } from "./test-keys.ts";
 
-const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, "../../..");
 const APP = join(ROOT, "apps", "auth-api");
 const OUT = join(ROOT, ".openbot-build", "truth-add-back-cuts");
-const MIGRATIONS = join(APP, "migrations");
-const BILLING_MIGRATIONS = join(APP, "migrations-billing");
 const ENTRY = join(APP, "scripts", "host-truth-source-worker.ts");
-const WRANGLER = join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "wrangler.cmd" : "wrangler");
 const FAR_FUTURE = 4_102_444_800_000;
 const FEED_POLL_PASSED_MS = 31_000;
 const OBJECT_CLASSES = ["SourceHostState", "FastOutboxHostState", "SwitchHostState", "DownHostState"] as const;
@@ -47,6 +43,8 @@ const BATCH_CANDIDATES = candidates("h-batch-");
 const ACTIVITY_CANDIDATES = candidates("act-");
 const BATCH_REVOKE = "h-batch-revoke";
 const BATCH_MEMBER = "h-batch-member";
+const SINK_LIMIT_MS = 15_000;
+const LATE_SINK_MS = 18_000;
 const ACTIVITY_REVOKED = "act-revoked";
 const COPY_FAIL_TRIGGER = "probe_copy_fail";
 const ACTIVITY_FAIL_TRIGGER = "probe_activity_fail";
@@ -94,11 +92,6 @@ const ALL_CUTS = "ticket,flush,notices,start,owner,batch,activity,list,members,c
 
 const SIDES: Record<SideName, string> = { cuts: ALL_CUTS, old: "off" };
 
-interface D1Call {
-  session: string;
-  sql: string;
-}
-
 interface RetryResult {
   first: boolean;
   retry: boolean;
@@ -121,6 +114,7 @@ interface ProbeResult {
   retry?: RetryResult;
   alarm?: ProbeAlarmCopy;
   activity?: ProbeActivity;
+  lateCopied?: boolean | null;
   notices?: ProbeNotice[];
   rows?: Record<string, string | number | null>[];
   names?: string[];
@@ -138,15 +132,10 @@ interface Check {
   detail: unknown;
 }
 
-function tokenHash(token: string): string {
-  return createHash("sha256").update(token).digest("base64url");
-}
-
 const signInHash = (userId: string) => tokenHash(`sign-in-${userId}`);
 const membershipId = (hostId: string, userId: string) => `${hostId}:${userId}`;
 
 function seedSql(usedAt: number): string {
-  const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
   const rows = USERS.flatMap((userId) => [
     `INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (${quote(userId)}, ${quote(`email:${userId}@example.test`)}, ${quote(`${userId}@example.test`)}, ${quote(userId)}, 1, 1);`,
     `INSERT INTO auth_sessions(id, user_id, token_hash, expires_at, created_at, last_used_at, revoked_at) VALUES (${quote(`auth-${userId}`)}, ${quote(userId)}, ${quote(signInHash(userId))}, ${FAR_FUTURE}, 1, ${usedAt}, NULL);`,
@@ -192,39 +181,13 @@ function seedSql(usedAt: number): string {
   return rows.join("\n");
 }
 
-async function ticketKeys() {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  return {
-    REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({ ...privateJwk, kid: "ticket-1" }),
-    REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...publicJwk, kid: "ticket-1" }] }),
-    REMOTE_TICKET_KEY_ID: "ticket-1",
-  };
-}
-
 async function startProbe(side: SideName, cuts: string): Promise<Unstable_DevWorker> {
-  const work = join(OUT, side);
-  await mkdir(work, { recursive: true });
-  const state = join(work, "state");
-  const config = join(work, "wrangler.jsonc");
-  await writeFile(
-    config,
-    JSON.stringify({
-      name: `truth-add-back-cuts-${side}`,
-      main: ENTRY,
-      compatibility_date: "2026-08-18",
-      compatibility_flags: ["nodejs_compat"],
-      define: { "import.meta.env.PROD": "false", "import.meta.env.DEV": "true", "import.meta.env.SSR": "true" },
-      d1_databases: [
-        { binding: "DB", database_name: "openbot-auth", database_id: `cuts-${side}`, migrations_dir: MIGRATIONS },
-        {
-          binding: "BILLING_DB",
-          database_name: "openbot-billing",
-          database_id: `billing-${side}`,
-          migrations_dir: BILLING_MIGRATIONS,
-        },
-      ],
+  return startProbeWorker({
+    work: join(OUT, side),
+    name: `truth-add-back-cuts-${side}`,
+    main: ENTRY,
+    seeds: { "openbot-auth": seedSql(Date.now()), "openbot-billing": "" },
+    config: {
       durable_objects: {
         bindings: [
           { name: "HOST_STATE", class_name: "SourceHostState" },
@@ -248,37 +211,13 @@ async function startProbe(side: SideName, cuts: string): Promise<Unstable_DevWor
         ACTIVITY_TRUTH_MODE: "object",
         TRUTH_ADD_BACK_CUTS: cuts,
       },
-    }),
-  );
-  const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" };
-  const wrangler = (args: string[]) => run(WRANGLER, args, { cwd: work, env, maxBuffer: 64 * 1024 * 1024 });
-  await wrangler(["d1", "migrations", "apply", "openbot-auth", "--local", "--persist-to", state, "-c", config]);
-  await wrangler(["d1", "migrations", "apply", "openbot-billing", "--local", "--persist-to", state, "-c", config]);
-  const seed = join(work, "seed.sql");
-  await writeFile(seed, seedSql(Date.now()));
-  await wrangler(["d1", "execute", "openbot-auth", "--local", "--persist-to", state, "-c", config, "--file", seed]);
-  return unstable_dev(ENTRY, {
-    config,
-    persistTo: state,
-    local: true,
-    logLevel: "error",
-    experimental: { disableExperimentalWarning: true },
+    },
   });
 }
 
 function caller(worker: Unstable_DevWorker) {
-  return async (options: ProbeOptions, request: ProbeRequest): Promise<ProbeResult> => {
-    const response = await worker.fetch("http://probe.test/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ options, request }),
-    });
-    const text = await response.text();
-    if (!response.headers.get("content-type")?.includes("application/json")) {
-      throw new Error(`Probe failed with ${response.status}: ${text.slice(0, 2_000)}`);
-    }
-    return JSON.parse(text);
-  };
+  const call = probeCaller<{ options: ProbeOptions; request: ProbeRequest }, ProbeResult>(worker);
+  return (options: ProbeOptions, request: ProbeRequest) => call({ options, request });
 }
 
 const OBJECT: ProbeOptions = { source: "object", object: "object" };
@@ -429,6 +368,8 @@ async function runSide(side: SideName): Promise<SideResult> {
   const ACTIVITY_USERS = activityShard.hosts;
   const ACTIVITY_RETRY = activityShard.retry;
   const ACTIVITY_NEIGHBOR = activityShard.neighbor;
+  const ACTIVITY_LATE =
+    ACTIVITY_CANDIDATES.find((id) => ![...ACTIVITY_USERS, ACTIVITY_RETRY, ACTIVITY_NEIGHBOR].includes(id)) ?? "";
   const start = (userId: string, hostId: string) =>
     call(OBJECT, { op: "start", userId, hostId, authSessionHash: signInHash(userId) });
   const ticket = (options: ProbeOptions, userId: string, sessionId: string | undefined) =>
@@ -725,6 +666,30 @@ async function runSide(side: SideName): Promise<SideResult> {
         typeof failedObjectCopy?.alarmAt === "number" &&
         neighborActivityRow?.last_used_at === usedAt,
       { activity: failedActivity.activity, rows: [failedActivityRow, neighborActivityRow] },
+    );
+
+    await call(OBJECT, { op: "late-activity-sink", userId: ACTIVITY_LATE, lateByMs: LATE_SINK_MS });
+    const lateStartedAt = Date.now();
+    const lateActivity = await call(OBJECT, { op: "activity-copy", userIds: [ACTIVITY_LATE], usedAt });
+    const lateElapsedMs = Date.now() - lateStartedAt;
+    const [directRow] = await lastUsed([ACTIVITY_LATE]);
+    check(
+      "activity cut: when the sink does not answer in time, the object writes the use itself",
+      false,
+      (side === "old" || lateElapsedMs >= SINK_LIMIT_MS) &&
+        lateElapsedMs < LATE_SINK_MS &&
+        directRow?.last_used_at === usedAt &&
+        lateActivity.activity?.objects[0]?.queued === 0,
+      { activity: lateActivity.activity, elapsedMs: lateElapsedMs, row: directRow },
+    );
+    await d1("UPDATE auth_sessions SET last_used_at = ? WHERE id = ?", [usedAt + 1, `auth-${ACTIVITY_LATE}`]);
+    const lateCopy = await call(OBJECT, { op: "late-activity-copy", userId: ACTIVITY_LATE });
+    const [afterLateRow] = await lastUsed([ACTIVITY_LATE]);
+    check(
+      "activity cut: the late sink copy does not lower a newer use time",
+      false,
+      (side === "old" || lateCopy.lateCopied === true) && afterLateRow?.last_used_at === usedAt + 1,
+      { lateCopied: lateCopy.lateCopied, row: afterLateRow },
     );
 
     const hidden = await call(SIGNAL_STORES, { op: "hide-host", userId: "a", hostId: "h-ticket", hidden: true });

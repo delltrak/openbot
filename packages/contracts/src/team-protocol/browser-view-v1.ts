@@ -91,6 +91,21 @@ export interface BrowserViewDialog {
   message: string;
 }
 
+export const TEAM_BROWSER_VIEW_FILE_CHOOSER_CAPABILITY = "browser-view-file-chooser-v1";
+export const BROWSER_VIEW_FILE_CHOOSER_QUERY = "files";
+export const BROWSER_VIEW_FILE_CHOOSER_ACCEPT_MAX = 2_000;
+export const BROWSER_VIEW_FILE_CHOOSER_MAX_FILES = 10;
+
+export function browserViewClientWantsFileChooser(url: URL): boolean {
+  return url.searchParams.get(BROWSER_VIEW_FILE_CHOOSER_QUERY) === "1";
+}
+
+export interface BrowserViewFileChooser {
+  id: string;
+  multiple: boolean;
+  accept: string;
+}
+
 export const BROWSER_VIEW_CONTEXT_MENU_ITEMS = [
   "copy-link",
   "copy-image-address",
@@ -139,7 +154,8 @@ export type BrowserViewHostMessage =
   | { type: "cursor"; cursor: BrowserViewCursor }
   | ({ type: "context-menu" } & BrowserViewContextMenu)
   | { type: "pageCopied"; text: string }
-  | { type: "dialog"; dialog: BrowserViewDialog | null };
+  | { type: "dialog"; dialog: BrowserViewDialog | null }
+  | { type: "fileChooser"; chooser: BrowserViewFileChooser | null; failed: boolean };
 
 export function encodeBrowserViewHostMessage(message: BrowserViewHostMessage): string {
   return JSON.stringify(message);
@@ -173,6 +189,22 @@ function decodeHostMessageValue(message: unknown): BrowserViewHostMessage | null
     )
       throw new Error("Invalid browser view message.");
     return { type: "dialog", dialog: { id: dialog.id, type: dialog.type, message: dialog.message } };
+  }
+  if (message.type === "fileChooser") {
+    const chooser = message.chooser;
+    if (chooser === null) return { type: "fileChooser", chooser: null, failed: message.failed === true };
+    if (
+      !isDynamicRecord(chooser) ||
+      !isIdentifier(chooser.id) ||
+      typeof chooser.multiple !== "boolean" ||
+      !isBoundedString(chooser.accept, BROWSER_VIEW_FILE_CHOOSER_ACCEPT_MAX)
+    )
+      throw new Error("Invalid browser view message.");
+    return {
+      type: "fileChooser",
+      chooser: { id: chooser.id, multiple: chooser.multiple, accept: chooser.accept },
+      failed: message.failed === true,
+    };
   }
   if (message.type === "context-menu") {
     const listed = message.items;
@@ -246,7 +278,8 @@ export type BrowserViewInput =
   | { type: "paste"; text: string }
   | { type: "copy" }
   | { type: "cut"; text: string }
-  | { type: "dialog"; id: string; accept: boolean };
+  | { type: "dialog"; id: string; accept: boolean }
+  | { type: "files"; id: string; attachmentIds: string[] };
 
 export function isBrowserViewUserAction(input: BrowserViewInput): boolean {
   return input.type === "key" || (input.type === "pointer" && (input.action === "down" || input.action === "up"));
@@ -255,11 +288,11 @@ export function isBrowserViewUserAction(input: BrowserViewInput): boolean {
 export type BrowserViewCopied = { type: "copied"; text: string } | { type: "copyTooLarge" };
 
 export function isBrowserViewSessionsRoute(method: string, path: string): boolean {
-  return method === "POST" && pathname(path) === "/v1/browser/view/sessions";
+  return method === "POST" && teamRoutePathname(path) === "/v1/browser/view/sessions";
 }
 
 export function isBrowserViewSessionRoute(method: string, path: string): boolean {
-  return method === "DELETE" && /^\/v1\/browser\/view\/sessions\/[^/]+$/u.test(pathname(path));
+  return method === "DELETE" && /^\/v1\/browser\/view\/sessions\/[^/]+$/u.test(teamRoutePathname(path));
 }
 
 export function browserViewStreamPath(sessionId: string): string {
@@ -268,7 +301,7 @@ export function browserViewStreamPath(sessionId: string): string {
 }
 
 export function browserViewStreamSessionId(path: string): string | null {
-  const match = /^\/v1\/browser\/view\/sessions\/([A-Za-z0-9_-]{1,64})\/stream$/u.exec(pathname(path));
+  const match = /^\/v1\/browser\/view\/sessions\/([A-Za-z0-9_-]{1,64})\/stream$/u.exec(teamRoutePathname(path));
   return match?.[1] ?? null;
 }
 
@@ -356,6 +389,17 @@ export function decodeBrowserViewInputValue(message: unknown): BrowserViewInput 
       throw new Error("Invalid browser view input.");
     return { type: "dialog", id: message.id, accept: message.accept };
   }
+  if (message.type === "files") {
+    const attachmentIds = message.attachmentIds;
+    if (
+      !isIdentifier(message.id) ||
+      !Array.isArray(attachmentIds) ||
+      attachmentIds.length > BROWSER_VIEW_FILE_CHOOSER_MAX_FILES ||
+      !attachmentIds.every(isIdentifier)
+    )
+      throw new Error("Invalid browser view input.");
+    return { type: "files", id: message.id, attachmentIds };
+  }
   const modifiers = isNumber(message.modifiers) ? message.modifiers : 0;
   if (!Number.isInteger(modifiers) || modifiers < 0 || modifiers > 15) throw new Error("Invalid browser view input.");
   if (message.type === "pointer") {
@@ -433,8 +477,4 @@ function scrollDelta(value: unknown): number {
 function dimension(value: number): number {
   if (!Number.isInteger(value) || value < 1 || value > 65_535) throw new Error("Invalid browser view frame.");
   return value;
-}
-
-function pathname(path: string): string {
-  return teamRoutePathname(path);
 }

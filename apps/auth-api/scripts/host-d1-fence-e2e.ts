@@ -1,5 +1,3 @@
-import { readdirSync, readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Effect, Exit, Schema } from "effect";
@@ -7,38 +5,16 @@ import { pruneExpiredAuthData } from "../src/server/auth-data-retention";
 import { tickD1Split } from "../src/server/d1-split-copy";
 import { d1SplitBlockingRows } from "../src/server/d1-split-tables";
 import { HOST_D1, HOST_D1_TABLES } from "../src/server/host-d1-tables";
+import { createChecks, reportChecks } from "./e2e-checks";
+import { migrate, migrated } from "./migrated-databases";
 import { sqliteD1 } from "./sqlite-d1";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
-const MAIN_MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
-const HOST_MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations-hosts");
 const OUT = join(ROOT, ".openbot-build", "host-d1-fence");
 const NOW = Date.UTC(2026, 11, 18, 12, 0, 0);
 const DAY_MS = 24 * 60 * 60_000;
 
-interface Check {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-}
-
-const checks: Check[] = [];
-
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-  console.log(`${passed ? "PASS" : "FAIL"} ${name}`);
-  if (!passed && detail !== undefined) console.error(JSON.stringify(detail, null, 2));
-}
-
-function migratedDatabase(directory: string, foreignKeys: boolean): DatabaseSync {
-  const database = new DatabaseSync(":memory:");
-  database.exec(`PRAGMA foreign_keys = ${foreignKeys ? "ON" : "OFF"};`);
-  for (const file of readdirSync(directory).sort()) {
-    if (!file.endsWith(".sql")) continue;
-    database.exec(readFileSync(join(directory, file), "utf8"));
-  }
-  return database;
-}
+const { checks, check } = createChecks();
 
 const NameRows = Schema.Array(Schema.Struct({ name: Schema.String }));
 const ReverseRows = Schema.Array(Schema.Struct({ table_name: Schema.String, row_key: Schema.String }));
@@ -164,8 +140,10 @@ function seedBaseRows(main: DatabaseSync) {
     .run(NOW - DAY_MS);
 }
 
-const main = migratedDatabase(MAIN_MIGRATIONS, true);
-const host = migratedDatabase(HOST_MIGRATIONS, false);
+const main = migrated("migrations");
+const host = new DatabaseSync(":memory:");
+host.exec("PRAGMA foreign_keys = OFF");
+migrate(host, "migrations-hosts");
 
 const mainTriggers = triggersOf(main);
 const hostTriggers = triggersOf(host);
@@ -175,14 +153,15 @@ const missingMainFences = HOST_D1_TABLES.flatMap((table) =>
     .filter((name) => !mainTriggers.has(name)),
 );
 const missingHostTriggers = HOST_D1_TABLES.flatMap((table) =>
-  ["fence_insert", "fence_update", "fence_delete", "reverse_insert", "reverse_update", "reverse_delete"]
+  ["fence_insert", "fence_update", "fence_delete", "changed_insert", "changed_update", "changed_delete"]
     .map((op) => `host_d1_${table.name}_${op}`)
     .filter((name) => !hostTriggers.has(name)),
 );
+const oldHostTriggers = [...hostTriggers].filter((name) => /_reverse_(insert|update|delete)$/.test(name));
 check(
   "all 23 host tables have fence triggers on main and fence + reverse triggers on HOST_DB",
-  missingMainFences.length === 0 && missingHostTriggers.length === 0,
-  { missingMainFences, missingHostTriggers },
+  missingMainFences.length === 0 && missingHostTriggers.length === 0 && oldHostTriggers.length === 0,
+  { missingMainFences, missingHostTriggers, oldHostTriggers },
 );
 
 const IndexRows = Schema.Array(Schema.Struct({ name: Schema.String, partial: Schema.Number }));
@@ -459,6 +438,31 @@ check(
   { hostFencedError, hostBypassError },
 );
 
+const hostOneChange = () =>
+  Number(
+    scalar(
+      host,
+      `SELECT change_id FROM host_d1_reverse_changes WHERE table_name = 'remote_hosts' AND row_key = '["host-1"]'`,
+    ),
+  );
+const renameHostOne = () => {
+  const before = Number(scalar(host, "SELECT total_changes()"));
+  host.prepare("UPDATE remote_hosts SET name = 'After Cutover 2' WHERE host_id = 'host-1'").run();
+  return Number(scalar(host, "SELECT total_changes()")) - before;
+};
+const listedChange = hostOneChange();
+const freeWrites = renameHostOne();
+const freeChange = hostOneChange();
+host.prepare("UPDATE host_d1_state SET lease_owner = 'copy-back', lease_until = 0 WHERE id = 1").run();
+const leaseWrites = renameHostOne();
+const leaseChange = hostOneChange();
+host.prepare("UPDATE host_d1_state SET lease_owner = NULL WHERE id = 1").run();
+check(
+  "reverse log: a listed row adds no write without a copy lease, and gets a new change id under a copy lease",
+  freeWrites === 1 && freeChange === listedChange && leaseWrites === 3 && leaseChange > listedChange,
+  { listedChange, freeWrites, freeChange, leaseWrites, leaseChange },
+);
+
 host.prepare("UPDATE remote_sessions SET ended_at = ? WHERE session_id IN ('rs-clash-del', 'rs-clash-upd')").run(time);
 host
   .prepare(
@@ -481,6 +485,7 @@ host
   .run(time, time);
 const filler = host.prepare("INSERT INTO hosting_webhook_deliveries(delivery_id, received_at) VALUES (?, ?)");
 for (let index = 0; index < 250; index += 1) filler.run(`del-filler-${index}`, time);
+host.prepare("UPDATE host_d1_state SET lease_owner = 'copy-back', lease_until = 0 WHERE id = 1").run();
 host.prepare("DELETE FROM remote_sessions WHERE session_id = 'rs-clash-del'").run();
 host.prepare("UPDATE remote_sessions SET expires_at = ? WHERE session_id = 'rs-clash-upd'").run(time + 1);
 host.prepare("UPDATE remote_hosts SET name = 'Second Host 2' WHERE host_id = 'host-2'").run();
@@ -556,12 +561,4 @@ check(
   },
 );
 
-await mkdir(OUT, { recursive: true });
-await writeFile(join(OUT, "report.json"), `${JSON.stringify({ checks }, null, 2)}\n`);
-console.log(`Report: ${join(OUT, "report.json")}`);
-
-const failed = checks.filter((item) => !item.passed);
-if (failed.length > 0) {
-  console.error(`${failed.length} check(s) failed.`);
-  process.exit(1);
-}
+if (!(await reportChecks(OUT, checks))) process.exit(1);

@@ -1,25 +1,24 @@
-import type { HostUpdateSettingsChange, HostUpdateStatus, UpdateRestartMode } from "@openbot/contracts/ipc";
+import {
+  type HostUpdateSettingsChange,
+  hostUpdateRunning,
+  type ScheduledUpdateRestart,
+  type UpdateRestartMode,
+} from "@openbot/contracts/ipc";
 import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { useLocalSearchParams } from "expo-router";
 import { Spinner, Typography } from "heroui-native";
 import { useState } from "react";
 import { useCSSVariable, useUniwind } from "uniwind";
 import { showFailureAlert } from "@/features/analytics/failure-reports";
-import { ServerLoadFailedView } from "@/features/servers/components/server-load-failed-view";
+import { ServerQueryState } from "@/features/servers/components/server-query-state";
 import { ServerUnavailablePage } from "@/features/servers/components/server-unavailable-page";
 import {
   readOnlyRelease,
   type ServerUpdateSnapshot,
   updateBlocked,
-  updateRunning,
   useServerUpdate,
 } from "@/features/servers/model/use-server-update";
-import {
-  SettingsContent,
-  SettingsNote,
-  SettingsRow,
-  SettingsSection,
-} from "@/features/settings/components/settings-content";
+import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { SettingsSwitch } from "@/features/settings/components/settings-controls";
 import { useMobileWorkspace, useMobileWorkspaceActions } from "@/features/workspace/context/mobile-workspace-context";
 import { RetryLine } from "@/shared/components/states/state-views";
@@ -39,6 +38,7 @@ const RESTART_REASON_KEYS: Record<string, MobileTextKey> = {
   "file-transfer": "mobile.server.update.reason.fileTransfer",
   "browser-control": "mobile.server.update.reason.browserControl",
   "update-operation": "mobile.server.update.reason.updateOperation",
+  "temporary-space": "mobile.server.update.reason.temporarySpace",
   initialization: "mobile.server.update.reason.initialization",
 };
 
@@ -81,16 +81,11 @@ export function ServerUpdatesScreen() {
   if (!snapshot)
     return (
       <SettingsContent>
-        {query.isError ? (
-          <ServerLoadFailedView
-            title={t("mobile.server.update.loadFailed", { name })}
-            error={query.error}
-            retrying={query.isFetching}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <SettingsNote>{t("mobile.server.update.loading")}</SettingsNote>
-        )}
+        <ServerQueryState
+          title={t("mobile.server.update.loadFailed", { name })}
+          loading={t("mobile.server.update.loading")}
+          query={query}
+        />
       </SettingsContent>
     );
   const { status } = snapshot;
@@ -98,7 +93,7 @@ export function ServerUpdatesScreen() {
   const blocked = updateBlocked(status);
   const admin = access === "admin";
   const loadFailed = query.isError;
-  const showLoadFailure = loadFailed && !updateRunning(status);
+  const showLoadFailure = loadFailed && !hostUpdateRunning(status);
   const disabled = !access || busy !== null || loadFailed || blocked;
   const checkDisabled = !access || busy !== null || loadFailed || (release ? release.phase === "unavailable" : blocked);
   const checking = busy === "check" || status.phase === "checking" || release?.phase === "checking";
@@ -182,7 +177,10 @@ export function ServerUpdatesScreen() {
         title={t("mobile.server.update.hostTitle", { name })}
         footer={statusMessage(text, snapshot, name)}
       >
-        <SettingsRow disclosure={false} trailing={updateRunning(status) ? <Spinner size="sm" color={accent} /> : null}>
+        <SettingsRow
+          disclosure={false}
+          trailing={hostUpdateRunning(status) ? <Spinner size="sm" color={accent} /> : null}
+        >
           <Typography.Paragraph>
             {t("mobile.server.update.version", { version: status.currentVersion })}
           </Typography.Paragraph>
@@ -216,12 +214,14 @@ export function ServerUpdatesScreen() {
       {status.restart ? (
         <SettingsSection
           title={t(
-            status.restart.mode === "now"
-              ? "mobile.server.update.scheduledNowTitle"
-              : "mobile.server.update.scheduledTitle",
+            status.restart.mode === "when-idle"
+              ? "mobile.server.update.scheduledTitle"
+              : status.restart.waitingFor.includes("temporary-space")
+                ? "mobile.server.update.waitingTitle"
+                : "mobile.server.update.scheduledNowTitle",
             { name },
           )}
-          footer={restartMessage(text, status, name)}
+          footer={restartMessage(text, status.restart, name)}
         >
           {admin && status.phase !== "installing" ? (
             <>
@@ -327,7 +327,7 @@ function statusMessage({ t, format }: MobileText, snapshot: ServerUpdateSnapshot
   const { status } = snapshot;
   const checked = readOnlyRelease(snapshot);
   const version = status.availableVersion ?? status.currentVersion;
-  if (checked && !updateRunning(status) && status.phase !== "ready" && status.errorCode !== "install_failed") {
+  if (checked && !hostUpdateRunning(status) && status.phase !== "ready" && status.errorCode !== "install_failed") {
     switch (checked.phase) {
       case "checking":
         return t("mobile.server.update.status.checking");
@@ -369,9 +369,7 @@ function statusMessage({ t, format }: MobileText, snapshot: ServerUpdateSnapshot
   }
 }
 
-function restartMessage({ t, format }: MobileText, status: HostUpdateStatus, name: string): string {
-  const restart = status.restart;
-  if (!restart) return "";
+function restartMessage({ t, format }: MobileText, restart: ScheduledUpdateRestart, name: string): string {
   const origin =
     restart.requestedBy === null
       ? t("mobile.server.update.automatic", { name })

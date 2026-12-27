@@ -11,7 +11,7 @@ import {
   FileText,
   Globe2,
   Hash,
-  Link,
+  Link2,
   Mail,
   Repeat,
   Sparkles,
@@ -48,6 +48,7 @@ import {
 import {
   activePlans,
   daysBetween,
+  daysLate,
   dueThisWeek,
   FIELD_KEY,
   formatDay,
@@ -88,7 +89,6 @@ export function sheetLayout<R>(
       draft[key].order = order;
     });
   return {
-    sheet,
     sort: () => sheet().sort,
     widths: () => sheet().widths,
     onSort: (sort: SheetState["sort"]) =>
@@ -143,7 +143,10 @@ function useCustomerColumns(crm: CrmViewModel): SheetColumn<CustomerRow>[] {
       format,
       totalsByCurrency(rows, amount, (row) => row.customer.currency),
     );
-  const oldestLate = (row: CustomerRow) => row.summary.late[0];
+  const lateDays = (row: CustomerRow) => {
+    const oldest = row.summary.late[0];
+    return oldest ? daysLate(oldest, crm.today()) : null;
+  };
   const plansMonthly = (row: CustomerRow) =>
     activePlans(row.customer, crm.today()).reduce((sum, plan) => sum + monthlyMinor(plan), 0);
   const plansText = (row: CustomerRow) =>
@@ -247,32 +250,14 @@ function useCustomerColumns(crm: CrmViewModel): SheetColumn<CustomerRow>[] {
       label: t("crm.column.late"),
       icon: Clock3,
       width: 120,
-      sort: {
-        kind: "number",
-        value: (row) => {
-          const oldest = oldestLate(row);
-          return oldest ? -daysBetween(crm.today(), oldest.dueOn) : null;
-        },
-      },
+      sort: { kind: "number", value: lateDays },
       cell: (row) => (
-        <Show when={oldestLate(row)} keyed>
-          {(oldest) => (
-            <span class="crm-late">
-              {t("crm.customers.lateDays", { count: -daysBetween(crm.today(), oldest.dueOn) })}
-            </span>
-          )}
+        <Show when={lateDays(row)}>
+          {(days) => <span class="crm-late">{t("crm.customers.lateDays", { count: days() })}</span>}
         </Show>
       ),
-      text: (row) => {
-        const oldest = oldestLate(row);
-        return oldest ? String(-daysBetween(crm.today(), oldest.dueOn)) : "";
-      },
-      filter: {
-        range: (row) => {
-          const oldest = oldestLate(row);
-          return oldest ? -daysBetween(crm.today(), oldest.dueOn) : 0;
-        },
-      },
+      text: (row) => String(lateDays(row) ?? ""),
+      filter: { range: (row) => lateDays(row) ?? 0 },
       total: (rows) => ({ label: t("crm.total.late"), lines: [count(rows, (row) => row.customer.lateMinor > 0)] }),
     },
     {
@@ -382,7 +367,7 @@ function useCustomerColumns(crm: CrmViewModel): SheetColumn<CustomerRow>[] {
         cell: (row) =>
           column.field === "domain" && row.customer.domain ? (
             <span class="crm-sheet-link">
-              <Link class="crm-sheet-link-icon" aria-hidden="true" />
+              <Link2 class="crm-sheet-link-icon" aria-hidden="true" />
               {row.customer.domain}
             </span>
           ) : (
@@ -398,17 +383,17 @@ export function CrmCustomers(props: { crm: CrmViewModel }) {
   const { t } = useText();
   const crm = props.crm;
   const exportCsv = useCsvExport();
-  const columns = useCustomerColumns(crm);
-  const fields = useCustomerFilterFields(crm);
+  const columns = createMemo(() => useCustomerColumns(crm));
+  const fields = createMemo(() => useCustomerFilterFields(crm));
   const all = createCustomerRows(crm);
-  const ordered = createMemo(() => orderColumns(columns, crm.layout.customers.order));
+  const ordered = createMemo(() => orderColumns(columns(), crm.layout.customers.order));
   const shown = createMemo(() => visibleColumns(ordered(), crm.layout.customers.hidden));
   const layout = sheetLayout(crm, "customers", ordered, shown);
   const rows = createMemo(() => {
     const list = all()
       .filter(
         (row) =>
-          fitsFilters(fields, crm.layout.filters, row) &&
+          fitsFilters(fields(), crm.layout.filters, row) &&
           matches(
             crm.view.query,
             row.customer.name,
@@ -419,7 +404,7 @@ export function CrmCustomers(props: { crm: CrmViewModel }) {
           ),
       )
       .sort((a, b) => a.customer.name.localeCompare(b.customer.name));
-    return sortRows(filterRows(list, shown(), layout.find(), layout.range()), columns, crm.layout.customers.sort);
+    return sortRows(filterRows(list, shown(), layout.find(), layout.range()), columns(), crm.layout.customers.sort);
   });
   const onlyLate = () =>
     !crm.view.query &&
@@ -438,9 +423,9 @@ export function CrmCustomers(props: { crm: CrmViewModel }) {
         <div class="crm-filters">
           <span class="crm-filter-total">{t("crm.customers.count", { count: rows().length })}</span>
           <For each={crm.layout.filters}>
-            {(rule) => <FilterChip crm={crm} fields={fields} rule={rule} rows={all()} />}
+            {(rule) => <FilterChip crm={crm} fields={fields()} rule={rule} rows={all()} />}
           </For>
-          <AddFilter crm={crm} fields={fields} rows={all()} compact={crm.layout.filters.length > 0} />
+          <AddFilter crm={crm} fields={fields()} rows={all()} compact={crm.layout.filters.length > 0} />
           <Show when={crm.layout.filters.length + layout.filters() > 1}>
             <Button
               variant="ghost"

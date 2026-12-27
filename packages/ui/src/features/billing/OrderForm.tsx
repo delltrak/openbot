@@ -31,12 +31,9 @@ import { type JSX, Portal } from "@solidjs/web";
 import { type Accessor, createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import { RollingPrice } from "../../rolling-price";
 import { useText } from "../../text";
-import { cx } from "../../utils";
 import { CustomServerDialog, type CustomServerOptions } from "./CustomServerDialog";
-import { formatMinorMoney } from "./money";
+import { formatMinorMoney, yearlyDiscountPercent } from "./money";
 import "./order-form.css";
-
-export type OrderFormOrder = PricingOrder;
 
 type LicenseChoice = LicenseTier | "none";
 type ServerChoice = BillingPlanId | "none";
@@ -57,10 +54,9 @@ export interface OrderFormProps {
   noServerTitle?: string | undefined;
   heading?: (() => JSX.Element) | undefined;
   controlsMount?: HTMLElement | undefined;
-  action: (order: Accessor<OrderFormOrder>) => JSX.Element;
+  action: (order: Accessor<PricingOrder>) => JSX.Element;
   contact?: (() => JSX.Element) | undefined;
-  onOrderChange?: ((order: OrderFormOrder) => void) | undefined;
-  class?: string | undefined;
+  onOrderChange?: ((order: PricingOrder) => void) | undefined;
 }
 
 const BEST_FOR = {
@@ -83,15 +79,6 @@ export function planMonthlyPrice(
   const prices = plan.prices[currency];
   if (!prices) return 0;
   return interval === "month" ? prices.month : Math.round(prices.year / 12);
-}
-
-export function yearlyDiscountPercent(plans: readonly HostedServerCatalogPlan[], currency: BillingCurrency): number {
-  const discounts = plans.map((plan) => {
-    const prices = plan.prices[currency];
-    const twelveMonths = (prices?.month ?? 0) * 12;
-    return prices && twelveMonths > 0 ? Math.floor(((twelveMonths - prices.year) * 100) / twelveMonths) : 0;
-  });
-  return discounts.length === 0 ? 0 : Math.max(0, Math.min(...discounts));
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -514,7 +501,6 @@ export function OrderForm(props: OrderFormProps) {
     }
     setMembers(clamp(members(), minTeam(), planTeamMax));
   };
-  const pickLicense = (choice: LicenseChoice) => setLicense(choice);
   const hasServers = () => plans().length > 0;
   const heading = () => props.heading?.();
   const controls = () => (
@@ -551,7 +537,7 @@ export function OrderForm(props: OrderFormProps) {
     </div>
   );
 
-  const order = createMemo<OrderFormOrder>(() => {
+  const order = createMemo<PricingOrder>(() => {
     const choice = license();
     return {
       interval: interval(),
@@ -568,7 +554,7 @@ export function OrderForm(props: OrderFormProps) {
   });
 
   return (
-    <div class={cx("order-form", props.class)} data-servers={hasServers() ? "" : undefined}>
+    <div class="order-form" data-servers={hasServers() ? "" : undefined}>
       <Show
         when={props.controlsMount}
         fallback={
@@ -651,7 +637,7 @@ export function OrderForm(props: OrderFormProps) {
             aria-labelledby={licenseTitleId}
             value={license()}
             onChange={(value) => {
-              if (value === "none" || value === "starter" || value === "team") pickLicense(value);
+              if (value === "none" || value === "starter" || value === "team") setLicense(value);
             }}
           >
             <ChoiceRow

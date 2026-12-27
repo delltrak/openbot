@@ -30,6 +30,7 @@ export type RemoteTeamBridgeHandle = {
   setActive: (active: BridgeJson) => void;
   networkChanged: (value: BridgeJson) => void;
   cancelUpload: (value: BridgeJson) => void;
+  cancelDownload: (file: BridgeJson) => void;
   sendSync: (message: BridgeJson) => void;
 };
 
@@ -41,9 +42,9 @@ interface RemoteTeamBridgeProps extends Omit<RemoteTeamPeerActions, "onTeamEvent
   onSignalHome: (hostId: string, signalUrl: string) => Promise<void>;
   onTeamEvents: (hostId: string, events: RemoteTeamEvent[]) => Promise<void>;
   onCommandResult: (result: RemoteTeamCommandResult) => Promise<void>;
-  onReady?: () => Promise<void>;
-  onBrowserViewEvent?: (event: BrowserViewBridgeEvent<string>) => Promise<void>;
-  onRemoteDesktopEvent?: (event: RemoteDesktopRelayEvent) => Promise<void>;
+  onReady: () => Promise<void>;
+  onBrowserViewEvent: (event: BrowserViewBridgeEvent<string>) => Promise<void>;
+  onRemoteDesktopEvent: (event: RemoteDesktopRelayEvent) => Promise<void>;
   dom?: import("expo/dom").DOMProps;
 }
 
@@ -144,6 +145,8 @@ export default function RemoteTeamBridge({
     runtime.current = createRemoteTeamPeer(actions, {
       clientProtocol: TEAM_WEB_CLIENT_PROTOCOL,
       clientKind: "phone",
+      wireSavings: true,
+      conditionalReads: true,
       signalHomes: {
         get: (hostId) => (knownSignalHome.current?.hostId === hostId ? knownSignalHome.current.signalUrl : undefined),
         set: (hostId, signalUrl) => {
@@ -170,13 +173,13 @@ export default function RemoteTeamBridge({
         return result.body;
       },
       (event) =>
-        void browserViewEvent.current?.(event.type === "frame" ? { ...event, jpeg: bytesToBase64(event.jpeg) } : event),
+        void browserViewEvent.current(event.type === "frame" ? { ...event, jpeg: bytesToBase64(event.jpeg) } : event),
     );
   const views = browserView.current;
   if (!remoteDesktop.current)
     remoteDesktop.current = createRemoteDesktopRelay(
       (data) => peer.sendHostStreamData(data),
-      (event) => void remoteDesktopEvent.current?.(event),
+      (event) => void remoteDesktopEvent.current(event),
     );
   const desktopStreams = remoteDesktop.current;
   const commandResult = useRef(onCommandResult);
@@ -220,6 +223,9 @@ export default function RemoteTeamBridge({
   const cancelUpload = useRef(() => {
     void peer.cancelUpload().catch(() => undefined);
   }).current;
+  const cancelDownload = useRef((file: BridgeJson) => {
+    if (typeof file === "string") void peer.cancelDownload(file).catch(() => undefined);
+  }).current;
   const sendSync = useRef((value: unknown) => {
     let message: SyncClientMessage | null;
     try {
@@ -239,14 +245,15 @@ export default function RemoteTeamBridge({
       setActive,
       networkChanged,
       cancelUpload,
+      cancelDownload,
       sendSync,
     }),
-    [views, desktopStreams, teamCommands, setActive, networkChanged, cancelUpload, sendSync],
+    [views, desktopStreams, teamCommands, setActive, networkChanged, cancelUpload, cancelDownload, sendSync],
   );
 
   const readySent = useRef(false);
   useEffect(() => {
-    if (!onReady || readySent.current) return;
+    if (readySent.current) return;
     readySent.current = true;
     void onReady();
   }, [onReady]);

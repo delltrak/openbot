@@ -2,32 +2,21 @@ import {
   type AgentEvent,
   agentPermissionLevel,
   agentPermissionUpdate,
-  type ConversationMessage,
   type ConversationSnapshot,
   type RespondToApprovalInput,
 } from "@openbot/contracts/ipc";
 import { APPROVAL_REQUEST_SCOPE_CAPABILITY } from "@openbot/contracts/team-protocol/approval-request-scope-v1";
 import { withWholePromptText } from "@openbot/team-client/runtime-attention";
 import type { AgentMessage } from "@openbot/ui/data";
-import { createEffect, createMemo, createProjection, createSignal, mapArray } from "solid-js";
-import { findPromptMessage, toAgentMessage, toAgentMessages } from "../../app-message-projection";
+import { createEffect, createMemo, createProjection, createSignal } from "solid-js";
+import { findPromptMessage, toAgentMessage } from "../../app-message-projection";
 import type { createRemoteAgentAdmin } from "../agents/remote-agent-admin";
 import type { PromptAnswer } from "../conversation/conversation-types";
+import { createProjectedAgentMessages } from "../conversation/projected-agent-messages";
+import { withoutMessagePreviewUrls } from "./web-agent-threads";
 import type { WebWorkspace } from "./web-client-context";
 
 type PromptEvent = Extract<AgentEvent, { type: "prompt" }>;
-
-function withoutPreviewUrls(message: AgentMessage): AgentMessage {
-  const { voiceRecording, ...rest } = message;
-  if (!message.attachments && !voiceRecording) return message;
-  return {
-    ...rest,
-    ...(message.attachments
-      ? { attachments: message.attachments.map((attachment) => ({ ...attachment, previewUrl: null })) }
-      : {}),
-    ...(voiceRecording ? { voiceRecording: { ...voiceRecording, previewUrl: null } } : {}),
-  };
-}
 
 export function createWebConversationView(options: {
   workspace: Pick<WebWorkspace, "state" | "selected" | "conversation" | "answer" | "approve">;
@@ -36,11 +25,13 @@ export function createWebConversationView(options: {
   thread: () => ConversationSnapshot | null | undefined;
 }) {
   const { workspace, remoteAgentAdmin } = options;
-  const approval = createMemo(() =>
-    workspace.state.approvals.find(
+  const approvals = createMemo(() =>
+    workspace.state.approvals.filter(
       (item) => item.agentId === workspace.state.selectedId && item.threadId === workspace.selected()?.threadId,
     ),
   );
+  const approval = createMemo(() => approvals()[0]);
+  const approvalsComplete = () => workspace.state.approvalsComplete;
   const alwaysAllowApproval = createMemo(() => {
     const agent = workspace.selected();
     const item = approval();
@@ -74,7 +65,7 @@ export function createWebConversationView(options: {
     return thread === undefined ? workspace.conversation()?.page : thread;
   };
   const prompt = createMemo<PromptEvent | undefined>(() => {
-    if (workspace.state.status !== "online") return;
+    if (workspace.state.otherTab) return;
     const page = promptPage();
     if (!page?.threadId) return;
     const pending = workspace.state.prompts.findLast(
@@ -93,6 +84,7 @@ export function createWebConversationView(options: {
       answered.prompt.threadId === page.threadId
     )
       return answered.prompt;
+    if (workspace.state.status !== "online" && workspace.state.recovery?.phase === "suspended") return;
     const activeTurnId = page.activeTurnId;
     const message = page.messages.findLast(
       (item) =>
@@ -112,16 +104,11 @@ export function createWebConversationView(options: {
     };
   });
   const storedMessages = () => workspace.conversation()?.page?.messages ?? [];
-  const row = (message: ConversationMessage) =>
-    withoutPreviewUrls(toAgentMessage(message, workspace.state.selectedId ?? undefined));
-  const rows = mapArray(storedMessages, (message) => createMemo(() => row(message())), {
-    keyed: (message) => message.id,
-  });
-  const convertedMessages = createMemo(() => {
-    const converted = rows();
-    const convert = (message: ConversationMessage, index: number) => converted[index]?.() ?? row(message);
-    return toAgentMessages(storedMessages(), workspace.state.selectedId ?? undefined, convert, convert);
-  });
+  const convertedMessages = createProjectedAgentMessages(
+    storedMessages,
+    () => workspace.state.selectedId ?? undefined,
+    () => withoutMessagePreviewUrls,
+  );
   const messages = createProjection<AgentMessage[]>(() => convertedMessages(), [], { key: "id" });
   const promptUiBlock = createMemo(() => {
     const current = prompt();
@@ -133,7 +120,7 @@ export function createWebConversationView(options: {
     return Object.fromEntries(
       Object.entries(page.references).map(([id, reference]) => [
         id,
-        withoutPreviewUrls(toAgentMessage(reference, page.agentId)),
+        withoutMessagePreviewUrls(toAgentMessage(reference, page.agentId)),
       ]),
     );
   });
@@ -169,6 +156,8 @@ export function createWebConversationView(options: {
   }
   return {
     approval,
+    approvals,
+    approvalsComplete,
     alwaysAllowApproval,
     allowForRequestApproval,
     prompt,

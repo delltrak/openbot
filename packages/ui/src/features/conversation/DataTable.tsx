@@ -1,10 +1,11 @@
-import { Button, Check, Copy } from "@openbot/ui";
+import { Button } from "@openbot/ui";
 import type { JSX } from "@solidjs/web";
 import type { Tokens } from "marked";
 import { createSignal, For, onCleanup } from "solid-js";
 import { ScrollEdges } from "../../components/ScrollEdges";
 import { firstTextDirection, plainTextDirectionOverride } from "../../content-direction";
 import { useText } from "../../text";
+import { CopyStateIcons } from "./CopyStateIcons";
 
 type DataTableFormat = "markdown" | "csv";
 
@@ -34,14 +35,7 @@ export function DataTable(props: { table: Tokens.Table; renderCell: (cell: Token
 
   const copyButton = (format: DataTableFormat, label: string) => (
     <Button type="button" variant="ghost" size="xs" class="message-code-copy" onClick={() => void copy(format)}>
-      <span class="message-code-copy-icons" aria-hidden="true">
-        <span data-visible={copied() !== format ? "true" : undefined}>
-          <Copy />
-        </span>
-        <span data-visible={copied() === format ? "true" : undefined}>
-          <Check />
-        </span>
-      </span>
+      <CopyStateIcons copied={copied() === format} />
       <span>{copied() === format ? t("common.copied") : label}</span>
     </Button>
   );
@@ -110,7 +104,7 @@ export function TableRows(props: {
   );
 }
 
-export function dataTableCsv(rows: readonly (readonly string[])[]): string {
+function dataTableCsv(rows: readonly (readonly string[])[]): string {
   return rows
     .map((cells) => cells.map((cell) => (/[",\r\n]/u.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell)).join(","))
     .join("\n");

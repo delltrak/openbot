@@ -5,6 +5,14 @@ import type { ConversationMessage } from "./ipc-conversation-messages";
 import type { RoutineRunStatus } from "./ipc-routines";
 import { isDynamicRecord, isString } from "./runtime-values";
 
+function isCompletedSystemMessage(message: ConversationMessage): boolean {
+  return message.author === "system" && message.source === "system" && message.status === "completed";
+}
+
+function isCompletedSystemItem(message: ConversationMessage, itemType: string): boolean {
+  return isCompletedSystemMessage(message) && message.itemType === itemType;
+}
+
 export const ROUTINE_EVENT_ITEM_TYPE_PREFIX = "routine-event:";
 
 export type RoutineConversationEventAction = "created" | "updated" | "deleted";
@@ -89,7 +97,7 @@ export function parseRoutineConversationEventItemType(
 }
 
 export function routineConversationEvent(message: ConversationMessage): RoutineConversationEvent | null {
-  if (message.author !== "system" || message.source !== "system" || message.status !== "completed") return null;
+  if (!isCompletedSystemMessage(message)) return null;
   const event = parseRoutineConversationEventItemType(message.itemType);
   const routineName = message.text.trim();
   if (!event || !routineName || routineName.length > INPUT_LIMITS.routineName) return null;
@@ -125,7 +133,7 @@ export function parseRoutineRunConversationEventItemType(
 }
 
 export function routineRunConversationEvent(message: ConversationMessage): RoutineRunConversationEvent | null {
-  if (message.author !== "system" || message.source !== "system" || message.status !== "completed") return null;
+  if (!isCompletedSystemMessage(message)) return null;
   const event = parseRoutineRunConversationEventItemType(message.itemType);
   const routineName = message.text.trim();
   if (!event || !routineName || routineName.length > INPUT_LIMITS.routineName) return null;
@@ -165,7 +173,7 @@ export function parseHostedSiteConversationEventItemType(
 }
 
 export function hostedSiteConversationEvent(message: ConversationMessage): HostedSiteConversationEvent | null {
-  if (message.author !== "system" || message.source !== "system" || message.status !== "completed") return null;
+  if (!isCompletedSystemMessage(message)) return null;
   const event = parseHostedSiteConversationEventItemType(message.itemType);
   if (!event) return null;
   let details: unknown;
@@ -303,7 +311,7 @@ export const MODEL_SWITCH_ITEM_TYPES = {
 export type ModelSwitchReason = keyof typeof MODEL_SWITCH_ITEM_TYPES;
 
 export function modelSwitchReason(message: ConversationMessage): ModelSwitchReason | null {
-  if (message.author !== "system" || message.source !== "system" || message.status !== "completed") return null;
+  if (!isCompletedSystemMessage(message)) return null;
   if (message.itemType === MODEL_SWITCH_ITEM_TYPES["usage-limit"]) return "usage-limit";
   if (message.itemType === MODEL_SWITCH_ITEM_TYPES["usage-limit-ended"]) return "usage-limit-ended";
   if (message.itemType === MODEL_SWITCH_ITEM_TYPES["provider-error"]) return "provider-error";
@@ -315,35 +323,20 @@ export function modelSwitchReason(message: ConversationMessage): ModelSwitchReas
 export const CHANNEL_CHANGE_ITEM_TYPE = "channel-change";
 
 export function isChannelChangeMarker(message: ConversationMessage): boolean {
-  return (
-    message.author === "system" &&
-    message.source === "system" &&
-    message.status === "completed" &&
-    message.itemType === CHANNEL_CHANGE_ITEM_TYPE
-  );
+  return isCompletedSystemItem(message, CHANNEL_CHANGE_ITEM_TYPE);
 }
 
 export const VAULT_CHANGE_ITEM_TYPE = "vault-change";
 
 export function isVaultChangeMarker(message: ConversationMessage): boolean {
-  return (
-    message.author === "system" &&
-    message.source === "system" &&
-    message.status === "completed" &&
-    message.itemType === VAULT_CHANGE_ITEM_TYPE
-  );
+  return isCompletedSystemItem(message, VAULT_CHANGE_ITEM_TYPE);
 }
 
 export const PLAN_CONTINUATION_ITEM_TYPE = "plan-continuation";
 export const PLAN_STOPPED_ID_SUFFIX = ":plan-stopped";
 
 export function isPlanContinuationMarker(message: ConversationMessage): boolean {
-  return (
-    message.author === "system" &&
-    message.source === "system" &&
-    message.status === "completed" &&
-    message.itemType === PLAN_CONTINUATION_ITEM_TYPE
-  );
+  return isCompletedSystemItem(message, PLAN_CONTINUATION_ITEM_TYPE);
 }
 
 export function isPlanStoppedNotice(message: ConversationMessage): boolean {
@@ -353,29 +346,31 @@ export function isPlanStoppedNotice(message: ConversationMessage): boolean {
 export const NO_ANSWER_NOTICE_ITEM_TYPE = "no-answer-notice";
 
 export function isNoAnswerNotice(message: ConversationMessage): boolean {
-  return (
-    message.author === "system" &&
-    message.source === "system" &&
-    message.status === "completed" &&
-    message.itemType === NO_ANSWER_NOTICE_ITEM_TYPE
-  );
+  return isCompletedSystemItem(message, NO_ANSWER_NOTICE_ITEM_TYPE);
 }
 
 export const TURN_FAILURE_NOTICE_ITEM_TYPE = "turn-failure-notice";
 
 export function isTurnFailureNotice(message: ConversationMessage): boolean {
-  return (
-    message.author === "system" &&
-    message.source === "system" &&
-    message.status === "completed" &&
-    message.itemType === TURN_FAILURE_NOTICE_ITEM_TYPE
+  return isCompletedSystemItem(message, TURN_FAILURE_NOTICE_ITEM_TYPE);
+}
+
+export function latestTurnFailureNotice<
+  Message extends { createdAt?: string; turnStartedAt?: string | undefined; itemType?: string | undefined },
+>(messages: readonly Message[]): Message | undefined {
+  const last = messages.at(-1);
+  if (last?.itemType !== TURN_FAILURE_NOTICE_ITEM_TYPE) return undefined;
+  const noticeAt = Date.parse(last.createdAt ?? "");
+  const laterActivity = messages.some(
+    (message) => Date.parse(message.createdAt ?? "") > noticeAt || Date.parse(message.turnStartedAt ?? "") > noticeAt,
   );
+  return laterActivity ? undefined : last;
 }
 
 export const SIGN_IN_FAILURE_ITEM_TYPE_PREFIX = "sign-in-failure:";
 
 export function signInFailureProvider(message: ConversationMessage): AgentProviderId | null {
-  if (message.author !== "system" || message.source !== "system" || message.status !== "completed") return null;
+  if (!isCompletedSystemMessage(message)) return null;
   if (!message.itemType?.startsWith(SIGN_IN_FAILURE_ITEM_TYPE_PREFIX)) return null;
   const provider = message.itemType.slice(SIGN_IN_FAILURE_ITEM_TYPE_PREFIX.length);
   return isAgentProvider(provider) ? provider : null;
@@ -384,10 +379,5 @@ export function signInFailureProvider(message: ConversationMessage): AgentProvid
 export const AGENT_EXCHANGE_ITEM_TYPE = "agent-exchange";
 
 export function isContextResetMarker(message: ConversationMessage): boolean {
-  return (
-    message.author === "system" &&
-    message.source === "system" &&
-    message.status === "completed" &&
-    message.itemType === CONTEXT_RESET_ITEM_TYPE
-  );
+  return isCompletedSystemItem(message, CONTEXT_RESET_ITEM_TYPE);
 }

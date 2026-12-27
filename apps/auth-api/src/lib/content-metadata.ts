@@ -9,15 +9,10 @@ import {
   collectionFeedUrl,
   collectionIndexUrl,
 } from "./content-collection";
-import { pluginUrl, type SitePlugin } from "./plugins";
-import {
-  OPENBOT_LOGO_URL,
-  OPENBOT_SITE_TITLE,
-  OPENBOT_SITE_URL,
-  OPENBOT_SOCIAL_IMAGE_TAGS,
-  OPENBOT_X_HANDLE,
-  pageSocialImageMeta,
-} from "./site-metadata";
+import { pluginPath, pluginUrl } from "./plugin-links";
+import type { SitePlugin } from "./plugins";
+import { OPENBOT_LOGO_URL, OPENBOT_SITE_TITLE, OPENBOT_SITE_URL, OPENBOT_X_HANDLE } from "./site-metadata";
+import { englishPageHead } from "./site-page-head";
 import { pluginSocialImage } from "./social-cards";
 
 const OG_IMAGE_WIDTH = 1200;
@@ -38,37 +33,19 @@ function searchDescription(text: string): string {
   return `${cut.slice(0, cut.lastIndexOf(" ")).replace(/(?:[\s,;:]+|\s+(?:and|or|to|of|the|a|an|in))+$/, "")}…`;
 }
 
-function articleOgImageAlt(title: string): string {
-  return `${title} — OpenBot`;
-}
-
 export function collectionIndexHead(collection: ContentCollection, siteUrl: string) {
-  const url = collectionIndexUrl(collection, siteUrl);
   const feed = collectionFeedUrl(collection, siteUrl);
-  const image = collection.indexSocialImage
-    ? pageSocialImageMeta(collection.indexSocialImage, siteUrl)
-    : OPENBOT_SOCIAL_IMAGE_TAGS;
+  const page = englishPageHead(siteUrl, {
+    path: collection.indexRoute,
+    title: collection.indexTitle,
+    description: collection.indexDescription,
+    image: collection.indexSocialImage,
+  });
 
   return {
-    meta: [
-      { title: collection.indexTitle },
-      { name: "description", content: collection.indexDescription },
-      { "script:ld+json": collectionStructuredData(collection, siteUrl) },
-      { property: "og:type", content: "website" },
-      { property: "og:site_name", content: "OpenBot" },
-      { property: "og:locale", content: "en_US" },
-      { property: "og:url", content: url },
-      { property: "og:title", content: collection.indexTitle },
-      { property: "og:description", content: collection.indexDescription },
-      ...image.openGraph,
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: OPENBOT_X_HANDLE },
-      { name: "twitter:title", content: collection.indexTitle },
-      { name: "twitter:description", content: collection.indexDescription },
-      ...image.twitter,
-    ],
+    meta: [...page.meta, { "script:ld+json": collectionStructuredData(collection, siteUrl) }],
     links: [
-      { rel: "canonical", href: url },
+      ...page.links,
       { rel: "alternate", type: "application/rss+xml", title: collection.feedTitle, href: feed },
       ...featuredArtworkPreload(collection),
     ],
@@ -89,7 +66,6 @@ export function articleHead(
 ) {
   const url = articleUrl(collection, article.slug, siteUrl);
   const image = articleOgImageUrl(collection, article.slug, siteUrl);
-  const alt = articleOgImageAlt(article.title);
   const title = `${article.title} — OpenBot`;
 
   return {
@@ -109,7 +85,7 @@ export function articleHead(
       { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: String(OG_IMAGE_WIDTH) },
       { property: "og:image:height", content: String(OG_IMAGE_HEIGHT) },
-      { property: "og:image:alt", content: alt },
+      { property: "og:image:alt", content: title },
       { property: "article:published_time", content: `${article.publishedAt}T00:00:00Z` },
       ...(article.updatedAt ? [{ property: "article:modified_time", content: `${article.updatedAt}T00:00:00Z` }] : []),
       { property: "article:author", content: article.author },
@@ -119,7 +95,7 @@ export function articleHead(
       { name: "twitter:title", content: title },
       { name: "twitter:description", content: article.description },
       { name: "twitter:image", content: image },
-      { name: "twitter:image:alt", content: alt },
+      { name: "twitter:image:alt", content: title },
     ],
     links: [
       { rel: "canonical", href: url },
@@ -210,30 +186,15 @@ function collectionStructuredData(collection: ContentCollection, siteUrl: string
 }
 
 export function pluginHead(plugin: SitePlugin, siteUrl: string) {
-  const url = pluginUrl(plugin.slug, siteUrl);
-  const title = `${plugin.name} MCP Server and Connector for AI Agents — OpenBot`;
-  const description = searchDescription(plugin.description);
-  const image = pageSocialImageMeta(pluginSocialImage(plugin), siteUrl);
-
+  const page = englishPageHead(siteUrl, {
+    path: pluginPath(plugin.slug),
+    title: `${plugin.name} MCP Server and Connector for AI Agents — OpenBot`,
+    description: searchDescription(plugin.description),
+    image: pluginSocialImage(plugin),
+  });
   return {
-    meta: [
-      { title },
-      { name: "description", content: description },
-      { "script:ld+json": pluginStructuredData(plugin, siteUrl) },
-      { property: "og:type", content: "website" },
-      { property: "og:site_name", content: "OpenBot" },
-      { property: "og:locale", content: "en_US" },
-      { property: "og:url", content: url },
-      { property: "og:title", content: title },
-      { property: "og:description", content: description },
-      ...image.openGraph,
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: OPENBOT_X_HANDLE },
-      { name: "twitter:title", content: title },
-      { name: "twitter:description", content: description },
-      ...image.twitter,
-    ],
-    links: [{ rel: "canonical", href: url }],
+    meta: [...page.meta, { "script:ld+json": pluginStructuredData(plugin, siteUrl) }],
+    links: page.links,
   };
 }
 

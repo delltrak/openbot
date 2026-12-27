@@ -1,6 +1,8 @@
 import { isReleasedRoutineSchedule } from "@openbot/contracts/ipc";
 import { EVENTS_CAPABILITY, EVENTS_ROUTES } from "@openbot/contracts/team-protocol/events-v1";
 import { ROUTINE_CARDS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-cards-v1";
+import { ROUTINE_LINKED_FAILURES_CAPABILITY } from "@openbot/contracts/team-protocol/routine-linked-failures-v1";
+import { ROUTINE_QUIET_RUNS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-quiet-runs-v1";
 import {
   ROUTINE_RECOVERY_CAPABILITY,
   ROUTINE_RECOVERY_ROUTES,
@@ -29,7 +31,7 @@ import {
 } from "../host-events-inputs";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
-import { readJson, requireAdmin, requireReleasedSchedule } from "./request-helpers";
+import { readJson, requireAdmin, requireReleasedSchedule, validInput } from "./request-helpers";
 
 const EVENT_ROUTE_PATHS = new Set<string>(Object.values(EVENTS_ROUTES));
 const RECOVERY_ROUTE_PATHS = new Set<string>(Object.values(ROUTINE_RECOVERY_ROUTES));
@@ -46,14 +48,6 @@ export async function runEventsEffect<A>(operation: Effect.Effect<A, HostEventsF
     const message = error instanceof HostEventsFailure ? hostEventsFailureMessage(error) : null;
     if (message !== null) throw new HttpError(400, message);
     throw error;
-  }
-}
-
-function parseEventsInput<A>(parse: () => A): A {
-  try {
-    return parse();
-  } catch {
-    throw new HttpError(400, sourceText("error.backend.webhookSettingsInvalid"));
   }
 }
 
@@ -80,7 +74,8 @@ export async function routeEvents(
   }
   requireAdmin(member);
   const body = await readJson(request);
-  const input = <A>(parse: (value: unknown) => A): A => parseEventsInput(() => parse(body));
+  const input = <A>(parse: (value: unknown) => A): A =>
+    validInput(parse, body, sourceText("error.backend.webhookSettingsInvalid"));
   switch (path) {
     case EVENTS_ROUTES.status:
       return json(200, await runEventsEffect(events.getStatus()));
@@ -110,8 +105,18 @@ export async function routeEvents(
         (routine.runIn === "chat" || (routine.id === undefined && !routine.runIn));
       return json(200, await runEventsEffect(events.saveRoutine(routine, { legacyChat })));
     }
-    case ROUTINE_RECOVERY_ROUTES.listRuns:
-      return json(200, await runEventsEffect(events.listRoutineRuns(input(parseListEventRoutineRuns))));
+    case ROUTINE_RECOVERY_ROUTES.listRuns: {
+      const runs = await runEventsEffect(events.listRoutineRuns(input(parseListEventRoutineRuns)));
+      return json(
+        200,
+        runs.map(({ quiet, linkedFailure, linkedSkip, ...run }) => ({
+          ...run,
+          ...(quiet !== undefined && capabilities.has(ROUTINE_QUIET_RUNS_CAPABILITY) ? { quiet } : {}),
+          ...(linkedFailure && capabilities.has(ROUTINE_LINKED_FAILURES_CAPABILITY) ? { linkedFailure } : {}),
+          ...(linkedSkip && capabilities.has(ROUTINE_LINKED_FAILURES_CAPABILITY) ? { linkedSkip } : {}),
+        })),
+      );
+    }
     case EVENTS_ROUTES.deleteRoutine:
       await runEventsEffect(events.deleteRoutine(input(parseEventRoutineRef)));
       return json(200, {});

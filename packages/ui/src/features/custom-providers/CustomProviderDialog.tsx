@@ -18,14 +18,11 @@ import {
 } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import {
-  ArrowLeft,
   Button,
   buttonVariants,
   Dialog,
   Download,
   Field,
-  Heading,
-  IconButton,
   Input,
   RefreshCw,
   Select,
@@ -36,12 +33,12 @@ import {
   SlidersHorizontal,
   Spinner,
   Text,
-  X,
 } from "@openbot/ui";
 import { createEffect, createMemo, createSignal, createStore, Match, onSettled, Show, Switch, untrack } from "solid-js";
 import { createScrollFades } from "../../components/createScrollFades";
-import { REASONING_LABEL } from "../../components/ProviderModelPicker";
+import { REASONING_LABEL } from "../../components/provider-model-options";
 import { useText } from "../../text";
+import { CustomProviderHeader } from "./CustomProviderHeader";
 import {
   blankModel,
   type CustomProviderDraft,
@@ -56,10 +53,11 @@ import {
   holdsFoundValues,
   keepsHeaderValue,
   type ModelDiscovery,
+  savedModelDraft,
   tokenCountEditText,
   tokenCountRestText,
-  tokenCountText,
   validateCustomProvider,
+  versionedBaseUrl,
 } from "./custom-provider-form";
 import { FoundModelPicker } from "./FoundModelPicker";
 import { ModelChoiceMenu } from "./ModelChoiceMenu";
@@ -124,7 +122,6 @@ interface CustomProviderDialogProps {
   onDiscoverModels?: ((endpoint: CustomProviderEndpoint) => void) | undefined;
   onSubmit: (value: SaveCustomProviderInput) => void;
   onCancel: () => void;
-  onBack?: (() => void) | undefined;
 }
 
 export function CustomProviderDialog(props: CustomProviderDialogProps) {
@@ -219,12 +216,7 @@ export function CustomProviderDialog(props: CustomProviderDialogProps) {
         t(field === "contextWindow" ? "customProvider.model.contextWindow" : "customProvider.model.maxOutput", {
           number,
         }),
-      placeholder: () =>
-        t(
-          field === "contextWindow"
-            ? "customProvider.model.contextWindowPlaceholder"
-            : "customProvider.model.maxOutputPlaceholder",
-        ),
+      placeholder: () => t("customProvider.model.tokensPlaceholder"),
       identifier: true,
       numeric: true,
       maxlength: 16,
@@ -395,6 +387,15 @@ export function CustomProviderDialog(props: CustomProviderDialogProps) {
     const fill = fillNextList;
     fillNextList = false;
     if (!fill || list.status !== "found") return;
+    const baseUrl = untrack(() =>
+      askedEndpoint() === endpointKey() ? versionedBaseUrl(draft.baseUrl, list.baseUrl) : undefined,
+    );
+    if (baseUrl) {
+      setAskedEndpoint(untrack(() => JSON.stringify(customProviderEndpoint({ ...draft, baseUrl }))));
+      setDraft((state) => {
+        state.baseUrl = baseUrl;
+      });
+    }
     const models = list.models;
     if (models.length > 0) setPicking(true);
     if (!untrack(() => props.contextWindows)) return;
@@ -411,14 +412,7 @@ export function CustomProviderDialog(props: CustomProviderDialogProps) {
 
   function addRow(state: CustomProviderDraft, model: DiscoveredModel): void {
     if (state.models.some((row) => row.id.trim() === model.id)) return;
-    const row = {
-      id: model.id,
-      name: model.name ?? model.id,
-      contextWindow: model.contextWindow === undefined ? "" : tokenCountText(model.contextWindow, format),
-      maxOutput: model.maxOutput === undefined ? "" : tokenCountText(model.maxOutput, format),
-      ...(model.reasoningEfforts ? { reasoningEfforts: [...model.reasoningEfforts] } : {}),
-      ...(model.inputs ? { inputs: [...model.inputs] } : {}),
-    };
+    const row = { ...savedModelDraft(model, format), name: model.name ?? model.id };
     const blank = state.models.findIndex(blankModel);
     if (blank >= 0) state.models[blank] = row;
     else state.models.push(row);
@@ -468,39 +462,13 @@ export function CustomProviderDialog(props: CustomProviderDialogProps) {
             </Dialog.Title>
             <Dialog.Description class="sr-only">{t("customProvider.form.description")}</Dialog.Description>
 
-            <header class="custom-provider-header">
-              <Show when={props.onBack}>
-                <IconButton
-                  label={t("common.back")}
-                  variant="ghost"
-                  disabled={busy()}
-                  data-cuelume-tap="navigate"
-                  onClick={() => props.onBack?.()}
-                >
-                  <ArrowLeft />
-                </IconButton>
-              </Show>
-              <span class="custom-provider-mark" aria-hidden="true">
-                <SlidersHorizontal />
-              </span>
-              <div class="custom-provider-title">
-                <Heading as="h2" size="md">
-                  {t("customProvider.form.heading")}
-                </Heading>
-                <Text tone="muted" variant="caption">
-                  {t("customProvider.form.subtitle")}
-                </Text>
-              </div>
-              <IconButton
-                class="custom-provider-close"
-                label={t("common.close")}
-                variant="ghost"
-                disabled={busy()}
-                onClick={props.onCancel}
-              >
-                <X />
-              </IconButton>
-            </header>
+            <CustomProviderHeader
+              icon={<SlidersHorizontal />}
+              title={t("customProvider.form.heading")}
+              subtitle={t("customProvider.form.subtitle")}
+              busy={busy()}
+              onClose={props.onCancel}
+            />
 
             <form
               class="custom-provider-body"
@@ -678,7 +646,6 @@ export function CustomProviderDialog(props: CustomProviderDialogProps) {
                   rows={draft.models}
                   limit={CUSTOM_PROVIDER_LIMITS.models}
                   busy={busy()}
-                  sectionError={shown()?.models}
                   rowError={(index) => shown()?.modelRows[index]}
                   table={modelsTable()}
                   onAdd={() =>
@@ -817,6 +784,13 @@ export function CustomProviderDialog(props: CustomProviderDialogProps) {
               </div>
 
               <footer class="custom-provider-actions">
+                <Show when={shown()?.models}>
+                  {(message) => (
+                    <Text class="custom-provider-submit-error" tone="danger" variant="caption" role="alert">
+                      {message()}
+                    </Text>
+                  )}
+                </Show>
                 <Show when={props.submitError}>
                   {(message) => (
                     <Text class="custom-provider-submit-error" tone="danger" variant="caption" role="alert">

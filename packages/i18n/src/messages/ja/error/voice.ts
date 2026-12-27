@@ -41,7 +41,8 @@ export const messages = {
   "error.voice.speech.failed": "OpenBot は返信を読み上げられませんでした。",
   "error.voice.speech.providerRefused": "{provider} が音声の作成を拒否しました: {reason}",
   "error.voice.recordingNotKept": "OpenBot は音声録音を保存できませんでした。",
-  "error.voice.live.timedOut": "Codex ライブ音声が時間内に開始しませんでした。もう一度お試しください。",
+  "error.voice.live.timedOut":
+    "Codex ライブ音声が時間内に開始しませんでした。インターネット接続を確認してもう一度お試しいただくか、設定 でライブ音声をオフにして音声で話してください。",
   "error.voice.live.failed": "ライブ音声が停止しました: {reason}",
   "error.voice.live.disconnected": "ライブ音声の接続が切れました。",
   "error.voice.live.connectionLost": "ライブ音声の接続が切れました。マイクのミュートを解除すると再開します。",
@@ -56,6 +57,10 @@ export const messages = {
     "OpenAI がライブ音声を開始できませんでした。OpenAI 側の問題です。しばらくしてからもう一度お試しください。",
   "error.voice.live.refused":
     "OpenAI がライブ音声の開始を拒否しました。しばらくしてからもう一度お試しいただくか、設定 でライブ音声をオフにして音声で話してください。",
+  "error.voice.live.signInRefused":
+    "ライブ音声で Codex のサインインが受け付けられませんでした。Codex にもう一度サインインし、ChatGPT のプランに音声が含まれているか確認するか、設定 でライブ音声をオフにして音声で話してください。",
+  "error.voice.live.limited":
+    "ライブ音声が上限に達しました。しばらくしてからもう一度お試しいただくか、設定 でライブ音声をオフにして音声で話してください。",
   "error.voice.live.off": "Codex ライブ音声はオフです。設定 → 音声 でオンにしてください。",
   "error.voice.geminiLive.off": "Gemini ライブ音声はオフです。設定 → 音声 でオンにしてください。",
   "error.voice.geminiLive.serverKeyRequired":
@@ -69,4 +74,10 @@ export const messages = {
     "Gemini ライブ音声の接続が切れました。マイクのミュートを解除すると再開します。",
   "error.voice.server.modelUnsupported":
     "{host} は {model} で文字起こしできません。設定 → 音声 で、音声サーバーの別の音声入力モデルを選んでください。",
+  "error.voice.server.speechModelUnsupported":
+    "{host} は {model} で返信を読み上げられません。設定 → 音声 で、音声サーバーの別の読み上げモデルを選んでください。",
+  "error.voice.server.noModels":
+    "{host} には音声入力や読み上げに使えるモデルがありません。アドレスを確認してください。",
+  "error.voice.server.httpsRequired":
+    "iOS では {host} への http:// 接続が許可されていません。https:// のアドレスを使ってください。",
 } as const satisfies PartialTranslation<typeof source>;

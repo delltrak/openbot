@@ -140,8 +140,11 @@ function LifecycleStory(props: LifecycleStoryProps) {
   return (
     <main class="files-story-stage">
       <div class="files-story-page" data-narrow={props.narrow ? "true" : undefined}>
-        <SettingsSection title={t("billing.servers.title")} description={t("billing.lifecycle.plansDescription")}>
-          <div class="billing-lifecycle-list">
+        <SettingsSection
+          title={t("billing.servers.title")}
+          description="Manage each server separately. Cancelling renewal keeps its data."
+        >
+          <div class="grid gap-3">
             <For each={state.servers}>
               {(server) => (
                 <BillingServerLifecycle
@@ -158,7 +161,9 @@ function LifecycleStory(props: LifecycleStoryProps) {
                     }),
                   })}
                   paidThrough={server.paidThrough}
-                  running={server.running}
+                  statusLabel={t(
+                    server.running ? "settings.hostedServers.state.running" : "settings.hostedServers.state.stopped",
+                  )}
                   scheduled={server.scheduled}
                   cancelAtPeriodEnd={server.cancelAtPeriodEnd}
                   action={state.activeServerId === server.id ? state.action : null}
@@ -185,7 +190,7 @@ function LifecycleStory(props: LifecycleStoryProps) {
                         draft.action = null;
                       });
                   }}
-                  onConfirm={confirm}
+                  onConfirm={() => confirm()}
                 />
               )}
             </For>
@@ -193,10 +198,10 @@ function LifecycleStory(props: LifecycleStoryProps) {
         </SettingsSection>
         <div class="billing-lifecycle-story-footer">
           <Text variant="caption" tone="muted">
-            {t("billing.lifecycle.label")}
+            Design preview · Mock actions only
           </Text>
           <Button variant="ghost" size="sm" onClick={() => setState(() => initial())}>
-            {t("billing.lifecycle.reset")}
+            Reset preview
           </Button>
         </div>
       </div>

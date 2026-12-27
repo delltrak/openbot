@@ -194,7 +194,15 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     codeLoginAccountId = undefined;
     setCodeLoginOpener(opener);
     setCodeLoginProvider(provider);
-    setCodeLoginState({ phase: "address" });
+    setCodeLoginState({ phase: "address", codeSignIn: route(provider).codeFromAddressPaste === true });
+  }
+
+  function signInWithCodeInstead(): void {
+    const provider = codeLoginProvider();
+    const state = codeLoginState();
+    if (!provider || state.phase !== "address" || !state.codeSignIn) return;
+    options.analytics?.drop(provider);
+    void startProviderCodeLogin(provider, "code", codeLoginOpener());
   }
 
   async function pasteBrowserAddress(provider: AgentProviderId, address: string): Promise<void> {
@@ -358,6 +366,11 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     }
   }
 
+  function endWithResult(provider: AgentProviderId, result: { error: string | null }): void {
+    if (result.error) endProviderCodeLogin(provider, { kind: "failed", message: result.error });
+    else endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
+  }
+
   async function followAccountCodeSignIn(
     provider: AgentProviderId,
     accountCode: ProviderAccountCodeTarget,
@@ -372,8 +385,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
       );
       if (generation !== codeLoginGeneration) return;
       if (status.result) {
-        if (status.result.error) endProviderCodeLogin(provider, { kind: "failed", message: status.result.error });
-        else endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
+        endWithResult(provider, status.result);
         return;
       }
       await waitForNextPoll();
@@ -393,11 +405,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
       );
       if (generation !== codeLoginGeneration) return;
       if (status.result) {
-        if (status.result.error) {
-          endProviderCodeLogin(provider, { kind: "failed", message: status.result.error });
-        } else {
-          endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
-        }
+        endWithResult(provider, status.result);
         return;
       }
       const state = codeLoginState();
@@ -433,11 +441,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
       );
       if (generation !== codeLoginGeneration) return;
       if (status.result) {
-        if (status.result.error) {
-          endProviderCodeLogin(provider, { kind: "failed", message: status.result.error });
-        } else {
-          endProviderCodeLogin(provider, { kind: "connected", accountLabel: signedInLabel(provider) });
-        }
+        endWithResult(provider, status.result);
         return;
       }
       const state = codeLoginState();
@@ -560,21 +564,17 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
         : { action: { label, onClick: () => void startProviderCodeLogin(provider, method, opener, accountId) } };
     if (outcome.kind === "expired") {
       actionToast.warning(t("app.provider.codeExpired", { name }), {
-        ...{
-          description: t("app.provider.codeExpiredDescription"),
-          ...retry(t("app.provider.newCode")),
-        },
+        description: t("app.provider.codeExpiredDescription"),
+        ...retry(t("app.provider.newCode")),
         report: { operation: "provider", source: "action", cause_code: "unknown" },
       });
       return;
     }
     actionToast.error(t("app.provider.connectFailed", { name }), {
-      ...{
-        description: sourceText(outcome.message),
-        ...(download && notDownloaded(outcome.message)
-          ? { action: { label: t("common.download"), onClick: () => void download(provider).catch(() => undefined) } }
-          : retry(t("common.tryAgain"))),
-      },
+      description: sourceText(outcome.message),
+      ...(download && notDownloaded(outcome.message)
+        ? { action: { label: t("common.download"), onClick: () => void download(provider).catch(() => undefined) } }
+        : retry(t("common.tryAgain"))),
       report: { operation: "provider", source: "action", cause_code: "unknown" },
     });
   }
@@ -657,6 +657,7 @@ export function createProviderConnection(options: ProviderConnectionOptions): Pr
     closeUseApp: () => setUseApp(null),
     openAppDownload: options.openAppDownload,
     submit: (code) => void submitProviderCodeLogin(code),
+    signInWithCodeInstead,
     cancel: cancelProviderCodeLogin,
     openVerificationUrl: options.openVerificationUrl,
     openRelayPage: () => {

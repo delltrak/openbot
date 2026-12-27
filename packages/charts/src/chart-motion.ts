@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createContext, createEffect, createMemo, createSignal, onCleanup, useContext } from "solid-js";
 
 const DEFAULT_SPRING: SpringPhysics = { stiffness: 300, damping: 30 };
 const STEP_SECONDS = 1 / 240;
@@ -24,6 +24,8 @@ export type MorphOptions<T> = Readonly<{
   mix: (from: T, to: T, progress: number) => T;
   enabled: () => boolean;
 }>;
+
+export const ChartIntro = createContext<boolean>(true, { name: "ChartIntro" });
 
 export function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -128,7 +130,7 @@ export function createMorph<T>(options: MorphOptions<T>): () => T {
 }
 
 export function createIntro(ready: () => boolean, duration: number): () => boolean {
-  if (typeof window === "undefined" || prefersReducedMotion()) return () => false;
+  if (!useContext(ChartIntro) || prefersReducedMotion()) return () => false;
   const [running, setRunning] = createSignal(true);
   let timer: ReturnType<typeof setTimeout> | undefined;
   createEffect(ready, (isReady) => {
@@ -163,12 +165,12 @@ export function tweenAt(elapsed: number, delay: number, duration: number, ease: 
   return ease(Math.min(1, Math.max(0, (elapsed - delay) / duration)));
 }
 
-export function springAt(elapsed: number, delay: number, physics: SpringPhysics, mass = 1): number {
+export function springAt(elapsed: number, delay: number, physics: SpringPhysics): number {
   if (elapsed === Number.POSITIVE_INFINITY) return 1;
   const seconds = (elapsed - delay) / 1000;
   if (seconds <= 0) return 0;
-  const natural = Math.sqrt(physics.stiffness / mass);
-  const ratio = physics.damping / (2 * Math.sqrt(physics.stiffness * mass));
+  const natural = Math.sqrt(physics.stiffness);
+  const ratio = physics.damping / (2 * natural);
   if (ratio >= 1) return 1 - Math.exp(-natural * seconds) * (1 + natural * seconds);
   const damped = natural * Math.sqrt(1 - ratio * ratio);
   const decay = Math.exp(-ratio * natural * seconds);
@@ -180,7 +182,8 @@ export function createEnterClock(
   duration: () => number,
   enabled: () => boolean = () => true,
 ): () => number {
-  const [elapsed, setElapsed] = createSignal(prefersReducedMotion() ? Number.POSITIVE_INFINITY : 0);
+  const intro = useContext(ChartIntro);
+  const [elapsed, setElapsed] = createSignal(!intro || prefersReducedMotion() ? Number.POSITIVE_INFINITY : 0);
   let frame = 0;
   let total = 0;
   let start = 0;
@@ -203,7 +206,7 @@ export function createEnterClock(
       if (started || !state.ready) return;
       started = true;
       total = state.total;
-      if (!state.enabled || prefersReducedMotion()) {
+      if (!intro || !state.enabled || prefersReducedMotion()) {
         setElapsed(Number.POSITIVE_INFINITY);
         return;
       }

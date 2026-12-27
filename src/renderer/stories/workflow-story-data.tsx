@@ -105,6 +105,7 @@ export const STORY_CATALOGS: WorkflowCatalogs = {
   ],
   mediaSize: true,
   agentFiles: true,
+  stepThread: true,
   mediaPrice: async (request) => {
     const silent = request.options?.some((option) => option.name === "generate_audio" && option.value === "off");
     return { credits: request.kind === "video" ? request.duration * (silent ? 2 : 2.5) : 1.5 };
@@ -150,6 +151,8 @@ export const STORY_CATALOGS: WorkflowCatalogs = {
   files: FILES_ROWS,
   self: STORY_TEAM_MEMBERS.find((member) => member.id === "member-self")?.name ?? undefined,
 };
+
+export const newestFirst = (left: string | null, right: string | null) => (right ?? "").localeCompare(left ?? "");
 
 export function todayAt(hours: number, minutes: number): string {
   const time = new Date();
@@ -500,7 +503,6 @@ function competitorWatchRuns(workflowId: string, last?: "done" | "failed"): Work
       ),
     ),
   );
-  const newestFirst = (left: string | null, right: string | null) => (right ?? "").localeCompare(left ?? "");
   return {
     runs: runs.sort((left, right) => newestFirst(left.run.startedAt, right.run.startedAt)),
     soloSteps: soloSteps.sort((left, right) => newestFirst(left.startedAt, right.startedAt)),

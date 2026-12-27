@@ -128,6 +128,17 @@ async function checkWebHistory(page: Page) {
   passed("web uses custom shortcuts to go back and forward between chats");
 }
 
+async function removeFolder(page: Page, name: string) {
+  const sidebar = page.getByRole("navigation", { name: "Chat list", exact: true });
+  const folder = sidebar.getByRole("button", { name });
+  await folder.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: `Delete ${name}?` });
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await folder.waitFor({ state: "hidden" });
+}
+
 async function checkAgentFolders(page: Page, modifier: string) {
   const sidebar = page.getByRole("navigation", { name: "Chat list", exact: true });
   const research = sidebar.getByRole("button", { name: /^Research,/ });
@@ -157,13 +168,57 @@ async function checkAgentFolders(page: Page, modifier: string) {
     await research.waitFor();
     await previous("Research");
   } finally {
-    await folder.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
-    const dialog = page.getByRole("alertdialog", { name: `Delete ${folderName}?` });
-    await dialog.getByRole("button", { name: "Delete" }).click();
-    await dialog.waitFor({ state: "detached" });
-    await folder.waitFor({ state: "hidden" });
+    await removeFolder(page, folderName);
   }
+}
+
+async function checkFolderNameEnds(page: Page) {
+  const sidebar = page.getByRole("navigation", { name: "Chat list", exact: true });
+  const free = page.getByLabel("Sidebar free area", { exact: true });
+  const input = page.getByRole("textbox", { name: "New folder name", exact: true });
+  const openDraft = async (name: string) => {
+    await free.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "New folder", exact: true }).click();
+    await input.waitFor();
+    await page.keyboard.type(name);
+  };
+  for (const end of ["click", "Tab"] as const) {
+    const name = `Folder ${end} ${crypto.randomUUID().slice(0, 8)}`;
+    await openDraft(name);
+    if (end === "click") await free.click();
+    else await page.keyboard.press("Tab");
+    await input.waitFor({ state: "detached" });
+    await sidebar.getByRole("button", { name, exact: true }).waitFor();
+    await removeFolder(page, name);
+  }
+  const kept = `Folder kept ${crypto.randomUUID().slice(0, 8)}`;
+  await openDraft(kept);
+  await page.keyboard.press("Enter");
+  await sidebar.getByRole("button", { name: kept, exact: true }).waitFor();
+  await openDraft(kept);
+  await free.click();
+  await sidebar.getByRole("alert").getByText("Folder names must be unique.").waitFor();
+  assert.equal(await input.evaluate((field) => field.ownerDocument.activeElement === field), false);
+  await input.click();
+  await input.press("Escape");
+  await input.waitFor({ state: "detached" });
+  const renamed = `Folder renamed ${crypto.randomUUID().slice(0, 8)}`;
+  await sidebar.getByRole("button", { name: kept, exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  const rename = page.getByRole("textbox", { name: "Rename folder", exact: true });
+  await rename.fill(renamed);
+  await free.click();
+  await rename.waitFor({ state: "detached" });
+  await sidebar.getByRole("button", { name: renamed, exact: true }).waitFor();
+  await removeFolder(page, renamed);
+  const cancelled = `Folder Escape ${crypto.randomUUID().slice(0, 8)}`;
+  await openDraft(cancelled);
+  await page.keyboard.press("Escape");
+  await input.waitFor({ state: "detached" });
+  assert.equal(await sidebar.getByRole("button", { name: cancelled, exact: true }).count(), 0);
+  await openDraft("");
+  await free.click();
+  await input.waitFor({ state: "detached" });
 }
 
 async function blockMicrophone(page: Page) {
@@ -436,6 +491,10 @@ async function checkShortcuts(page: Page, client: "web" | "desktop") {
   if (client === "desktop") await checkDesktopNavigation(page, mac);
   await checkAgentFolders(page, modifier);
   passed(`${client} skips collapsed folders in both directions and includes expanded folders`);
+  await checkFolderNameEnds(page);
+  passed(
+    `${client} saves a typed folder name on a click elsewhere or Tab, shows a duplicate name error, renames on a click elsewhere, and cancels on Escape or when empty`,
+  );
   await checkThreads(page, modifier);
 }
 

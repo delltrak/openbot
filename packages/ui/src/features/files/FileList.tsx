@@ -1,3 +1,4 @@
+import { fileReferenceBadge, fileReferenceTone } from "@openbot/brand/file-reference";
 import { canPreviewAttachment } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import {
@@ -13,7 +14,10 @@ import {
   FileNameText,
   FolderOpen,
   Input,
+  LabelTooltip,
+  LabelTooltipTrigger,
   MessageCircle,
+  RadialProgress,
   RefreshCw,
   Search,
   Select,
@@ -30,7 +34,12 @@ import { useText } from "@openbot/ui/text";
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createMemo, createSignal, createStore, For, Show } from "solid-js";
 import { fileBadge } from "../conversation/AttachmentCards";
-import { attachmentReferenceBadge, attachmentReferenceTone } from "../conversation/AttachmentReference";
+import {
+  createTransferRate,
+  type FileTransferProgress,
+  TransferTooltip,
+  transferPercent,
+} from "../conversation/FileTransferTooltip";
 import { createRowWindow, ROW_WINDOW_FROM } from "./file-row-window";
 import {
   FILE_SORTS,
@@ -39,7 +48,6 @@ import {
   type FileQuery,
   type FileSort,
   type FileTypeFilter,
-  fileCountLabel,
   fileDayLabel,
   fileTypeCounts,
   groupFilesByDay,
@@ -52,7 +60,6 @@ export interface FileListProps {
   label: string;
   files: readonly StoredFileRow[];
   agents?: readonly AgentProfile[] | undefined;
-  showConversation?: boolean;
   compact?: boolean;
   groupByDay?: boolean;
   groupHeadingLevel?: 3 | 4;
@@ -70,6 +77,7 @@ export interface FileListProps {
   rowMenu?: ((file: StoredFileRow) => JSX.Element) | undefined;
   opensFiles?: boolean | undefined;
   pictureUrl?: ((file: StoredFileRow) => string | null) | undefined;
+  transfer?: ((file: StoredFileRow) => FileTransferProgress | undefined) | undefined;
   onPreview: (file: StoredFileRow) => void;
   onAction: (file: StoredFileRow, action: StoredFileAction) => void | Promise<void>;
 }
@@ -118,8 +126,9 @@ export function FileList(props: FileListProps) {
       folderLabel={props.folderLabel}
       rowMenu={props.rowMenu}
       pictureUrl={props.pictureUrl}
+      transfer={props.transfer?.(file)}
       opensFiles={props.opensFiles !== false}
-      showConversation={props.showConversation !== false && !props.compact}
+      showConversation={!props.compact}
       canDelete={props.canDelete === true && file.deletable}
       selection={props.selection}
       dateLabel={
@@ -202,7 +211,7 @@ export function FileList(props: FileListProps) {
         <Show when={visible().length > 0} fallback={<FileNoMatches filtered={filtered()} onClear={clearFilters} />}>
           <Show when={!props.query}>
             <p class="file-list-summary" aria-live="polite">
-              {fileCountLabel(visible().length, t)} ·{" "}
+              {t("files.count", { count: visible().length })} ·{" "}
               {format.fileSize(visible().reduce((sum, file) => sum + file.size, 0))}
             </p>
           </Show>
@@ -418,6 +427,7 @@ function FileRow(props: {
   folderLabel: ((file: StoredFileRow) => string | undefined) | undefined;
   rowMenu: ((file: StoredFileRow) => JSX.Element) | undefined;
   pictureUrl: ((file: StoredFileRow) => string | null) | undefined;
+  transfer: FileTransferProgress | undefined;
   opensFiles: boolean;
   showConversation: boolean;
   canDelete: boolean;
@@ -492,6 +502,7 @@ function FileRow(props: {
         </span>
       </Button>
       <FileStatusBadge status={props.file.status} />
+      <Show when={props.transfer}>{(transfer) => <FileRowTransfer transfer={transfer()} />}</Show>
       <Show when={!selecting()}>
         <FileRowMenu
           file={props.file}
@@ -506,21 +517,52 @@ function FileRow(props: {
   );
 }
 
+function FileRowTransfer(props: { transfer: FileTransferProgress }) {
+  const { t } = useText();
+  const percent = () => transferPercent(props.transfer) ?? 0;
+  const rate = createTransferRate(() => props.transfer);
+  return (
+    <LabelTooltip
+      class="file-preview-transfer-tooltip"
+      content={
+        <TransferTooltip
+          received={props.transfer.received}
+          total={props.transfer.total}
+          percent={percent()}
+          rate={rate()}
+        />
+      }
+    >
+      <LabelTooltipTrigger
+        as={RadialProgress}
+        class="file-preview-transfer"
+        value={percent()}
+        tabindex={0}
+        aria-label={t("preview.panel.transfer.title")}
+      />
+    </LabelTooltip>
+  );
+}
+
+export function FileBadge(props: { file: StoredFileRow; class?: string; status?: StoredFileRow["status"] }) {
+  return (
+    <span
+      class={["files-file-visual", props.class]}
+      data-file-tone={fileReferenceTone(props.file.name)}
+      data-status={props.status}
+      aria-hidden="true"
+    >
+      {fileReferenceBadge(props.file.name) ?? fileBadge(props.file)}
+    </span>
+  );
+}
+
 function FileVisual(props: { file: StoredFileRow; pictureUrl: ((file: StoredFileRow) => string | null) | undefined }) {
   const source = () => (props.pictureUrl ? props.pictureUrl(props.file) : props.file.previewUrl);
   return (
     <Show
       when={props.file.previewKind === "image" && props.file.previewUrl && props.file.status === "available"}
-      fallback={
-        <span
-          class="files-file-visual"
-          data-file-tone={attachmentReferenceTone(props.file.name)}
-          data-status={props.file.status}
-          aria-hidden="true"
-        >
-          {attachmentReferenceBadge(props.file.name) ?? fileBadge(props.file)}
-        </span>
-      }
+      fallback={<FileBadge file={props.file} status={props.file.status} />}
     >
       <span class="files-file-visual files-file-thumbnail" aria-hidden="true">
         <img src={source() ?? ""} alt="" loading="lazy" decoding="async" />

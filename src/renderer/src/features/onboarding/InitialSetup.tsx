@@ -5,7 +5,6 @@ import {
   type AgentProviderId,
   type AppSetupState,
   agentProviderName,
-  type DesktopPlatform,
   type InvitePreview,
   type JoinServerInput,
 } from "@openbot/contracts/ipc";
@@ -23,14 +22,14 @@ import {
 
 interface InitialSetupProps extends SetupProviderProps {
   state: AppSetupState;
-  platform: DesktopPlatform;
   accountEmail: string;
   inviteUrl?: string;
   onSave: (provider: AgentProviderId, model?: AgentModelId | null) => Promise<void>;
   onPreviewInvite: (input: JoinServerInput) => Promise<InvitePreview>;
   onJoinRemote: (input: JoinServerInput, provider: AgentProviderId) => Promise<void>;
   onLogout?: () => Promise<void>;
-  onClose?: () => void;
+  onRestartWhenIdle: () => Promise<void>;
+  onBack?: (() => void) | undefined;
 }
 
 type SetupRoute = "local" | "remote";
@@ -44,7 +43,9 @@ const TEXT_MARKER = "\u0000";
 export function InitialSetup(props: InitialSetupProps) {
   const { t, errorMessage } = useText();
   const initialInviteUrl = untrack(() => props.inviteUrl?.trim() ?? "");
-  const [route, setRoute] = createSignal<SetupRoute | null>(untrack(() => (initialInviteUrl ? "remote" : null)));
+  const [route, setRoute] = createSignal<SetupRoute | null>(
+    untrack(() => (initialInviteUrl || props.onBack ? "remote" : null)),
+  );
   const savedState = untrack(() => props.state);
   const savedEndpointModel = createMemo(() =>
     savedCustomModel(savedState.preferredProvider, savedState.preferredModel, props.customProviders),
@@ -78,6 +79,17 @@ export function InitialSetup(props: InitialSetupProps) {
   onSettled(() => {
     if (initialInviteUrl) void previewRemote(initialInviteUrl);
   });
+
+  const joining = () => saving() && invitePreview() !== null;
+
+  function goBack(): void {
+    if (props.onBack) {
+      props.onBack();
+      return;
+    }
+    providers.clearErrors();
+    setRoute(null);
+  }
 
   function chooseRoute(nextRoute: SetupRoute): void {
     providers.clearErrors();
@@ -140,13 +152,10 @@ export function InitialSetup(props: InitialSetupProps) {
 
   function providerSentence(): string {
     const names = PROVIDERS.map((provider) => provider.name);
-    const last = names[names.length - 1];
-    return names.length < 2
-      ? (last ?? "")
-      : t("onboarding.setup.providerList", {
-          providers: names.slice(0, -1).join(t("onboarding.setup.providerSeparator")),
-          last: last ?? "",
-        });
+    return t("onboarding.setup.providerList", {
+      providers: names.slice(0, -1).join(t("onboarding.setup.providerSeparator")),
+      last: names[names.length - 1] ?? "",
+    });
   }
 
   const title = () => {
@@ -166,7 +175,7 @@ export function InitialSetup(props: InitialSetupProps) {
   };
 
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && props.onClose?.()}>
+    <Dialog.Root open>
       <main class="initial-setup-screen">
         <Dialog.Content as="section" class="initial-setup" data-dialog-surface="unstyled" ref={setDialogElement}>
           <header class="initial-setup-header">
@@ -178,10 +187,8 @@ export function InitialSetup(props: InitialSetupProps) {
                     type="button"
                     class="initial-setup-back"
                     aria-label={t("onboarding.setup.back")}
-                    onClick={() => {
-                      providers.clearErrors();
-                      setRoute(null);
-                    }}
+                    disabled={props.onBack !== undefined && joining()}
+                    onClick={goBack}
                   >
                     <ChevronLeft />
                   </Button>
@@ -259,7 +266,7 @@ export function InitialSetup(props: InitialSetupProps) {
                 menuMount={dialogElement()}
               />
 
-              <ComputerUseSetup variant="compact" />
+              <ComputerUseSetup variant="compact" onRestartWhenIdle={props.onRestartWhenIdle} />
             </div>
           </Show>
 

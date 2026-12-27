@@ -1,9 +1,4 @@
-import {
-  type BillingCurrency,
-  type BillingInterval,
-  type BillingSubscriptionStatus,
-  isOpenBillingStatus,
-} from "@openbot/contracts/billing";
+import { type BillingCurrency, type BillingInterval, isOpenBillingStatus } from "@openbot/contracts/billing";
 import {
   LICENSE_INCLUDED_USERS,
   LICENSE_MAX_USERS,
@@ -61,9 +56,13 @@ import {
 } from "@openbot/ui";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createSignal, For, Match, onSettled, Show, Switch, untrack } from "solid-js";
+import { LoadErrorAlert } from "../../components/LoadErrorAlert";
 import { useText } from "../../text";
+import { toast } from "../../toast";
 import { guessHostedCurrency, HOSTED_BILLING_CURRENCY, HostedBillingSwitch } from "../servers/HostedServerPricing";
 import { type BillingDetailsCalls, BillingDetailsFields, createBillingDetailsForm } from "./BillingDetailsFields";
+import { paymentFailed, STATUS_BADGE } from "./billing-labels";
+import { CancelFeedbackDialog } from "./CancelFeedbackDialog";
 import type { LicenseStore } from "./license-store";
 import { formatMinorMoney } from "./money";
 
@@ -76,23 +75,8 @@ export interface LicenseSectionProps {
   billingDetails?: BillingDetailsCalls | undefined;
 }
 
-export { formatMinorMoney } from "./money";
-
 export function licenseMinimumUsers(state: LicenseState): number {
   return Math.min(LICENSE_MAX_USERS, Math.max(LICENSE_INCLUDED_USERS, state.used));
-}
-
-const STATUS_BADGE: Partial<
-  Record<BillingSubscriptionStatus, { text: AppTextKey; variant: "info-light" | "destructive-light" | "warning-light" }>
-> = {
-  trialing: { text: "billing.status.trialing", variant: "info-light" },
-  past_due: { text: "billing.status.paymentFailed", variant: "destructive-light" },
-  unpaid: { text: "billing.status.paymentFailed", variant: "destructive-light" },
-  paused: { text: "billing.status.paused", variant: "warning-light" },
-};
-
-function paymentFailed(license: License): boolean {
-  return license.status === "past_due" || license.status === "unpaid";
 }
 
 function isOneUser(license: License): boolean {
@@ -117,12 +101,19 @@ export function LicenseSection(props: LicenseSectionProps): JSX.Element {
   };
 
   return (
-    <Show when={state()?.available ? state() : null}>
+    <Show
+      when={state()?.available ? state() : null}
+      fallback={
+        <Show when={state() ? null : props.store.state.error}>
+          {(message) => <LicenseLoadError message={message()} store={props.store} />}
+        </Show>
+      }
+    >
       {(current) => (
         <>
           <SettingsSection title={t("billing.license.title")} description={t("billing.license.description")}>
             <div class="billing-license">
-              <Show when={props.store.state.actionError}>
+              <Show when={cancelling() && open() ? null : props.store.state.actionError}>
                 {(message) => (
                   <Alert tone="danger" role="alert">
                     <AlertIcon>
@@ -167,7 +158,10 @@ export function LicenseSection(props: LicenseSectionProps): JSX.Element {
                     onChangeUsers={() => setChanging(true)}
                     onChangePlan={() => setPlanning(true)}
                     onManagePayment={props.onManagePayment}
-                    onCancel={() => setCancelling(true)}
+                    onCancel={() => {
+                      props.store.clearActionError();
+                      setCancelling(true);
+                    }}
                     onRenew={() => void props.store.setRenewal(false)}
                   />
                 )}
@@ -202,21 +196,24 @@ export function LicenseSection(props: LicenseSectionProps): JSX.Element {
               <LicenseUsersDialog users={current().users} license={license()} onClose={() => setListing(false)} />
             )}
           </Show>
-          <Show when={open()}>
+          <Show when={cancelling() ? open() : null}>
             {(license) => (
-              <ConfirmDialog
-                open={cancelling()}
-                onCancel={() => {
-                  setCancelling(false);
-                  props.store.track("cancel_kept");
-                }}
+              <CancelFeedbackDialog
                 title={t("billing.license.cancel.title")}
                 description={<CancelDescription license={license()} />}
                 confirmLabel={t("billing.license.action.cancel")}
-                cancelLabel={t("billing.license.cancel.keep")}
+                keepLabel={t("billing.license.cancel.keep")}
                 pending={props.store.state.pending === "renewal"}
-                onConfirm={async () => {
-                  if (await props.store.setRenewal(true)) setCancelling(false);
+                error={props.store.state.actionError}
+                onKeep={() => {
+                  setCancelling(false);
+                  props.store.clearActionError();
+                  props.store.track("cancel_kept");
+                }}
+                onConfirm={async (feedback) => {
+                  if (!(await props.store.setRenewal(true, feedback))) return;
+                  setCancelling(false);
+                  toast.success(t(feedback ? "billing.cancelReason.thanks" : "billing.cancelReason.cancelled"));
                 }}
               />
             )}
@@ -224,6 +221,20 @@ export function LicenseSection(props: LicenseSectionProps): JSX.Element {
         </>
       )}
     </Show>
+  );
+}
+
+function LicenseLoadError(props: { message: string; store: LicenseStore }): JSX.Element {
+  const { t } = useText();
+  return (
+    <>
+      <SettingsSection title={t("billing.license.title")} description={t("billing.license.description")}>
+        <div class="billing-license">
+          <LoadErrorAlert message={props.message} onRetry={() => void props.store.load()} />
+        </div>
+      </SettingsSection>
+      <hr class="billing-license-divider" />
+    </>
   );
 }
 

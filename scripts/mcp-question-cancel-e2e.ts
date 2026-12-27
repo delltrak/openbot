@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { ConversationMessage, ConversationSnapshot } from "@openbot/contracts/ipc";
-import { Effect } from "effect";
 import { AttentionRegistry } from "../src/backend/agent/attention-registry";
-import { CodexAppServerClient } from "../src/backend/app-server-client";
 import { runCauseEffect } from "../src/backend/effect-boundary";
-import { type DynamicToolNamespace, LocalMcpBridge } from "../src/backend/local-mcp-bridge";
+import type { DynamicToolNamespace } from "../src/backend/local-mcp-bridge";
 import { PendingServerRequests } from "../src/backend/pending-server-requests";
-import { type DynamicToolResult, isRecord, PROVIDER_STOPPED_WAITING, type RequestId } from "../src/backend/protocol";
+import { PROVIDER_STOPPED_WAITING } from "../src/backend/protocol";
+import { BridgedAgentClient, openBridgeSession } from "./bridged-agent-e2e-support";
+import { idleAttentionOptions } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/mcp-question-cancel-e2e");
 const THREAD = "thread-1";
@@ -22,30 +19,16 @@ interface Report {
   clientError?: string;
   cancelReason?: string;
   cardAfterCancel?: CardState;
-  answer?: string;
   cardAfterAnswer?: CardState;
   cardAfterSkip?: CardState;
   lateAnswers?: string[];
   cardAfterStop?: CardState;
+  cardAfterStoppedCall?: CardState;
+  cardAfterFailedTurn?: CardState;
+  cardAfterLostProvider?: CardState;
 }
 
 const report: Report = { passed: false, lateAnswers: [] };
-
-class BridgedAgentClient extends CodexAppServerClient {
-  constructor(readonly requests: { resolve(id: RequestId, result: unknown): void }) {
-    super("/nonexistent/agent");
-  }
-  override get running(): boolean {
-    return true;
-  }
-  override respond(id: RequestId, result: unknown): void {
-    this.requests.resolve(id, result);
-  }
-}
-
-function isDynamicToolResult(value: unknown): value is DynamicToolResult {
-  return isRecord(value) && typeof value.success === "boolean" && Array.isArray(value.contentItems);
-}
 
 const snapshot: ConversationSnapshot = {
   agentId: "agent-1",
@@ -55,7 +38,10 @@ const snapshot: ConversationSnapshot = {
   messages: [],
 };
 let snapshotChanged: () => void = () => {};
+let stoppedTurn: string | null = null;
 const registry = new AttentionRegistry({
+  ...idleAttentionOptions,
+  emit: () => {},
   conversation: {
     agentForThread: (threadId) => (threadId === THREAD ? "agent-1" : undefined),
     publicThreadId: (_agentId, threadId) => threadId,
@@ -64,18 +50,9 @@ const registry = new AttentionRegistry({
       snapshot.revision += 1;
     },
   },
-  browser: {
-    listTabs: () => [],
-    toolCanUseTab: () => false,
-    beginTakeover: () => Effect.succeed(false),
-    endTakeover: () => {},
-  },
-  hostedSites: { prepareApproval: () => Effect.succeed(null), resolveApproval: () => Effect.void },
-  routines: { markNeedsAttention: () => {}, markRunningForTurn: () => {}, runsTurn: () => false },
-  emit: () => {},
-  emitError: () => {},
   emitRuntimeSnapshot: () => snapshotChanged(),
   lateAnswerTarget: () => ({}),
+  userStoppedTurn: (_agentId, _threadId, turnId) => turnId === stoppedTurn,
   sendLateAnswer: (_agentId, _target, text) => report.lateAnswers?.push(text),
 });
 
@@ -99,29 +76,6 @@ const namespace: DynamicToolNamespace = {
   tools: [{ type: "function", name: "ask_user", inputSchema: { type: "object", properties: {} } }],
 };
 
-function asTransport(inner: {
-  start(): Promise<void>;
-  send: Transport["send"];
-  close(): Promise<void>;
-  onclose?: (() => void) | undefined;
-  onerror?: ((error: Error) => void) | undefined;
-  onmessage?: Transport["onmessage"] | undefined;
-  setProtocolVersion?: ((version: string) => void) | undefined;
-}): Transport {
-  const transport: Transport = {
-    start: () => {
-      inner.onclose = () => transport.onclose?.();
-      inner.onerror = (error) => transport.onerror?.(error);
-      inner.onmessage = (message, extra) => transport.onmessage?.(message, extra);
-      return inner.start();
-    },
-    send: (message, options) => inner.send(message, options),
-    close: () => inner.close(),
-    setProtocolVersion: (version) => inner.setProtocolVersion?.(version),
-  };
-  return transport;
-}
-
 let turn = "turn-1";
 
 type CardState = NonNullable<ConversationMessage["questionPrompt"]>["resolution"] | "pending";
@@ -131,41 +85,11 @@ function card(turnId: string): CardState {
   return message?.questionPrompt?.resolution ?? "pending";
 }
 
-const bridge = new LocalMcpBridge();
-const session = await runCauseEffect(
-  bridge.createSession(
-    THREAD,
-    [namespace],
-    () => turn,
-    (call, signal, detachAfterMs) =>
-      requests
-        .call("item/tool/call", call, signal, detachAfterMs)
-        .pipe(
-          Effect.flatMap((result) =>
-            isDynamicToolResult(result)
-              ? Effect.succeed<DynamicToolResult>(result)
-              : Effect.die(new Error("invalid dynamic tool result")),
-          ),
-        ),
-  ),
-);
+const session = await openBridgeSession(requests, THREAD, namespace, () => turn);
 
 try {
-  const server = session.servers[0];
-  assert.ok(server);
-  const authorization = server.headers.find((header) => header.name === "Authorization");
-  assert.ok(authorization);
-  const serverUrl = new URL(server.url);
-  const token = authorization.value;
   async function askUntilClientGivesUp(): Promise<string> {
-    const client = new Client({ name: "e2e-hermes-like", version: "1.0.0" });
-    await client.connect(
-      asTransport(
-        new StreamableHTTPClientTransport(serverUrl, {
-          requestInit: { headers: { Authorization: token } },
-        }),
-      ),
-    );
+    const client = await session.connect("e2e-hermes-like");
     delete report.cancelReason;
     const cancelled = new Promise<void>((resolveCancel) => {
       snapshotChanged = () => {
@@ -203,7 +127,6 @@ try {
   const prompt = registry.pendingPrompts()[0];
   assert.ok(prompt?.detached, "The card waits for a late answer.");
   await runCauseEffect(registry.respondToPrompt({ requestId: prompt.requestId, answers: { walk: ["Hold"] } }));
-  report.answer = "accepted";
   report.cardAfterAnswer = card(turn);
   assert.deepEqual(report.cardAfterAnswer, {
     status: "answered",
@@ -228,14 +151,46 @@ try {
   turn = "turn-2";
   await askUntilClientGivesUp();
   assert.ok(registry.pendingPrompts()[0]?.detached, "The second card also waits after the client's cancel.");
+  stoppedTurn = turn;
   registry.clearForTurn(THREAD, turn, false);
   report.cardAfterStop = card(turn);
-  assert.deepEqual(report.cardAfterStop, { status: "expired" }, "Stop still closes a card that waits.");
+  assert.deepEqual(report.cardAfterStop, { status: "cancelled" }, "Stop still closes a card that waits.");
+  assert.equal(registry.pendingPrompts().length, 0);
+
+  const ask = (askedTurn: string) =>
+    registry.surfaceDynamicPrompt(agent, {
+      id: `request-${askedTurn}`,
+      method: "item/tool/call",
+      params: {
+        threadId: THREAD,
+        turnId: askedTurn,
+        callId: `call-${askedTurn}`,
+        namespace: "openbot",
+        tool: "ask_user",
+        arguments: { questions: [{ id: "walk", question: "Walk now?" }] },
+      },
+    });
+
+  ask("turn-stopped-by-user");
+  stoppedTurn = "turn-stopped-by-user";
+  registry.cancelRequest(agent, "request-turn-stopped-by-user");
+  report.cardAfterStoppedCall = card("turn-stopped-by-user");
+  assert.deepEqual(report.cardAfterStoppedCall, { status: "cancelled" }, "Stop can end the tool call before the turn.");
+
+  ask("turn-failed");
+  registry.clearForTurn(THREAD, "turn-failed", false);
+  report.cardAfterFailedTurn = card("turn-failed");
+  assert.deepEqual(report.cardAfterFailedTurn, { status: "expired" }, "A turn that fails alone is not a Stop.");
+
+  ask("turn-lost");
+  stoppedTurn = "turn-lost";
+  registry.clearPrompts(agent);
+  report.cardAfterLostProvider = card("turn-lost");
+  assert.deepEqual(report.cardAfterLostProvider, { status: "expired" }, "A lost provider process is not a Stop.");
   assert.equal(registry.pendingPrompts().length, 0);
   report.passed = true;
 } finally {
-  session.close();
-  await runCauseEffect(bridge.close()).catch(() => undefined);
+  await session.close();
   await mkdir(OUT, { recursive: true });
   await writeFile(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 }

@@ -40,6 +40,7 @@ export interface BrowserHostTab {
   secretShown?: boolean;
   keptSecrets?: readonly string[] | undefined;
   filledCard?: boolean;
+  chargedCardFill?: { payment: string; numberField: string } | undefined;
   scriptedOrigins?: Set<string>;
   workerExposedOrigins?: Set<string>;
   privateSession?: Session;
@@ -48,10 +49,12 @@ export interface BrowserHostTab {
   popupFailure?: BrowserTab["popupFailure"];
   permissionRequest?: BrowserPermissionRequest | undefined;
   closing?: boolean;
+  pageClosing?: boolean;
   ownerThreadId: string | null;
   ownerAgentId: string | null;
   sharedThreadIds?: Set<string>;
   openedByPerson?: boolean;
+  kept?: boolean;
   revision: number;
   delivered?: DeliveredSnapshot;
   operations?: number;
@@ -61,12 +64,16 @@ export interface BrowserHostTab {
   pendingOperations: number;
   opening?: boolean;
   crashes?: number;
+  crashProcessLimit?: number | null;
+  processLimitHits?: number | null;
   endingSilentPage?: boolean;
   documents: number;
   challengeWait?: { document: number; waitedMs: number };
   challengeClick?: { document: number; waited: boolean };
   checkOrigin?: string;
   checkAfterTakeover?: string;
+  untriedCheckOrigin?: string | undefined;
+  triedCheckOrigin?: string | undefined;
   siteRecall?: { turnId: string; host: string };
   preview?: (BrowserPreviewPage & { frame: BrowserPreview }) | undefined;
   previewCapture?:
@@ -79,8 +86,11 @@ export interface BrowserHostTab {
   idleUnloadNoted?: Set<string>;
   unsentText?: boolean;
   lastUsedAt: number;
+  unseenSince?: number | undefined;
   lastToolChat?: { threadId: string; at: number } | undefined;
   activeToolTurns?: Map<string, string>;
+  personPressedAt?: number | undefined;
+  takeoverInputAt?: number;
   focusOnVisible: boolean;
   focusOnCommit?: boolean | undefined;
   focusedAtPageClose?: boolean | undefined;
@@ -93,7 +103,9 @@ export interface BrowserHostTab {
   viewInvalidations: Set<() => void>;
   viewContextMenu: { deliver: (menu: BrowserViewContextMenu) => void; until: number } | null;
   visitedHost?: string | undefined;
-  secret?: { origin: string; submitted: boolean; replaced: boolean; running: boolean } | undefined;
+  secret?:
+    | { origin: string; submitted: boolean; replaced: boolean; running: boolean; pageAlerts: string[] }
+    | undefined;
   httpSignIn?: BrowserHttpSignInPrompt | undefined;
   mainFrameRequestUrl?: string | undefined;
   httpSignInAnswer?: (BrowserHttpSignInRealm & { username: string; password: string }) | undefined;
@@ -112,6 +124,7 @@ interface BrowserHttpSignInPrompt extends BrowserHttpSignInRealm {
 export type KeepQueueBlocked = (work: Effect.Effect<unknown, BrowserOperationError>) => void;
 
 export function restoreWebContentsFocus(previous: WebContents | null, controlled: WebContents): void {
+  if (!BrowserWindow.getFocusedWindow()) return;
   const current = webContents.getFocusedWebContents();
   if (current && current !== controlled) return;
   if (previous && !previous.isDestroyed()) {
@@ -119,6 +132,10 @@ export function restoreWebContentsFocus(previous: WebContents | null, controlled
     if (window && !window.isDestroyed()) window.focus();
     previous.focus();
   }
+}
+
+export function restoreFocusTakenByPage(previous: WebContents | null, page: WebContents): void {
+  if (previous && !page.isDestroyed() && page.isFocused()) restoreWebContentsFocus(previous, page);
 }
 
 export function hasHistoryEntry(contents: WebContents, offset: -1 | 1): boolean {

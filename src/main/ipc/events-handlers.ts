@@ -37,7 +37,10 @@ import {
   ROUTINE_RUN_PLACE_CAPABILITY,
   ROUTINE_RUN_PLACE_ROUTES,
 } from "@openbot/contracts/team-protocol/routine-run-place-v1";
-import { ROUTINES_ONCE_CAPABILITY } from "@openbot/contracts/team-protocol/routines-once-v1";
+import {
+  ROUTINES_ONCE_CAPABILITY,
+  ROUTINES_ONCE_TIMEZONE_CAPABILITY,
+} from "@openbot/contracts/team-protocol/routines-once-v1";
 import {
   WEBHOOK_AGENT_SECRET_CAPABILITY,
   WEBHOOK_AGENT_SECRET_ROUTES,
@@ -76,37 +79,15 @@ import {
   parseSetWebhookSecret,
   parseWebhookDomainSettings,
 } from "../host-events-inputs";
-import { acceptEmpty, type ResponseDecoder } from "../remote-host-decoding";
-import type { RemoteRequestInit } from "../remote-server-client";
-import type { RemoteWorkflowError } from "../remote-service-effects";
+import { acceptEmpty } from "../remote-host-decoding";
+import type { RemoteServerManager } from "../remote-server-manager";
 import { handler, type IpcGroupHandlers } from "./define-ipc-group";
 import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
 
 const runPlaceLogger = createOpenBotLogger("routine-run-place");
 const WEBHOOK_DOMAIN_REQUEST_TIMEOUT_MS = 60_000;
 
-interface EventsRemoteServers {
-  supportsCapability(
-    serverId: string,
-    capability:
-      | typeof EVENTS_CAPABILITY
-      | typeof ROUTINE_RECOVERY_CAPABILITY
-      | typeof ROUTINE_PAUSE_REASONS_CAPABILITY
-      | typeof ROUTINE_END_TIMES_CAPABILITY
-      | typeof ROUTINE_RUN_PLACE_CAPABILITY
-      | typeof ROUTINES_ONCE_CAPABILITY
-      | typeof WEBHOOK_TESTS_CAPABILITY
-      | typeof WEBHOOK_SENDER_SECRET_CAPABILITY
-      | typeof WEBHOOK_AGENT_SECRET_CAPABILITY
-      | typeof WEBHOOK_DOMAIN_CAPABILITY,
-  ): boolean;
-  request<T>(
-    serverId: string,
-    path: string,
-    decoder: ResponseDecoder<T>,
-    init?: RemoteRequestInit,
-  ): Effect.Effect<T, RemoteWorkflowError>;
-}
+type EventsRemoteServers = Pick<RemoteServerManager, "request" | "supportsCapability">;
 
 interface EventsIpcDependencies {
   events: HostEventsApi & { connectAgain(): Effect.Effect<void, HostEventsFailure> };
@@ -194,7 +175,11 @@ export function eventsIpcHandlers({ events, remoteServers }: EventsIpcDependenci
   ): Promise<SaveEventRoutineResult> {
     const send = onceSend(serverId);
     if (send) {
-      const once = await saveOnceEventRoutine(send, input);
+      const once = await saveOnceEventRoutine(
+        send,
+        input,
+        remoteServers.supportsCapability(serverId, ROUTINES_ONCE_TIMEZONE_CAPABILITY),
+      );
       if (once) return once;
     } else if (input.trigger.kind === "schedule") requireReleasedScheduleOn(input.trigger.schedule, false);
     const saved = await remote(

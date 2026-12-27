@@ -9,12 +9,35 @@ import {
 } from "@openbot/contracts/team-protocol/conditional-read-v1";
 import { type TeamCurrentCapability, teamCapabilityHeaders } from "@openbot/contracts/team-protocol/current";
 import { teamHttpCodec } from "@openbot/contracts/team-protocol/http-codecs";
+import { addNearPayments, TEAM_NEAR_PAYMENT_CAPABILITY } from "@openbot/contracts/team-protocol/near-payment-v1";
+import {
+  addPromptAnsweringAgents,
+  TEAM_PROMPT_ANSWERED_BY_CAPABILITY,
+} from "@openbot/contracts/team-protocol/prompt-answered-by-v1";
+import {
+  addPromptCloseReasons,
+  TEAM_PROMPT_CLOSE_REASON_CAPABILITY,
+} from "@openbot/contracts/team-protocol/prompt-close-reason-v1";
 import {
   addPromptQuestionDetails,
   TEAM_PROMPT_DETAIL_CAPABILITY,
 } from "@openbot/contracts/team-protocol/prompt-detail-v1";
-import { type TeamSideRouteOptions, teamSideRouteCodec } from "@openbot/contracts/team-protocol/side-routes";
+import { addReplySteps, TEAM_REPLY_STEPS_CAPABILITY } from "@openbot/contracts/team-protocol/reply-steps-v1";
+import {
+  TEAM_SIDE_ROUTE_RESPONSE_OPTIONS,
+  TEAM_SIDE_ROUTE_WRITE_OPTIONS,
+  teamSideRouteCodec,
+} from "@openbot/contracts/team-protocol/side-routes";
 import { addSkillSuggestionNames, SKILL_LEARNING_CAPABILITY } from "@openbot/contracts/team-protocol/skill-learning-v1";
+import { addRecipientThreads, TEAMMATE_THREADS_CAPABILITY } from "@openbot/contracts/team-protocol/teammate-threads-v1";
+import {
+  addUiBlockAdminActions,
+  TEAM_UI_BLOCK_ADMIN_ACTIONS_CAPABILITY,
+} from "@openbot/contracts/team-protocol/ui-block-admin-actions-v1";
+import {
+  addUiBlockArchiveThreads,
+  TEAM_UI_BLOCK_ARCHIVE_THREADS_CAPABILITY,
+} from "@openbot/contracts/team-protocol/ui-block-archive-threads-v1";
 import { TEAM_APP_VERSION_HEADER, TEAM_PROTOCOL_VERSION_HEADER } from "@openbot/contracts/team-protocol/v1";
 import { decodeTeamProtocolV1CurrentHttpResponse } from "@openbot/contracts/team-protocol/v1-adapter";
 import { decodeTeamProtocolV2Json, type TeamProtocolV2Json } from "@openbot/contracts/team-protocol/v2";
@@ -29,6 +52,7 @@ import { startRemoteRequest } from "@openbot/team-client/sync-profile";
 import { Effect, Result, Schema } from "effect";
 import type { ResponseDecoder } from "./remote-host-decoding";
 import { RemoteProtocolError, RemoteRequestError } from "./remote-server-errors";
+import { RemoteWorkflowError } from "./remote-service-effects";
 
 const REMOTE_REQUEST_TIMEOUT_MS = 15_000;
 
@@ -63,17 +87,7 @@ export const requestJson = Effect.fn("RemoteHttp.requestJson")(function* <T>(
     options.body === undefined
       ? undefined
       : sideRoute
-        ? JSON.stringify(
-            sideRoute.request(path, options.body, {
-              channelIsolation: true,
-              channelPicture: true,
-              channelBrowser: true,
-              channelTaskRetry: true,
-              channelParallelLimit: true,
-              providerManyAccounts: true,
-              providerManyAccountsV2: true,
-            }),
-          )
+        ? JSON.stringify(sideRoute.request(path, options.body, TEAM_SIDE_ROUTE_WRITE_OPTIONS))
         : codec.encodeRequest(method, path, options.body, {
             ...(options.preserveSemanticTags === undefined
               ? {}
@@ -171,28 +185,6 @@ export const requestJson = Effect.fn("RemoteHttp.requestJson")(function* <T>(
   });
 }, Effect.scoped);
 
-const SIDE_ROUTE_RESPONSE_OPTIONS: TeamSideRouteOptions = {
-  historyExtent: true,
-  channelAttention: true,
-  routineCards: true,
-  agentTaskUiBlocks: true,
-  promptMultiSelect: true,
-  channelIsolation: true,
-  channelPicture: true,
-  channelBrowser: true,
-  channelTaskRetry: true,
-  channelParallelLimit: true,
-  channelSeenSubtasks: true,
-  channelTaskWaits: true,
-  channelTaskWaitsV2: true,
-  channelTaskStarts: true,
-  mcpManyServers: true,
-  providerManyAccounts: true,
-  providerManyAccountsV2: true,
-  routineResultsWhatsApp: true,
-  storageWorkflowFiles: true,
-};
-
 export function decodeRemoteBody<T>(
   method: string,
   path: string,
@@ -205,10 +197,17 @@ export function decodeRemoteBody<T>(
 ): T {
   const sideRoute = teamSideRouteCodec(path);
   const decoded = sideRoute
-    ? sideRoute.response(path, status, input, SIDE_ROUTE_RESPONSE_OPTIONS)
+    ? sideRoute.response(path, status, input, TEAM_SIDE_ROUTE_RESPONSE_OPTIONS)
     : teamHttpCodec(protocol).decodeResponse(method, path, status, input, queueWelcome);
   if (capabilities?.includes(SKILL_LEARNING_CAPABILITY)) addSkillSuggestionNames(decoded, input);
   if (capabilities?.includes(TEAM_PROMPT_DETAIL_CAPABILITY)) addPromptQuestionDetails(decoded, input);
+  if (capabilities?.includes(TEAM_PROMPT_CLOSE_REASON_CAPABILITY)) addPromptCloseReasons(decoded, input);
+  if (capabilities?.includes(TEAM_PROMPT_ANSWERED_BY_CAPABILITY)) addPromptAnsweringAgents(decoded, input);
+  if (capabilities?.includes(TEAMMATE_THREADS_CAPABILITY)) addRecipientThreads(decoded, input);
+  if (capabilities?.includes(TEAM_UI_BLOCK_ADMIN_ACTIONS_CAPABILITY)) addUiBlockAdminActions(decoded, input);
+  if (capabilities?.includes(TEAM_UI_BLOCK_ARCHIVE_THREADS_CAPABILITY)) addUiBlockArchiveThreads(decoded, input);
+  if (capabilities?.includes(TEAM_REPLY_STEPS_CAPABILITY)) addReplySteps(decoded, input);
+  if (capabilities?.includes(TEAM_NEAR_PAYMENT_CAPABILITY)) addNearPayments(decoded, input);
   addVoiceRecordings(decoded, input);
   addAttachmentDimensions(decoded, input);
   return decoder(decoded);
@@ -271,6 +270,14 @@ export const throwRemoteResponseError = Effect.fn("RemoteHttp.responseError")(fu
 class RemoteTransportError extends Schema.TaggedError<RemoteTransportError>()("RemoteTransportError", {
   cause: Schema.Defect(),
 }) {}
+
+export function toRemoteFailure(
+  failure: RemoteRequestError | RemoteProtocolError | RemoteTransportError,
+): RemoteWorkflowError {
+  return new RemoteWorkflowError({
+    cause: failure instanceof RemoteRequestError || failure instanceof RemoteProtocolError ? failure : failure.cause,
+  });
+}
 
 export const remoteFetch = Effect.fn("RemoteHttp.fetch")(
   (input: string | URL, init: RequestInit = {}, timeoutMs = REMOTE_REQUEST_TIMEOUT_MS) => {

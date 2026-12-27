@@ -10,6 +10,7 @@ import {
 import type { DynamicRecord } from "@openbot/contracts/runtime-values";
 import type { RemoteMemberRole } from "@openbot/contracts/signal-protocol/ticket";
 import { Effect, Option, Schema, Semaphore } from "effect";
+import { earliest } from "./earliest";
 import { runApiEffect } from "./effect-runtime";
 import { HOST_AUTH_PUSH_TABLE, HostAuthPush, hostAuthPushOn } from "./host-auth-push";
 import { hostCopySinkName } from "./host-copy-sink-shard";
@@ -63,6 +64,7 @@ import {
   outboxRetriesSpent,
   outboxRetryAt,
 } from "./host-truth-outbox";
+import { hostTruthSourceOn } from "./host-truth-source";
 import { countObjectCall } from "./object-call-counts";
 import { OBJECT_RESTORE_RESTART, type ObjectRestorePoint, objectRestorePoint } from "./object-restore-point";
 import { observedD1, primaryD1, replicaD1 } from "./observed-d1";
@@ -211,11 +213,6 @@ function hostLiveSocket(socket: WebSocket): HostLiveSocket | null {
   return Option.getOrNull(decodeHostLiveSocket(socket.deserializeAttachment()));
 }
 
-function earliest(left: number | null, right: number | null): number | null {
-  if (left === null) return right;
-  return right === null ? left : Math.min(left, right);
-}
-
 function closeSocket(socket: WebSocket, code: number): void {
   try {
     socket.close(code, "");
@@ -359,6 +356,12 @@ export class HostState extends DurableObject<WorkerBindings> {
 
   #credentialCheck(hostId: string, credential: string): Effect.Effect<HostLiveCredentialCheck> {
     return Effect.suspend(() => {
+      const truth = hostTruthSourceOn(this.env) ? this.#hostTables().truth.read() : null;
+      if (truth?.state === "deleted") return Effect.succeed<HostLiveCredentialCheck>("invalid");
+      if (truth?.state === "valid") {
+        const stored = truth.host.machine_token_hash;
+        return Effect.succeed<HostLiveCredentialCheck>(stored && sameHash(stored, credential) ? "valid" : "invalid");
+      }
       const now = Date.now();
       const checked = this.#checkedCredential;
       if (

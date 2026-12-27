@@ -6,15 +6,7 @@ import { Spinner, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
-import {
-  AccessibilityInfo,
-  Modal,
-  Pressable,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-  type ViewStyle,
-} from "react-native";
+import { Modal, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, {
   type AnimatedRef,
@@ -37,6 +29,7 @@ import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { useLiquidGlass } from "@/shared/lib/use-liquid-glass";
+import { useScreenReader } from "@/shared/lib/use-screen-reader";
 import { clamp } from "@/shared/lib/worklet-math";
 import {
   Check,
@@ -210,22 +203,6 @@ function usePlaybackState(player: VideoPlayer) {
   return state;
 }
 
-function useScreenReader() {
-  const [enabled, setEnabled] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void AccessibilityInfo.isScreenReaderEnabled().then((value) => {
-      if (active) setEnabled(value);
-    });
-    const subscription = AccessibilityInfo.addEventListener("screenReaderChanged", setEnabled);
-    return () => {
-      active = false;
-      subscription.remove();
-    };
-  }, []);
-  return enabled;
-}
-
 function VideoViewerContent({
   presented,
   backPresses,
@@ -316,6 +293,13 @@ function VideoViewerContent({
   useEffect(() => {
     if (arrived && !playback.playing) setChromeShown(true);
   }, [arrived, playback.playing]);
+
+  function resetZoom() {
+    "worklet";
+    scale.set(withSpring(1, SETTLE_SPRING));
+    tx.set(withSpring(0, SETTLE_SPRING));
+    ty.set(withSpring(0, SETTLE_SPRING));
+  }
 
   useAnimatedReaction(
     () => `${W}x${H}`,
@@ -474,13 +458,6 @@ function VideoViewerContent({
       if (previous !== null && count !== previous) startClose(0, 0);
     },
   );
-
-  function resetZoom() {
-    "worklet";
-    scale.set(withSpring(1, SETTLE_SPRING));
-    tx.set(withSpring(0, SETTLE_SPRING));
-    ty.set(withSpring(0, SETTLE_SPRING));
-  }
 
   function settleZoom() {
     "worklet";
@@ -865,7 +842,7 @@ function VideoViewerContent({
           sliderLabel={t("mobile.chat.video.volume")}
           buttonLabel={
             volumeOpen
-              ? playback.muted
+              ? shownLevel === 0
                 ? t("mobile.chat.video.unmute")
                 : t("mobile.chat.video.mute")
               : t("mobile.chat.video.volume")

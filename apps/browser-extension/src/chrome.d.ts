@@ -7,8 +7,8 @@ declare namespace chrome {
       remove(keys: string | string[]): Promise<void>;
     }
     const local: StorageArea;
+    const session: StorageArea;
     interface StorageChange {
-      oldValue?: StoredValue;
       newValue?: StoredValue;
     }
     const onChanged: {
@@ -86,7 +86,6 @@ declare namespace chrome {
     const onClicked: { addListener(listener: (tab: tabs.Tab) => void): void };
   }
   export namespace windows {
-    const WINDOW_ID_CURRENT: number;
     const WINDOW_ID_NONE: number;
     type WindowType = "normal" | "popup" | "panel" | "app" | "devtools";
     interface Window {
@@ -122,6 +121,7 @@ declare namespace chrome {
   export namespace tabs {
     interface Tab {
       id?: number;
+      openerTabId?: number;
       url?: string;
       title?: string;
       active: boolean;
@@ -156,7 +156,6 @@ declare namespace chrome {
       groupId?: number;
       createProperties?: { windowId: number };
     }): Promise<number>;
-    function ungroup(tabIds: number[]): Promise<void>;
     interface TabChange {
       url?: string;
       title?: string;
@@ -220,8 +219,11 @@ declare namespace chrome {
       finalUrl: string;
       referrer: string;
       filename: string;
+      state: "in_progress" | "interrupted" | "complete";
     }
     function cancel(downloadId: number): Promise<void>;
+    function removeFile(downloadId: number): Promise<void>;
+    function search(query: { id: number }): Promise<DownloadItem[]>;
     const onDeterminingFilename: {
       addListener(listener: (item: DownloadItem, suggest: () => void) => boolean | undefined): void;
       removeListener(listener: (item: DownloadItem, suggest: () => void) => boolean | undefined): void;

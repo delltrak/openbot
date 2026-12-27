@@ -30,6 +30,12 @@ export function createMockBrowser(
 ) {
   let browserTabs = clone(options.browserTabs ?? STORY_BROWSER_TABS);
   let activeBrowserTabId = browserTabs.at(-1)?.id ?? null;
+  let lastTabNumber = browserTabs.length;
+  const nextTabId = () => {
+    do lastTabNumber += 1;
+    while (browserTabs.some((tab) => tab.id === `browser-tab-${lastTabNumber}`));
+    return `browser-tab-${lastTabNumber}`;
+  };
   const browserControlState = clone(options.browserControlState ?? STORY_BROWSER_CONTROL);
   const browserPreview =
     options.browserPreview === undefined
@@ -42,20 +48,24 @@ export function createMockBrowser(
   const browserWindowModelListeners = new Set<Listener<BrowserWindowModel>>();
   let browserWindowModel: BrowserWindowModel | null = null;
 
+  const publishTabs = () => {
+    emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
+    emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+  };
+
   const setUserControl = (tabId: string, held: boolean) => {
     browserTabs = browserTabs.map((tab) => {
       if (tab.id !== tabId) return tab;
       const { userControl: _, ...rest } = tab;
       return held ? { ...rest, userControl: true } : rest;
     });
-    emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-    emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+    publishTabs();
   };
 
   const browser: OpenBotDesktopApi["browser"] = {
     open: async (input: BrowserOpenInput) => {
       const tab: BrowserTab = {
-        id: `browser-tab-${browserTabs.length + 1}`,
+        id: nextTabId(),
         title: input.url,
         url: input.url,
         loading: false,
@@ -71,33 +81,30 @@ export function createMockBrowser(
       };
       browserTabs = [...browserTabs, tab];
       activeBrowserTabId = tab.id;
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: tab.id });
-      emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: tab.id });
+      publishTabs();
       return clone(tab);
     },
     activate: async (tabId) => {
       activeBrowserTabId = tabId;
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-      emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+      publishTabs();
     },
     navigate: async (input) => {
       if (!("url" in input)) return;
       browserTabs = browserTabs.map((tab) =>
         tab.id === input.tabId ? { ...tab, url: input.url, title: input.url } : tab,
       );
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-      emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+      publishTabs();
     },
     reload: async () => undefined,
     stop: async () => undefined,
+    clearSiteData: async () => undefined,
     answerPermission: async ({ tabId, requestId }) => {
       browserTabs = browserTabs.map((tab) => {
         if (tab.id !== tabId || tab.permissionRequest?.id !== requestId) return tab;
         const { permissionRequest: _, ...rest } = tab;
         return rest;
       });
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-      emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+      publishTabs();
     },
     takeControl: async (tabId) => setUserControl(tabId, true),
     releaseControl: async (tabId) => setUserControl(tabId, false),
@@ -123,12 +130,7 @@ export function createMockBrowser(
         activeBrowserTabId =
           browserTabs.find((tab) => tab.id === closedTab?.openerTabId)?.id ?? browserTabs[0]?.id ?? null;
       }
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-      emitAgentEvent({
-        type: "browser-changed",
-        tabs: browserTabs,
-        activeTabId: activeBrowserTabId,
-      });
+      publishTabs();
     },
     listTabs: async () => clone(browserTabs),
     getDisplayState: async () => ({ tabs: clone(browserTabs), activeTabId: activeBrowserTabId }),
@@ -139,10 +141,11 @@ export function createMockBrowser(
       return clone(preview);
     },
     setVisible: async () => undefined,
-    startLiveView: async (tabId) => {
+    startLiveView: async ({ tabId }) => {
       emit(browserLiveViewListeners, { type: "stopped", tabId, reason: "The preview has no host to watch." });
     },
     stopLiveView: async () => undefined,
+    sendLiveViewFiles: async () => undefined,
     sendLiveViewInput: async () => undefined,
     onLiveViewEvent: (listener) => {
       browserLiveViewListeners.add(listener);
@@ -155,6 +158,7 @@ export function createMockBrowser(
     openPictureInPicture: async (bounds) => bounds ?? { x: 16, y: 16, width: 420, height: 300 },
     closePictureInPicture: async () => undefined,
     openLocalSignIn: async () => undefined,
+    restartLocalSignIn: async () => undefined,
     finishLocalSignIn: async ({ send }) => (send ? { cookies: 12, signedIn: true } : null),
     answerHttpSignIn: async ({ tabId }) => {
       if (!browserTabs.some((tab) => tab.id === tabId && tab.httpSignIn))
@@ -164,8 +168,7 @@ export function createMockBrowser(
         const { httpSignIn: _signIn, ...rest } = tab;
         return rest;
       });
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-      emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+      publishTabs();
     },
     changeElementNotes: async (change) => {
       browserTabs = browserTabs.map((tab) => {
@@ -180,8 +183,7 @@ export function createMockBrowser(
         const { elementNotes: _notes, ...rest } = tab;
         return next.picking || next.notes.length > 0 ? { ...rest, elementNotes: next } : rest;
       });
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-      emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+      publishTabs();
       emitAgentEvent({ type: "browser-element-notes-changed", tabs: browserElementNotes(browserTabs) });
     },
     takeElementNotes: async (tabId) => {
@@ -191,8 +193,7 @@ export function createMockBrowser(
         const { elementNotes: _notes, ...rest } = tab;
         return rest;
       });
-      emit(browserDisplayListeners, { tabs: browserTabs, activeTabId: activeBrowserTabId });
-      emitAgentEvent({ type: "browser-changed", tabs: browserTabs, activeTabId: activeBrowserTabId });
+      publishTabs();
       emitAgentEvent({ type: "browser-element-notes-changed", tabs: browserElementNotes(browserTabs) });
       return notes;
     },

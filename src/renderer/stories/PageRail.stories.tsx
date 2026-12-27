@@ -85,6 +85,7 @@ const readFailedRows = accountUsageProviderRows({
       primary: { usedPercent: 28, windowDurationMins: 300, resetsAt: nowSeconds + 2 * 3_600 },
       secondary: { usedPercent: 15, windowDurationMins: 10_080, resetsAt: nowSeconds + 4 * 86_400 },
     },
+    { id: "claude", primary: null, secondary: null, readFailed: true, readFailedCause: "connection" },
     { id: "grok", primary: null, secondary: null, readFailed: true },
   ],
 });
@@ -190,11 +191,17 @@ function RailPreview(props: {
   onCreditMove?: PageRailProps["onCreditMove"];
   hiddenItems?: readonly PageRailHideableItem[];
   crm?: boolean;
+  email?: boolean;
+  emailNotice?: boolean;
   serverLoad?: ServerLoad;
 }) {
   const { t } = useText();
   const [current, setCurrent] = createSignal<PageRailPage | null>("agents");
-  const [pinned, setPinned] = createSignal<readonly PageRailPinnablePage[]>(props.crm ? ["usage", "crm"] : ["usage"]);
+  const [pinned, setPinned] = createSignal<readonly PageRailPinnablePage[]>([
+    "usage",
+    ...(props.crm ? (["crm"] as const) : []),
+    ...(props.email ? (["email"] as const) : []),
+  ]);
   const [creditAgents, setCreditAgents] = createSignal(props.creditAgents);
   const [creditAsk, setCreditAsk] = createSignal(props.creditAsk);
   const [hidden, setHidden] = createSignal<readonly PageRailHideableItem[]>(props.hiddenItems ?? []);
@@ -203,9 +210,9 @@ function RailPreview(props: {
     if (!props.crm) return undefined;
     return () => setCurrent("crm");
   }
-  function crmConnectorsAction(): (() => void) | undefined {
-    if (!props.crm) return undefined;
-    return () => setCurrent("crm");
+  function emailAction(): (() => void) | undefined {
+    if (!props.email) return undefined;
+    return () => setCurrent("email");
   }
   const wallet = createMemo(
     () =>
@@ -235,7 +242,13 @@ function RailPreview(props: {
           customAgentUsage={props.customAgentUsage}
           serverResources={
             props.serverLoad
-              ? { title: "Hetzner VPS", metrics: serverMetrics(props.serverLoad), onOpenChange: fn() }
+              ? {
+                  title: "Hetzner VPS",
+                  metrics: serverMetrics(props.serverLoad),
+                  hostedPlan: false,
+                  onOpenChange: fn(),
+                  onOpenStorage: fn(),
+                }
               : undefined
           }
           mediaCredits={props.mediaCredits}
@@ -244,7 +257,9 @@ function RailPreview(props: {
           onSchedule={() => setCurrent("schedule")}
           onUsage={() => setCurrent("usage")}
           onCrm={crmAction()}
-          onCrmConnectors={crmConnectorsAction()}
+          onCrmConnectors={crmAction()}
+          onEmail={emailAction()}
+          emailNotice={props.emailNotice}
           onCredits={creditsAction()}
           creditWallet={wallet()}
           creditAgents={creditAgents()}
@@ -333,6 +348,10 @@ export const Default: Story = {};
 
 export const SettingsNotice: Story = {
   args: { updateReady: true },
+};
+
+export const EmailNotice: Story = {
+  args: { email: true, emailNotice: true },
 };
 
 export const CustomAgentUsage: Story = {

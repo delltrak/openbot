@@ -16,17 +16,16 @@ import type {
 import { sourceText } from "@openbot/i18n/source";
 import { Effect } from "effect";
 import { ConversationRuntime } from "../src/backend/agent/conversation-runtime";
-import { RoutineScheduler } from "../src/backend/agent/routine-scheduler";
+import type { RoutineScheduler } from "../src/backend/agent/routine-scheduler";
 import { COMPLETE_ROUTINE_TOOL } from "../src/backend/agent/routine-tools";
 import { AgentRoutineStore } from "../src/backend/agent-routine-store";
 import { AgentStore } from "../src/backend/agent-store";
-import { AgentWaitStore } from "../src/backend/agent-waits/agent-wait-store";
-import { AgentWaits } from "../src/backend/agent-waits/agent-waits";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
-import { RoutineTimer } from "../src/backend/routine-timer";
 import { parseLocalCreateRoutine, parseLocalUpdateRoutine } from "../src/main/ipc/agent-inputs";
+import { type E2eStep, makeStep } from "./e2e-report";
+import { startTestScheduler } from "./routine-scheduler-fixture";
 import { routineTestThreads } from "./routine-test-threads";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -81,55 +80,23 @@ async function openFixture(root: string): Promise<Fixture> {
     );
     const runtime = conversation;
     const threads = routineTestThreads(store, mailbox, runtime);
-    const timer = new RoutineTimer(
-      () => [],
-      () => false,
-      (code) => errors.push(code),
-    );
-    const waits = new AgentWaits({
-      store: new AgentWaitStore({ database }),
-      mailbox,
-      hooks: {
-        emit: () => {},
-        ownsRoutine: () => true,
-        hasRoutine: () => true,
-        requireKnownAgent: () => {},
-        isSideThread: () => false,
-      },
-    });
-    const scheduler = new RoutineScheduler({
-      store,
-      mailbox,
-      conversation: runtime,
-      timer,
-      waits,
-      timezone: () => "UTC",
-      hooks: {
+    const { scheduler, timer } = startTestScheduler(
+      { store, mailbox, conversation: runtime },
+      {
         emit: (event) => events.push(event),
         emitError: (code) => errors.push(code),
-        emitQueue: () => {},
-        scheduleDrain: () => {},
-        interrupt: () => Effect.void,
-        awaitDrain: () => undefined,
-        syncMailboxMessages: () => {},
-        listAgents: () => store.list(),
-        excludedAgents: () => new Set(),
-        isRunning: () => false,
         usageLimited: () => usageLimited,
         routineThread: (agentId, routineId, routineName) => {
           onRoutineThread?.();
           return threads(agentId, routineId, routineName);
         },
-        waitThread: () => null,
-        queueHold: () => null,
-        routineDeleted: () => Effect.void,
         checkScriptSkips: () => Effect.promise(() => checkScriptGate),
         endNoticeShown: (report) => Effect.sync(() => shownNotices.push(report.messageId)),
         forkRun: (run) => {
           forkedRuns.push(Effect.runPromise(run));
         },
       },
-    });
+    );
     const threadId = store.get(agent.id)?.threadId ?? "";
     return {
       database,
@@ -157,34 +124,8 @@ async function openFixture(root: string): Promise<Fixture> {
   }
 }
 
-interface Step {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-  error?: string;
-}
-
-const report: { passed: boolean; steps: Step[] } = { passed: false, steps: [] };
-
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-  process.stdout.write(`- ${name}\n`);
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const value = await Promise.race([
-      run(),
-      new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`No result within ${STEP_DEADLINE_MS} ms.`)), STEP_DEADLINE_MS);
-      }),
-    ]);
-    report.steps.push({ name, passed: true, detail: value });
-    return value;
-  } catch (error) {
-    report.steps.push({ name, passed: false, error: error instanceof Error ? error.message : String(error) });
-    throw error;
-  } finally {
-    clearTimeout(deadline);
-  }
-}
+const report: { passed: boolean; steps: E2eStep[] } = { passed: false, steps: [] };
+const step = makeStep(report.steps, { deadlineMs: STEP_DEADLINE_MS });
 
 const root = await mkdtemp(join(tmpdir(), "openbot-routine-end-time-"));
 let fixture: Fixture | undefined;
@@ -251,7 +192,10 @@ function personUpdate(fields: Omit<UpdateRoutineInput, "agentId">): Routine {
 }
 
 interface ToolArguments {
-  routineId: string;
+  routineId?: string;
+  name?: string;
+  instruction?: string;
+  limitPolicy?: "wait" | "skip";
   endsAt?: string | null;
   active?: boolean;
   schedule?: RoutineSchedule;
@@ -270,6 +214,7 @@ async function agentTool(tool: string, args: ToolArguments): Promise<{ success: 
       },
       current().agentId,
       () => false,
+      () => "not_person",
     ),
   );
   assert.ok(result, `The scheduler handles ${tool}.`);
@@ -290,7 +235,6 @@ async function pass(now: Date): Promise<void> {
 
 try {
   let followUpId = "";
-  let doneId = "";
 
   await step("A follow-up with an end time runs until the end time", async () => {
     setSystemTime(at("10:01"));
@@ -321,6 +265,47 @@ try {
     assert.equal(earlier.success, true);
     assert.equal(routine(followUpId).endsAt, at("10:50").toISOString());
     return { later: later.success, removed: removed.success, earlier: routine(followUpId).endsAt };
+  });
+
+  await step("The agent hears that a one-time routine does not keep limitPolicy skip", async () => {
+    const save = async (tool: string, args: ToolArguments) => {
+      const result = await agentTool(tool, args);
+      assert.equal(result.success, true, result.text);
+      const saved: { id: string; limitPolicy: string; limitPolicyNote?: string } = JSON.parse(result.text);
+      return saved;
+    };
+    const define = (name: string, schedule: RoutineSchedule, limitPolicy?: "wait" | "skip") =>
+      save("create_routine", {
+        name,
+        instruction: "Send the report.",
+        schedule,
+        active: false,
+        ...(limitPolicy ? { limitPolicy } : {}),
+      });
+    const onceSchedule = { kind: "once", date: DAY, time: "18:00" } as const;
+    const once = await define("One report", onceSchedule, "skip");
+    const updated = await save("update_routine", { routineId: once.id, limitPolicy: "skip" });
+    for (const saved of [once, updated]) {
+      assert.equal(saved.limitPolicy, "wait");
+      assert.match(saved.limitPolicyNote ?? "", /always uses "wait"/);
+    }
+    const renamed = await save("update_routine", { routineId: once.id, name: "One late report" });
+    const waits = await define("One waiting report", onceSchedule, "wait");
+    const unset = await define("One plain report", onceSchedule);
+    for (const saved of [renamed, waits, unset]) {
+      assert.equal(saved.limitPolicy, "wait");
+      assert.equal(saved.limitPolicyNote, undefined);
+    }
+    const daily = await define("Daily report", { kind: "daily", time: "18:00" }, "skip");
+    const dailyUpdated = await save("update_routine", { routineId: daily.id, limitPolicy: "skip" });
+    for (const saved of [daily, dailyUpdated]) {
+      assert.equal(saved.limitPolicy, "skip");
+      assert.equal(saved.limitPolicyNote, undefined);
+    }
+    const listed = await agentTool("list_routines", {});
+    assert.equal(listed.text.includes("limitPolicyNote"), false);
+    for (const { id } of [once, waits, unset, daily]) await agentTool("delete_routine", { routineId: id });
+    return { note: once.limitPolicyNote, daily: daily.limitPolicy };
   });
 
   await step("At the end time the scheduler posts one notice with no model run, also at the usage limit", async () => {
@@ -390,7 +375,7 @@ try {
     const refused = await agentTool(COMPLETE_ROUTINE_TOOL, { routineId: noEnd.id });
     assert.equal(refused.success, false);
     assert.equal(routine(noEnd.id).active, true);
-    doneId = create("Reply watch", at("13:30").toISOString()).id;
+    const doneId = create("Reply watch", at("13:30").toISOString()).id;
     const first = await agentTool(COMPLETE_ROUTINE_TOOL, { routineId: doneId });
     const second = await agentTool(COMPLETE_ROUTINE_TOOL, { routineId: doneId });
     assert.equal(first.success, true);
@@ -441,6 +426,52 @@ try {
     assert.equal(changed.endsAt, undefined);
     assert.deepEqual(current().errors, []);
     return { created: once.endsAt ?? null, changed: changed.endsAt ?? null };
+  });
+
+  await step("The agent hears that a one-time routine does not keep its end time", async () => {
+    const save = async (tool: string, args: ToolArguments) => {
+      const result = await agentTool(tool, args);
+      assert.equal(result.success, true, result.text);
+      const saved: { id: string; endsAt?: string; endsAtNote?: string; limitPolicyNote?: string } = JSON.parse(
+        result.text,
+      );
+      return saved;
+    };
+    const onceSchedule = { kind: "once", date: DAY, time: "18:00" } as const;
+    const endsAt = at("19:00").toISOString();
+    const define = { instruction: "Send the reminder.", active: false };
+    const once = await save("create_routine", { ...define, name: "Cutoff reminder", schedule: onceSchedule, endsAt });
+    const updated = await save("update_routine", { routineId: once.id, endsAt });
+    const both = await save("update_routine", { routineId: once.id, endsAt, limitPolicy: "skip" });
+    for (const saved of [once, updated, both]) {
+      assert.equal(saved.endsAt, undefined);
+      assert.match(saved.endsAtNote ?? "", /endsAt was not saved/);
+    }
+    assert.match(both.limitPolicyNote ?? "", /always uses "wait"/);
+    const cleared = await save("update_routine", { routineId: once.id, endsAt: null });
+    const empty = await save("update_routine", { routineId: once.id, endsAt: "" });
+    const renamed = await save("update_routine", { routineId: once.id, name: "Later reminder" });
+    for (const saved of [cleared, empty, renamed]) assert.equal(saved.endsAtNote, undefined);
+    const daily = await save("create_routine", {
+      ...define,
+      name: "Daily cutoff",
+      schedule: { kind: "daily", time: "18:00" },
+      endsAt,
+    });
+    const becameOnce = await save("create_routine", {
+      ...define,
+      name: "Daily without cutoff",
+      schedule: { kind: "daily", time: "18:00" },
+    });
+    const changed = await save("update_routine", { routineId: becameOnce.id, schedule: onceSchedule, endsAt });
+    assert.equal(daily.endsAt, endsAt);
+    assert.equal(daily.endsAtNote, undefined);
+    assert.equal(changed.endsAt, undefined);
+    assert.match(changed.endsAtNote ?? "", /endsAt was not saved/);
+    const listed = await agentTool("list_routines", {});
+    assert.equal(listed.text.includes("endsAtNote"), false);
+    for (const { id } of [once, daily, becameOnce]) await agentTool("delete_routine", { routineId: id });
+    return { note: once.endsAtNote, daily: daily.endsAt };
   });
 
   await step("A routine that changes to a webhook keeps no end time", async () => {

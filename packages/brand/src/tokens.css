@@ -16,7 +16,6 @@
   --openbot-bg-sheet-inset: #101010;
   --openbot-bg-canvas-clear: rgba(26, 26, 26, 0);
   --openbot-bg-sidebar: #1a1a1a;
-  --openbot-marketplace-detail-bg: #111111;
   --openbot-bg-surface: #212121;
   --openbot-bg-surface-raised: #242424;
   --openbot-bg-control: #212121;
@@ -126,7 +125,6 @@
   --openbot-onboarding-desktop-indigo: #6f7de8;
   --openbot-onboarding-free: #cbb4ff;
   --openbot-onboarding-more: #ff9a5a;
-  --openbot-onboarding-window: #f3f5f8;
   --openbot-text-secondary: #dcdcdc;
   --openbot-text-muted: #979797;
   --openbot-text-dim: #6a6a6a;
@@ -166,6 +164,7 @@
   --openbot-chart-storage-chats: #199e70;
   --openbot-chart-storage-downloads: #9085e9;
   --openbot-chart-storage-runtimes: #c98500;
+  --openbot-chart-storage-shared: #d55181;
   --openbot-chart-storage-app: var(--openbot-text-dim);
 
   --openbot-chart-1: #6d6aff;
@@ -196,6 +195,13 @@
   --openbot-felt-amber-bottom: rgb(203 104 12);
   --openbot-felt-cream: #f6efe2;
   --openbot-felt-cream-stroke: #efe4d2;
+  --openbot-splash-lilac: #d6adf2;
+  --openbot-splash-shine: #ffffff;
+  --openbot-splash-asked: #5b63f0;
+  --openbot-splash-asked-top: #8a90ff;
+  --openbot-splash-indigo-top: #97a0ff;
+  --openbot-splash-mint-top: #7ff0c4;
+  --openbot-splash-violet-top: #c39bff;
   --openbot-logo-production: #d6adf2;
   --openbot-logo-eye: #040007;
 
@@ -226,7 +232,6 @@
   --openbot-message-badge-soft: rgba(116, 185, 255, 0.16);
 
   --openbot-badge-new: #ff1e5e;
-  --openbot-badge-new-soft: rgba(255, 30, 94, 0.16);
 
   --openbot-star: #facc15;
   --openbot-star-edge: #ca8a04;
@@ -323,14 +328,13 @@
   --openbot-space-4: 16px;
   --openbot-space-6: 24px;
   --openbot-space-8: 32px;
-  --openbot-scrollbar-size: 8px;
   --openbot-radius-xs: 4px;
   --openbot-radius-sm: 6px;
   --openbot-radius-md: 8px;
   --openbot-radius-lg: 12px;
   --openbot-radius-card: 14px;
   --openbot-radius-xl: 20px;
-  --openbot-radius-bubble: 22px;
+  --openbot-radius-bubble: 20px;
   --openbot-radius-bubble-inset: calc(var(--openbot-radius-bubble) - var(--openbot-space-3) - 1px);
   --openbot-radius-modal: 30px;
   --openbot-radius-media-preview: calc(var(--openbot-radius-lg) - 1px);
@@ -409,46 +413,19 @@
   --openbot-provider-current: var(--openbot-provider-grok);
 }
 
-[data-provider="opencode"] {
+[data-provider="opencode"],
+[data-provider="cursor"],
+[data-provider="cline"],
+[data-provider="kimi"],
+[data-provider="devin"],
+[data-provider="copilot"],
+[data-provider="mistral"],
+[data-provider="acp"],
+[data-provider="sunra"],
+[data-provider="higgsfield"] {
   --openbot-provider-current: var(--openbot-text-primary);
 }
 
 [data-provider="antigravity"] {
   --openbot-provider-current: var(--openbot-provider-antigravity);
-}
-
-[data-provider="cursor"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="cline"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="kimi"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="devin"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="copilot"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="mistral"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="acp"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="sunra"] {
-  --openbot-provider-current: var(--openbot-text-primary);
-}
-
-[data-provider="higgsfield"] {
-  --openbot-provider-current: var(--openbot-text-primary);
 }

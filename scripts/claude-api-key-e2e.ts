@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CLAUDE_API_KEY_ACCOUNT_ID } from "@openbot/contracts/team-protocol/claude-api-key-v1";
@@ -11,7 +11,7 @@ import { runCauseEffect } from "../src/backend/effect-boundary";
 import { CLAUDE_API_KEY_ACCOUNT_TYPE } from "../src/backend/protocol";
 import { BUILT_IN_PROVIDER_DRIVERS, NO_PROVIDER_CREDENTIALS } from "../src/backend/provider-drivers";
 import { ProviderAccountsHost as PeerAccountsHost } from "../src/main/provider-accounts-host";
-import { completeLines } from "./complete-lines";
+import { readJsonLines } from "./complete-lines";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/claude-api-key-e2e");
 const KEY = "sk-ant-e2e-0f3c9a71";
@@ -19,7 +19,9 @@ const root = await mkdtemp(join(tmpdir(), "openbot-claude-api-key-"));
 const executable = join(root, "claude.cjs");
 const logPath = join(root, "claude.jsonl");
 delete process.env.ANTHROPIC_API_KEY;
-process.env.CLAUDE_CONFIG_DIR = join(root, "own-sign-in");
+const claudeHome = join(root, "own-sign-in");
+const claudeSettings = join(claudeHome, ".claude.json");
+process.env.CLAUDE_CONFIG_DIR = claudeHome;
 process.env.FAKE_CLAUDE_LOG = logPath;
 
 const FAKE_CLAUDE = `#!${process.execPath}
@@ -49,17 +51,7 @@ interface LogEntry {
   readonly key: "absent" | "saved" | "other";
 }
 
-function readLog(): LogEntry[] {
-  let text = "";
-  try {
-    text = readFileSync(logPath, "utf8");
-  } catch {
-    return [];
-  }
-  return completeLines(text)
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const readLog = () => readJsonLines<LogEntry>(logPath);
 
 const driver = BUILT_IN_PROVIDER_DRIVERS.find((item) => item.id === "claude");
 assert.ok(driver, "no Claude driver");
@@ -117,16 +109,21 @@ function accountsHost(key: Pick<ProviderAccountsHost, "apiKey" | "defaultUsesApi
     defaultSignedOut: () => false,
     signInTemp: () => undefined,
     signInVariables: () => ({}),
+    providerVariables: () => ({}),
     authenticate: unused("authenticate"),
+    loginClient: unused("loginClient"),
     stopClient: unused("stopClient"),
-    agentClient: () => null,
+    agentClients: () => [],
     isAccountBusy: () => false,
     stopAgentClients: unused("stopAgentClients"),
     readUsage: unused("readUsage"),
+    readIdleUsage: () => undefined,
     readModels: unused("readModels"),
     resetCredits: () => undefined,
     consumeUsageReset: unused("consumeUsageReset"),
     changed: () => {},
+    modelsListed: () => Effect.void,
+    signedIn: () => Effect.void,
     usageChanged: () => {},
     redact: (text) => text,
   };
@@ -170,6 +167,28 @@ try {
     keyOnly.starts.filter((entry) => entry.args[0] !== "auth").every((entry) => entry.key === "saved"),
     "SDK process with no login did not get the key",
   );
+
+  await mkdir(claudeHome, { recursive: true });
+  await writeFile(claudeSettings, JSON.stringify({ oauthAccount: { emailAddress: "owner@example.invalid" } }));
+  const endedPlan = await runCase("ended-plan", KEY, { signedOut: true });
+  report.cases.push(endedPlan);
+  assert.deepEqual(
+    endedPlan.account,
+    { account: null, requiresOpenaiAuth: false },
+    "an ended plan sign-in moved the default account to the saved key",
+  );
+  assert.ok(
+    endedPlan.starts.every((entry) => entry.key === "absent"),
+    "a Claude process got the saved key after the plan sign-in ended",
+  );
+  await writeFile(claudeSettings, "{ damaged");
+  const unreadable = await runCase("unreadable-settings", KEY, { signedOut: true });
+  report.cases.push(unreadable);
+  assert.deepEqual(unreadable.account, keyOnly.account, "unreadable Claude settings stopped a setup with only a key");
+  await writeFile(claudeSettings, JSON.stringify({ hasCompletedOnboarding: true }));
+  const loggedOut = await runCase("logged-out", KEY, { signedOut: true });
+  report.cases.push(loggedOut);
+  assert.deepEqual(loggedOut.account, keyOnly.account, "a sign-out on purpose did not move to the key");
 
   const none = await runCase("no-key", null);
   report.cases.push(none);

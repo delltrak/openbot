@@ -32,6 +32,8 @@ import {
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js";
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { agentTint } from "../agents/agent-tint";
+import { ImportAlert, ImportNotes, toggled } from "./import-parts";
 
 export type AgentImportPhase = "idle" | "reading" | "review" | "importing" | "done";
 
@@ -41,8 +43,6 @@ const SETUPS: readonly AgentImportSetup[] = ["agent", "skill", "folder", "comman
 
 const EXPORT_SKILL_FILE = "SKILL.md";
 const EXPORT_SKILL_ID = "openbot-export";
-
-type CountKind = "agent" | "channel" | "skill" | "routine" | "memory" | "file";
 
 export interface AgentImportViewProps {
   source?: AgentImportSkillSource;
@@ -328,12 +328,6 @@ function ImportReview(props: {
     );
     return parts.join(" · ");
   };
-  const toggle = (key: string, include: boolean) => {
-    const next = new Set(excluded());
-    if (include) next.delete(key);
-    else next.add(key);
-    setExcluded(next);
-  };
   const [excludedChannels, setExcludedChannels] = createSignal<ReadonlySet<string>>(new Set());
   const agentsByKey = createMemo(() => new Map(props.preview.agents.map((agent) => [agent.key, agent])));
   const selectedMembers = (channel: AgentImportPreviewChannel) =>
@@ -342,19 +336,13 @@ function ImportReview(props: {
   const selectedChannels = createMemo(() =>
     props.preview.channels.filter((channel) => importable(channel) && !excludedChannels().has(channel.key)),
   );
-  const toggleChannel = (key: string, include: boolean) => {
-    const next = new Set(excludedChannels());
-    if (include) next.delete(key);
-    else next.add(key);
-    setExcludedChannels(next);
-  };
   const importLabel = () =>
     selectedChannels().length > 0
       ? t("import.review.importBoth", {
-          agents: countLabel(selected().length, "agent", t),
-          channels: countLabel(selectedChannels().length, "channel", t),
+          agents: t("import.count.agent", { count: selected().length }),
+          channels: t("import.count.channel", { count: selectedChannels().length }),
         })
-      : t("import.review.importAgents", { agents: countLabel(selected().length, "agent", t) });
+      : t("import.review.importAgents", { agents: t("import.count.agent", { count: selected().length }) });
   const startImport = () =>
     props.onImport(
       selected().map((agent) => agent.key),
@@ -371,7 +359,7 @@ function ImportReview(props: {
             <h3 id={`${headingId}-summary`} class="storage-summary-label">
               {t("import.review.title", { source: sourceLabel(props.preview.sourceApp) })}
             </h3>
-            <p class="storage-summary-total">{countLabel(props.preview.agents.length, "agent", t)}</p>
+            <p class="storage-summary-total">{t("import.count.agent", { count: props.preview.agents.length })}</p>
             <p class="storage-summary-caption">{caption()}</p>
           </div>
           <Button
@@ -413,9 +401,10 @@ function ImportReview(props: {
                   <Checkbox
                     id={`${headingId}-agent-${agent.key}`}
                     checked={!excluded().has(agent.key)}
+                    tint={agentTint({ avatarSeed: agent.key, avatarHue: null, avatarUrl: agent.avatarUrl })}
                     disabled={props.importing}
                     aria-label={t("import.review.importItem", { name: agent.name })}
-                    onChange={(event) => toggle(agent.key, event.currentTarget.checked)}
+                    onChange={(event) => setExcluded(toggled(excluded(), agent.key, !event.currentTarget.checked))}
                   />
                   <AgentAvatar seed={agent.key} url={agent.avatarUrl} class="storage-row-avatar" />
                   <span class="storage-row-copy">
@@ -460,7 +449,9 @@ function ImportReview(props: {
                       checked={importable(channel) && !excludedChannels().has(channel.key)}
                       disabled={props.importing || !importable(channel)}
                       aria-label={t("import.review.importItem", { name: channel.name })}
-                      onChange={(event) => toggleChannel(channel.key, event.currentTarget.checked)}
+                      onChange={(event) =>
+                        setExcludedChannels(toggled(excludedChannels(), channel.key, !event.currentTarget.checked))
+                      }
                     />
                     <span class="agent-import-members" aria-hidden="true">
                       <For each={channel.memberKeys.slice(0, 3)}>
@@ -490,6 +481,11 @@ function ImportReview(props: {
         </section>
       </Show>
 
+      <Show when={props.importing}>
+        <p class="storage-summary-caption" role="status">
+          {t("import.review.waitForResult")}
+        </p>
+      </Show>
       <div class="agent-import-actions">
         <Button type="button" variant="ghost" disabled={props.importing} onClick={() => props.onCancel()}>
           {t("common.cancel")}
@@ -572,17 +568,21 @@ export function ImportResult(props: {
   const doneLabel = () => {
     if (props.result.channels.length > 0)
       return t("import.result.importedBoth", {
-        agents: countLabel(props.result.agents.length, "agent", t),
-        channels: countLabel(props.result.channels.length, "channel", t),
+        agents: t("import.count.agent", { count: props.result.agents.length }),
+        channels: t("import.count.channel", { count: props.result.channels.length }),
       });
-    if (updates() === 0) return t("import.result.importedAgents", { agents: countLabel(created(), "agent", t) });
+    if (updates() === 0)
+      return t("import.result.importedAgents", { agents: t("import.count.agent", { count: created() }) });
     if (created() === 0) return t("import.result.updatedAgents", { count: updates() });
-    return t("import.result.importedAndUpdated", { agents: countLabel(created(), "agent", t), updates: updates() });
+    return t("import.result.importedAndUpdated", {
+      agents: t("import.count.agent", { count: created() }),
+      updates: updates(),
+    });
   };
   const notImported = () => props.result.skipped.length + props.result.skippedChannels.length;
   const notImportedLabel = () => {
-    const agents = countLabel(props.result.skipped.length, "agent", t);
-    const channels = countLabel(props.result.skippedChannels.length, "channel", t);
+    const agents = t("import.count.agent", { count: props.result.skipped.length });
+    const channels = t("import.count.channel", { count: props.result.skippedChannels.length });
     if (props.result.skipped.length > 0 && props.result.skippedChannels.length > 0)
       return t("import.result.notImportedBoth", { agents, channels });
     return t("import.result.notImported", { items: props.result.skipped.length > 0 ? agents : channels });
@@ -681,66 +681,22 @@ export function ImportResult(props: {
   );
 }
 
-function ImportAlert(props: { title: string; description: string }) {
-  return (
-    <div class="storage-message" role="alert">
-      <TriangleAlert class="storage-message-icon" aria-hidden="true" />
-      <div>
-        <p class="storage-message-title">{props.title}</p>
-        <p class="storage-message-description">{props.description}</p>
-      </div>
-    </div>
-  );
-}
-
-function ImportNotes(props: { title: string; notes: readonly string[] }) {
-  const { sourceText } = useText();
-  return (
-    <div class="storage-message">
-      <TriangleAlert class="storage-message-icon" aria-hidden="true" />
-      <div>
-        <p class="storage-message-title">{props.title}</p>
-        <ul class="agent-import-notes">
-          <For each={props.notes}>{(note) => <li class="storage-message-description">{sourceText(note)}</li>}</For>
-        </ul>
-      </div>
-    </div>
-  );
-}
-
 function contentsLabel(agent: AgentImportPreviewAgent, t: AppTranslate): string {
   const parts = [
-    countLabel(agent.skillCount, "skill", t),
-    countLabel(agent.routineCount, "routine", t),
-    countLabel(agent.memoryCount, "memory", t),
+    t("import.count.skill", { count: agent.skillCount }),
+    t("import.count.routine", { count: agent.routineCount }),
+    t("import.count.memory", { count: agent.memoryCount }),
   ];
-  if (agent.fileCount > 0) parts.push(countLabel(agent.fileCount, "file", t));
+  if (agent.fileCount > 0) parts.push(t("import.count.file", { count: agent.fileCount }));
   return parts.join(" · ");
 }
 
 function channelContentsLabel(channel: AgentImportPreviewChannel, t: AppTranslate): string {
   return [
-    countLabel(channel.memberKeys.length, "agent", t),
-    countLabel(channel.routineCount, "routine", t),
-    countLabel(channel.memoryCount, "memory", t),
+    t("import.count.agent", { count: channel.memberKeys.length }),
+    t("import.count.routine", { count: channel.routineCount }),
+    t("import.count.memory", { count: channel.memoryCount }),
   ].join(" · ");
-}
-
-function countLabel(count: number, kind: CountKind, t: AppTranslate): string {
-  switch (kind) {
-    case "agent":
-      return t("import.count.agent", { count });
-    case "channel":
-      return t("import.count.channel", { count });
-    case "skill":
-      return t("import.count.skill", { count });
-    case "routine":
-      return t("import.count.routine", { count });
-    case "memory":
-      return t("import.count.memory", { count });
-    case "file":
-      return t("import.count.file", { count });
-  }
 }
 
 function sourceLabel(app: string): string {

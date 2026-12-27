@@ -25,6 +25,7 @@ import {
   isEmailSaveResult,
   isEmailSendInput,
   isEmailSendResult,
+  isEmailSentFromResult,
   isEmailSettings,
   isEmailSignatureCardInput,
   isEmailSignatureCardList,
@@ -63,6 +64,7 @@ export const EMAIL_MULTI_ACCOUNT_CAPABILITY = "email-multi-account-v1";
 export const EMAIL_BCC_CAPABILITY = "email-bcc-v1";
 export const EMAIL_LINKS_CAPABILITY = "email-links-v1";
 export const EMAIL_SENT_RECIPIENT_CAPABILITY = "email-sent-recipient-v1";
+export const EMAIL_SEND_REFUSALS_CAPABILITY = "email-send-refusals-v1";
 
 export const EMAIL_ROUTES = {
   settings: "/v1/email/settings",
@@ -101,6 +103,8 @@ export const EMAIL_LINK_ROUTES = {
   messageLink: "/v1/email/message-link",
   locate: "/v1/email/locate",
 } as const;
+
+export const EMAIL_SENT_FROM_ROUTE = "/v1/email/sent-from";
 
 export const EMAIL_ADMIN_ROUTES: ReadonlySet<string> = new Set([
   EMAIL_ROUTES.setSettings,
@@ -216,5 +220,9 @@ export const EMAIL_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   [
     EMAIL_LINK_ROUTES.locate,
     adminRoute(guarded(isEmailLocateInput, "link"), guarded(isEmailLocateResult, "locate result")),
+  ],
+  [
+    EMAIL_SENT_FROM_ROUTE,
+    adminRoute(guarded(isEmailLocateInput, "sender request"), guarded(isEmailSentFromResult, "sender")),
   ],
 ]);

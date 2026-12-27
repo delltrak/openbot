@@ -1,6 +1,5 @@
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
 import type { WatchSnapshot } from "@openbot/contracts/watch-protocol";
-import type { RemoteWorkspacePreferences } from "@openbot/team-client";
 import * as Crypto from "expo-crypto";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useCSSVariable } from "uniwind";
@@ -24,7 +23,7 @@ import {
 import { phoneSidebarPins } from "@/features/workspace/model/agent-pins";
 import { InactiveRequestError } from "@/features/workspace/model/pending-approvals";
 import { showsOnline } from "@/features/workspace/model/server-status";
-import type { MobileAgent, MobileServer } from "@/features/workspace/model/workspace-types";
+import type { MobileAgent, WorkspaceSyncProps } from "@/features/workspace/model/workspace-types";
 import { useText } from "@/shared/lib/text";
 import {
   CAR_NAME_KEY,
@@ -42,13 +41,6 @@ import type { CarCommand, CarRowTarget } from "./model/car-protocol";
 import { type CarCallView, type CarFlow, carScreen, questionSheetId } from "./model/car-screens";
 import { buildCarSnapshot, type CarTarget, type CarWorkflow, carShownAgents } from "./model/car-snapshot";
 
-interface CarPlaySyncProps {
-  servers: readonly MobileServer[];
-  serversReady: boolean;
-  agents: readonly MobileAgent[];
-  preferences: Readonly<Record<string, RemoteWorkspacePreferences>>;
-}
-
 type ReadyWatchSnapshot = Extract<WatchSnapshot, { state: "ready" }>;
 type WaitFlow = Extract<CarFlow, { kind: "wait" }>;
 type WorkflowFlow = Extract<CarFlow, { kind: "workflow" }>;
@@ -57,7 +49,8 @@ const SEND_DELAY_MS = 400;
 const FIRST_PICTURES_MS = 1_500;
 const WORKFLOW_REFRESH_MS = 60_000;
 const RUN_POLL_MS = 3_000;
-const RUN_POLL_LIMIT_MS = 10 * 60_000;
+const RUN_POLL_SLOW_MS = 15_000;
+const RUN_POLL_SLOW_AFTER_MS = 10 * 60_000;
 const SPEECH_LANGUAGES: Readonly<Record<string, string>> = { pt: "pt-BR", zh: "zh-CN" };
 
 let sessionSequence = 0;
@@ -115,12 +108,12 @@ function agentKey(agent: { serverId: string; id: string }): string {
   return `${agent.serverId}\n${agent.id}`;
 }
 
-export function CarPlaySync(props: CarPlaySyncProps): ReactNode {
+export function CarPlaySync(props: WorkspaceSyncProps): ReactNode {
   const connected = useCarPlayConnected();
   return carPlaySupported && connected ? <CarPlaySession {...props} /> : null;
 }
 
-function CarPlaySession({ servers, serversReady, agents, preferences }: CarPlaySyncProps): null {
+function CarPlaySession({ servers, serversReady, agents, preferences }: WorkspaceSyncProps): null {
   const text = useText();
   const { t } = text;
   const accent = String(useCSSVariable("--openbot-accent"));
@@ -360,7 +353,7 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: CarPlayS
   const matching = sameTarget(callsTarget(flow), voice.request);
   const live = matching ? voice.live : null;
   const liveOpen = live?.open ?? false;
-  const livePhase = live?.phase ?? "starting";
+  const livePhase = live?.betweenUpdates ? "speaking" : (live?.phase ?? "starting");
   const liveMuted = live?.muted ?? false;
   const call: CarCallView | null = live ? { open: liveOpen, phase: livePhase, muted: liveMuted } : null;
   const screen = carScreen(flow, call, text, pictureOf);
@@ -644,9 +637,9 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: CarPlayS
 
   const followRun = useCallback(
     (current: WorkflowFlow, runId: string) => {
-      const until = Date.now() + RUN_POLL_LIMIT_MS;
+      const slowFrom = Date.now() + RUN_POLL_SLOW_AFTER_MS;
       const poll = async () => {
-        if (!stillShown(current.session) || Date.now() > until) return;
+        if (!stillShown(current.session)) return;
         try {
           const { run } = await actions.loadWorkflowRun(runId, current.serverId);
           const shown = flowRef.current;
@@ -664,11 +657,13 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: CarPlayS
           if (run.status === "approval" && shown.stage !== "approval") {
             setFlow({ ...shown, stage: "approval" });
             void say(t("mobile.car.speech.workflowApproval", { name: current.name }));
+          } else if (run.status === "running" && shown.stage === "approval") {
+            setFlow({ ...shown, stage: "running" });
           }
         } catch {
           if (!stillShown(current.session)) return;
         }
-        setTimeout(() => void poll(), RUN_POLL_MS);
+        setTimeout(() => void poll(), Date.now() < slowFrom ? RUN_POLL_MS : RUN_POLL_SLOW_MS);
       };
       setTimeout(() => void poll(), RUN_POLL_MS);
     },
@@ -683,10 +678,8 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: CarPlayS
         const detail = await actions.startWorkflowRun(current.workflowId, current.serverId);
         const shown = flowRef.current;
         if (shown?.kind !== "workflow" || shown.session !== current.session) return;
-        const started: WorkflowFlow = { ...shown, runId: detail.run.id };
-        setFlow(started);
         void say(t("mobile.car.speech.workflowStarted", { name: current.name }));
-        followRun(started, detail.run.id);
+        followRun(shown, detail.run.id);
       } catch {
         const shown = flowRef.current;
         if (shown?.kind !== "workflow" || shown.session !== current.session) return;
@@ -710,7 +703,6 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: CarPlayS
         workflowId,
         name: workflow.title,
         stage: "confirm",
-        runId: null,
       });
       void say(t("mobile.car.speech.workflowConfirm", { name: workflow.title }));
     },

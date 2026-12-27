@@ -10,6 +10,7 @@ import {
 } from "@openbot/ui/components/SettingsPanel";
 import { createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { useText } from "../../text";
+import { InstructionsLimit, instructionsTooLong } from "../agents/InstructionsLimit";
 import { AgentMemoriesEmpty } from "./AgentMemoriesEmpty";
 
 type Inclusion = "essential" | "searchable";
@@ -211,24 +212,7 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
                     }
                   >
                     <Show when={props.memories.length > 0}>
-                      <div class="agent-memories-search">
-                        <Search class="agent-memories-search-icon" aria-hidden="true" />
-                        <Input
-                          type="search"
-                          size="sm"
-                          class="agent-memories-search-input"
-                          placeholder={t("memory.search")}
-                          aria-label={t("memory.search")}
-                          value={query()}
-                          onValueChange={setQuery}
-                          onKeyDown={(event: KeyboardEvent) => {
-                            if (event.key !== "Escape" || !query()) return;
-                            event.preventDefault();
-                            event.stopPropagation();
-                            setQuery("");
-                          }}
-                        />
-                      </div>
+                      <MemorySearch label={t("memory.search")} value={query()} onChange={setQuery} />
                     </Show>
                     <Show
                       when={adding()}
@@ -413,24 +397,7 @@ export function AgentMemoriesView(props: AgentMemoriesViewProps) {
   function archiveList() {
     return (
       <>
-        <div class="agent-memories-search">
-          <Search class="agent-memories-search-icon" aria-hidden="true" />
-          <Input
-            type="search"
-            size="sm"
-            class="agent-memories-search-input"
-            placeholder={t("memory.archive.search")}
-            aria-label={t("memory.archive.search")}
-            value={archiveQuery()}
-            onValueChange={setArchiveQuery}
-            onKeyDown={(event: KeyboardEvent) => {
-              if (event.key !== "Escape" || !archiveQuery()) return;
-              event.preventDefault();
-              event.stopPropagation();
-              setArchiveQuery("");
-            }}
-          />
-        </div>
+        <MemorySearch label={t("memory.archive.search")} value={archiveQuery()} onChange={setArchiveQuery} />
         <Show
           when={archiveMatches().length > 0}
           fallback={
@@ -476,9 +443,10 @@ function MemoryEditor(props: {
 }) {
   const { t } = useText();
   const [text, setText] = createSignal(props.initial);
+  const tooLong = () => instructionsTooLong(text().trim(), INPUT_LIMITS.agentMemoryText);
   const save = () => {
     const value = text().trim();
-    if (value && !props.saving) void props.onSave(value);
+    if (value && !tooLong() && !props.saving) void props.onSave(value);
   };
   return (
     <div class="agent-memories-editor">
@@ -491,10 +459,10 @@ function MemoryEditor(props: {
         }}
         class="agent-memories-field"
         rows="2"
-        maxlength={INPUT_LIMITS.agentMemoryText}
         value={text()}
         placeholder={props.placeholder}
         aria-label={props.label}
+        invalid={tooLong()}
         onValueChange={setText}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
@@ -508,11 +476,12 @@ function MemoryEditor(props: {
           }
         }}
       />
+      <InstructionsLimit text={text().trim()} limit={INPUT_LIMITS.agentMemoryText} tooLong="memory.tooLong" />
       <div class="agent-memories-editor-actions">
         <Button size="sm" variant="ghost" onClick={props.onCancel}>
           {t("common.cancel")}
         </Button>
-        <Button size="sm" disabled={!text().trim()} loading={props.saving} onClick={save}>
+        <Button size="sm" disabled={!text().trim() || tooLong()} loading={props.saving} onClick={save}>
           {props.saveLabel}
         </Button>
       </div>
@@ -527,4 +496,27 @@ function matching<T extends MemoryEntry>(memories: readonly T[], query: string):
     const text = `${memory.text} ${memory.site ?? ""}`.toLocaleLowerCase();
     return words.every((word) => text.includes(word));
   });
+}
+
+function MemorySearch(props: { label: string; value: string; onChange: (value: string) => void }) {
+  return (
+    <div class="agent-memories-search">
+      <Search class="agent-memories-search-icon" aria-hidden="true" />
+      <Input
+        type="search"
+        size="sm"
+        class="agent-memories-search-input"
+        placeholder={props.label}
+        aria-label={props.label}
+        value={props.value}
+        onValueChange={props.onChange}
+        onKeyDown={(event: KeyboardEvent) => {
+          if (event.key !== "Escape" || !props.value) return;
+          event.preventDefault();
+          event.stopPropagation();
+          props.onChange("");
+        }}
+      />
+    </div>
+  );
 }

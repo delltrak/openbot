@@ -36,9 +36,20 @@ export interface InboundFile {
   size: number;
   url: string;
   path?: string;
+  note?: string;
 }
 
 export const CANCEL_TEXT = /^(cancel|stop)$/i;
+
+const CLAUDE_FOLDER_FAILURE_KEYS: readonly string[] = [
+  "error.provider.claudeFolderUnavailable",
+  "error.provider.claudeFolderReadOnly",
+];
+
+export const FREE_LIMIT_RESET_KEYS = [
+  "error.provider.opencodeFreeLimitResetMinutes",
+  "error.provider.opencodeFreeLimitResetHours",
+] as const;
 
 export function chatFailureReason(error: string | null | undefined): string | null {
   if (!error) return null;
@@ -46,14 +57,29 @@ export function chatFailureReason(error: string | null | undefined): string | nu
   const signInExpired = AGENT_PROVIDERS.some(
     (provider) => error === sourceText("error.provider.signInExpired", { provider: agentProviderName(provider) }),
   );
-  if (signInExpired) return error;
+  if (signInExpired || FREE_LIMIT_RESET_KEYS.some((key) => sourceTextValues(error, key) !== null)) return error;
+  if (matchingSourceKeys(error).some((key) => CLAUDE_FOLDER_FAILURE_KEYS.includes(key)))
+    return sourceText("error.provider.signInExpired", { provider: agentProviderName("claude") });
+  const poolProvider = poolSignInProvider(error);
+  if (poolProvider !== null) return sourceText("error.provider.signInExpired", { provider: poolProvider });
   return stallReason(error);
+}
+
+function poolSignInProvider(error: string): string | null {
+  const values =
+    sourceTextValues(error, "error.provider.poolSignedOut") ??
+    sourceTextValues(error, "error.provider.poolSignedOutNamed");
+  return values?.provider ?? null;
 }
 
 const UNSAFE_PROVIDER_NAME = /[/\\]|^~/;
 
 function stallReason(error: string): string | null {
-  const provider = sourceTextValues(error, "error.agent.turnStalled")?.provider;
+  const provider = (
+    sourceTextValues(error, "error.agent.turnStalled") ??
+    sourceTextValues(error, "error.agent.endpointUnreachable") ??
+    sourceTextValues(error, "error.provider.serviceUnreachableTryAgain")
+  )?.provider;
   if (provider !== undefined) {
     const safe = !UNSAFE_PROVIDER_NAME.test(provider) && redactPostText(provider) === provider;
     return safe ? error : sourceText("status.messaging.stalled");
@@ -76,6 +102,7 @@ export interface InboundMessage {
   files: InboundFile[];
   authorRoleIds?: readonly string[] | null;
   replyTo?: InboundQuote | null;
+  quotedMessageId?: string;
 }
 
 interface InboundQuote {
@@ -85,6 +112,7 @@ interface InboundQuote {
   sentAt: string;
   messageId?: string;
   files?: InboundFile[];
+  ownPost?: boolean;
 }
 
 interface InboundActionBase {
@@ -136,6 +164,8 @@ export interface ConnectionIdentity {
   missingScopes: string[];
 }
 
+export const OPENBOT_AUTHOR_NAME = "OpenBot";
+
 export interface ContextEntry {
   id: string;
   authorName: string;
@@ -143,6 +173,7 @@ export interface ContextEntry {
   sentAt: string;
   files?: InboundFile[];
   direction?: "incoming" | "outgoing";
+  mentionsOpenBot?: boolean;
 }
 
 export interface HistoryFilter {
@@ -196,10 +227,19 @@ export interface MessagingAdapter {
     embeds: DiscordEmbed[],
   ): Effect.Effect<string, MessagingAdapterError>;
   rememberPost?(target: MessageTarget, postId: string, text: string): void;
+  fileBytesLimit?(file: MessagingAnswerFile): number;
   upload(
     target: MessageTarget,
     files: MessagingAnswerFile[],
-  ): Effect.Effect<{ skipped: string[]; firstId: string | null }, MessagingAdapterError>;
+  ): Effect.Effect<
+    {
+      skipped: string[];
+      firstId: string | null;
+      skipReasons?: readonly SkippedUpload[];
+      failures?: readonly MessagingAdapterError[];
+    },
+    MessagingAdapterError
+  >;
   postFileWithText?(
     target: MessageTarget,
     markdown: string,
@@ -218,11 +258,16 @@ export interface MessagingAdapter {
     filter?: HistoryFilter,
   ): Effect.Effect<RecentMessages, MessagingAdapterError>;
   download(file: InboundFile, destination: string, maxBytes: number): Effect.Effect<void, MessagingAdapterError>;
+  completeFiles?(files: readonly InboundFile[]): Effect.Effect<InboundFile[]>;
+  messageWithFiles?(
+    messageId: string,
+  ): Effect.Effect<(ContextEntry & { authorId: string }) | null, MessagingAdapterError>;
   authorName(userId: string): Effect.Effect<string, MessagingAdapterError>;
   placeName(platformChannelId: string): Effect.Effect<string, MessagingAdapterError>;
   places(): Effect.Effect<MessagingPlaces, MessagingAdapterError>;
   place?(placeId: string): Effect.Effect<MessagingPlace | null, MessagingAdapterError>;
   placeId?(placeId: string): string;
+  postPlaceId?(placeId: string): Effect.Effect<string>;
   directChat?(target: MessageTarget): { userId: string; threadKey: string } | null;
   roles?(): Effect.Effect<Array<{ id: string; name: string }>, MessagingAdapterError>;
   changePost?(placeId: string, change: PostChange): Effect.Effect<void, MessagingAdapterError>;
@@ -248,7 +293,7 @@ export interface MessagingTransport {
 }
 
 export type IngressDelivery = (
-  | { platform: "slack"; kind: "events" | "interactivity"; retryNum: number | null; body: Uint8Array }
+  | { platform: "slack"; kind: "events" | "interactivity"; body: Uint8Array }
   | { platform: "discord"; delivery: DiscordDelivery }
   | { platform: "telegram"; botId: string; body: Uint8Array; linked: boolean }
 ) & {
@@ -281,18 +326,44 @@ export interface TelegramGateway {
   upload(uploadToken: string, path: string): Effect.Effect<number, MessagingAdapterError>;
 }
 
+const TELEGRAM_CHAT_MOVED = "Bad Request: group chat was upgraded to a supergroup chat";
+const TELEGRAM_NO_TOPIC = "Bad Request: message thread not found";
+const SIGNAL_CHAT_NOT_LINKED = "forbidden";
+
+export type TelegramKnownRefusal = "chat_moved" | "no_topic" | "not_linked";
+
 export class TelegramCallError extends Error {
   readonly code: string;
   constructor(
     readonly errorCode: number,
     description: string,
     readonly retryAfter: number | null,
+    readonly migratedTo: string | null = null,
   ) {
     super(description);
     this.name = "TelegramCallError";
     this.code = `telegram_${errorCode}`;
   }
+
+  get knownRefusal(): TelegramKnownRefusal | null {
+    if (this.errorCode === 403 && this.message === SIGNAL_CHAT_NOT_LINKED) return "not_linked";
+    if (this.errorCode !== 400) return null;
+    if (this.migratedTo !== null || this.message === TELEGRAM_CHAT_MOVED) return "chat_moved";
+    return this.message === TELEGRAM_NO_TOPIC ? "no_topic" : null;
+  }
 }
+
+export const WhatsAppSentIds = Context.Reference<string[] | null>("openbot/WhatsAppSentIds", {
+  defaultValue: () => null,
+});
+
+export const WhatsAppMissedTags = Context.Reference<Set<string> | null>("openbot/WhatsAppMissedTags", {
+  defaultValue: () => null,
+});
+
+export const WhatsAppPostWaitsForConnection = Context.Reference<boolean>("openbot/WhatsAppPostWaitsForConnection", {
+  defaultValue: () => true,
+});
 
 export const WhatsAppPostNeedsConfirmation = Context.Reference<boolean>("openbot/WhatsAppPostNeedsConfirmation", {
   defaultValue: () => false,
@@ -311,12 +382,39 @@ export class WhatsAppPostUnconfirmed extends Error {
   }
 }
 
+export class WhatsAppNoDeviceList extends Error {
+  constructor() {
+    super("no_device_list");
+    this.name = "WhatsAppNoDeviceList";
+  }
+}
+
+export type MessagingUploadSkip =
+  | { reason: "empty" | "unreadable" | "offline" | "no_answer" | "no_device_list" }
+  | { reason: TelegramKnownRefusal }
+  | { reason: "too_large"; limitBytes: number }
+  | { reason: "refused"; code: string };
+
+export interface SkippedUpload {
+  name: string;
+  skip: MessagingUploadSkip;
+}
+
 export class WhatsAppRefusedError extends Error {
   readonly code: string;
   constructor(errorCode: string) {
     super(`WhatsApp refused the message: ${errorCode}`);
     this.name = "WhatsAppRefusedError";
     this.code = `whatsapp_${errorCode}`;
+  }
+}
+
+export class WhatsAppPostNotSent extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.name = "WhatsAppPostNotSent";
+    this.code = code;
   }
 }
 
@@ -364,6 +462,7 @@ export class DiscordApiError extends Error {
 export interface MessagingDriverOptions {
   connectionId: string;
   rateLimited(retryAt: string): void;
+  chatMoved?(migratedTo: string | null): void;
 }
 
 export interface MessagingDriver {

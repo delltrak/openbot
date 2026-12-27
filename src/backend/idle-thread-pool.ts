@@ -12,6 +12,7 @@ export interface IdleThreadPoolOptions<Thread extends IdleThread, Released> {
   releaseAfterMs: number;
   scope(): Scope.Scope;
   idleLimit: number;
+  separateIdle?: { readonly limit: number; holds(thread: Thread): boolean };
   canRelease(thread: Thread): boolean;
   snapshot(thread: Thread): Released;
   dispose(thread: Thread): Effect.Effect<void, ProviderClientOperationError>;
@@ -23,7 +24,7 @@ export class IdleThreadPool<Thread extends IdleThread, Released> {
   readonly #threads = new Map<string, Thread>();
   readonly #released = new Map<string, Released>();
   readonly #waking = new Map<string, Deferred.Deferred<unknown, ProviderClientOperationError>>();
-  readonly #startingTurns = new Set<string>();
+  readonly #keptOpen = new Map<string, number>();
 
   constructor(options: IdleThreadPoolOptions<Thread, Released>) {
     this.#options = options;
@@ -84,17 +85,22 @@ export class IdleThreadPool<Thread extends IdleThread, Released> {
     return threads;
   }
 
-  readonly startTurn = Effect.fn("IdleThreadPool.startTurn")(function* <T>(
+  readonly keepOpen = Effect.fn("IdleThreadPool.keepOpen")(function* <T>(
     this: IdleThreadPool<Thread, Released>,
     threadId: string,
     open: () => Effect.Effect<T, ProviderClientOperationError>,
   ) {
     return yield* Effect.acquireUseRelease(
-      Effect.sync(() => this.#startingTurns.add(threadId)),
+      Effect.sync(() => this.#keptOpen.set(threadId, (this.#keptOpen.get(threadId) ?? 0) + 1)),
       () => open(),
       () =>
         Effect.sync(() => {
-          this.#startingTurns.delete(threadId);
+          const holds = (this.#keptOpen.get(threadId) ?? 1) - 1;
+          if (holds > 0) {
+            this.#keptOpen.set(threadId, holds);
+            return;
+          }
+          this.#keptOpen.delete(threadId);
           const thread = this.#threads.get(threadId);
           if (thread && !thread.activeTurn && thread.idleRelease === null) this.#arm(thread);
         }),
@@ -116,7 +122,10 @@ export class IdleThreadPool<Thread extends IdleThread, Released> {
   ) {
     thread.idleSince = Date.now();
     this.#arm(thread);
-    yield* this.#releaseIdleOver(this.#options.idleLimit);
+    const { idleLimit, separateIdle } = this.#options;
+    if (!separateIdle) return yield* this.#releaseIdleOver(idleLimit);
+    yield* this.#releaseIdleOver(separateIdle.limit, (idle) => separateIdle.holds(idle));
+    yield* this.#releaseIdleOver(idleLimit, (idle) => !separateIdle.holds(idle));
   });
 
   readonly wake = Effect.fn("IdleThreadPool.wake")(function* (
@@ -173,11 +182,15 @@ export class IdleThreadPool<Thread extends IdleThread, Released> {
   }
 
   #isIdle(thread: Thread): boolean {
-    return this.#threads.get(thread.id) === thread && !thread.activeTurn && !this.#startingTurns.has(thread.id);
+    return this.#threads.get(thread.id) === thread && !thread.activeTurn && !this.#keptOpen.has(thread.id);
   }
 
   releaseIdle(): Effect.Effect<void, ProviderClientOperationError> {
     return this.#releaseIdleOver(0);
+  }
+
+  releaseExtraIdle(): Effect.Effect<void, ProviderClientOperationError> {
+    return this.#releaseIdleOver(this.#options.idleLimit);
   }
 
   readonly releaseWhere = Effect.fn("IdleThreadPool.releaseWhere")(function* (
@@ -199,9 +212,10 @@ export class IdleThreadPool<Thread extends IdleThread, Released> {
   readonly #releaseIdleOver = Effect.fn("IdleThreadPool.releaseIdleOver")(function* (
     this: IdleThreadPool<Thread, Released>,
     limit: number,
+    counts: (thread: Thread) => boolean = () => true,
   ) {
     const idle = [...this.#threads.values()]
-      .filter((thread) => thread.idleRelease !== null && thread.idleSince > 0 && this.#isIdle(thread))
+      .filter((thread) => thread.idleRelease !== null && thread.idleSince > 0 && this.#isIdle(thread) && counts(thread))
       .sort((left, right) => left.idleSince - right.idleSince);
     for (const thread of idle.slice(0, Math.max(0, idle.length - limit))) {
       yield* this.#release(thread);

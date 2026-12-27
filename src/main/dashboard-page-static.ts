@@ -5,6 +5,7 @@ import { type DashboardPage, dashboardPageActionId, parseDashboardStats } from "
 import { type AppTranslate, localeDirection, type TranslatedLocale } from "@openbot/i18n";
 import { redactSecrets } from "@openbot/logging";
 import { Marked, type Token, type Tokens } from "marked";
+import { escapeHtml } from "../backend/html-text";
 import { STATIC_CHART_STYLE, staticChartHtml } from "./dashboard-page-chart";
 
 const SAFE_LINK_PROTOCOLS = new Set(["https:", "http:", "mailto:"]);
@@ -58,7 +59,9 @@ li::marker { color: var(--muted-foreground); }
 li:has(> input[type="checkbox"]), li:has(> p:first-child > input[type="checkbox"]:first-child), li:has(> .item:first-child > .item-text > input[type="checkbox"]:first-child) { list-style: none; margin-inline-start: -20px; }
 li:has(> input[type="checkbox"] + .item) { display: flex; align-items: baseline; }
 li > input[type="checkbox"] + .item { flex: 1 1 auto; min-width: 0; margin-inline-start: 0.25em; }
-input[type="checkbox"] { margin: 0; margin-inline-end: 8px; vertical-align: -1px; accent-color: var(--ink); }
+input[type="checkbox"] { appearance: none; position: relative; width: 16px; height: 16px; flex: none; margin: 0; margin-inline-end: 8px; border: 1.5px solid var(--muted-foreground); border-radius: 4px; vertical-align: -3px; print-color-adjust: exact; }
+input[type="checkbox"]:checked { border-color: var(--ink); background: var(--ink); }
+input[type="checkbox"]:checked::before { position: absolute; top: 2.5px; left: 2px; box-sizing: border-box; width: 9px; height: 6px; border: solid var(--page); border-width: 0 0 2px 2px; content: ""; rotate: -45deg; }
 del { color: var(--muted-foreground); }
 h3:first-child { margin-top: 0; }
 blockquote { margin: 12px 0; padding-block: 2px; padding-inline: 14px 0; border-inline-start: 3px solid var(--line); color: var(--muted-foreground); }
@@ -84,15 +87,6 @@ img { max-width: 100%; border-radius: 10px; }
 .action.primary { background: var(--ink); color: var(--page); border-color: var(--ink); }
 @media (max-width: 600px) { main { padding: 24px 16px 40px; } h1 { font-size: 24px; } .stat-value { font-size: 24px; } .card { padding: 16px; } }
 `;
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 function allowedUrl(href: string, protocols: ReadonlySet<string>): string | null {
   const url = URL.parse(href);

@@ -6,6 +6,7 @@ import {
   WEBHOOK_TIMESTAMP_HEADER,
 } from "@openbot/contracts/signal-protocol/webhook-route";
 import { Effect, Option } from "effect";
+import { readBoundedStream } from "./bounded-stream";
 import type { IngressHome } from "./ingress-queue";
 import { sameSecret } from "./same-secret";
 
@@ -20,8 +21,12 @@ const INGRESS_FORWARD_REFUSED = "refused";
 const KEY_DOMAIN = "openbot-signal-ingress-forward-key-v1";
 const SIGNATURE_DOMAIN = "openbot-signal-ingress-forward-v1";
 const MAXIMUM_SKEW_SECONDS = 60;
-const FORWARD_DEADLINE_MILLISECONDS = 10_000;
-const RELAYED_BODY_BYTES_LIMIT = 64 * 1024;
+export interface ForwardLimits {
+  readonly deadlineMilliseconds: number;
+  readonly answerBytes: number;
+}
+
+export const EVENT_FORWARD_LIMITS: ForwardLimits = { deadlineMilliseconds: 10_000, answerBytes: 64 * 1024 };
 const TIME_PATTERN = /^[0-9]{1,12}$/u;
 const ADDRESS_PATTERN = /^(?:[0-9A-Fa-f:.]{1,64}|unknown)$/u;
 const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
@@ -40,7 +45,7 @@ const FORWARDED_HEADERS: readonly string[] = [
   "x-slack-retry-reason",
   "x-telegram-bot-api-secret-token",
 ].map((name) => name.toLowerCase());
-const RELAYED_HEADERS = ["content-type", "cache-control"];
+const RELAYED_HEADERS = ["content-type", "cache-control", "retry-after", "www-authenticate"];
 
 export type ForwardCheck = { readonly kind: "direct" } | { readonly kind: "refused" } | ForwardedRequest;
 
@@ -61,12 +66,10 @@ export class IngressForward {
   readonly metrics: IngressForwardMetrics = { forwarded: 0, failed: 0, refused: 0, received: 0 };
   readonly #key: Buffer;
   readonly #allowLoopback: boolean;
-  readonly #now: () => number;
 
-  constructor(sessionSecret: string, allowLoopback: boolean, now: () => number = Date.now) {
+  constructor(sessionSecret: string, allowLoopback: boolean) {
     this.#key = createHmac("sha256", sessionSecret).update(KEY_DOMAIN).digest();
     this.#allowLoopback = allowLoopback;
-    this.#now = now;
   }
 
   check(request: Request, body: Uint8Array): ForwardCheck {
@@ -106,9 +109,10 @@ export class IngressForward {
     request: Request,
     body: Uint8Array<ArrayBuffer>,
     address: string,
+    limits: ForwardLimits,
   ): Effect.fn.Return<Response | null> {
     const path = pathOf(request);
-    const time = String(Math.floor(this.#now() / 1_000));
+    const time = String(Math.floor(Date.now() / 1_000));
     const target = home.id ?? ENTRY_HOME;
     const headers = new Headers();
     for (const name of FORWARDED_HEADERS) {
@@ -120,10 +124,10 @@ export class IngressForward {
     headers.set(INGRESS_FORWARD_HOME_HEADER, target);
     headers.set(INGRESS_FORWARD_SIGNATURE_HEADER, this.#sign(time, path, address, target, body));
     const relayed = yield* Effect.tryPromise({
-      try: (signal) => relay(`${origin}${path}`, headers, body, signal),
+      try: (signal) => relay(`${origin}${path}`, headers, body, limits.answerBytes, signal),
       catch: () => "failed" as const,
     }).pipe(
-      Effect.timeoutOption(FORWARD_DEADLINE_MILLISECONDS),
+      Effect.timeoutOption(limits.deadlineMilliseconds),
       Effect.map(Option.getOrNull),
       Effect.orElseSucceed(() => null),
     );
@@ -143,7 +147,7 @@ export class IngressForward {
     if (!time || !address || !home || !signature) return false;
     if (!TIME_PATTERN.test(time) || !ADDRESS_PATTERN.test(address) || !SIGNATURE_PATTERN.test(signature)) return false;
     if (!HOME_PATTERN.test(home)) return false;
-    if (Math.abs(Math.floor(this.#now() / 1_000) - Number(time)) > MAXIMUM_SKEW_SECONDS) return false;
+    if (Math.abs(Math.floor(Date.now() / 1_000) - Number(time)) > MAXIMUM_SKEW_SECONDS) return false;
     return sameSecret(signature, this.#sign(time, pathOf(request), address, home, body));
   }
 
@@ -179,6 +183,7 @@ async function relay(
   url: string,
   headers: Headers,
   body: Uint8Array<ArrayBuffer>,
+  answerBytes: number,
   signal: AbortSignal,
 ): Promise<Response | null> {
   const response = await fetch(url, { method: "POST", headers, body, redirect: "manual", signal });
@@ -190,7 +195,7 @@ async function relay(
     await response.body?.cancel();
     return null;
   }
-  const relayedBody = await readBoundedStream(response.body, RELAYED_BODY_BYTES_LIMIT);
+  const relayedBody = await readBoundedStream(response.body, answerBytes);
   if (!relayedBody) return null;
   const relayedHeaders = new Headers({ "Cache-Control": "no-store" });
   for (const name of RELAYED_HEADERS) {
@@ -201,27 +206,4 @@ async function relay(
     status: response.status,
     headers: relayedHeaders,
   });
-}
-
-async function readBoundedStream(
-  stream: ReadableStream<Uint8Array> | null,
-  limit: number,
-): Promise<Uint8Array<ArrayBuffer> | null> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of stream ?? []) {
-    size += chunk.byteLength;
-    if (size > limit) {
-      await stream?.cancel();
-      return null;
-    }
-    chunks.push(chunk);
-  }
-  const body = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
 }

@@ -1,11 +1,14 @@
-import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_TEAM_MEMBER_LIMIT } from "@openbot/contracts/input-limits";
 import { z } from "zod";
-import { developmentChildEnvironment } from "./development-environment";
+import { runCauseEffect } from "../src/backend/effect-boundary";
+import { CentralAuthManager } from "../src/main/central-auth-manager";
+import { TeamStore } from "../src/main/team-store";
+import { d1 } from "./local-auth-d1";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REPORT = join(ROOT, ".openbot-build", "owner-transfer-e2e.json");
@@ -13,7 +16,6 @@ const DAY = 86_400_000;
 const PREFIX = "e2e-owner-transfer";
 const ACCOUNT_NAMES = ["owner", "admin", "recipient", "stranger"] as const;
 
-const d1ResultSchema = z.array(z.object({ results: z.array(z.unknown()) }));
 const errorSchema = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
 const transferSchema = z.object({
   transferId: z.string(),
@@ -27,22 +29,6 @@ const hostsSchema = z.object({
   hosts: z.array(z.object({ hostId: z.string(), role: z.string(), memberLimit: z.number() })),
 });
 const sessionSchema = z.object({ sessionToken: z.string(), user: z.object({ id: z.string(), email: z.string() }) });
-
-function d1<T>(sql: string, schema: z.ZodType<T>): T[] {
-  const result = spawnSync(
-    join(ROOT, "node_modules/.bin/wrangler"),
-    ["d1", "execute", "openbot-auth", "--local", "--json", "--command", sql],
-    { cwd: join(ROOT, "apps/auth-api"), encoding: "utf8", env: developmentChildEnvironment(process.env, "app") },
-  );
-  if (result.status !== 0) {
-    const detail = result.stderr?.slice(0, 400) || result.error?.message || `exit ${String(result.status)}`;
-    throw new Error(`D1 failed: ${detail}`);
-  }
-  return d1ResultSchema
-    .parse(JSON.parse(result.stdout))
-    .flatMap((entry) => entry.results)
-    .map((row) => schema.parse(row));
-}
 
 const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
 const hash = (value: string) => createHash("sha256").update(value).digest("base64url");
@@ -152,6 +138,33 @@ async function hostOf(account: Account, hostId: string, token = account.token) {
   if (!response.ok) return null;
   const { hosts } = hostsSchema.parse(await response.json());
   return hosts.find((host) => host.hostId === hostId) ?? null;
+}
+
+async function serverTakesOwner(api: string, server: Server, owner: Account, avatarUrl: string | null) {
+  const root = mkdtempSync(join(tmpdir(), "openbot-owner-transfer-"));
+  try {
+    const store = new TeamStore(join(root, "team.json"));
+    await runCauseEffect(store.initialize());
+    const user = { id: owner.id, email: owner.email, name: owner.name, avatarUrl: null };
+    await runCauseEffect(store.configureWithAccount("Transfer e2e", user, null, { serverId: server.id }));
+    const centralAuth = new CentralAuthManager({
+      apiUrl: api,
+      storagePath: join(root, "session.bin"),
+      encrypt: (value) => Buffer.from(value),
+      decrypt: (value) => value.toString(),
+    });
+    centralAuth.useHostCredential(server.id, server.token);
+    const session = await runCauseEffect(centralAuth.requestTransferredOwnerSession(server.id));
+    if (!session) return { owner: store.getOwnerEmail(), pictureMatches: false, error: "no session" };
+    await runCauseEffect(store.transferOwnership(server.id, session.user));
+    const expected = avatarUrl === null ? null : new URL(avatarUrl, api).toString();
+    const picture = store.listMembers().find((member) => member.role === "owner")?.avatarUrl ?? null;
+    return { owner: store.getOwnerEmail(), pictureMatches: picture === expected, error: null };
+  } catch (error) {
+    return { owner: null, pictureMatches: false, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 async function run(api: string) {
@@ -326,6 +339,19 @@ async function run(api: string) {
     String(replaced.status),
   );
 
+  for (const avatarUrl of [null, `/v1/avatars/${recipient.id}?v=${crypto.randomUUID()}`]) {
+    d1(
+      `UPDATE users SET avatar_url = ${avatarUrl === null ? "NULL" : quote(avatarUrl)} WHERE id = ${quote(recipient.id)}`,
+      z.unknown(),
+    );
+    const taken = await serverTakesOwner(api, server, owner, avatarUrl);
+    record(
+      `the server takes a new owner with ${avatarUrl === null ? "no picture" : "an uploaded picture"}`,
+      taken.owner === recipient.email && taken.pictureMatches,
+      taken.error ?? String(taken.owner),
+    );
+  }
+
   const decline = await stranger.request(`/v2/remote/owner-transfers/${transfer.transferId}/decline`, {
     method: "POST",
   });
@@ -335,13 +361,12 @@ async function run(api: string) {
     String(decline.status),
   );
 
-  const nextPath = `/v2/remote/hosts/${server.id}/owner-transfer`;
   const back = transferSchema.parse(
     await (
-      await recipient.request(nextPath, { method: "POST", body: JSON.stringify({ email: stranger.email }) })
+      await recipient.request(transferPath, { method: "POST", body: JSON.stringify({ email: stranger.email }) })
     ).json(),
   );
-  const cancelled = await recipient.request(nextPath, { method: "DELETE" });
+  const cancelled = await recipient.request(transferPath, { method: "DELETE" });
   const afterCancel = await stranger.request(`/v2/remote/owner-transfers/${back.transferId}/accept`, {
     method: "POST",
   });
@@ -352,7 +377,7 @@ async function run(api: string) {
   );
   const declinedTransfer = transferSchema.parse(
     await (
-      await recipient.request(nextPath, { method: "POST", body: JSON.stringify({ email: stranger.email }) })
+      await recipient.request(transferPath, { method: "POST", body: JSON.stringify({ email: stranger.email }) })
     ).json(),
   );
   const declined = await stranger.request(`/v2/remote/owner-transfers/${declinedTransfer.transferId}/decline`, {

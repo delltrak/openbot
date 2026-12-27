@@ -1,4 +1,4 @@
-import type { MobileTextKey } from "@openbot/i18n/mobile";
+import { type MobileTextKey, sourceText } from "@openbot/i18n/mobile";
 import * as Clipboard from "expo-clipboard";
 import { GlassView } from "expo-glass-effect";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
@@ -20,7 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { useUniwind } from "uniwind";
 import { showFailureAlert } from "@/features/analytics/failure-reports";
-import { checkDeviceUnlock } from "@/features/app-lock/model/app-lock";
+import { confirmWithDevice } from "@/features/app-lock/model/app-lock";
 import { ChatGlassButton, ChatGlassIconButton } from "@/features/chat/components/chat-glass-icon-button";
 import {
   useMobileWorkspaceActions,
@@ -52,11 +52,10 @@ import {
 } from "@/shared/ui/icons";
 import {
   endRemoteDesktopSession,
+  openRemoteDesktopSession,
   type RemoteDesktopHost,
   type RemoteDesktopViewerSession,
-  readRemoteDesktopHost,
   selectRemoteDesktopDisplay,
-  startRemoteDesktopSession,
 } from "../model/remote-desktop-api";
 import {
   receiveRemoteDesktopStats,
@@ -99,7 +98,7 @@ type Phase =
 
 type ViewerStatus =
   | { kind: "connecting" }
-  | { kind: "switching"; display: string; lastError: string | null }
+  | { kind: "switching"; displayId: string; display: string; lastError: string | null }
   | { kind: "connected"; route: ViewerRoute | null }
   | { kind: "failed"; message: string };
 
@@ -122,7 +121,7 @@ const COMMAND_KEY_LABEL = {
 } as const satisfies Record<RemoteDesktopHost["platform"], MobileTextKey>;
 
 export function RemoteDesktopScreen() {
-  const { t } = useText();
+  const { t, sourceText: localizeSource } = useText();
   const insets = useSafeAreaInsets();
   const liquidGlass = useLiquidGlass();
   const reducedMotion = useReducedMotion();
@@ -196,7 +195,7 @@ export function RemoteDesktopScreen() {
         return setPhase({ type: "failed", message: t("mobile.server.remoteDesktop.unsupported") });
       if (unlock) {
         unlocking.current = true;
-        const result = await checkDeviceUnlock(
+        const result = await confirmWithDevice(
           t("mobile.server.remoteDesktop.unlockPrompt"),
           t("common.cancel"),
         ).finally(() => {
@@ -212,14 +211,12 @@ export function RemoteDesktopScreen() {
       const connection = remoteDesktopConnection(serverId);
       if (!connection) return setPhase({ type: "failed", message: t("mobile.server.remoteDesktop.offline") });
       try {
-        const host = await readRemoteDesktopHost(connection);
-        if (!current()) return;
-        if (!host.ready) return setPhase({ type: "failed", message: t("mobile.server.remoteDesktop.notReady") });
-        const session = await startRemoteDesktopSession(connection);
+        const { host, session } = await openRemoteDesktopSession(connection);
         if (!current()) {
-          await endRemoteDesktopSession(connection, session.id).catch(() => undefined);
+          if (session) await endRemoteDesktopSession(connection, session.id).catch(() => undefined);
           return;
         }
+        if (!session) return setPhase({ type: "failed", message: t("mobile.server.remoteDesktop.notReady") });
         running.current.sessionId = session.id;
         const proxy = await startViewerProxy(
           connection,
@@ -240,6 +237,11 @@ export function RemoteDesktopScreen() {
           (report) => {
             if (!current() || !isNewerNetworkReport(report, network.current)) return;
             network.current = report;
+            if (report.state === "unavailable") {
+              void stop();
+              setPhase({ type: "failed", message: localizeSource(sourceText("error.remote.webrtcBlocked")) });
+              return;
+            }
             if (report.state !== "failed") return;
             const message = t("mobile.server.remoteDesktop.networkBlocked");
             setViewer((previous) =>
@@ -270,7 +272,7 @@ export function RemoteDesktopScreen() {
           setPhase({ type: "failed", message: failureText(error) ?? t("mobile.server.remoteDesktop.failed") });
       }
     },
-    [stop, readWorkspace, remoteDesktopConnection, serverId, t, scriptFor],
+    [stop, readWorkspace, remoteDesktopConnection, serverId, t, localizeSource, scriptFor],
   );
 
   const lifecycle = useRef({ start, stop });
@@ -297,9 +299,9 @@ export function RemoteDesktopScreen() {
 
   const viewing = phase.type === "viewing" ? phase : null;
   const sessionId = viewing?.session.id ?? null;
+  const switchingDisplayId = viewer.kind === "switching" ? viewer.displayId : null;
   useEffect(() => {
     if (!sessionId || (viewer.kind !== "connecting" && viewer.kind !== "switching")) return;
-    const switching = viewer.kind === "switching";
     const timer = setTimeout(
       () =>
         setViewer((previous) =>
@@ -321,10 +323,10 @@ export function RemoteDesktopScreen() {
                 }
               : previous,
         ),
-      switching ? DISPLAY_SWITCH_MS : STREAM_READY_TIMEOUT_MS,
+      switchingDisplayId === null ? STREAM_READY_TIMEOUT_MS : DISPLAY_SWITCH_MS,
     );
     return () => clearTimeout(timer);
-  }, [sessionId, viewer.kind, t]);
+  }, [sessionId, viewer.kind, switchingDisplayId, t]);
 
   useEffect(() => {
     if (!notice) return;
@@ -471,7 +473,7 @@ export function RemoteDesktopScreen() {
       const generation = running.current.generation;
       const previous = viewing.session.selectedDisplayId;
       if (network.current) network.current = { ...network.current, state: "checking" };
-      setViewer({ kind: "switching", display: display.label, lastError: null });
+      setViewer({ kind: "switching", displayId, display: display.label, lastError: null });
       setPhase({
         ...viewing,
         script: scriptFor(display),

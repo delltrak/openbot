@@ -1,12 +1,17 @@
-import { attachmentMimeTypeForName, playableMediaKind } from "@openbot/contracts/attachment-files";
+import {
+  playableMediaKind,
+  SHOWN_MEDIA_TYPES,
+  SVG_MIME_TYPE,
+  shownMediaType,
+} from "@openbot/contracts/attachment-files";
 import type { AttachmentSummary } from "@openbot/contracts/ipc";
 import {
   ATTACHMENT_PREVIEW_SOURCE_BYTES,
   ATTACHMENT_PREVIEW_SOURCE_PIXELS,
   ATTACHMENT_PREVIEW_SOURCE_TYPES,
 } from "@openbot/contracts/team-protocol/attachment-preview-v1";
+import { TEAM_PROTOCOL_V2_MAX_FILE_BYTES } from "@openbot/contracts/team-protocol/v2";
 import { base64ToBytes, bytesToBase64 } from "@openbot/team-client/base64";
-import { MOBILE_ATTACHMENT_BYTES } from "@openbot/team-client/remote-peer";
 import type { AttachmentMediaSource } from "@openbot/ui/features/conversation/AttachmentCards";
 import { createEffect, createRoot, createStore } from "solid-js";
 import { createDownloadLimit } from "./web-download-limit";
@@ -15,27 +20,10 @@ import type { WebFile, WebWorkspaceRuntime } from "./web-runtime";
 const WEB_THUMBNAIL_BYTES = 2 * 1024 * 1024;
 const WEB_COPY_BYTES = 4 * 1024 * 1024;
 const WEB_GENERATED_IMAGE_BYTES = 20 * 1024 * 1024;
-const WEB_MEDIA_BYTES = MOBILE_ATTACHMENT_BYTES;
+const WEB_MEDIA_BYTES = TEAM_PROTOCOL_V2_MAX_FILE_BYTES;
 const CACHE_BYTES = 64 * 1024 * 1024;
 const CONCURRENT_DOWNLOADS = 2;
 const CONCURRENT_COPY_DOWNLOADS = 6;
-
-const MEDIA_TYPES: ReadonlySet<string> = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "image/avif",
-  "audio/mpeg",
-  "audio/mp4",
-  "audio/wav",
-  "audio/aac",
-  "audio/ogg",
-  "audio/flac",
-  "video/quicktime",
-  "video/mp4",
-]);
-const SVG_TYPE = "image/svg+xml";
 
 interface WebMediaFile {
   name: string;
@@ -66,7 +54,9 @@ export function createWebAttachmentMedia(
     revoke: (url) => URL.revokeObjectURL(url),
   },
   copies?: () => boolean | undefined,
+  mediaBytes = WEB_MEDIA_BYTES,
 ): WebAttachmentMedia {
+  const cacheBytes = mediaBytes + CACHE_BYTES;
   const entries = new Map<string, Entry>();
   const [shown, setShown] = createStore<Record<string, string>>({});
   const loading = new Map<string, Promise<boolean>>();
@@ -97,7 +87,7 @@ export function createWebAttachmentMedia(
     setShown((urlsByKey) => {
       urlsByKey[key] = entry.url;
       for (const [oldKey, old] of entries) {
-        if (total <= CACHE_BYTES || oldKey === key) break;
+        if (total <= cacheBytes || oldKey === key) break;
         entries.delete(oldKey);
         delete urlsByKey[oldKey];
         total -= old.bytes;
@@ -111,12 +101,12 @@ export function createWebAttachmentMedia(
   const entryFor = (attachment: AttachmentSummary, type: string, bytes: Uint8Array<ArrayBuffer>): Entry => {
     const blob = new Blob([bytes], { type });
     const base = { name: attachment.name, blob, bytes: bytes.byteLength };
-    return type === SVG_TYPE
-      ? { ...base, url: `data:${SVG_TYPE};base64,${bytesToBase64(bytes)}`, object: false }
+    return type === SVG_MIME_TYPE
+      ? { ...base, url: `data:${SVG_MIME_TYPE};base64,${bytesToBase64(bytes)}`, object: false }
       : { ...base, url: urls.create(blob), object: true };
   };
   const limitFor = (type: string, size: "thumbnail" | "generated") =>
-    playableMediaKind(type) ? WEB_MEDIA_BYTES : size === "generated" ? WEB_GENERATED_IMAGE_BYTES : WEB_THUMBNAIL_BYTES;
+    playableMediaKind(type) ? mediaBytes : size === "generated" ? WEB_GENERATED_IMAGE_BYTES : WEB_THUMBNAIL_BYTES;
 
   async function download(attachment: AttachmentSummary, type: string, limit: number, key: string, copy = false) {
     const started = generation;
@@ -129,7 +119,7 @@ export function createWebAttachmentMedia(
             : await remote.download(attachment.id);
         const bytes = base64ToBytes(file.base64);
         if (bytes.byteLength > limit || generation !== started) return false;
-        store(key, entryFor(attachment, copy && MEDIA_TYPES.has(file.mimeType) ? file.mimeType : type, bytes));
+        store(key, entryFor(attachment, copy && SHOWN_MEDIA_TYPES.has(file.mimeType) ? file.mimeType : type, bytes));
         return true;
       } catch {
         return false;
@@ -184,7 +174,7 @@ export function createWebAttachmentMedia(
   ): Promise<boolean> => {
     const host = currentHost();
     const key = `${host}:${attachment.id}`;
-    const type = mediaType(attachment);
+    const type = shownMediaType(attachment);
     if (!type) return Promise.resolve(false);
     const limit = limitFor(type, size);
     const whole = () =>
@@ -194,7 +184,7 @@ export function createWebAttachmentMedia(
     if (supported === undefined)
       return whenCopiesKnown().then(() => (disposed ? false : load(attachment, size, copied)));
     if (!supported) return whole();
-    if (entries.has(key) || playableMediaKind(type) || type === SVG_TYPE) return whole();
+    if (entries.has(key) || playableMediaKind(type) || type === SVG_MIME_TYPE) return whole();
     if (attachment.size > limit && !hasCopy(attachment, type)) return Promise.resolve(false);
     const copy = copyKey(host, attachment.id);
     const started = generation;
@@ -205,7 +195,7 @@ export function createWebAttachmentMedia(
   const limits = {
     thumbnailLimit: WEB_THUMBNAIL_BYTES,
     generatedImageLimit: WEB_GENERATED_IMAGE_BYTES,
-    mediaLimit: WEB_MEDIA_BYTES,
+    mediaLimit: mediaBytes,
   };
 
   return {
@@ -215,7 +205,7 @@ export function createWebAttachmentMedia(
     withCopies: {
       ...limits,
       thumbnailLimitFor: (attachment) =>
-        remote.downloadPreview && copies && copies() !== false && hasCopy(attachment, mediaType(attachment))
+        remote.downloadPreview && copies && copies() !== false && hasCopy(attachment, shownMediaType(attachment))
           ? ATTACHMENT_PREVIEW_SOURCE_BYTES
           : WEB_THUMBNAIL_BYTES,
       url: (id) => fullUrl(id) ?? shownUrl(copyKey(hostId(), id)),
@@ -233,7 +223,7 @@ export function createWebAttachmentMedia(
     keep(attachment, bytes) {
       if (disposed) return;
       const key = `${currentHost()}:${attachment.id}`;
-      const type = mediaType(attachment);
+      const type = shownMediaType(attachment);
       if (!type || entries.has(key) || loading.has(key) || bytes.byteLength > limitFor(type, "generated")) return;
       store(key, entryFor(attachment, type, bytes));
     },
@@ -252,10 +242,4 @@ function hasCopy(attachment: AttachmentSummary, type: string | null): boolean {
     attachment.size <= ATTACHMENT_PREVIEW_SOURCE_BYTES &&
     (attachment.width ?? 0) * (attachment.height ?? 0) <= ATTACHMENT_PREVIEW_SOURCE_PIXELS
   );
-}
-
-function mediaType(attachment: AttachmentSummary): string | null {
-  const declared =
-    attachment.mimeType.split(";")[0]?.trim().toLowerCase() || attachmentMimeTypeForName(attachment.name);
-  return MEDIA_TYPES.has(declared) || declared === SVG_TYPE ? declared : null;
 }

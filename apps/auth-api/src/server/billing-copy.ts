@@ -3,10 +3,11 @@ import { type Duration, Effect, Option, Schema } from "effect";
 import type { AccountLive } from "./account-live-object";
 import { setBillingWalletNotice } from "./billing-copy-notice";
 import type { BillingCopyRead, BillingCopySnapshot, BillingWallet } from "./billing-copy-store";
-import { billingD1Mode, positiveSetting } from "./billing-d1";
+import { billingD1Mode } from "./billing-d1";
 import { BillingError } from "./billing-errors";
 import { expiringGrantsSql, welcomeGrantId, welcomeTenthsSql } from "./credit-grants";
 import { availableTenthsSql } from "./credit-spending";
+import { positiveSetting } from "./d1-split-mode";
 import { primaryD1 } from "./observed-d1";
 import { locationTruthAnswerCache } from "./truth-answer-cache";
 import { countTruthLater, sendTruthCounts } from "./truth-counters";
@@ -92,27 +93,13 @@ function truthDatabase(bindings: BillingCopyBindings): D1Database {
   return primaryD1(billing);
 }
 
-function walletOf(row: BillingWallet): BillingWallet {
-  return {
-    balance_tenths: row.balance_tenths,
-    welcome_tenths: row.welcome_tenths,
-    expiring_tenths: row.expiring_tenths,
-    expiring_at: row.expiring_at,
-    welcome_issued: row.welcome_issued,
-  };
-}
-
 function readTruth(bindings: BillingCopyBindings, userId: string): Effect.Effect<BillingCopySnapshot, CopyFailure> {
   return Effect.suspend(() => {
     const readAt = Date.now();
     return Effect.tryPromise({
       try: () => personalWalletStatement(truthDatabase(bindings), userId, readAt).first<BillingWallet>(),
       catch: () => "truth" as const,
-    }).pipe(
-      Effect.flatMap((row) =>
-        row ? Effect.succeed({ readAt, wallet: walletOf(row) }) : Effect.fail("truth" as const),
-      ),
-    );
+    }).pipe(Effect.flatMap((row) => (row ? Effect.succeed({ readAt, wallet: row }) : Effect.fail("truth" as const))));
   });
 }
 
@@ -124,6 +111,18 @@ function objectCall<A>(operation: () => Promise<A>, limit: Duration.Input): Effe
   return Effect.tryPromise({ try: operation, catch: () => "object" as const }).pipe(
     Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.fail("timeout" as const) }),
   );
+}
+
+function readObject(namespace: DurableObjectNamespace<AccountLive>, userId: string, now: number) {
+  return objectCall(
+    () =>
+      copyObject(namespace, userId).billingCopyRead({
+        now,
+        maxAgeMs: BILLING_COPY_MAX_AGE_MS,
+        changedAt: changes.get(userId) ?? null,
+      }),
+    READ_CALL_LIMIT,
+  ).pipe(Effect.option);
 }
 
 function countNow(bindings: BillingCopyBindings, now: number, kinds: readonly string[]): Effect.Effect<void> {
@@ -315,15 +314,7 @@ const compareCopy = Effect.fn("BillingCopy.compare")(function* (
   const truth = yield* readTruth(bindings, userId).pipe(Effect.option);
   if (Option.isNone(truth)) return yield* countLater(bindings, Date.now(), "billing.compare.truth_failed");
   const now = Date.now();
-  const copy = yield* objectCall(
-    () =>
-      copyObject(namespace, userId).billingCopyRead({
-        now,
-        maxAgeMs: BILLING_COPY_MAX_AGE_MS,
-        changedAt: changes.get(userId) ?? null,
-      }),
-    READ_CALL_LIMIT,
-  ).pipe(Effect.option);
+  const copy = yield* readObject(namespace, userId, now);
   if (Option.isNone(copy)) return yield* countNow(bindings, now, ["billing.compare.object_failed"]);
   const answer: BillingCopyRead = copy.value;
   if (answer.state !== "valid" || answer.wallet === null || answer.readAt === null) {
@@ -335,15 +326,7 @@ const compareCopy = Effect.fn("BillingCopy.compare")(function* (
   if (fields.length === 0) return yield* countLater(bindings, now, "billing.compare.same");
   yield* Effect.sleep(RACE_RECHECK);
   const recheckAt = Date.now();
-  const again = yield* objectCall(
-    () =>
-      copyObject(namespace, userId).billingCopyRead({
-        now: recheckAt,
-        maxAgeMs: BILLING_COPY_MAX_AGE_MS,
-        changedAt: changes.get(userId) ?? null,
-      }),
-    READ_CALL_LIMIT,
-  ).pipe(Effect.option);
+  const again = yield* readObject(namespace, userId, recheckAt);
   if (Option.isNone(again)) {
     yield* countNow(bindings, now, ["billing.compare.unchecked"]);
     return yield* syncCopy(bindings, namespace, userId, truth.value).pipe(Effect.ignore);
@@ -385,15 +368,7 @@ const readCopy = Effect.fn("BillingCopy.read")(function* (
   userId: string,
   now: number,
 ) {
-  const answered = yield* objectCall(
-    () =>
-      copyObject(namespace, userId).billingCopyRead({
-        now,
-        maxAgeMs: BILLING_COPY_MAX_AGE_MS,
-        changedAt: changes.get(userId) ?? null,
-      }),
-    READ_CALL_LIMIT,
-  ).pipe(Effect.option);
+  const answered = yield* readObject(namespace, userId, now);
   if (Option.isNone(answered)) {
     yield* countLater(bindings, now, "billing.read.object_failed");
     return yield* cachedAnswer(bindings, userId, now);

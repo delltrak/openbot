@@ -1,4 +1,5 @@
 import {
+  GITHUB_CONNECTOR_MCP_SERVER_ID,
   type GitHubConnectorAccount,
   githubConnectorAccountsState,
   type HostGitHubConnectorStatus,
@@ -10,8 +11,10 @@ import { router } from "expo-router";
 import { openBrowserAsync } from "expo-web-browser";
 import { Typography } from "heroui-native";
 import { ConnectorError, ConnectorHeader, ConnectorLoading } from "@/features/servers/components/connector-header";
+import { useMcpAgentsSummary } from "@/features/servers/components/mcp-access-section";
 import { TrailingValue } from "@/features/servers/components/trailing-value";
 import { platformPage } from "@/features/servers/model/connectors";
+import { useMcpAccess } from "@/features/servers/model/use-mcp-access";
 import { useConnectorAction, useGitHubRepositories } from "@/features/servers/model/use-server-connectors";
 import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { useMobileWorkspaceActions } from "@/features/workspace/context/mobile-workspace-context";
@@ -26,6 +29,28 @@ const STATUS_KEYS = {
   expired: "mobile.server.connectors.statusExpired",
 } as const;
 
+function GitHubAgentsSection({ serverId }: { serverId: string }) {
+  const { t } = useText();
+  const { snapshot, entry } = useMcpAccess(serverId, GITHUB_CONNECTOR_MCP_SERVER_ID);
+  const summary = useMcpAgentsSummary(serverId, entry);
+  if (!snapshot.data?.servers?.[GITHUB_CONNECTOR_MCP_SERVER_ID]) return null;
+  return (
+    <SettingsSection footer={t("mobile.server.connectors.github.agentsFooter")}>
+      <SettingsRow
+        value={summary}
+        onPress={() =>
+          router.push({
+            pathname: "/server-settings/mcp-server-agents",
+            params: { serverId, mcpServerId: GITHUB_CONNECTOR_MCP_SERVER_ID },
+          })
+        }
+      >
+        <Typography.Paragraph>{t("mobile.server.mcp.access.agents")}</Typography.Paragraph>
+      </SettingsRow>
+    </SettingsSection>
+  );
+}
+
 async function openGitHub(address: string | null): Promise<void> {
   const page = platformPage("github", address);
   if (!page) throw new Error(currentText().t("mobile.server.connectors.openFailed"));
@@ -39,7 +64,7 @@ export function GitHubConnectorPage({
   server: MobileServer;
   query: UseQueryResult<HostGitHubConnectorStatus>;
 }) {
-  const { t, format, errorMessage } = useText();
+  const { t, format, errorMessage, sourceText } = useText();
   const { githubConnector, disconnectGitHubAccount } = useMobileWorkspaceActions();
   const action = useConnectorAction(query.refetch);
   const status = query.data;
@@ -59,8 +84,7 @@ export function GitHubConnectorPage({
     });
   const login = status.login ?? "";
   const accounts = status.accounts ?? [];
-  const listsAccounts =
-    status.accounts !== null && accounts.length > 0 && (accountsState === "connected" || accountsState === "expired");
+  const listsAccounts = accounts.length > 0 && (accountsState === "connected" || accountsState === "expired");
   const canAddAccount = listsAccounts && accounts.length < MAX_GITHUB_CONNECTOR_ACCOUNTS;
   const removeAccount = (account: GitHubConnectorAccount) =>
     void action.perform(async () => {
@@ -108,7 +132,11 @@ export function GitHubConnectorPage({
         action.error,
         t("mobile.server.connectors.actionFailed", { name: t("mobile.server.connectors.github.title") }),
       )
-    : (status.error ?? (query.isError ? errorMessage(query.error, t("mobile.server.connectors.readFailed")) : null));
+    : status.error
+      ? sourceText(status.error)
+      : query.isError
+        ? errorMessage(query.error, t("mobile.server.connectors.readFailed"))
+        : null;
 
   return (
     <SettingsContent>
@@ -183,6 +211,9 @@ export function GitHubConnectorPage({
             </SettingsRow>
           ) : null}
         </SettingsSection>
+      ) : null}
+      {accountsState === "connected" || accountsState === "expired" ? (
+        <GitHubAgentsSection serverId={server.id} />
       ) : null}
       {status.state === "connected" ? (
         <>

@@ -4,19 +4,20 @@ import {
   WORKFLOW_TELEGRAM_EVENTS,
   WORKFLOW_TELEGRAM_TEXT_LIMIT,
   WORKFLOW_TELEGRAM_TRIGGER_CHAT,
+  WORKFLOW_UNLINKED_CONNECTION,
   type WorkflowTelegramAction,
   type WorkflowTelegramEmoji,
   type WorkflowTelegramEvent,
 } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
-import { AtSign, CirclePlus, Megaphone, MessageSquare, MessageSquareReply, Zap } from "@openbot/ui";
-import type { JSX } from "@solidjs/web";
+import { AtSign, MessageSquare, Zap } from "@openbot/ui";
 import { Show } from "solid-js";
 import { useText } from "../../text";
 import { TelegramMark } from "../settings/brand-marks";
 import { useBoard } from "./workflow-board";
+import { ACTION_ICONS } from "./workflow-channel-parts";
 import { asString, type Choice, oneOf, useField, useTextField } from "./workflow-node-parts";
-import { InputRow, SettingRow, StaticRow } from "./workflow-setting-rows";
+import { InputRow, SettingRow, SettingsFoot, StaticRow } from "./workflow-setting-rows";
 
 export function TelegramIcon() {
   return <TelegramMark class="wfn-github-mark" />;
@@ -31,12 +32,6 @@ const ACTION_LABEL = {
   post: "workflow.telegram.action.post",
   react: "workflow.telegram.action.react",
 } as const satisfies Record<WorkflowTelegramAction, AppTextKey>;
-
-const ACTION_ICONS: Record<WorkflowTelegramAction, () => JSX.Element> = {
-  reply: () => <MessageSquareReply aria-hidden="true" />,
-  post: () => <Megaphone aria-hidden="true" />,
-  react: () => <CirclePlus aria-hidden="true" />,
-};
 
 const EMOJI_LABEL = {
   "👍": "workflow.telegram.emoji.thumbsUp",
@@ -59,6 +54,7 @@ export const TELEGRAM_TRIGGER_DEFAULTS = { event: "mention", connectionId: "" } 
 
 export function TelegramTriggerRows(props: { id: string; locked: boolean }) {
   const { t } = useText();
+  const board = useBoard();
   const chats = useChats();
   const id = () => props.id;
   const [connectionId, setConnectionId] = useField<string>(
@@ -74,6 +70,13 @@ export function TelegramTriggerRows(props: { id: string; locked: boolean }) {
     oneOf(WORKFLOW_TELEGRAM_EVENTS),
   );
   const [text, setText] = useTextField(id, "text", "");
+  const directNote = () => {
+    if (!board.catalogs().telegramDirect) return false;
+    const chosen = connectionId();
+    if (!chosen) return true;
+    if (chosen === WORKFLOW_UNLINKED_CONNECTION) return false;
+    return (board.catalogs().telegram ?? []).find((chat) => chat.connectionId === chosen)?.direct !== false;
+  };
   return (
     <>
       <SettingRow
@@ -102,6 +105,15 @@ export function TelegramTriggerRows(props: { id: string; locked: boolean }) {
         disabled={props.locked}
         onChange={(value) => setText(value.slice(0, WORKFLOW_TELEGRAM_TEXT_LIMIT))}
       />
+      <Show when={directNote()}>
+        <SettingsFoot>
+          <StaticRow name={t("workflow.telegram.directChat")}>
+            <span>
+              {text().trim() ? t("workflow.telegram.directChatText") : t("workflow.telegram.directChatNoText")}
+            </span>
+          </StaticRow>
+        </SettingsFoot>
+      </Show>
     </>
   );
 }

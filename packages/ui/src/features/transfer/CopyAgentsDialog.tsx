@@ -1,5 +1,5 @@
 import { agentProviderName } from "@openbot/contracts/agent-providers";
-import type { InstanceTransferAgent, InstanceTransferResult } from "@openbot/contracts/ipc";
+import type { InstanceTransferAgent, InstanceTransferCopyStep, InstanceTransferResult } from "@openbot/contracts/ipc";
 import type { ServerAppearance } from "@openbot/contracts/team-protocol/host-appearance-v1";
 import {
   ArrowRight,
@@ -17,17 +17,13 @@ import {
   SelectValue,
   SwitchField,
 } from "@openbot/ui";
-import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { AgentAvatar } from "../agents/AgentAvatar";
+import { agentTint } from "../agents/agent-tint";
+import { ImportNotes, toggled } from "../import/import-parts";
 import { ServerLogo } from "../servers/ServerLogo";
-import {
-  NotMoved,
-  TransferAlert,
-  TransferNotes,
-  TransferUploadProgress,
-  type TransferUploadState,
-} from "./InstanceTransferView";
+import { NotMoved, TransferAlert, TransferUploadProgress, type TransferUploadState } from "./InstanceTransferView";
 
 export type CopyAgentsAgent = Pick<InstanceTransferAgent, "id" | "name" | "avatarSeed" | "avatarHue" | "avatarUrl">;
 
@@ -40,6 +36,10 @@ export interface CopyAgentsServer {
 
 export type CopyAgentsPhase = "idle" | "copying" | "done";
 
+export interface CopyAgentsProgress extends TransferUploadState {
+  step: InstanceTransferCopyStep;
+}
+
 export interface CopyAgentsDialogProps {
   servers: readonly CopyAgentsServer[];
   fromId: string;
@@ -48,9 +48,10 @@ export interface CopyAgentsDialogProps {
   onToChange: (serverId: string) => void;
   fromAgents: readonly CopyAgentsAgent[] | null;
   toAgents: readonly CopyAgentsAgent[] | null;
-  loadError: string | null;
+  fromError: string | null;
+  toError: string | null;
   phase: CopyAgentsPhase;
-  progress?: TransferUploadState | null | undefined;
+  progress?: CopyAgentsProgress | null | undefined;
   result: InstanceTransferResult | null;
   error: string | null;
   includeFiles: boolean;
@@ -85,23 +86,15 @@ export function CopyAgentsDialog(props: CopyAgentsDialogProps) {
   const duplicates = createMemo(() => selected().filter((agent) => takenNames().has(agent.name.toLowerCase())));
   const [confirmingDuplicates, setConfirmingDuplicates] = createSignal(false);
   const startCopy = () => props.onCopy(selected().map((agent) => agent.id));
-  const readingDestination = () => props.toAgents === null && !props.loadError;
+  const loadError = () => props.fromError ?? props.toError;
+  const readingDestination = () => props.toAgents === null && !loadError();
   const busy = () => props.phase === "copying";
-  const uploading = () => (busy() ? props.progress : null);
-  const sendingFile = () => {
-    const progress = uploading();
-    return progress ? progress.sent < progress.total : false;
-  };
+  const copyProgress = () => (busy() ? props.progress : null);
   const done = () => props.phase === "done";
   const from = () => props.servers.find((server) => server.id === props.fromId) ?? null;
   const to = () => props.servers.find((server) => server.id === props.toId) ?? null;
-  const toggle = (agentId: string, include: boolean) => {
-    const next = new Set(excluded());
-    if (include) next.delete(agentId);
-    else next.add(agentId);
-    setExcluded(next);
-  };
   const allChecked = () => agents().length > 0 && selected().length === agents().length;
+  const someChecked = () => !allChecked() && selected().length > 0;
   const doneResult = () => (done() ? props.result : null);
   const doneVariant = () => (props.onOpenServer ? "ghost" : "default");
 
@@ -146,7 +139,7 @@ export function CopyAgentsDialog(props: CopyAgentsDialogProps) {
                     class="storage-rows copy-agents-list"
                     aria-label={t("settings.transfer.copy.agentsOn", { server: from()?.name ?? "" })}
                   >
-                    <Show when={props.fromAgents} fallback={<Loading />}>
+                    <Show when={props.fromAgents} fallback={<NotLoaded failed={Boolean(props.fromError)} />}>
                       <Show when={agents().length > 0} fallback={<Empty />}>
                         <Show when={!query()}>
                           <li>
@@ -154,6 +147,7 @@ export function CopyAgentsDialog(props: CopyAgentsDialogProps) {
                               <Checkbox
                                 id={`${id}-all`}
                                 checked={allChecked()}
+                                mixed={someChecked()}
                                 disabled={busy()}
                                 onChange={(event) =>
                                   setExcluded(
@@ -176,8 +170,11 @@ export function CopyAgentsDialog(props: CopyAgentsDialogProps) {
                                 <Checkbox
                                   id={`${id}-${agent.id}`}
                                   checked={!excluded().has(agent.id)}
+                                  tint={agentTint(agent)}
                                   disabled={busy()}
-                                  onChange={(event) => toggle(agent.id, event.currentTarget.checked)}
+                                  onChange={(event) =>
+                                    setExcluded(toggled(excluded(), agent.id, !event.currentTarget.checked))
+                                  }
                                 />
                                 <AgentName agent={agent} />
                               </label>
@@ -207,7 +204,7 @@ export function CopyAgentsDialog(props: CopyAgentsDialogProps) {
                         class="storage-rows copy-agents-list"
                         aria-label={t("settings.transfer.copy.agentsOn", { server: server().name })}
                       >
-                        <Show when={props.toAgents} fallback={<Loading />}>
+                        <Show when={props.toAgents} fallback={<NotLoaded failed={Boolean(props.toError)} />}>
                           {(toAgents) => (
                             <>
                               <Show when={!done()}>
@@ -251,13 +248,15 @@ export function CopyAgentsDialog(props: CopyAgentsDialogProps) {
                   />
                 </ItemGroup>
               </Show>
-              <Show when={props.loadError}>
+              <Show when={loadError()}>
                 {(message) => <TransferAlert title={t("settings.transfer.copy.loadFailed")} description={message()} />}
               </Show>
               <Show when={props.error}>
                 {(message) => <TransferAlert title={t("settings.transfer.copy.failed")} description={message()} />}
               </Show>
-              <Show when={uploading()}>{(progress) => <TransferUploadProgress progress={progress()} />}</Show>
+              <Show when={copyProgress()}>
+                {(progress) => <CopyProgress progress={progress()} from={from()?.name ?? ""} to={to()?.name ?? ""} />}
+              </Show>
               <Show
                 when={doneResult()}
                 fallback={
@@ -285,9 +284,7 @@ export function CopyAgentsDialog(props: CopyAgentsDialogProps) {
                       type="button"
                       disabled={!to() || selected().length === 0 || readingDestination()}
                       loading={busy()}
-                      loadingLabel={t(
-                        sendingFile() ? "settings.transfer.upload.sending" : "settings.transfer.copy.copying",
-                      )}
+                      loadingLabel={t("settings.transfer.copy.copying")}
                       onClick={() => (duplicates().length > 0 ? setConfirmingDuplicates(true) : startCopy())}
                     >
                       {t("settings.transfer.copy.submit", { count: selected().length })}
@@ -402,9 +399,13 @@ function AgentName(props: { agent: CopyAgentsAgent }) {
   );
 }
 
-function Loading() {
+function NotLoaded(props: { failed: boolean }) {
   const { t } = useText();
-  return <li class="storage-row copy-agents-status">{t("settings.transfer.loading")}</li>;
+  return (
+    <li class="storage-row copy-agents-status">
+      {t(props.failed ? "settings.transfer.copy.loadFailed" : "settings.transfer.loading")}
+    </li>
+  );
 }
 
 function Empty() {
@@ -423,20 +424,68 @@ function CopyResult(props: { result: InstanceTransferResult; server: string }) {
         {t("settings.transfer.copy.done", { count: props.result.agents.length, server: props.server })}
       </p>
       <Show when={props.result.signIn.length > 0}>
-        <TransferNotes
+        <ImportNotes
           title={t("settings.transfer.result.signIn")}
           notes={props.result.signIn.map((provider) => agentProviderName(provider))}
         />
       </Show>
       <Show when={props.result.skipped.length > 0}>
-        <TransferNotes
+        <ImportNotes
           title={t("settings.transfer.result.notImported")}
           notes={props.result.skipped.map((entry) => `${entry.name}: ${entry.reason}`)}
         />
       </Show>
       <Show when={props.result.warnings.length > 0}>
-        <TransferNotes title={t("settings.transfer.result.warnings")} notes={props.result.warnings} />
+        <ImportNotes title={t("settings.transfer.result.warnings")} notes={props.result.warnings} />
       </Show>
     </>
+  );
+}
+
+const STALLED_AFTER_MS = 30_000;
+
+const STEP_TEXT = {
+  preparing: "settings.transfer.copy.preparing",
+  downloading: "settings.transfer.copy.downloading",
+  uploading: "settings.transfer.copy.uploading",
+  installing: "settings.transfer.copy.installing",
+} as const;
+
+function createStalled(progress: () => CopyAgentsProgress) {
+  const [stalled, setStalled] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  createEffect(
+    () => `${progress().step}:${progress().sent}`,
+    () => {
+      clearTimeout(timer);
+      setStalled(false);
+      timer = setTimeout(() => setStalled(true), STALLED_AFTER_MS);
+    },
+  );
+  return stalled;
+}
+
+function CopyProgress(props: { progress: CopyAgentsProgress; from: string; to: string }) {
+  const { t } = useText();
+  const moving = () => props.progress.step === "downloading" || props.progress.step === "uploading";
+  const showsBytes = () => moving() && props.progress.total > 0;
+  const stalled = createStalled(() => props.progress);
+  return (
+    <div class="copy-agents-progress">
+      <p class="instance-transfer-upload-status" aria-live="polite">
+        {t(STEP_TEXT[props.progress.step], {
+          server: props.progress.step === "preparing" || props.progress.step === "downloading" ? props.from : props.to,
+        })}
+      </p>
+      <Show when={showsBytes()}>
+        <TransferUploadProgress progress={props.progress} download={props.progress.step === "downloading"} />
+      </Show>
+      <Show when={props.progress.step === "downloading" && stalled() && props.progress.sent < props.progress.total}>
+        <p class="instance-transfer-upload-status" role="status">
+          {t("settings.transfer.copy.stalled")}
+        </p>
+      </Show>
+    </div>
   );
 }

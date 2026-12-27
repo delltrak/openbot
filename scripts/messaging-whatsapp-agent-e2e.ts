@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,13 +7,11 @@ import { parseWhatsAppAgentToken } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
 import { gc } from "bun";
 import { Effect, Result, Schema } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
-import { AgentService } from "../src/backend/agent-service";
-import { AgentStore } from "../src/backend/agent-store";
+import type { AgentService } from "../src/backend/agent-service";
 import { runCauseEffect } from "../src/backend/effect-boundary";
-import { MailboxStore } from "../src/backend/mailbox-store";
+import type { MailboxStore } from "../src/backend/mailbox-store";
 import { messagingIdempotencyKey } from "../src/backend/messaging/messaging-idempotency";
-import { type MessagingCredentials, MessagingService } from "../src/backend/messaging/messaging-service";
+import type { MessagingService } from "../src/backend/messaging/messaging-service";
 import { WHATSAPP_AGENT_LIMITS } from "../src/backend/messaging/whatsapp-agent/whatsapp-agent-api";
 import {
   WHATSAPP_AGENT_CREDENTIAL,
@@ -21,9 +19,10 @@ import {
   whatsAppAgentDriver,
   whatsAppAgentWorkspaceId,
 } from "../src/backend/messaging/whatsapp-agent/whatsapp-agent-driver";
-import { OpenBotDatabase } from "../src/backend/openbot-database";
-import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
 import { parseConnectWhatsAppAgentInput } from "../src/main/ipc/messaging-inputs";
+import { type E2eStep, makeStep } from "./e2e-report";
+import { memoryCredentials, withMessaging } from "./messaging-e2e-support";
+import { waitFor } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/messaging-whatsapp-agent-e2e");
 const REPORT = join(OUT, "report.json");
@@ -41,14 +40,7 @@ const PNG = Buffer.from(
   "hex",
 );
 
-interface Step {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-  error?: string;
-}
-
-const report: { steps: Step[]; passed: boolean; unverified: string[] } = {
+const report: { steps: E2eStep[]; passed: boolean; unverified: string[] } = {
   steps: [],
   passed: false,
   unverified: [
@@ -59,27 +51,10 @@ const report: { steps: Step[]; passed: boolean; unverified: string[] } = {
   ],
 };
 
-async function step(name: string, run: () => Promise<unknown>): Promise<void> {
-  const entry: Step = { name, passed: false };
-  report.steps.push(entry);
-  try {
-    entry.detail = await run();
-    entry.passed = true;
-  } catch (error) {
-    entry.error = error instanceof Error ? error.message : String(error);
-    throw error;
-  }
-}
+const step = makeStep(report.steps, { log: false });
 
-async function until<T>(read: () => T | null | undefined | false, label: string, timeoutMs = 15_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out: ${label}.`);
-    await new Promise((resume) => setTimeout(resume, 25));
-  }
-}
+const until = <T>(read: () => T | null | undefined | false, label: string, timeoutMs = 15_000): Promise<T> =>
+  waitFor(label, read, timeoutMs);
 
 interface FakeInbound {
   from: string;
@@ -99,7 +74,7 @@ const SentMessage = Schema.Struct({
   to: Schema.String,
   type: Schema.String,
   text: Schema.optional(Schema.Struct({ body: Schema.String })),
-  image: Schema.optional(Schema.Struct({ id: Schema.String })),
+  image: Schema.optional(Schema.Struct({ id: Schema.String, caption: Schema.optional(Schema.String) })),
 });
 type SentMessage = typeof SentMessage.Type;
 const decodeSent = Schema.decodeUnknownSync(SentMessage);
@@ -112,21 +87,23 @@ const StatusUpdate = Schema.Struct({
 type StatusUpdate = typeof StatusUpdate.Type;
 const decodeStatus = Schema.decodeUnknownSync(StatusUpdate);
 
-const PostArgs = Schema.Struct({
-  place: Schema.String,
-  text: Schema.String,
-  files: Schema.optional(Schema.Array(Schema.String)),
-});
-type PostArgs = typeof PostArgs.Type;
+interface PostArgs {
+  place: string;
+  text: string;
+  files?: string[];
+}
 
 class FakeAgentPlatform {
   readonly entries: Entry[] = [];
   readonly sent: SentMessage[] = [];
   readonly statuses: StatusUpdate[] = [];
   readonly media = new Map<string, { bytes: Uint8Array; mimeType: string }>();
-  readonly polls: Array<{ offset: string | null; at: number }> = [];
+  readonly polls: Array<{ offset: string | null }> = [];
   readonly contentAuth: string[] = [];
   token = TOKEN;
+  refuseUploads: number | null = null;
+  refuseMedia = false;
+  mediaGate: Promise<void> | null = null;
   #nextOffset = 1_000;
   #waiters = new Set<() => void>();
   #pollId = 0;
@@ -171,6 +148,7 @@ class FakeAgentPlatform {
     if (url.pathname.startsWith("/content/")) {
       this.contentAuth.push(request.headers.get("authorization") ?? "");
       if (request.headers.get("authorization") !== `Bearer ${this.token}`) return error(401, 190);
+      await this.mediaGate;
       const media = this.media.get(url.pathname.slice("/content/".length));
       return media
         ? new Response(Buffer.from(media.bytes), { headers: { "content-type": media.mimeType } })
@@ -185,6 +163,7 @@ class FakeAgentPlatform {
       const body = decodeSent(await request.json());
       if (body.to !== OWNER) return error(403, 131_005);
       if (body.text && body.text.body.length > WHATSAPP_AGENT_LIMITS.text) return error(400, 100);
+      if (this.refuseMedia && body.type !== "text") return error(400, 131_053);
       this.sent.push(body);
       const id = `wamid.out-${this.sent.length}`;
       return Response.json({
@@ -198,6 +177,7 @@ class FakeAgentPlatform {
       return Response.json({ success: true });
     }
     if (url.pathname === "/agent/v1/media" && request.method === "POST") {
+      if (this.refuseUploads !== null) return error(this.refuseUploads, 131_053);
       const form = await request.formData();
       const file = form.get("file");
       if (!(file instanceof Blob) || form.get("messaging_product") !== "whatsapp") return error(400, 131_009);
@@ -237,7 +217,7 @@ class FakeAgentPlatform {
     this.#pollId += 1;
     const pollId = this.#pollId;
     const raw = url.searchParams.get("offset");
-    this.polls.push({ offset: raw, at: Date.now() });
+    this.polls.push({ offset: raw });
     const timeout = Math.min(25, Math.max(0, Number(url.searchParams.get("timeout") ?? 15)));
     const offset = raw === null ? this.#nextOffset : Math.max(0, Number(raw));
     const deadline = Date.now() + timeout * 1_000;
@@ -292,88 +272,25 @@ function error(status: number, code: number): Response {
   );
 }
 
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-function memoryCredentials(): MessagingCredentials {
-  const values = new Map<string, Record<string, string>>();
-  return {
-    keys: () => [...values.keys()],
-    status: (connectionId) => (values.has(connectionId) ? "saved" : "missing"),
-    get: (connectionId) => values.get(connectionId) ?? null,
-    set: (connectionId, value) => Effect.sync(() => void values.set(connectionId, value)),
-    clear: (connectionId) => Effect.sync(() => void values.delete(connectionId)),
-    retain: (connectionIds) =>
-      Effect.sync(() => {
-        for (const key of values.keys()) if (!connectionIds.has(key)) values.delete(key);
-      }),
-  };
-}
-
 const platform = new FakeAgentPlatform();
 const credentials = memoryCredentials();
 
-interface Booted {
-  agents: AgentService;
-  messaging: MessagingService;
-  mailbox: MailboxStore;
-}
-
-async function boot<T>(use: (services: Booted) => Promise<T>): Promise<T> {
-  const database = new OpenBotDatabase(userData);
-  const store = new AgentStore(userData, home, database);
-  const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
-  const sidebar = new SidebarLayoutStore(join(userData, "sidebar-layout.json"));
-  await runCauseEffect(sidebar.initialize());
-  await runCauseEffect(store.initialize());
-  await runCauseEffect(mailbox.initialize());
-  const agents = new AgentService({ store, mailbox, browser, sidebarLayout: sidebar });
+async function boot<T>(
+  use: (services: { agents: AgentService; messaging: MessagingService; mailbox: MailboxStore }) => Promise<T>,
+): Promise<T> {
   const runtime = new WhatsAppAgentRuntime({ origin: platform.origin });
-  const messaging = new MessagingService({
-    threads: agents.messaging,
-    agents: {
-      listAgents: () => agents.listAgents(),
-      respondToApproval: (input) => agents.respondToApproval(input),
-      approvalExecutionThreadId: (requestId) => agents.approvalExecutionThreadId(requestId),
-      onEvent: () => () => {},
-      createAgentProfile: (input) => agents.createAgentProfile(input),
-      createMemory: (input) => agents.createMemory(input),
-      ensureDeletable: (agentId) => agents.ensureAgentDeletable(agentId),
-      deleteAgent: (agentId) => agents.deleteAgent(agentId),
-      sidebarChatIds: () => agents.sidebarChatIds(),
-    },
-    credentials,
-    drivers: [whatsAppAgentDriver({ runtime })],
-    downloadsRoot: join(userData, "messaging-downloads"),
-    whatsappAgent: runtime,
-    sidebar,
-  });
-  await runCauseEffect(messaging.start());
   try {
-    return await use({ agents, messaging, mailbox });
+    return await withMessaging(
+      { userData, home },
+      (_threads, agents) => ({
+        threads: agents.messaging,
+        credentials,
+        drivers: [whatsAppAgentDriver({ runtime })],
+        whatsappAgent: runtime,
+      }),
+      use,
+    );
   } finally {
-    await runCauseEffect(messaging.stop());
-    await runCauseEffect(agents.stop());
-    database.close();
     gc(true);
   }
 }
@@ -516,6 +433,7 @@ try {
       assert.ok(prompt.includes("Message from the OpenBot user"), "The prompt does not say the user wrote it.");
       assert.ok(prompt.includes("WhatsApp agent"), "The prompt does not name the WhatsApp agent chat.");
       assert.ok(!prompt.includes("This person is not the OpenBot user"), "The prompt treats the owner as a stranger.");
+      assert.ok(!prompt.includes("OpenBot cannot confirm"), "The prompt doubts the owner in their own chat (#38442).");
       const saved = credentials.get(connectionId(agents));
       assert.equal(saved?.whatsappAgentOwnerId, OWNER, "The owner id is not saved for later posts.");
       return { agentId: link.agentId, offset: saved?.whatsappAgentOffset };
@@ -547,6 +465,66 @@ try {
       const mediaId = image.image?.id ?? "";
       assert.deepEqual(Buffer.from(platform.media.get(mediaId)?.bytes ?? []), PNG, "The uploaded bytes changed.");
       return { mediaId, messages: platform.sent.slice(sent).map((entry) => entry.type) };
+    });
+
+    await step("files: a workflow output keeps its text when WhatsApp refuses the picture (#16983)", async () => {
+      const path = join(root, "menu.png");
+      writeFileSync(path, PNG);
+      const results: Record<string, string[]> = {};
+      const deliver = async (label: string) => {
+        const from = platform.sent.length;
+        const answer = await runCauseEffect(
+          agents.messaging.deliver(connectionId(agents), OWNER, `Menu: ${label}`, [
+            { name: "menu.png", path, mimeType: "image/png" },
+          ]),
+        );
+        results[label] = platform.sent.slice(from).map((entry) => entry.type);
+        return { answer, sent: platform.sent.slice(from) };
+      };
+      try {
+        for (const status of [400, 503]) {
+          platform.refuseUploads = status;
+          const { answer, sent } = await deliver(`upload ${status}`);
+          assert.ok("posted" in answer, JSON.stringify(answer));
+          assert.deepEqual(answer.skippedFiles, ["menu.png"]);
+          assert.deepEqual(
+            sent.map((entry) => entry.text?.body),
+            [`Menu: upload ${status}`],
+          );
+        }
+        platform.refuseUploads = null;
+        platform.refuseMedia = true;
+        const refused = await deliver("message 400");
+        assert.ok("posted" in refused.answer, JSON.stringify(refused.answer));
+        assert.deepEqual(refused.answer.skippedFiles, ["menu.png"]);
+        assert.deepEqual(
+          refused.sent.map((entry) => entry.text?.body),
+          ["Menu: message 400"],
+        );
+      } finally {
+        platform.refuseUploads = null;
+        platform.refuseMedia = false;
+      }
+      const accepted = await deliver("accepted");
+      assert.deepEqual(
+        accepted.sent.map((entry) => entry.image?.caption),
+        ["Menu: accepted"],
+      );
+      return results;
+    });
+
+    await step("files: a file over the WhatsApp limit refuses the post before any part is sent", async () => {
+      const path = join(root, "archive.zip");
+      writeFileSync(path, "");
+      truncateSync(path, WHATSAPP_AGENT_LIMITS.fileBytes + 1);
+      const sent = platform.sent.length;
+      const result = await post(agents, muse, { place: OWNER, text: "Here is the archive", files: [path] }, [
+        { name: "archive.zip", path, mimeType: "application/zip" },
+      ]);
+      assert.equal(result.success, false, result.text);
+      assert.match(result.text, /archive\.zip: It is larger than 16 MB, the limit for one file/);
+      assert.equal(platform.sent.length, sent, "A part of the post was sent.");
+      return { error: result.text };
     });
 
     await step("inbound file: a voice note is downloaded with the key and given to the agent", async () => {
@@ -585,7 +563,7 @@ try {
 
     await step("burst: a third message while two wait joins the waiting request, not silence (#26353)", async () => {
       clearQueue(agents, mailbox);
-      const sent = platform.sent.length;
+      const sent = platform.textsToOwner().length;
       platform.text("wamid.busy-1", "first quick message");
       platform.text("wamid.busy-2", "second quick message");
       await until(
@@ -685,6 +663,80 @@ try {
       await runCauseEffect(messaging.connectWhatsAppAgent({ token: ROTATED, agentId: muse, replaceWorkspaceId: null }));
       assert.equal(messaging.whatsappAgentOverview().connections.length, 1, "The same key made a second row.");
       return { rows: rows.length };
+    });
+  });
+
+  await step("other agent: the same key with another agent sends the next message to it (#30283)", async () => {
+    await boot(async ({ agents, messaging, mailbox }) => {
+      clearQueue(agents, mailbox);
+      const id = connectionId(agents);
+      const before = agents.messaging.store.linkByKey(id, OWNER, "dm");
+      assert.equal(before?.agentId, muse, "The chat was not with the first agent.");
+      const nova = await runCauseEffect(
+        agents.createAgentProfile({ name: "Nova", description: "Answers next.", avatarSeed: "nova", avatarHue: null }),
+      );
+      await runCauseEffect(
+        messaging.connectWhatsAppAgent({ token: ROTATED, agentId: nova.id, replaceWorkspaceId: null }),
+      );
+      await until(() => connected(messaging), "connected with the other agent");
+      assert.equal(connectionId(agents), id, "The same key made a new row.");
+      platform.text("wamid.after-other-agent", "Who answers now?");
+      await until(() => received(agents, "wamid.after-other-agent"), "the message after the agent change");
+      const after = agents.messaging.store.linkByKey(id, OWNER, "dm");
+      assert.equal(after?.agentId, nova.id, "The message still went to the earlier agent.");
+      assert.notEqual(after?.threadId, before?.threadId, "The other agent got the earlier agent's conversation.");
+      const kept = before ? agents.messaging.store.link(before.linkId) : null;
+      assert.equal(kept?.agentId, muse, "The earlier agent lost its conversation.");
+      assert.equal(kept?.threadId, before?.threadId);
+      clearQueue(agents, mailbox);
+      await runCauseEffect(
+        messaging.connectWhatsAppAgent({ token: ROTATED, agentId: nova.id, replaceWorkspaceId: null }),
+      );
+      await until(() => connected(messaging), "connected again with the same agent");
+      platform.text("wamid.same-agent-again", "Still you?");
+      await until(() => received(agents, "wamid.same-agent-again"), "the message after the same agent again");
+      assert.equal(
+        agents.messaging.store.linkByKey(id, OWNER, "dm")?.linkId,
+        after?.linkId,
+        "Connecting again with the same agent started a new conversation.",
+      );
+      clearQueue(agents, mailbox);
+      return { earlier: before?.threadId, next: after?.threadId };
+    });
+  });
+
+  await step("other agent during a download: the message goes to the agent that was selected meanwhile", async () => {
+    await boot(async ({ agents, messaging, mailbox }) => {
+      await until(() => connected(messaging), "connected before the download");
+      clearQueue(agents, mailbox);
+      const id = connectionId(agents);
+      const before = agents.messaging.store.linkByKey(id, OWNER, "dm");
+      assert.ok(before && before.agentId !== muse, "The chat was not with the other agent.");
+      const gate = Promise.withResolvers<void>();
+      platform.mediaGate = gate.promise;
+      const downloads = platform.contentAuth.length;
+      platform.receive({
+        from: OWNER,
+        id: "wamid.voice-during-change",
+        timestamp: String(Math.floor(Date.now() / 1_000)),
+        type: "audio",
+        audio: {
+          id: platform.addMedia(Buffer.from("OggS-slow-voice"), "audio/ogg"),
+          mime_type: "audio/ogg; codecs=opus",
+          sha256: "x",
+          voice: true,
+        },
+      });
+      await until(() => platform.contentAuth.length > downloads, "the start of the download");
+      await runCauseEffect(messaging.connectWhatsAppAgent({ token: ROTATED, agentId: muse, replaceWorkspaceId: null }));
+      gate.resolve();
+      platform.mediaGate = null;
+      await until(() => received(agents, "wamid.voice-during-change"), "the voice note after the agent change");
+      const after = agents.messaging.store.linkByKey(id, OWNER, "dm");
+      assert.equal(after?.agentId, muse, "The download put the earlier agent back on the chat.");
+      assert.equal(agents.messaging.store.link(before.linkId)?.agentId, before.agentId);
+      clearQueue(agents, mailbox);
+      return { earlier: before.agentId, next: after?.agentId };
     });
   });
 

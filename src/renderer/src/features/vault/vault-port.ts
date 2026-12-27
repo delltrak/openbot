@@ -5,6 +5,7 @@ import type {
   VaultState,
   VaultTwoStepCodes,
 } from "@openbot/contracts/ipc";
+import { onServerReconnect } from "../../server-reconnect";
 
 export interface VaultCalls {
   list(): Promise<VaultState>;
@@ -37,11 +38,11 @@ export function remoteVaultCalls(
   calls: Omit<VaultCalls, "onChanged">,
   changes: (read: () => void) => () => void,
 ): VaultCalls {
-  let generation = 0;
+  let changed = 0;
   const change =
     <A extends unknown[], R>(call: (...args: A) => Promise<R>) =>
     (...args: A) => {
-      generation++;
+      changed++;
       return call(...args);
     };
   return {
@@ -50,16 +51,19 @@ export function remoteVaultCalls(
     remove: change(calls.remove),
     reset: change(calls.reset),
     ...(calls.importCsv ? { importCsv: change(calls.importCsv) } : {}),
-    onChanged: (listener) =>
-      changes(() => {
-        const current = ++generation;
+    onChanged: (listener) => {
+      let latestRead = 0;
+      return changes(() => {
+        const read = ++latestRead;
+        const changedBefore = changed;
         calls.list().then(
           (state) => {
-            if (current === generation) listener(state);
+            if (read === latestRead && changedBefore === changed) listener(state);
           },
           () => {},
         );
-      }),
+      });
+    },
   };
 }
 
@@ -80,12 +84,7 @@ export function hostVaultCalls(serverId: string, importable: boolean): VaultCall
       const unsubscribe = window.openbot.agent.onScopedEvent((scoped) => {
         if (scoped.serverId === serverId && scoped.event.type === "vault-changed") read();
       });
-      let online = true;
-      const reconnect = window.openbot.servers.onEvent((servers) => {
-        const now = servers.some((server) => server.id === serverId && server.state === "online");
-        if (now && !online) read();
-        online = now;
-      });
+      const reconnect = onServerReconnect(serverId, read);
       return () => {
         unsubscribe();
         reconnect();

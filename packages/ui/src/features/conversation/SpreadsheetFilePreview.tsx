@@ -1,4 +1,3 @@
-import type { SpreadsheetCellValue } from "@openbot/contracts/ipc";
 import { OfficePreviewTooLargeError } from "@openbot/contracts/office-zip";
 import {
   parseSpreadsheet,
@@ -13,28 +12,16 @@ import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, flush, onCleanup, Show, untrack } from "solid-js";
 import {
   type OpenSpreadsheetCanvas,
-  type SpreadsheetCanvasHandle,
   SpreadsheetCanvasView,
+  type SpreadsheetCellEditing,
+  type SpreadsheetCellRef,
 } from "./SpreadsheetCanvasView";
 
-export type { OpenSpreadsheetCanvas, SpreadsheetCanvasHandle };
-
-export interface SpreadsheetCellRef {
-  sheet: string;
-  row: number;
-  column: number;
-}
-
-export interface SpreadsheetCellEditing {
-  read: (cell: SpreadsheetCellRef) => Promise<SpreadsheetCellValue>;
-  save: (cell: SpreadsheetCellRef, input: string) => Promise<void>;
-}
+export type { OpenSpreadsheetCanvas, SpreadsheetCellEditing };
 
 export interface SpreadsheetFilePreviewProps {
   bytes: Uint8Array | null;
   fileKey?: string | undefined;
-  loading?: boolean;
-  error?: string | null;
   class?: string;
   editing?: SpreadsheetCellEditing | undefined;
   openCanvas?: OpenSpreadsheetCanvas | undefined;
@@ -341,12 +328,12 @@ export function SpreadsheetFilePreview(props: SpreadsheetFilePreviewProps) {
     },
   );
   const canvasInput = createMemo(() =>
-    !props.loading && !props.error && props.bytes !== null && props.openCanvas !== undefined && !canvasFailed()
+    props.bytes !== null && props.openCanvas !== undefined && !canvasFailed()
       ? { bytes: props.bytes, openCanvas: props.openCanvas }
       : null,
   );
   const read = createMemo(() => {
-    if (canvasInput() || props.loading || props.error || !props.bytes) return null;
+    if (canvasInput() || !props.bytes) return null;
     try {
       return { workbook: parseSpreadsheet(props.bytes, format), tooLarge: false };
     } catch (error) {
@@ -370,11 +357,7 @@ export function SpreadsheetFilePreview(props: SpreadsheetFilePreviewProps) {
         fallback={
           <Show
             when={parsed()}
-            fallback={
-              <pre class="file-preview-spreadsheet-status">
-                {props.loading ? t("common.loading") : (props.error ?? parseError() ?? t("preview.unavailable"))}
-              </pre>
-            }
+            fallback={<pre class="file-preview-spreadsheet-status">{parseError() ?? t("preview.unavailable")}</pre>}
           >
             {(workbook) => {
               const [activeSheet, setActiveSheet] = createSignal(0);

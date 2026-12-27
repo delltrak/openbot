@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { devServerCommand, devServerEnvironment } from "./dev-server-command";
 import {
   developmentChildEnvironment,
   developmentSettingsForService,
@@ -8,14 +9,13 @@ import {
   loadTestDeploymentEnvironment,
   requireDevelopmentValues,
 } from "./development-environment";
-import { resolvePackageBin } from "./package-bin";
 
 const projectRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 async function main(): Promise<void> {
   const [mode, ...extra] = process.argv.slice(2).filter((argument) => argument !== "--");
-  if (!mode || !["api", "remote", "stripe", "stripe-e2e", "deploy-test"].includes(mode)) {
-    throw new Error("Choose api, remote, stripe, stripe-e2e, or deploy-test.");
+  if (!mode || !["api", "remote", "stripe", "deploy-test"].includes(mode)) {
+    throw new Error("Choose api, remote, stripe, or deploy-test.");
   }
   const environment =
     mode === "deploy-test"
@@ -25,8 +25,7 @@ async function main(): Promise<void> {
   let args: string[];
   let cwd = projectRoot;
   if (mode === "api") {
-    executable = resolvePackageBin(projectRoot, "vite");
-    args = ["dev", ...extra];
+    ({ executable, args } = devServerCommand(projectRoot, "vite", ["dev", ...extra]));
     cwd = join(projectRoot, "apps/auth-api");
   } else if (mode === "remote") {
     args = ["run", "--cwd", join(projectRoot, "remote/api"), "dev", ...extra];
@@ -34,17 +33,16 @@ async function main(): Promise<void> {
     args = [join(projectRoot, "scripts/deploy-auth-api.ts"), "--env", "test", ...extra];
   } else {
     requireDevelopmentValues(environment, ["STRIPE_SECRET_KEY"]);
-    args = [
-      join(projectRoot, mode === "stripe" ? "scripts/stripe-bootstrap.ts" : "scripts/stripe-flows-e2e.ts"),
-      ...extra,
-    ];
+    args = [join(projectRoot, "scripts/stripe-bootstrap.ts"), ...extra];
   }
   const child = spawn(executable, args, {
     cwd,
     env:
-      mode === "api" || mode === "remote"
-        ? developmentChildEnvironment({ ...developmentSettingsForService(environment, mode), ...process.env }, mode)
-        : environment,
+      mode === "api"
+        ? devServerEnvironment(serviceEnvironment(environment, mode))
+        : mode === "remote"
+          ? serviceEnvironment(environment, mode)
+          : environment,
     stdio: "inherit",
   });
   const terminate = () => child.kill("SIGTERM");
@@ -59,6 +57,13 @@ async function main(): Promise<void> {
     process.removeListener("SIGTERM", terminate);
     process.exitCode = code ?? (signal ? 1 : 0);
   });
+}
+
+function serviceEnvironment(environment: NodeJS.ProcessEnv, service: "api" | "remote"): NodeJS.ProcessEnv {
+  return developmentChildEnvironment(
+    { ...developmentSettingsForService(environment, service), ...process.env },
+    service,
+  );
 }
 
 if (import.meta.main) {

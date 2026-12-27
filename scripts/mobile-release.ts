@@ -35,6 +35,7 @@ import {
   SKIPPED,
 } from "./release-notes";
 
+const RELEASE_WORKFLOW = "release-mobile.yml";
 const BOLD = (text: string) => `\u001b[1m${text}\u001b[22m`;
 const DIM = (text: string) => `\u001b[2m${text}\u001b[22m`;
 
@@ -80,10 +81,10 @@ async function confirm(question: string): Promise<boolean> {
   return (await choose(question, numbered([{ label: "Yes", value: true }], "No"))) === true;
 }
 
-function storeChoices(stores: readonly MobileStore[] = MOBILE_STORES): { label: string; value: MobileStore[] }[] {
+function storeChoices(): { label: string; value: MobileStore[] }[] {
   return [
-    ...stores.map((store) => ({ label: MOBILE_STORE_NAMES[store], value: [store] })),
-    ...(stores.length > 1 ? [{ label: "iOS and Android", value: [...stores] }] : []),
+    ...MOBILE_STORES.map((store) => ({ label: MOBILE_STORE_NAMES[store], value: [store] })),
+    { label: "iOS and Android", value: [...MOBILE_STORES] },
   ];
 }
 
@@ -109,13 +110,13 @@ async function overview(): Promise<void> {
   if (tags === undefined) process.stdout.write(DIM("  Could not read the post tags: run gh auth login.\n"));
 }
 
-async function onBranch(name: string, step: (branch: string) => Promise<string | undefined>): Promise<void> {
+async function onBranch(name: string, step: () => Promise<string | undefined>): Promise<void> {
   assertCleanTree();
   const original = run("git", ["branch", "--show-current"]);
   const branch = startBranch(name);
   let url: string | undefined;
   try {
-    url = await step(branch);
+    url = await step();
   } finally {
     const committed = run("git", ["rev-parse", "HEAD"]) !== run("git", ["rev-parse", "origin/main"]);
     if (run("git", ["status", "--porcelain"]) === "") {
@@ -193,11 +194,13 @@ async function build(): Promise<void> {
   process.stdout.write(`\nmain on GitHub has version ${BOLD(String(remote?.expo?.version))}.\n`);
   const stores = await choose("Build and send to the stores", numbered(storeChoices()));
   if (stores === undefined) return;
-  for (const store of stores) {
-    const workflow = store === "ios" ? "release-ios.yml" : "release-android.yml";
-    run("gh", ["workflow", "run", workflow, "--ref", "main"]);
-    process.stdout.write(`Started ${workflow}. Follow it with: gh run list --workflow ${workflow}\n`);
-  }
+  const platform = stores.length > 1 ? "both" : (stores[0] ?? "both");
+  const version = String(remote?.expo?.version);
+  const fields = [`platform=${platform}`, `expect_version=${version}`];
+  run("gh", ["workflow", "run", RELEASE_WORKFLOW, "--ref", "main", ...fields.flatMap((field) => ["-f", field])]);
+  process.stdout.write(
+    `Started ${RELEASE_WORKFLOW} for ${platform}. Follow it with: gh run list --workflow ${RELEASE_WORKFLOW}\n`,
+  );
 }
 
 function editHighlights(version: string): void {
@@ -428,20 +431,9 @@ async function live(): Promise<void> {
 }
 
 if (!process.stdin.isTTY) {
-  process.stderr.write(
-    "bun run mobile:release needs a terminal. See the commands at the top of scripts/mobile-release.ts.\n",
-  );
+  process.stderr.write("bun run mobile:release needs a terminal. See the mobile:release commands in README.md.\n");
   process.exit(1);
 }
-
-const STEPS = {
-  prepare,
-  build,
-  published,
-  skip,
-  highlights,
-  live,
-} as const;
 
 for (;;) {
   await overview();
@@ -449,19 +441,19 @@ for (;;) {
     "Select a step",
     numbered(
       [
-        { label: "Prepare a new version (patch, minor, major)", value: "prepare" as const },
-        { label: "Build and send to TestFlight or Google Play", value: "build" as const },
-        { label: "Mark a version as available in a store", value: "published" as const },
-        { label: "Mark a version as skipped, or in review again", value: "skip" as const },
-        { label: "Write the Discord highlights", value: "highlights" as const },
-        { label: "Show the live state and the posts", value: "live" as const },
+        { label: "Prepare a new version (patch, minor, major)", value: prepare },
+        { label: "Build and send to TestFlight or Google Play", value: build },
+        { label: "Mark a version as available in a store", value: published },
+        { label: "Mark a version as skipped, or in review again", value: skip },
+        { label: "Write the Discord highlights", value: highlights },
+        { label: "Show the live state and the posts", value: live },
       ],
       "Exit",
     ),
   );
   if (step === undefined) break;
   try {
-    await STEPS[step]();
+    await step();
   } catch (error) {
     process.stdout.write(`\n${error instanceof Error ? error.message : String(error)}\n`);
   }

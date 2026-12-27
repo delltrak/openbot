@@ -79,29 +79,37 @@ export function createWebNotificationRouting(options: {
     if (!levels) return NO_MUTED_AGENTS;
     return new Set([...levels].flatMap(([agentId, level]) => (level === "nothing" ? [agentId] : [])));
   }
+  const openHostAgents = () => [...workspace.state.agents, ...workspace.state.studioProjects];
   const waitingRequests = new Set<string>();
   const savedRules = new Map<string, NotificationRules>();
   const rulesApplied = new Map<string, number>();
   const rulesReadAt = new Map<string, number>();
+  const rulesReads = new Map<string, Promise<void>>();
 
   function applyRules(hostId: string, rules: NotificationRules | null): void {
     rulesApplied.set(hostId, (rulesApplied.get(hostId) ?? 0) + 1);
     if (rules?.saved) savedRules.set(hostId, rules);
     else savedRules.delete(hostId);
   }
+  async function readRules(hostId: string, read: NonNullable<typeof options.readRules>): Promise<void> {
+    rulesReadAt.set(hostId, Date.now());
+    const before = rulesApplied.get(hostId) ?? 0;
+    try {
+      const rules = await read(hostId);
+      if ((rulesApplied.get(hostId) ?? 0) === before) applyRules(hostId, rules);
+    } catch {
+      rulesReadAt.delete(hostId);
+    }
+  }
   async function rulesOf(hostId: string, fresh = false): Promise<NotificationRules | undefined> {
     const read = options.readRules;
     const readAt = rulesReadAt.get(hostId);
     if (read && (fresh || readAt === undefined || Date.now() - readAt > RULES_CACHE_MS)) {
-      rulesReadAt.set(hostId, Date.now());
-      const before = rulesApplied.get(hostId) ?? 0;
-      try {
-        const rules = await read(hostId);
-        if ((rulesApplied.get(hostId) ?? 0) === before) applyRules(hostId, rules);
-      } catch {
-        rulesReadAt.delete(hostId);
-      }
-    }
+      const current = readRules(hostId, read);
+      rulesReads.set(hostId, current);
+      await current;
+      if (rulesReads.get(hostId) === current) rulesReads.delete(hostId);
+    } else await rulesReads.get(hostId);
     return savedRules.get(hostId);
   }
   function rulesDecision(
@@ -228,16 +236,12 @@ export function createWebNotificationRouting(options: {
       level: rules ? "all" : level,
       agentLevels: rules ? null : (untrack(agentLevels)[hostId] ?? null),
       redact: null,
-    }).filter(
-      (reply) =>
-        !rules ||
-        notificationAllowed(
-          rules,
-          { kind: "channel", agentId: reply.agentId, channelId: reply.channelId },
-          "computer",
-          Date.now(),
-        ),
-    );
+      stopsSince: null,
+      allows: rules
+        ? (agentId, channelId) =>
+            notificationAllowed(rules, { kind: "channel", agentId, channelId }, "computer", Date.now())
+        : null,
+    });
     showWebChannelNotifications({ hostId, replies, onOpen: (channelId) => options.onOpenChannel(hostId, channelId) });
   }
   function setMuted(hostId: string, muted: boolean, durationMs?: number) {
@@ -263,11 +267,7 @@ export function createWebNotificationRouting(options: {
     const allowed = rules
       ? notificationAllowed(rules, { kind: "reply", agentId, channelId: null }, "computer", Date.now())
       : agentNotificationLevel(level, untrack(agentLevels)[hostId] ?? null, agentId) !== "nothing";
-    return (
-      !muted &&
-      allowed &&
-      untrack(() => workspace.state.agents).some((agent) => agent.id === agentId && agent.notifications)
-    );
+    return !muted && allowed && untrack(openHostAgents).some((agent) => agent.id === agentId && agent.notifications);
   });
   onCleanup(watchWebTabFocus());
   onCleanup(workspace.onHostNotice(notify));
@@ -275,7 +275,7 @@ export function createWebNotificationRouting(options: {
     workspace.onHostEvent((event) => {
       const hostId = workspace.state.host?.hostId;
       const notice = hostId ? webHostNotice(event) : null;
-      if (hostId && notice) notify(hostId, notice, workspace.state.agents);
+      if (hostId && notice) notify(hostId, notice, openHostAgents());
       playAgentEventSound(event);
     }),
   );

@@ -1,4 +1,5 @@
 import { isKnownAgentProvider } from "@openbot/contracts/agent-providers";
+import { isStudioProject } from "@openbot/contracts/game-studio";
 import type { AccountUsage, AgentStatus, ClientAgentModelOption, CustomProviderSummary } from "@openbot/contracts/ipc";
 import { AGENT_WELCOME_CAPABILITY, TEAM_AGENT_CREATE_MODEL_CAPABILITY } from "@openbot/contracts/team-protocol/current";
 import { type CreationPreference, resolveCreationModel } from "@openbot/ui/features/agents/agent-creation-model";
@@ -7,6 +8,7 @@ import {
   createFirstAgentDraft,
   FIRST_AGENT_SUGGESTIONS,
   type FirstAgentDraft,
+  type FirstAgentHost,
   FirstAgentSetup,
 } from "@openbot/ui/features/agents/FirstAgentSetup";
 import { useText } from "@openbot/ui/text";
@@ -17,6 +19,7 @@ export function WebAgentSettings(props: {
   runtime: WebWorkspaceRuntime;
   capabilities: string[];
   first: boolean;
+  host?: FirstAgentHost | undefined;
   preference?: CreationPreference | null | undefined;
   customProviders?: readonly CustomProviderSummary[] | undefined;
   onManageProviders?: ((trigger: HTMLElement) => void) | undefined;
@@ -48,6 +51,7 @@ export function WebAgentSettings(props: {
     modelTouched: false,
   });
   let disposed = false;
+  let canRetry = false;
   let modelRequestGeneration = 0;
 
   const supportsModelSelection = () => props.capabilities.includes(TEAM_AGENT_CREATE_MODEL_CAPABILITY);
@@ -59,7 +63,11 @@ export function WebAgentSettings(props: {
     };
   });
 
-  function showCatalog(models: ClientAgentModelOption[], status: AgentStatus): void {
+  function showCatalog(
+    models: ClientAgentModelOption[],
+    status: AgentStatus,
+    preference = props.preference ?? null,
+  ): void {
     setState((draft) => {
       draft.models = models;
       draft.status = status;
@@ -67,7 +75,7 @@ export function WebAgentSettings(props: {
         (model) => model.provider === draft.draft.provider && model.id === draft.draft.model,
       );
       if (draft.modelTouched && selected) return;
-      const resolved = resolveCreationModel(props.preference ?? null, models, status);
+      const resolved = resolveCreationModel(preference, models, status);
       if (resolved) {
         draft.draft.provider = resolved.provider;
         draft.draft.model = resolved.model;
@@ -82,6 +90,13 @@ export function WebAgentSettings(props: {
       if (!supportsModelSelection() || !models?.length || status?.phase !== "ready") return;
       modelRequestGeneration += 1;
       showCatalog(models, status);
+    },
+  );
+
+  createEffect(
+    () => props.preference ?? null,
+    (preference) => {
+      if (state.status && state.models.length > 0) showCatalog(state.models, state.status, preference);
     },
   );
 
@@ -121,13 +136,25 @@ export function WebAgentSettings(props: {
   });
 
   async function save(value: FirstAgentDraft) {
-    if (state.busy || state.uncertain) return;
+    if (state.busy || (state.uncertain && !canRetry)) return;
+    const first = props.first;
+    const checkFirst = state.uncertain;
     setState((draft) => {
       draft.busy = true;
       draft.error = null;
     });
     let created = false;
     try {
+      if (checkFirst) {
+        const existing = (await props.runtime.listAgents(true)).find((agent) => !isStudioProject(agent));
+        if (disposed) return;
+        if (existing) {
+          created = true;
+          await props.onSaved(existing.id);
+          props.onClose();
+          return;
+        }
+      }
       const selectedModel = state.models.find((model) => model.provider === value.provider && model.id === value.model);
       const agent = await props.runtime.createAgent({
         name: value.name,
@@ -135,6 +162,7 @@ export function WebAgentSettings(props: {
         initialMessage: createAgentInitialMessage(value, props.capabilities.includes(AGENT_WELCOME_CAPABILITY)),
         avatarSeed: value.avatarSeed,
         avatarHue: value.avatarHue,
+        avatarColor: value.avatarColor ?? null,
         ...(supportsModelSelection() && selectedModel && isKnownAgentProvider(selectedModel.provider)
           ? {
               provider: selectedModel.provider,
@@ -152,9 +180,12 @@ export function WebAgentSettings(props: {
         props.onClose();
       }
     } catch {
+      canRetry = first;
       if (!disposed)
         setState((draft) => {
-          draft.error = created ? t("webClient.agent.refreshFailed") : t("webClient.agent.unconfirmed");
+          draft.error = created
+            ? t("webClient.agent.refreshFailed")
+            : t(first ? "agent.error.createFailed" : "webClient.agent.unconfirmed");
           draft.uncertain = true;
         });
     } finally {
@@ -167,6 +198,7 @@ export function WebAgentSettings(props: {
   return (
     <FirstAgentSetup
       value={state.draft}
+      host={props.host}
       suggestions={FIRST_AGENT_SUGGESTIONS}
       mode={props.first ? "first" : "additional"}
       submitting={state.busy}

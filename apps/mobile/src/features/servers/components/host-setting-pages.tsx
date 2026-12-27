@@ -17,6 +17,7 @@ export type ServerAgentSetting =
   | "sharedInstructions"
   | "memoryLimit"
   | "memoryReview"
+  | "skillLimit"
   | "skillLearning"
   | "browsingMemory"
   | "remoteChatContent"
@@ -29,10 +30,6 @@ export interface HostSettingQuery {
   error: unknown;
   isFetching: boolean;
   refetch: () => Promise<unknown>;
-}
-
-function openServerAgentSetting(serverId: string, setting: ServerAgentSetting) {
-  router.push({ pathname: "/server-settings/agent-setting", params: { serverId, setting } });
 }
 
 export function HostSettingLinkRow({
@@ -52,7 +49,7 @@ export function HostSettingLinkRow({
     <SettingsRow
       leading={icon ? <RowIcon icon={icon} /> : undefined}
       value={value}
-      onPress={() => openServerAgentSetting(serverId, setting)}
+      onPress={() => router.push({ pathname: "/server-settings/agent-setting", params: { serverId, setting } })}
     >
       <Typography.Paragraph>{title}</Typography.Paragraph>
     </SettingsRow>

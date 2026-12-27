@@ -21,6 +21,7 @@ export interface BillingEntitlement {
   memberLimit: number;
   status: BillingSubscriptionStatus;
   currentPeriodEnd: number | null;
+  cancelAtPeriodEnd: boolean;
   hosted: boolean;
 }
 
@@ -34,6 +35,7 @@ export interface ServerEntitlementRow {
   plan: string;
   status: BillingSubscriptionStatus;
   current_period_end: number | null;
+  cancel_at_period_end: number;
   legacy_member_limits: number | null;
   hosted: number;
 }
@@ -72,16 +74,17 @@ export interface ServerPaymentRow {
   users: number | null;
   status: string;
   current_period_end: number | null;
+  cancel_at_period_end: number;
   updated_at: number;
 }
 
 export const SERVER_PAYMENTS_SQL = `SELECT 'license' AS kind, l.user_id AS key_id, l.user_id, NULL AS plan, l.users, l.status,
-         l.current_period_end, l.updated_at
+         l.current_period_end, l.cancel_at_period_end, l.updated_at
     FROM licenses l
    WHERE l.user_id IN (SELECT value FROM json_each(?1)) AND l.status IN ${OPEN_STATUSES_SQL}
   UNION ALL
   SELECT 'subscription' AS kind, s.server_id AS key_id, s.user_id, s.plan, NULL AS users, s.status,
-         s.current_period_end, s.updated_at
+         s.current_period_end, s.cancel_at_period_end, s.updated_at
     FROM billing_subscriptions s
    WHERE s.server_id IN (SELECT value FROM json_each(?2)) AND s.status IN ${ENTITLED_STATUSES_SQL}`;
 
@@ -113,6 +116,7 @@ export function serverEntitlementRows(
         plan: payment.plan,
         status: payment.status,
         current_period_end: payment.current_period_end,
+        cancel_at_period_end: payment.cancel_at_period_end,
         legacy_member_limits: hosted ? payers.payer_legacy_member_limits : null,
         hosted: hosted ? 1 : 0,
         updated_at: payment.updated_at,
@@ -155,6 +159,7 @@ export function serverEntitlementFromRows(
       memberLimit: memberLimit(plan.id, row.legacy_member_limits),
       status: row.status,
       currentPeriodEnd: row.current_period_end,
+      cancelAtPeriodEnd: row.cancel_at_period_end === 1,
       hosted: row.hosted === 1,
     };
   }
@@ -260,20 +265,9 @@ export const accountLicense = Effect.fn("Billing.accountLicense")(function* (
   database: D1Database,
   userId: string,
   now = Date.now(),
-): Effect.fn.Return<{ users: number; entitled: boolean } | null, BillingEntitlementError> {
-  const rows = yield* Effect.tryPromise({
-    try: () =>
-      database
-        .prepare(
-          `SELECT users, status, current_period_end FROM licenses
-            WHERE user_id = ? AND status IN ${OPEN_STATUSES_SQL} ORDER BY updated_at DESC`,
-        )
-        .bind(userId)
-        .all<{ users: number; status: string; current_period_end: number | null }>(),
-    catch: () => new BillingEntitlementError({}),
-  });
-  const row = rows.results.find((license) => licenseEntitled(license, now)) ?? rows.results[0];
-  return row ? { users: row.users, entitled: licenseEntitled(row, now) } : null;
+): Effect.fn.Return<OwnerLicense | null, BillingEntitlementError> {
+  const rows = yield* entitlementRead(() => database.prepare(OWNER_LICENSES_SQL).bind(userId).all<OwnerLicenseRow>());
+  return ownerLicenseFromRows(rows.results, now);
 });
 
 const ENTITLED_PLANS_SQL = `(${BILLING_PLANS.map((plan) => `'${plan.id}'`).join(", ")})`;

@@ -1,10 +1,5 @@
-import type { BrowserTab } from "@openbot/contracts/ipc";
-
-export interface BrowserHistoryEntry {
-  url: string;
-  title: string;
-  visits: number;
-}
+import { browserAddressUrl, browserSearchQuery, browserSearchUrl } from "@openbot/contracts/browser-address";
+import type { BrowserTab, BrowserTabLabel, BrowserWindowHistoryEntry } from "@openbot/contracts/ipc";
 
 export type BrowserSuggestionKind = "tab" | "history" | "search" | "url";
 
@@ -18,49 +13,19 @@ export interface BrowserSuggestion {
   tabId?: string;
 }
 
-const SEARCH_URL = "https://www.google.com/search?q=";
-
 export const BROWSER_NEW_TAB_URL = "https://www.google.com";
-
-export function browserSearchUrl(query: string): string {
-  return `${SEARCH_URL}${encodeURIComponent(query)}`;
-}
-
-export function browserSearchQuery(url: string): string | undefined {
-  if (!url.startsWith(SEARCH_URL)) return undefined;
-  try {
-    return decodeURIComponent((url.slice(SEARCH_URL.length).split("&")[0] ?? "").replaceAll("+", " "));
-  } catch {
-    return undefined;
-  }
-}
 
 export function browserDisplayUrl(url: string): string {
   return url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
 }
 
-export function browserAddressUrl(value: string): string {
-  const hasProtocol = /^https?:\/\//i.test(value);
-  const candidate = hasProtocol ? value : `https://${value}`;
-  try {
-    const url = new URL(candidate);
-    if (
-      !/\s/.test(value) &&
-      (hasProtocol || url.hostname.includes(".") || url.hostname === "localhost" || url.hostname.startsWith("["))
-    ) {
-      return candidate;
-    }
-  } catch {}
-  return browserSearchUrl(value.replace(/^https?:\/\//i, ""));
-}
-
 export function browserCompletion(
   typed: string,
-  history: readonly BrowserHistoryEntry[],
-): BrowserHistoryEntry | undefined {
+  history: readonly BrowserWindowHistoryEntry[],
+): BrowserWindowHistoryEntry | undefined {
   const text = typed.toLowerCase();
   if (!text || /\s/.test(text)) return undefined;
-  let best: BrowserHistoryEntry | undefined;
+  let best: BrowserWindowHistoryEntry | undefined;
   for (const entry of history) {
     const shown = browserDisplayUrl(entry.url).toLowerCase();
     if (browserSearchQuery(entry.url) !== undefined || shown.length <= text.length || !shown.startsWith(text)) continue;
@@ -80,7 +45,7 @@ function searchRow(query: string): BrowserSuggestion {
   };
 }
 
-function historyRow(entry: BrowserHistoryEntry): BrowserSuggestion {
+function historyRow(entry: BrowserWindowHistoryEntry): BrowserSuggestion {
   const query = browserSearchQuery(entry.url);
   return {
     id: `history:${entry.url}`,
@@ -104,14 +69,29 @@ function tabRow(tab: BrowserTab): BrowserSuggestion {
   };
 }
 
+export function browserTabsInProfile(
+  tabs: readonly BrowserTab[],
+  activeTab: BrowserTab | undefined,
+  profileForTab: ((tab: BrowserTab) => BrowserTabLabel | undefined) | undefined,
+): readonly BrowserTab[] {
+  if (!profileForTab) return tabs;
+  if (!activeTab) return [];
+  const activeProfile = profileForTab(activeTab);
+  return tabs.filter((tab) => {
+    const profile = profileForTab(tab);
+    if (profile?.name !== activeProfile?.name) return false;
+    return profile?.name !== null || tab.ownerAgentId === activeTab.ownerAgentId;
+  });
+}
+
 const MAX_ROWS = 8;
 
 export function browserSuggestions(input: {
   typed: string;
-  completion: BrowserHistoryEntry | undefined;
+  completion: BrowserWindowHistoryEntry | undefined;
   tabs: readonly BrowserTab[];
   activeTabId: string | undefined;
-  history: readonly BrowserHistoryEntry[];
+  history: readonly BrowserWindowHistoryEntry[];
 }): BrowserSuggestion[] {
   const query = input.typed.trim();
   const text = query.toLowerCase();

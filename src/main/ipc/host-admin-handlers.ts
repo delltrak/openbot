@@ -1,4 +1,8 @@
-import { type GoogleAppsLimitUpdate, parseGoogleAppsLimitUpdate } from "@openbot/contracts/google-apps-usage";
+import {
+  decodeGoogleAppsUsage,
+  type GoogleAppsLimitUpdate,
+  parseGoogleAppsLimitUpdate,
+} from "@openbot/contracts/google-apps-usage";
 import {
   type AgentAccessChange,
   type AgentAccessSnapshot,
@@ -6,12 +10,16 @@ import {
   type ContextCompactionSizes,
   type ContextCompactionSizeUpdate,
   decodeAgentAccessSnapshot,
+  decodeAppStudioSetting,
+  decodeBackgroundCompactionSetting,
   decodeContextCompactionSizes,
   decodeContextCompactionSizeUpdate,
   decodeHostAgentLimit,
   decodeHostAgentMemoryLimit,
+  decodeHostAgentSkillLimit,
   decodeHostBrowsingMemory,
   decodeHostMemoryReview,
+  decodeHostNewAgentSkills,
   decodeHostPersonality,
   decodeHostRemoteChatContent,
   decodeHostSharedInstructions,
@@ -23,22 +31,27 @@ import {
   decodeHostUpdateStatus,
   decodeHostVoiceModel,
   decodeMachineAlertSettings,
+  decodeMediaApprovalCreditsSetting,
   decodePromptCacheTtlSetting,
   decodeProviderModelVisibility,
+  decodeRetentionPolicy,
+  decodeRetentionPreview,
   decodeServerAuditLog,
+  decodeSetNewAgentSkillInput,
   decodeSetVoiceAudioInput,
   decodeVoiceAudioSetting,
+  FIXED_AGENT_SKILL_LIMIT,
   type HostAgentLimitInput,
   type HostPersonality,
   type HostSharedInstructions,
   type HostTurnLimitsInput,
   type HostUpdateSettingsChange,
   type HostUpdateStatus,
+  type HostVoiceLanguageInput,
   type HostVoiceModelChange,
   hostAgentMemoryLimit,
-  hostBrowsingMemory,
+  hostAgentSkillLimit,
   hostMemoryReview,
-  hostRemoteChatContent,
   hostSkillLearning,
   isPromptCacheTtl,
   isProviderEnvironmentProvider,
@@ -56,14 +69,16 @@ import {
   parseAgentAccessChange,
   parseHostAgentLimitInput,
   parseHostTurnLimitsInput,
+  parseHostVoiceLanguageInput,
   parseHostVoiceModelChange,
   parseMediaApprovalCreditsUpdate,
   parseProviderModelVisibilityChange,
   parseProviderModelVisibilityProvider,
   parseSignalHomeChoice,
+  type RetentionPolicy,
   type ServerAuditLog,
   type ServerAuditName,
-  type ServerSummary,
+  type SetNewAgentSkillInput,
   type SetVoiceAudioInput,
   UPDATE_RESTART_MODES,
   type UpdateHostIdentityInput,
@@ -76,9 +91,16 @@ import {
   AGENT_MEMORY_LIMIT_ROUTES,
 } from "@openbot/contracts/team-protocol/agent-memory-limit-v1";
 import {
+  AGENT_SKILL_LIMIT_CAPABILITY,
+  AGENT_SKILL_LIMIT_ROUTES,
+} from "@openbot/contracts/team-protocol/agent-skill-limit-v1";
+import {
+  APP_STUDIO_SETTING_CAPABILITY,
+  APP_STUDIO_SETTING_ROUTES,
+} from "@openbot/contracts/team-protocol/app-studio-setting-v1";
+import {
   BACKGROUND_COMPACTION_CAPABILITY,
   BACKGROUND_COMPACTION_ROUTES,
-  decodeBackgroundCompactionResponse,
 } from "@openbot/contracts/team-protocol/background-compaction-v1";
 import {
   BROWSING_MEMORY_CAPABILITY,
@@ -103,9 +125,7 @@ import {
   CONTEXT_COMPACTION_SIZES_CAPABILITY,
   CONTEXT_COMPACTION_SIZES_ROUTES,
 } from "@openbot/contracts/team-protocol/context-compaction-sizes-v1";
-import type { TeamCurrentCapability } from "@openbot/contracts/team-protocol/current";
 import {
-  decodeGoogleAppsUsageResponse,
   GOOGLE_APPS_USAGE_CAPABILITY,
   GOOGLE_APPS_USAGE_ROUTES,
 } from "@openbot/contracts/team-protocol/google-apps-usage-v1";
@@ -117,7 +137,6 @@ import {
 import {
   HOST_APPEARANCE_CAPABILITY,
   HOST_APPEARANCE_ROUTES,
-  type ServerAppearance,
 } from "@openbot/contracts/team-protocol/host-appearance-v1";
 import {
   HOST_KEY_ROTATION_CAPABILITY,
@@ -150,7 +169,15 @@ import {
   HOST_UPDATE_EARLY_ACCESS_CAPABILITY,
   HOST_UPDATE_EARLY_ACCESS_ROUTES,
 } from "@openbot/contracts/team-protocol/host-update-early-access-v1";
+import {
+  HOST_UPDATE_STATUS_V2_CAPABILITY,
+  HOST_UPDATE_STATUS_V2_ROUTES,
+} from "@openbot/contracts/team-protocol/host-update-status-v2";
 import { HOST_UPDATE_CAPABILITY, HOST_UPDATE_ROUTES } from "@openbot/contracts/team-protocol/host-update-v1";
+import {
+  HOST_VOICE_LANGUAGE_CAPABILITY,
+  HOST_VOICE_LANGUAGE_ROUTES,
+} from "@openbot/contracts/team-protocol/host-voice-language-v1";
 import {
   HOST_VOICE_MODEL_CAPABILITY,
   HOST_VOICE_MODEL_ROUTES,
@@ -160,7 +187,6 @@ import {
   MACHINE_RESOURCES_ROUTES,
 } from "@openbot/contracts/team-protocol/machine-resources-v1";
 import {
-  decodeMediaApprovalCreditsResponse,
   MEDIA_APPROVAL_CREDITS_CAPABILITY,
   MEDIA_APPROVAL_CREDITS_ROUTES,
 } from "@openbot/contracts/team-protocol/media-approval-credits-v1";
@@ -169,6 +195,10 @@ import {
   MODEL_VISIBILITY_CAPABILITY,
   MODEL_VISIBILITY_ROUTES,
 } from "@openbot/contracts/team-protocol/model-visibility-v1";
+import {
+  NEW_AGENT_SKILLS_CAPABILITY,
+  NEW_AGENT_SKILLS_ROUTES,
+} from "@openbot/contracts/team-protocol/new-agent-skills-v1";
 import {
   PROMPT_CACHE_TTL_CAPABILITY,
   PROMPT_CACHE_TTL_ROUTES,
@@ -187,6 +217,7 @@ import {
   REMOTE_CHAT_CONTENT_CAPABILITY,
   REMOTE_CHAT_CONTENT_ROUTES,
 } from "@openbot/contracts/team-protocol/remote-chat-content-v1";
+import { RETENTION_CAPABILITY, RETENTION_ROUTES } from "@openbot/contracts/team-protocol/retention-v1";
 import { SERVER_AUDIT_CAPABILITY, SERVER_AUDIT_ROUTES } from "@openbot/contracts/team-protocol/server-audit-v1";
 import { SKILL_LEARNING_CAPABILITY, SKILL_LEARNING_ROUTES } from "@openbot/contracts/team-protocol/skill-learning-v1";
 import {
@@ -198,6 +229,8 @@ import { Effect, Result } from "effect";
 import { runCauseEffect } from "../../backend/effect-boundary";
 import { type AgentAccessStore, agentAccessSnapshot } from "../agent-access-store";
 import type { AgentMemoryLimitSetting } from "../agent-memory-limit-preference-store";
+import type { AgentSkillLimitPreferenceStore } from "../agent-skill-limit-preference-store";
+import type { AppStudioControl } from "../app-studio-preference-store";
 import type { BackgroundCompactionControl } from "../background-compaction-preference-store";
 import type { BrowsingMemoryPreferenceStore } from "../browsing-memory-preference-store";
 import type { CacheExpiryCompactionControl } from "../cache-expiry-compaction-preference-store";
@@ -217,10 +250,10 @@ import type { PromptCacheTtlPreferenceStore } from "../prompt-cache-ttl-preferen
 import type { PromptSuggestionsControl } from "../prompt-suggestions-preference-store";
 import type { ProviderEnvironmentControl } from "../provider-environment-store";
 import type { RemoteChatContentPreferenceStore } from "../remote-chat-content-preference-store";
-import { acceptEmpty, decodeHostReleaseStatusFromHost, type ResponseDecoder } from "../remote-host-decoding";
-import type { RemoteRequestInit } from "../remote-server-client";
+import { acceptEmpty, decodeHostReleaseStatusFromHost } from "../remote-host-decoding";
+import type { RemoteServerManager } from "../remote-server-manager";
 import { predatesRemoteChatContent } from "../remote-server-summaries";
-import type { RemoteWorkflowError } from "../remote-service-effects";
+import type { RetentionSetting } from "../retention-policy-store";
 import type { ServerAuditStore } from "../server-audit-store";
 import { parseServerPersonality, type ServerPersonalityPreferenceStore } from "../server-personality-preference-store";
 import {
@@ -229,41 +262,39 @@ import {
 } from "../server-shared-instructions-preference-store";
 import { parseServerTimezone, type ServerTimezonePreferenceStore } from "../server-timezone-preference-store";
 import type { SkillLearningPreferenceStore } from "../skill-learning-preference-store";
+import type { SkillMarketplaceService } from "../skill-marketplace-service";
 import type { VoiceAudioControl } from "../voice-audio-preference-store";
-import { parseAgentMemoryLimitPreference, parseHostUpdateSettings, parseMemoryReviewPreference } from "./app-inputs";
+import {
+  parseAgentMemoryLimitPreference,
+  parseAgentSkillLimitPreference,
+  parseHostUpdateSettings,
+  parseMemoryReviewPreference,
+} from "./app-inputs";
 import type { IpcGroupHandlers } from "./define-ipc-group";
 import { scopedHandler, scopedQueryHandler } from "./scoped-handler";
 import { parseHostIdentity } from "./server-inputs";
 import { withLocalHostSummary } from "./team-handlers";
-import { isObject } from "./validation";
+import { booleanPayload, isObject } from "./validation";
 
-interface HostAdminRemoteServers {
-  list(): ServerSummary[];
-  supportsCapability(serverId: string, capability: TeamCurrentCapability): boolean;
-  request<T>(
-    serverId: string,
-    path: string,
-    decoder: ResponseDecoder<T>,
-    init?: RemoteRequestInit,
-  ): Effect.Effect<T, RemoteWorkflowError>;
-  refreshIdentity(serverId: string): Effect.Effect<ServerSummary, RemoteWorkflowError>;
-  applyAppearance(
-    serverId: string,
-    appearance: ServerAppearance | null,
-  ): Effect.Effect<ServerSummary, RemoteWorkflowError>;
-}
+type HostAdminRemoteServers = Pick<
+  RemoteServerManager,
+  "list" | "supportsCapability" | "request" | "refreshIdentity" | "applyAppearance"
+>;
 
 interface HostAdminIpcDependencies {
   host: Pick<HostService, "updateIdentity" | "rotateIdentityKey">;
   remoteServers: HostAdminRemoteServers;
   serverTimezone: Pick<ServerTimezonePreferenceStore, "get" | "set">;
-  voiceModel: Pick<HostVoiceModelService, "snapshot" | "change">;
+  voiceModel: Pick<HostVoiceModelService, "snapshot" | "change" | "setLanguage">;
   signalHome: Pick<HostSignalHomeService, "snapshot" | "set">;
   hostTurnLimits: Pick<HostTurnLimitsPreferenceStore, "get" | "set">;
   hostAgentLimit: Pick<HostAgentLimitSetting, "get" | "set">;
   serverPersonality: Pick<ServerPersonalityPreferenceStore, "get" | "set">;
   serverSharedInstructions: Pick<ServerSharedInstructionsPreferenceStore, "get" | "set">;
   agentMemoryLimit: AgentMemoryLimitSetting;
+  agentSkillLimit: AgentSkillLimitPreferenceStore;
+  skills: Pick<SkillMarketplaceService, "newAgentSkills" | "setNewAgentSkill">;
+  retention: RetentionSetting;
   memoryReview: MemoryReviewPreferenceStore;
   skillLearning: SkillLearningPreferenceStore;
   browsingMemory: BrowsingMemoryPreferenceStore;
@@ -273,6 +304,7 @@ interface HostAdminIpcDependencies {
   claudeUserSetup: ClaudeUserSetupControl;
   cacheExpiryCompaction: CacheExpiryCompactionControl;
   backgroundCompaction: BackgroundCompactionControl;
+  appStudio: AppStudioControl;
   promptSuggestions: PromptSuggestionsControl;
   voiceAudio: Pick<VoiceAudioControl, "read" | "set">;
   mediaApprovalCredits: MediaApprovalCreditsControl;
@@ -302,6 +334,9 @@ export function hostAdminIpcHandlers({
   serverPersonality,
   serverSharedInstructions,
   agentMemoryLimit,
+  agentSkillLimit,
+  skills,
+  retention,
   memoryReview,
   skillLearning,
   browsingMemory,
@@ -311,6 +346,7 @@ export function hostAdminIpcHandlers({
   claudeUserSetup,
   cacheExpiryCompaction,
   backgroundCompaction,
+  appStudio,
   promptSuggestions,
   voiceAudio,
   mediaApprovalCredits,
@@ -326,15 +362,28 @@ export function hostAdminIpcHandlers({
 }: HostAdminIpcDependencies): Pick<IpcGroupHandlers, "hostAdmin"> {
   function remoteUpdate(serverId: string, route: string, body: HostUpdateBody): Promise<HostUpdateStatus> {
     const role = remoteServers.list().find((server) => server.id === serverId)?.role;
+    const detailed =
+      route === HOST_UPDATE_ROUTES.status &&
+      remoteServers.supportsCapability(serverId, HOST_UPDATE_STATUS_V2_CAPABILITY);
     const memberRoute = role === "member" && memberUpdateRoute(route);
     if (memberRoute && remoteServers.supportsCapability(serverId, HOST_MEMBER_UPDATE_CAPABILITY)) {
       return runCauseEffect(
-        remoteServers.request(serverId, memberRoute, decodeHostUpdateStatus, { method: "POST", body: {} }),
+        remoteServers.request(
+          serverId,
+          detailed ? HOST_UPDATE_STATUS_V2_ROUTES.member : memberRoute,
+          decodeHostUpdateStatus,
+          { method: "POST", body: {} },
+        ),
       );
     }
     if (!remoteServers.supportsCapability(serverId, HOST_UPDATE_CAPABILITY))
       throw new Error(sourceText("error.team.hostUpdateUnsupported"));
-    return runCauseEffect(remoteServers.request(serverId, route, decodeHostUpdateStatus, { method: "POST", body }));
+    return runCauseEffect(
+      remoteServers.request(serverId, detailed ? HOST_UPDATE_STATUS_V2_ROUTES.admin : route, decodeHostUpdateStatus, {
+        method: "POST",
+        body,
+      }),
+    );
   }
   function remoteEarlyAccess(serverId: string, route: string, body: { earlyAccess?: boolean }) {
     if (!remoteServers.supportsCapability(serverId, HOST_UPDATE_EARLY_ACCESS_CAPABILITY))
@@ -359,6 +408,16 @@ export function hostAdminIpcHandlers({
     if (!remoteServers.supportsCapability(serverId, HOST_VOICE_MODEL_CAPABILITY))
       throw new Error(sourceText("error.team.hostVoiceModelUnsupported"));
     return runCauseEffect(remoteServers.request(serverId, route, decodeHostVoiceModel, { method: "POST", body }));
+  }
+  function setRemoteVoiceLanguage(serverId: string, input: HostVoiceLanguageInput) {
+    if (!remoteServers.supportsCapability(serverId, HOST_VOICE_LANGUAGE_CAPABILITY))
+      throw new Error(sourceText("error.team.hostVoiceModelUnsupported"));
+    return runCauseEffect(
+      remoteServers.request(serverId, HOST_VOICE_LANGUAGE_ROUTES.update, decodeHostVoiceModel, {
+        method: "POST",
+        body: input,
+      }),
+    );
   }
   function remoteTurnLimits(serverId: string, route: string, body: Record<string, never> | HostTurnLimitsInput) {
     if (!remoteServers.supportsCapability(serverId, HOST_TURN_LIMITS_CAPABILITY))
@@ -389,6 +448,24 @@ export function hostAdminIpcHandlers({
       throw new Error(sourceText("error.team.agentMemoryLimitUnsupported"));
     return runCauseEffect(remoteServers.request(serverId, route, decodeHostAgentMemoryLimit, { method: "POST", body }));
   }
+  function remoteSkillLimit(serverId: string, route: string, body: { limit?: number }) {
+    return runCauseEffect(remoteServers.request(serverId, route, decodeHostAgentSkillLimit, { method: "POST", body }));
+  }
+  function remoteNewAgentSkills(serverId: string, route: string, body: Partial<SetNewAgentSkillInput>) {
+    if (!remoteServers.supportsCapability(serverId, NEW_AGENT_SKILLS_CAPABILITY))
+      throw new Error(sourceText("error.team.newAgentSkillsUnsupported"));
+    return runCauseEffect(remoteServers.request(serverId, route, decodeHostNewAgentSkills, { method: "POST", body }));
+  }
+  function remoteRetention<T>(
+    serverId: string,
+    route: string,
+    decode: (value: unknown) => T,
+    body: Record<string, never> | RetentionPolicy,
+  ): Promise<T> {
+    if (!remoteServers.supportsCapability(serverId, RETENTION_CAPABILITY))
+      throw new Error(sourceText("error.team.retentionUnsupported"));
+    return runCauseEffect(remoteServers.request(serverId, route, decode, { method: "POST", body: { ...body } }));
+  }
   function remoteMemoryReview(serverId: string, route: string, body: { interval?: number }) {
     if (!remoteServers.supportsCapability(serverId, MEMORY_REVIEW_CAPABILITY))
       throw new Error(sourceText("error.team.memoryReviewUnsupported"));
@@ -403,7 +480,7 @@ export function hostAdminIpcHandlers({
     if (!remoteServers.supportsCapability(serverId, REMOTE_CHAT_CONTENT_CAPABILITY)) {
       if (!predatesRemoteChatContent(remoteServers.list().find((server) => server.id === serverId)))
         throw new Error(sourceText("error.remote.hostConnectionOffline"));
-      return Promise.resolve(hostRemoteChatContent({ enabled: true }));
+      return Promise.resolve({ enabled: true });
     }
     return runCauseEffect(
       remoteServers.request(serverId, route, decodeHostRemoteChatContent, { method: "POST", body }),
@@ -445,8 +522,13 @@ export function hostAdminIpcHandlers({
     if (!remoteServers.supportsCapability(serverId, BACKGROUND_COMPACTION_CAPABILITY))
       throw new Error(sourceText("error.team.backgroundCompactionUnsupported"));
     return runCauseEffect(
-      remoteServers.request(serverId, route, decodeBackgroundCompactionResponse, { method: "POST", body }),
+      remoteServers.request(serverId, route, decodeBackgroundCompactionSetting, { method: "POST", body }),
     );
+  }
+  function remoteAppStudio(serverId: string, route: string, body: { enabled?: boolean }) {
+    if (!remoteServers.supportsCapability(serverId, APP_STUDIO_SETTING_CAPABILITY))
+      throw new Error(sourceText("error.team.appStudioUnsupported"));
+    return runCauseEffect(remoteServers.request(serverId, route, decodeAppStudioSetting, { method: "POST", body }));
   }
   function remotePromptSuggestions(serverId: string, route: string, body: { enabled?: boolean }) {
     if (!remoteServers.supportsCapability(serverId, PROMPT_SUGGESTION_CAPABILITY))
@@ -464,15 +546,13 @@ export function hostAdminIpcHandlers({
     if (!remoteServers.supportsCapability(serverId, MEDIA_APPROVAL_CREDITS_CAPABILITY))
       throw new Error(sourceText("error.team.mediaApprovalCreditsUnsupported"));
     return runCauseEffect(
-      remoteServers.request(serverId, route, decodeMediaApprovalCreditsResponse, { method: "POST", body }),
+      remoteServers.request(serverId, route, decodeMediaApprovalCreditsSetting, { method: "POST", body }),
     );
   }
   function remoteGoogleAppsUsage(serverId: string, route: string, body: Partial<GoogleAppsLimitUpdate>) {
     if (!remoteServers.supportsCapability(serverId, GOOGLE_APPS_USAGE_CAPABILITY))
       throw new Error(sourceText("error.team.googleAppsUsageUnsupported"));
-    return runCauseEffect(
-      remoteServers.request(serverId, route, decodeGoogleAppsUsageResponse, { method: "POST", body }),
-    );
+    return runCauseEffect(remoteServers.request(serverId, route, decodeGoogleAppsUsage, { method: "POST", body }));
   }
   async function remoteClaudeCompactionSize(
     serverId: string,
@@ -651,7 +731,7 @@ export function hostAdminIpcHandlers({
         local: localUpdate,
         remote: (serverId) => remoteEarlyAccess(serverId, HOST_UPDATE_EARLY_ACCESS_ROUTES.read, {}),
       }),
-      setUpdateEarlyAccess: scopedHandler(parseEarlyAccessEnabled, {
+      setUpdateEarlyAccess: scopedHandler(booleanPayload("Early access setting is required."), {
         local: localUpdate,
         remote: (earlyAccess, serverId) =>
           remoteEarlyAccess(serverId, HOST_UPDATE_EARLY_ACCESS_ROUTES.set, { earlyAccess }),
@@ -671,6 +751,10 @@ export function hostAdminIpcHandlers({
       changeVoiceModel: scopedHandler(parseHostVoiceModelChange, {
         local: (change) => runCauseEffect(voiceModel.change(change)),
         remote: (change, serverId) => remoteVoiceModel(serverId, HOST_VOICE_MODEL_ROUTES.change, change),
+      }),
+      setVoiceLanguage: scopedHandler(parseHostVoiceLanguageInput, {
+        local: (input) => runCauseEffect(voiceModel.setLanguage(input)),
+        remote: (input, serverId) => setRemoteVoiceLanguage(serverId, input),
       }),
       getSignalHome: scopedQueryHandler({
         local: () => runCauseEffect(signalHome.snapshot()),
@@ -729,6 +813,43 @@ export function hostAdminIpcHandlers({
           hostAgentMemoryLimit(await runCauseEffect(agentMemoryLimit.set(parseAgentMemoryLimitPreference({ limit })))),
         remote: (limit, serverId) => remoteMemoryLimit(serverId, AGENT_MEMORY_LIMIT_ROUTES.update, { limit }),
       }),
+      getAgentSkillLimit: scopedQueryHandler({
+        local: () => hostAgentSkillLimit(agentSkillLimit.get()),
+        remote: async (serverId) =>
+          remoteServers.supportsCapability(serverId, AGENT_SKILL_LIMIT_CAPABILITY)
+            ? remoteSkillLimit(serverId, AGENT_SKILL_LIMIT_ROUTES.settings, {})
+            : { limit: FIXED_AGENT_SKILL_LIMIT, choices: [] },
+      }),
+      setAgentSkillLimit: scopedHandler(parseAgentSkillLimitCount, {
+        local: async (limit) =>
+          hostAgentSkillLimit(await runCauseEffect(agentSkillLimit.set(parseAgentSkillLimitPreference({ limit })))),
+        remote: (limit, serverId) => {
+          if (!remoteServers.supportsCapability(serverId, AGENT_SKILL_LIMIT_CAPABILITY))
+            throw new Error(sourceText("error.team.agentSkillLimitUnsupported"));
+          return remoteSkillLimit(serverId, AGENT_SKILL_LIMIT_ROUTES.update, { limit });
+        },
+      }),
+      getNewAgentSkills: scopedQueryHandler({
+        local: () => skills.newAgentSkills?.get() ?? { skillIds: [] },
+        remote: (serverId) => remoteNewAgentSkills(serverId, NEW_AGENT_SKILLS_ROUTES.settings, {}),
+      }),
+      setNewAgentSkill: scopedHandler(decodeSetNewAgentSkillInput, {
+        local: (input) => runCauseEffect(skills.setNewAgentSkill(input)),
+        remote: (input, serverId) => remoteNewAgentSkills(serverId, NEW_AGENT_SKILLS_ROUTES.update, input),
+      }),
+      getRetention: scopedQueryHandler({
+        local: () => retention.get(),
+        remote: (serverId) => remoteRetention(serverId, RETENTION_ROUTES.settings, decodeRetentionPolicy, {}),
+      }),
+      setRetention: scopedHandler(decodeRetentionPolicy, {
+        local: (policy) => runCauseEffect(retention.set(policy)),
+        remote: (policy, serverId) => remoteRetention(serverId, RETENTION_ROUTES.update, decodeRetentionPolicy, policy),
+      }),
+      previewRetention: scopedHandler(decodeRetentionPolicy, {
+        local: (policy) => runCauseEffect(retention.preview(policy)),
+        remote: (policy, serverId) =>
+          remoteRetention(serverId, RETENTION_ROUTES.preview, decodeRetentionPreview, policy),
+      }),
       getMemoryReview: scopedQueryHandler({
         local: () => hostMemoryReview(memoryReview.get()),
         remote: (serverId) => remoteMemoryReview(serverId, MEMORY_REVIEW_ROUTES.settings, {}),
@@ -750,19 +871,19 @@ export function hostAdminIpcHandlers({
         remote: (mode, serverId) => remoteSkillLearning(serverId, SKILL_LEARNING_ROUTES.update, { mode }),
       }),
       getBrowsingMemory: scopedQueryHandler({
-        local: () => hostBrowsingMemory(browsingMemory.get()),
+        local: () => browsingMemory.get(),
         remote: (serverId) => remoteBrowsingMemory(serverId, BROWSING_MEMORY_ROUTES.settings, {}),
       }),
-      setBrowsingMemory: scopedHandler(parseBrowsingMemoryEnabled, {
-        local: async (enabled) => hostBrowsingMemory(await runCauseEffect(browsingMemory.set({ enabled }))),
+      setBrowsingMemory: scopedHandler(booleanPayload("Browsing memory setting is required."), {
+        local: (enabled) => runCauseEffect(browsingMemory.set({ enabled })),
         remote: (enabled, serverId) => remoteBrowsingMemory(serverId, BROWSING_MEMORY_ROUTES.update, { enabled }),
       }),
       getRemoteChatContent: scopedQueryHandler({
-        local: () => hostRemoteChatContent(remoteChatContent.get()),
+        local: () => remoteChatContent.get(),
         remote: (serverId) => remoteChatContentRequest(serverId, REMOTE_CHAT_CONTENT_ROUTES.settings, {}),
       }),
-      setRemoteChatContent: scopedHandler(parseRemoteChatContentEnabled, {
-        local: async (enabled) => hostRemoteChatContent(await runCauseEffect(remoteChatContent.set({ enabled }))),
+      setRemoteChatContent: scopedHandler(booleanPayload(sourceText("error.team.remoteChatContentRequired")), {
+        local: (enabled) => runCauseEffect(remoteChatContent.set({ enabled })),
         remote: (enabled, serverId) => {
           if (!remoteServers.supportsCapability(serverId, REMOTE_CHAT_CONTENT_CAPABILITY))
             throw new Error(sourceText("error.team.remoteChatContentUnsupported"));
@@ -793,7 +914,7 @@ export function hostAdminIpcHandlers({
         local: () => claudeUserSetup.get(),
         remote: (serverId) => remoteClaudeUserSetup(serverId, CLAUDE_USER_SETUP_ROUTES.settings, {}),
       }),
-      setClaudeUserSetup: scopedHandler(parseClaudeUserSetup, {
+      setClaudeUserSetup: scopedHandler(booleanPayload("Invalid Claude setup setting."), {
         local: (enabled) => runCauseEffect(claudeUserSetup.set(enabled)),
         remote: (enabled, serverId) => remoteClaudeUserSetup(serverId, CLAUDE_USER_SETUP_ROUTES.update, { enabled }),
       }),
@@ -801,7 +922,7 @@ export function hostAdminIpcHandlers({
         local: () => cacheExpiryCompaction.get(),
         remote: (serverId) => remoteCacheExpiryCompaction(serverId, CACHE_EXPIRY_COMPACTION_ROUTES.settings, {}),
       }),
-      setCacheExpiryCompaction: scopedHandler(parseCacheExpiryCompaction, {
+      setCacheExpiryCompaction: scopedHandler(booleanPayload("Invalid cache expiry compaction setting."), {
         local: (enabled) => runCauseEffect(cacheExpiryCompaction.set(enabled)),
         remote: (enabled, serverId) =>
           remoteCacheExpiryCompaction(serverId, CACHE_EXPIRY_COMPACTION_ROUTES.update, { enabled }),
@@ -810,16 +931,24 @@ export function hostAdminIpcHandlers({
         local: () => backgroundCompaction.get(),
         remote: (serverId) => remoteBackgroundCompaction(serverId, BACKGROUND_COMPACTION_ROUTES.settings, {}),
       }),
-      setBackgroundCompaction: scopedHandler(parseBackgroundCompaction, {
+      setBackgroundCompaction: scopedHandler(booleanPayload("Invalid background compaction setting."), {
         local: (enabled) => runCauseEffect(backgroundCompaction.set(enabled)),
         remote: (enabled, serverId) =>
           remoteBackgroundCompaction(serverId, BACKGROUND_COMPACTION_ROUTES.update, { enabled }),
+      }),
+      getAppStudio: scopedQueryHandler({
+        local: () => appStudio.get(),
+        remote: (serverId) => remoteAppStudio(serverId, APP_STUDIO_SETTING_ROUTES.settings, {}),
+      }),
+      setAppStudio: scopedHandler(booleanPayload("Invalid App Studio setting."), {
+        local: (enabled) => runCauseEffect(appStudio.set(enabled)),
+        remote: (enabled, serverId) => remoteAppStudio(serverId, APP_STUDIO_SETTING_ROUTES.update, { enabled }),
       }),
       getPromptSuggestions: scopedQueryHandler({
         local: () => promptSuggestions.get(),
         remote: (serverId) => remotePromptSuggestions(serverId, PROMPT_SUGGESTION_ROUTES.settings, {}),
       }),
-      setPromptSuggestions: scopedHandler(parsePromptSuggestions, {
+      setPromptSuggestions: scopedHandler(booleanPayload("Invalid prompt suggestions setting."), {
         local: (enabled) => runCauseEffect(promptSuggestions.set(enabled)),
         remote: (enabled, serverId) => remotePromptSuggestions(serverId, PROMPT_SUGGESTION_ROUTES.update, { enabled }),
       }),
@@ -928,26 +1057,6 @@ function wireIdentity(input: UpdateHostIdentityInput) {
   };
 }
 
-function parseClaudeUserSetup(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error("Invalid Claude setup setting.");
-  return value;
-}
-
-function parseCacheExpiryCompaction(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error("Invalid cache expiry compaction setting.");
-  return value;
-}
-
-function parseBackgroundCompaction(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error("Invalid background compaction setting.");
-  return value;
-}
-
-function parsePromptSuggestions(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error("Invalid prompt suggestions setting.");
-  return value;
-}
-
 function parseMediaApprovalCredits(value: unknown): MediaApprovalCreditsUpdate {
   const update = parseMediaApprovalCreditsUpdate(value);
   if (!update) throw new Error("Invalid media approval credits.");
@@ -992,6 +1101,12 @@ function parsePromptCacheTtl(value: unknown): PromptCacheTtl {
   return value;
 }
 
+function parseAgentSkillLimitCount(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new Error("Agent skill limit is required.");
+  return value;
+}
+
 function parseMemoryReviewCount(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     throw new Error("Memory review interval is required.");
@@ -1000,21 +1115,6 @@ function parseMemoryReviewCount(value: unknown): number {
 
 function parseSkillLearningText(value: unknown): string {
   if (typeof value !== "string" || !value || value.length > 32) throw new Error("Skill learning mode is required.");
-  return value;
-}
-
-function parseRemoteChatContentEnabled(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error(sourceText("error.team.remoteChatContentRequired"));
-  return value;
-}
-
-function parseEarlyAccessEnabled(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error("Early access setting is required.");
-  return value;
-}
-
-function parseBrowsingMemoryEnabled(value: unknown): boolean {
-  if (typeof value !== "boolean") throw new Error("Browsing memory setting is required.");
   return value;
 }
 

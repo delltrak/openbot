@@ -1,5 +1,4 @@
 import type { AttachmentSummary } from "@openbot/contracts/ipc";
-import { MOBILE_ATTACHMENT_BYTES } from "@openbot/team-client/remote-peer";
 import { createContext, type PropsWithChildren, use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AnimatedRef,
@@ -9,15 +8,12 @@ import {
   useSharedValue,
 } from "react-native-reanimated";
 import { haptics } from "@/shared/lib/haptics";
-import { savesToPhotos, showsAsImage, useAttachmentFile } from "./attachment-preview";
+import { isStackImage } from "../model/attachment-groups";
+import { PLACEHOLDER_IMAGE, savesToPhotos, useAttachmentFile } from "./attachment-preview";
 import { ImageViewer, type ImageViewerPage } from "./image-viewer";
 
 export function isViewableImage(attachment: AttachmentSummary) {
   return isStackImage(attachment) && !attachment.id.startsWith("mobile-draft-attachment-");
-}
-
-export function isStackImage(attachment: AttachmentSummary) {
-  return showsAsImage(attachment) && attachment.size <= MOBILE_ATTACHMENT_BYTES;
 }
 
 interface ImageSource {
@@ -65,10 +61,7 @@ export function ChatImageViewerProvider({
     void haptics.impact("soft");
     setViewing({
       pages,
-      index: Math.max(
-        0,
-        pages.findIndex((page) => page.key === attachment.id),
-      ),
+      index: pages.findIndex((page) => page.key === attachment.id),
     });
   }, []);
 
@@ -104,7 +97,7 @@ function ConversationImageViewer({
 }) {
   const [index, setIndex] = useState(initialIndex);
   const page = pages[index] ?? pages[initialIndex];
-  const file = useAttachmentFile(serverId, page?.attachment ?? PLACEHOLDER, Boolean(page), true);
+  const file = useAttachmentFile(serverId, page?.attachment ?? PLACEHOLDER_IMAGE, Boolean(page), true);
   return (
     <ImageViewer
       serverId={serverId}
@@ -120,16 +113,6 @@ function ConversationImageViewer({
     />
   );
 }
-
-const PLACEHOLDER: AttachmentSummary = {
-  id: "image-viewer-placeholder",
-  name: "Image",
-  size: 0,
-  kind: "image",
-  mimeType: "image/png",
-  previewKind: "image",
-  previewUrl: null,
-};
 
 export function useChatImageSource(id: string | null, originRadius: number) {
   const viewer = use(ChatImageViewerContext);

@@ -1,4 +1,11 @@
-import { type CodexLiveVoice, SPEECH_SPEEDS, type SpeechVoice, WHISPER_LANGUAGES } from "@openbot/contracts/ipc";
+import {
+  CODEX_LIVE_MODEL_NAMES,
+  type CodexLiveModel,
+  type CodexLiveVoice,
+  SPEECH_SPEEDS,
+  type SpeechVoice,
+  WHISPER_LANGUAGES,
+} from "@openbot/contracts/ipc";
 import type { MobileTranslate } from "@openbot/i18n/mobile";
 import { isRunningInExpoGo } from "expo";
 import { router } from "expo-router";
@@ -55,18 +62,20 @@ export function gptLiveVoiceLabel(voice: CodexLiveVoice | null, t: MobileTransla
   return voice ? voice.charAt(0).toUpperCase() + voice.slice(1) : t("mobile.settings.voice.gptLive.automatic");
 }
 
+export function gptLiveModelLabel(model: CodexLiveModel | null, t: MobileTranslate): string {
+  return model ? CODEX_LIVE_MODEL_NAMES[model] : t("mobile.settings.voice.gptLive.modelAutomatic");
+}
+
 const layoutPreview = __DEV__ && isRunningInExpoGo();
 
 export function ChoiceRow({
   checked,
   disabled,
-  supportingText,
   label,
   onPress,
 }: {
   checked: boolean;
   disabled?: boolean;
-  supportingText?: string;
   label: string;
   onPress: () => void;
 }) {
@@ -76,7 +85,6 @@ export function ChoiceRow({
       checked={checked}
       disclosure={false}
       disabled={disabled}
-      supportingText={supportingText}
       trailing={checked ? <Check size={18} color={accent} /> : null}
       onPress={onPress}
     >
@@ -244,6 +252,7 @@ function GptLiveSection({ onError }: { onError: (message: string, cause: unknown
   const ready = useVoiceSettings((state) => state.ready);
   const enabled = useVoiceSettings((state) => state.gptLive);
   const voice = useVoiceSettings((state) => state.gptLiveVoice);
+  const model = useVoiceSettings((state) => state.gptLiveModel);
   return (
     <>
       <SettingsSection footer={t("mobile.settings.voice.gptLive.footer")}>
@@ -269,6 +278,12 @@ function GptLiveSection({ onError }: { onError: (message: string, cause: unknown
               onPress={() => router.push({ pathname: "/settings/voice-choice", params: { engine: "gpt-live" } })}
             >
               <Typography.Paragraph>{t("mobile.settings.voice.voice")}</Typography.Paragraph>
+            </SettingsRow>
+            <SettingsRow
+              supportingText={gptLiveModelLabel(model, t)}
+              onPress={() => router.push({ pathname: "/settings/voice-choice", params: { engine: "gpt-live-model" } })}
+            >
+              <Typography.Paragraph>{t("mobile.settings.voice.gptLive.model")}</Typography.Paragraph>
             </SettingsRow>
           </SettingsSection>
           <SettingsSection
@@ -368,7 +383,7 @@ export function VoiceSettingsScreen() {
         />
       ) : null}
       <ConversationSection onError={showError} />
-      {speechNative || layoutPreview ? <CueSoundsSection onError={showError} /> : null}
+      <CueSoundsSection onError={showError} />
       {liveVoiceWebRtc || layoutPreview ? <GptLiveSection onError={showError} /> : null}
       <SaveError error={error?.text ?? preview.error} cause={error?.cause} className="px-4" />
     </SettingsContent>

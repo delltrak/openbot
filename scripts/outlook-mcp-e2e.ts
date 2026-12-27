@@ -48,14 +48,25 @@ const messageDetailSchema = z.object({
   attachments: z.array(z.object({ name: z.string() })),
 });
 
+const folderListSchema = z.object({
+  folders: z.array(z.object({ id: z.string(), path: z.string() })),
+  nextSkip: z.number().optional(),
+});
+
+const createdFolderSchema = z.object({ folderId: z.string(), parentFolderId: z.string(), created: z.boolean() });
+
+const messageListSchema = z.object({
+  messages: z.array(z.object({ id: z.string(), parentFolderId: z.string() })),
+});
+
 const protectedResourceSchema = z.object({
   resource: z.string(),
   authorization_servers: z.array(z.string()),
   scopes_supported: z.array(z.string()),
 });
 
-function rpc(method: string, params?: DynamicRecord, id = 1) {
-  return JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) });
+function rpc(method: string, params?: DynamicRecord) {
+  return JSON.stringify({ jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) });
 }
 
 function makeHeaders(token?: string) {
@@ -65,6 +76,15 @@ function makeHeaders(token?: string) {
     ...(token ? { authorization: `Bearer ${token}` } : {}),
   });
 }
+
+const post = (url: string, token: string, fetch: FetchLike, method: string, params?: DynamicRecord) =>
+  Effect.runPromise(
+    handleMicrosoftGraphMcpRequest(
+      url,
+      { method: "POST", headers: makeHeaders(token), body: rpc(method, params) },
+      { fetch },
+    ),
+  );
 
 function memoryStorage() {
   const map = new Map<string, McpOAuthRecord>();
@@ -82,11 +102,11 @@ function memoryStorage() {
   return { storage, map };
 }
 
-const results: Array<{ name: string; pass: boolean }> = [];
+const results: string[] = [];
 
 async function check(name: string, run: () => Promise<void>) {
   await run();
-  results.push({ name, pass: true });
+  results.push(name);
 }
 
 async function runMailMcpChecks() {
@@ -108,47 +128,21 @@ async function runMailMcpChecks() {
   await check("mail-mcp-expired-token-challenge", async () => {
     const fakeFetch: FetchLike = async () =>
       new Response(JSON.stringify({ error: { message: "Expired" } }), { status: 401 });
-    const response = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("expired-token"),
-          body: rpc("initialize", { protocolVersion: "2025-06-18" }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const response = await post(OUTLOOK_MAIL_MCP_URL, "expired-token", fakeFetch, "initialize", {
+      protocolVersion: "2025-06-18",
+    });
     assert.equal(response.status, 401);
     assert.equal(response.headers.get("www-authenticate"), 'Bearer error="invalid_token"');
   });
 
   await check("mail-mcp-tools-without-direct-send", async () => {
     const fakeFetch: FetchLike = async () => Response.json({ id: "user-1" });
-    const init = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("valid-token"),
-          body: rpc("initialize", { protocolVersion: "2025-06-18" }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const init = await post(OUTLOOK_MAIL_MCP_URL, "valid-token", fakeFetch, "initialize", {
+      protocolVersion: "2025-06-18",
+    });
     assert.equal(init.status, 200);
 
-    const listed = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("valid-token"),
-          body: rpc("tools/list"),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const listed = await post(OUTLOOK_MAIL_MCP_URL, "valid-token", fakeFetch, "tools/list");
     assert.equal(listed.status, 200);
     const body = toolsListResponseSchema.parse(await listed.json());
     const names = body.result.tools.map((tool) => tool.name);
@@ -168,20 +162,10 @@ async function runMailMcpChecks() {
       return Response.json({ value: [] });
     };
 
-    const unfiltered = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-1"),
-          body: rpc("tools/call", {
-            name: "list_messages",
-            arguments: { after: "2026-12-01", before: "2026-12-18" },
-          }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const unfiltered = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", {
+      name: "list_messages",
+      arguments: { after: "2026-12-01", before: "2026-12-18" },
+    });
     assert.equal(unfiltered.status, 200);
     const first = requestedUrls[0];
     assert.ok(first);
@@ -191,20 +175,10 @@ async function runMailMcpChecks() {
       "receivedDateTime ge 2026-12-01T00:00:00Z and receivedDateTime le 2026-12-18T23:59:59Z",
     );
 
-    const filtered = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-1"),
-          body: rpc("tools/call", {
-            name: "list_messages",
-            arguments: { unreadOnly: true, from: "alex@example.com", after: "2026-12-10T09:30" },
-          }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const filtered = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", {
+      name: "list_messages",
+      arguments: { unreadOnly: true, from: "alex@example.com", after: "2026-12-10T09:30" },
+    });
     assert.equal(filtered.status, 200);
     const second = requestedUrls[1];
     assert.ok(second);
@@ -214,20 +188,10 @@ async function runMailMcpChecks() {
       "isRead eq false and from/emailAddress/address eq 'alex@example.com' and receivedDateTime ge 2026-12-10T09:30:00Z",
     );
 
-    const invalidDate = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-1"),
-          body: rpc("tools/call", {
-            name: "list_messages",
-            arguments: { after: "2026-13-45" },
-          }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const invalidDate = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", {
+      name: "list_messages",
+      arguments: { after: "2026-13-45" },
+    });
     const invalidPayload = toolCallResponseSchema.parse(await invalidDate.json());
     assert.equal(invalidPayload.result.isError, true);
     assert.match(invalidPayload.result.content[0]?.text ?? "", /ISO 8601/u);
@@ -261,43 +225,29 @@ async function runMailMcpChecks() {
           subject: "Quarterly Review",
           from: { emailAddress: { name: "Alex", address: "alex@example.com" } },
           toRecipients: [{ emailAddress: { address: "me@outlook.com" } }],
-          body: { contentType: "html", content: "<p>Hello <b>team</b></p><p>Line 2</p>" },
+          body: { contentType: "html", content: `<p>Hello <b>team</b></p><p>Line 2</p>${"<!--".repeat(16_000)}` },
           attachments: [{ id: "att-1", name: "q4.pdf", contentType: "application/pdf", size: 1024, isInline: false }],
         });
       }
       return new Response(null, { status: 404 });
     };
 
-    const search = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-1"),
-          body: rpc("tools/call", { name: "search_messages", arguments: { query: "quarterly review" } }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const search = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", {
+      name: "search_messages",
+      arguments: { query: "quarterly review" },
+    });
     assert.equal(search.status, 200);
     assert.equal(calls[0]?.headers.get("consistencylevel"), "eventual");
     const searchJson = toolCallResponseSchema.parse(await search.json());
     assert.ok(searchJson.result.content[0]?.text.includes("Quarterly Review"));
 
-    const detail = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-1"),
-          body: rpc("tools/call", { name: "get_message", arguments: { messageId: "msg-1" } }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const detail = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", {
+      name: "get_message",
+      arguments: { messageId: "msg-1" },
+    });
     const detailJson = toolCallResponseSchema.parse(await detail.json());
     const parsed = messageDetailSchema.parse(JSON.parse(detailJson.result.content[0]?.text ?? "{}"));
-    assert.equal(parsed.body, "Hello team\nLine 2");
+    assert.ok(parsed.body.startsWith("Hello team\nLine 2"));
     assert.equal(parsed.attachments[0]?.name, "q4.pdf");
   });
 
@@ -311,21 +261,185 @@ async function runMailMcpChecks() {
       return Response.json({ id: "msg-2", isDraft: false });
     };
 
-    const response = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-1"),
-          body: rpc("tools/call", { name: "delete_draft", arguments: { draftId: "msg-2" } }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const response = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", {
+      name: "delete_draft",
+      arguments: { draftId: "msg-2" },
+    });
     assert.equal(deleted, false);
     const payload = toolCallResponseSchema.parse(await response.json());
     assert.equal(payload.result.isError, true);
     assert.ok(payload.result.content[0]?.text.includes("not a draft"));
+  });
+}
+
+interface FakeFolder {
+  id: string;
+  displayName: string;
+  parentFolderId: string;
+}
+
+function fakeMailbox(initial: FakeFolder[]) {
+  const folders = [...initial];
+  const message = { id: "msg-1", subject: "Invoice", parentFolderId: "id-inbox" };
+  const requests: string[] = [];
+  let active = 0;
+  let mostActive = 0;
+  const malformed = () =>
+    Response.json({ error: { code: "ErrorInvalidIdMalformed", message: "Id is malformed." } }, { status: 400 });
+  const folderIdOf = (value: string) =>
+    value === "inbox" ? "id-inbox" : (folders.find((folder) => folder.id === value)?.id ?? null);
+  const answer = (method: string, url: URL, body: unknown): Response => {
+    const path = decodeURIComponent(url.pathname.replace("/v1.0/me/", ""));
+    const collection = /^mailFolders(?:\/([^/]+)\/childFolders)?$/u.exec(path);
+    if (collection) {
+      const parent = collection[1] === undefined ? "root" : folderIdOf(collection[1]);
+      if (parent === null) return malformed();
+      if (method === "POST") {
+        const created = {
+          id: `id-new-${folders.length}`,
+          displayName: z.object({ displayName: z.string() }).parse(body).displayName,
+          parentFolderId: parent,
+        };
+        folders.push(created);
+        return Response.json(created, { status: 201 });
+      }
+      const children = folders.filter((folder) => folder.parentFolderId === parent);
+      const skip = Number(url.searchParams.get("$skip") ?? 0);
+      const end = skip + Number(url.searchParams.get("$top") ?? 10);
+      return Response.json({
+        value: children.slice(skip, end).map((folder) => ({
+          ...folder,
+          childFolderCount: folders.filter((child) => child.parentFolderId === folder.id).length,
+          totalItemCount: 0,
+          unreadItemCount: 0,
+        })),
+        ...(end < children.length ? { "@odata.nextLink": `https://other.example/next?$skip=${end}` } : {}),
+      });
+    }
+    if (path === "messages/msg-1/move") {
+      const target = folderIdOf(z.object({ destinationId: z.string() }).parse(body).destinationId);
+      if (target === null) return malformed();
+      message.parentFolderId = target;
+      return Response.json(message, { status: 201 });
+    }
+    const listing = /^mailFolders\/([^/]+)\/messages$/u.exec(path);
+    if (listing?.[1] !== undefined) {
+      const folder = folderIdOf(listing[1]);
+      if (folder === null) return malformed();
+      return Response.json({ value: message.parentFolderId === folder ? [message] : [] });
+    }
+    return path === "messages" ? Response.json({ value: [message] }) : new Response(null, { status: 404 });
+  };
+  const fakeFetch: FetchLike = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://graph.microsoft.com");
+    requests.push(`${init?.method ?? "GET"} ${url.pathname}`);
+    active += 1;
+    mostActive = Math.max(mostActive, active);
+    await new Promise((resolve) => setImmediate(resolve));
+    active -= 1;
+    return answer(init?.method ?? "GET", url, typeof init?.body === "string" ? JSON.parse(init.body) : null);
+  };
+  const call = async (name: string, args: DynamicRecord) => {
+    const response = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", { name, arguments: args });
+    const { result } = toolCallResponseSchema.parse(await response.json());
+    return { isError: result.isError === true, text: result.content[0]?.text ?? "" };
+  };
+  const read = async <T>(schema: z.ZodType<T>, name: string, args: DynamicRecord): Promise<T> => {
+    const { isError, text } = await call(name, args);
+    assert.equal(isError, false, text);
+    return schema.parse(JSON.parse(text));
+  };
+  return { call, read, requests, mostActive: () => mostActive };
+}
+
+const NESTED_FOLDERS: FakeFolder[] = [
+  { id: "id-inbox", displayName: "Inbox", parentFolderId: "root" },
+  { id: "id-companies", displayName: "Companies", parentFolderId: "root" },
+  { id: "id-cleanup", displayName: "CLEANUP", parentFolderId: "id-inbox" },
+  { id: "id-c", displayName: "C", parentFolderId: "id-companies" },
+  { id: "id-company", displayName: "CompanyName", parentFolderId: "id-c" },
+];
+
+async function runMailFolderChecks() {
+  await check("mail-mcp-lists-folders-at-every-level", async () => {
+    const mailbox = fakeMailbox(NESTED_FOLDERS);
+    const all = await mailbox.read(folderListSchema, "list_folders", { top: 100 });
+    assert.deepEqual(
+      all.folders.map((folder) => folder.path),
+      ["Inbox", "Companies", "Inbox/CLEANUP", "Companies/C", "Companies/C/CompanyName"],
+    );
+    assert.equal(all.nextSkip, undefined);
+    const inside = await mailbox.read(folderListSchema, "list_folders", { parentFolder: "id-companies" });
+    assert.deepEqual(
+      inside.folders.map((folder) => folder.path),
+      ["C", "C/CompanyName"],
+    );
+  });
+
+  await check("mail-mcp-files-email-in-existing-and-new-folders", async () => {
+    const mailbox = fakeMailbox(NESTED_FOLDERS);
+    const moveTo = (destinationFolder: string) =>
+      mailbox.read(z.object({ parentFolderId: z.string() }), "move_message", { messageId: "msg-1", destinationFolder });
+    assert.equal((await moveTo("id-cleanup")).parentFolderId, "id-cleanup");
+    const listed = await mailbox.read(messageListSchema, "list_messages", { folder: "id-cleanup" });
+    assert.deepEqual(listed.messages, [{ id: "msg-1", parentFolderId: "id-cleanup" }]);
+
+    const nested = await mailbox.read(createdFolderSchema, "create_folder", { name: "New", parentFolder: "id-c" });
+    assert.equal(nested.created, true);
+    assert.equal(nested.parentFolderId, "id-c");
+    assert.equal((await moveTo(nested.folderId)).parentFolderId, nested.folderId);
+    const searched = await mailbox.read(messageListSchema, "search_messages", { query: "invoice" });
+    assert.equal(searched.messages[0]?.parentFolderId, nested.folderId);
+
+    const topLevel = await mailbox.read(createdFolderSchema, "create_folder", { name: "New" });
+    assert.equal(topLevel.created, true);
+    assert.equal(topLevel.parentFolderId, "root");
+  });
+
+  await check("mail-mcp-reuses-folder-with-the-same-name", async () => {
+    const mailbox = fakeMailbox(NESTED_FOLDERS);
+    const existing = await mailbox.read(createdFolderSchema, "create_folder", {
+      name: " companyname ",
+      parentFolder: "id-c",
+    });
+    assert.deepEqual(existing, { folderId: "id-company", parentFolderId: "id-c", created: false });
+    assert.equal(
+      mailbox.requests.some((request) => request.startsWith("POST")),
+      false,
+    );
+  });
+
+  await check("mail-mcp-folder-name-as-id-says-what-to-use", async () => {
+    const mailbox = fakeMailbox(NESTED_FOLDERS);
+    const moved = await mailbox.call("move_message", { messageId: "msg-1", destinationFolder: "CLEANUP" });
+    assert.equal(moved.isError, true);
+    assert.match(moved.text, /not a name or a path/u);
+  });
+
+  await check("mail-mcp-reads-every-folder-of-a-large-mailbox", async () => {
+    const children = Array.from({ length: 230 }, (_, index) => ({
+      id: `id-company-${index}`,
+      displayName: `Company ${index}`,
+      parentFolderId: "id-companies",
+    }));
+    const grandchildren = children.slice(0, 20).map((folder, index) => ({
+      id: `id-year-${index}`,
+      displayName: "2026",
+      parentFolderId: folder.id,
+    }));
+    const mailbox = fakeMailbox([...NESTED_FOLDERS, ...children, ...grandchildren]);
+    const ids: string[] = [];
+    let skip: number | undefined = 0;
+    while (skip !== undefined) {
+      const page: z.infer<typeof folderListSchema> = await mailbox.read(folderListSchema, "list_folders", { skip });
+      assert.ok(page.folders.length <= 100);
+      ids.push(...page.folders.map((folder) => folder.id));
+      skip = page.nextSkip;
+    }
+    assert.equal(ids.length, NESTED_FOLDERS.length + 250);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(mailbox.mostActive() <= 4);
   });
 }
 
@@ -361,70 +475,108 @@ async function runCalendarMcpChecks() {
       return new Response(null, { status: 404 });
     };
 
-    const listResp = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_CALENDAR_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-cal"),
-          body: rpc("tools/call", {
-            name: "list_events",
-            arguments: {
-              startDateTime: "2026-12-18T00:00:00Z",
-              endDateTime: "2026-12-21T00:00:00Z",
-              timeZone: "Europe/Warsaw",
-            },
-          }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const listResp = await post(OUTLOOK_CALENDAR_MCP_URL, "tok-cal", fakeFetch, "tools/call", {
+      name: "list_events",
+      arguments: {
+        startDateTime: "2026-12-18T00:00:00Z",
+        endDateTime: "2026-12-21T00:00:00Z",
+        timeZone: "Europe/Warsaw",
+      },
+    });
     assert.equal(listResp.status, 200);
     assert.equal(seen[0]?.prefer, 'outlook.timezone="Europe/Warsaw"');
 
-    const createResp = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_CALENDAR_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-cal"),
-          body: rpc("tools/call", {
-            name: "create_event",
-            arguments: {
-              subject: "Demo",
-              startDateTime: "2026-12-20T09:00:00",
-              endDateTime: "2026-12-20T09:30:00",
-              attendees: [{ email: "teammate@example.com", type: "required" }],
-            },
-          }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const createResp = await post(OUTLOOK_CALENDAR_MCP_URL, "tok-cal", fakeFetch, "tools/call", {
+      name: "create_event",
+      arguments: {
+        subject: "Demo",
+        startDateTime: "2026-12-20T09:00:00",
+        endDateTime: "2026-12-20T09:30:00",
+        attendees: [{ email: "teammate@example.com", type: "required" }],
+      },
+    });
     assert.equal(createResp.status, 200);
     const created = toolCallResponseSchema.parse(await createResp.json());
     assert.ok(created.result.content[0]?.text.includes("evt-2"));
 
-    const unicodeTzResp = await Effect.runPromise(
+    const unicodeTzResp = await post(OUTLOOK_CALENDAR_MCP_URL, "tok-cal", fakeFetch, "tools/call", {
+      name: "list_events",
+      arguments: {
+        startDateTime: "2026-12-18T00:00:00Z",
+        endDateTime: "2026-12-21T00:00:00Z",
+        timeZone: "Europe/Warsaw\u0007\u2014",
+      },
+    });
+    assert.equal(unicodeTzResp.status, 200);
+    assert.equal(seen[2]?.prefer, 'outlook.timezone="Europe/Warsaw"');
+  });
+}
+
+async function runBlankOptionalFieldChecks() {
+  const requests: Array<{ method: string; path: string; prefer: string | null }> = [];
+  const fakeFetch: FetchLike = async (input, init) => {
+    const url = new URL(String(input));
+    requests.push({
+      method: init?.method ?? "GET",
+      path: decodeURIComponent(`${url.pathname}${url.search}`).replaceAll("+", " "),
+      prefer: new Headers(init?.headers).get("prefer"),
+    });
+    return Response.json({ id: "evt-1", value: [] });
+  };
+  const call = async (url: string, name: string, args: DynamicRecord) => {
+    requests.length = 0;
+    const response = await Effect.runPromise(
       handleMicrosoftGraphMcpRequest(
-        OUTLOOK_CALENDAR_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-cal"),
-          body: rpc("tools/call", {
-            name: "list_events",
-            arguments: {
-              startDateTime: "2026-12-18T00:00:00Z",
-              endDateTime: "2026-12-21T00:00:00Z",
-              timeZone: "Europe/Warsaw\u0007\u2014",
-            },
-          }),
-        },
+        url,
+        { method: "POST", headers: makeHeaders("tok-blank"), body: rpc("tools/call", { name, arguments: args }) },
         { fetch: fakeFetch },
       ),
     );
-    assert.equal(unicodeTzResp.status, 200);
-    assert.equal(seen[2]?.prefer, 'outlook.timezone="Europe/Warsaw"');
+    const { result } = toolCallResponseSchema.parse(await response.json());
+    return { isError: result.isError ?? false, text: result.content[0]?.text ?? "", requests: [...requests] };
+  };
+  const range = { startDateTime: "2026-12-18T00:00:00Z", endDateTime: "2026-12-21T00:00:00Z" };
+
+  await check("outlook-mcp-reads-treat-blank-optional-fields-as-not-set", async () => {
+    const reads: Array<[string, string, DynamicRecord, DynamicRecord]> = [
+      [OUTLOOK_MAIL_MCP_URL, "list_messages", {}, { folder: "", from: "", after: "", before: "" }],
+      [OUTLOOK_MAIL_MCP_URL, "list_messages", { unreadOnly: true }, { from: "  ", after: " ", before: "\n" }],
+      [OUTLOOK_MAIL_MCP_URL, "list_messages", { folder: "archive", after: "2026-12-24T07:00:00Z" }, { from: "" }],
+      [OUTLOOK_MAIL_MCP_URL, "list_messages", { from: "alex@example.com" }, { folder: "", after: "", before: "" }],
+      [OUTLOOK_MAIL_MCP_URL, "list_folders", {}, { parentFolder: "" }],
+      [OUTLOOK_CALENDAR_MCP_URL, "list_events", range, { calendarId: "", timeZone: "" }],
+      [OUTLOOK_CALENDAR_MCP_URL, "get_event", { eventId: "evt-1" }, { calendarId: "", timeZone: "" }],
+      [OUTLOOK_CALENDAR_MCP_URL, "find_free_busy", { schedules: ["a@example.com"], ...range }, { timeZone: "" }],
+    ];
+    for (const [url, name, args, blanks] of reads) {
+      const omitted = await call(url, name, args);
+      const blank = await call(url, name, { ...args, ...blanks });
+      assert.equal(omitted.isError, false, `${name}: ${omitted.text}`);
+      assert.ok(omitted.requests.length > 0);
+      assert.deepEqual(blank, omitted, name);
+    }
+  });
+
+  await check("outlook-mcp-still-refuses-blank-required-and-write-fields", async () => {
+    const refused: Array<[string, string, DynamicRecord, string]> = [
+      [OUTLOOK_MAIL_MCP_URL, "search_messages", { query: "" }, "query"],
+      [OUTLOOK_MAIL_MCP_URL, "move_message", { messageId: "msg-1", destinationFolder: "" }, "destinationFolder"],
+      [OUTLOOK_CALENDAR_MCP_URL, "list_events", { ...range, startDateTime: "" }, "startDateTime"],
+      [
+        OUTLOOK_CALENDAR_MCP_URL,
+        "update_event",
+        { eventId: "evt-1", subject: "New", startDateTime: "", endDateTime: "", body: "", location: "", attendees: [] },
+        "startDateTime",
+      ],
+    ];
+    for (const [url, name, args, field] of refused) {
+      const outcome = await call(url, name, args);
+      assert.equal(outcome.isError, true, name);
+      assert.ok(outcome.text.includes(`at ${field}`), outcome.text);
+      assert.deepEqual(outcome.requests, []);
+    }
+    const wrongType = await call(OUTLOOK_MAIL_MCP_URL, "list_messages", { from: 5 });
+    assert.ok(wrongType.text.includes("at from"), wrongType.text);
   });
 }
 
@@ -700,6 +852,7 @@ async function runSignInChecks() {
       refresh: (url, rejected) => oauth.refreshAccessToken(url, rejected),
       scopeRefused: () => Effect.succeed("sign-in"),
       signInEnded: (url) => !oauth.signedIn(url),
+      signInNeeded: (url) => oauth.needsSignIn(url),
     });
 
     try {
@@ -755,6 +908,178 @@ async function runSignInChecks() {
   });
 }
 
+interface SignInPageCase {
+  resource: string;
+  authorizationEndpoint: string;
+  issuer?: string;
+  scopes?: string[];
+  authorizationServerScopes?: string[];
+  app?: { clientId: string; scope: string };
+}
+
+const ENTRA_AUTHORIZE = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+const OTHER_MCP_URL = "https://mcp.example.com/mcp";
+const OWN_CLIENT_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+
+async function openedSignInPage(input: SignInPageCase): Promise<URL> {
+  const issuer = input.issuer ?? MICROSOFT_AUTHORIZATION_SERVER;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (target: string | URL | Request): Promise<Response> => {
+      const url = new URL(target instanceof Request ? target.url : target);
+      if (url.pathname.startsWith("/.well-known/oauth-protected-resource"))
+        return Response.json({
+          resource: input.resource,
+          authorization_servers: [issuer],
+          scopes_supported: input.scopes ?? [],
+        });
+      if (url.origin === new URL(issuer).origin && url.pathname.includes("/.well-known/"))
+        return Response.json({
+          issuer,
+          authorization_endpoint: input.authorizationEndpoint,
+          token_endpoint: `${new URL(issuer).origin}/token`,
+          jwks_uri: `${new URL(issuer).origin}/keys`,
+          subject_types_supported: ["public"],
+          id_token_signing_alg_values_supported: ["RS256"],
+          response_types_supported: ["code"],
+          code_challenge_methods_supported: ["S256"],
+          scopes_supported: input.authorizationServerScopes,
+        });
+      return new Response(null, { status: 404 });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  const pages: URL[] = [];
+  const oauth = new McpOAuth({
+    storage: memoryStorage().storage,
+    redirectUrl: "http://127.0.0.1:28417/mcp-auth",
+    microsoftSignIn: { clientId: MICROSOFT_CLIENT_ID },
+    lookup: () => Effect.succeed(["20.190.159.0"]),
+    openExternal: async (url) => {
+      pages.push(new URL(url));
+    },
+  });
+  try {
+    if (input.app) await Effect.runPromise(oauth.saveSignInApp(input.resource, { ...input.app, clientSecret: null }));
+    const attempt = oauth.signIn(input.resource);
+    assert.ok(attempt);
+    await Effect.runPromise(attempt.begin());
+    attempt.abandon();
+    const [page] = pages;
+    assert.ok(page);
+    return page;
+  } finally {
+    globalThis.fetch = realFetch;
+    await Effect.runPromise(oauth.close());
+  }
+}
+
+async function runMicrosoftPromptChecks() {
+  const outlook = { authorizationEndpoint: ENTRA_AUTHORIZE };
+  const other = {
+    resource: OTHER_MCP_URL,
+    scopes: ["api://example/.default", "offline_access"],
+    app: { clientId: OWN_CLIENT_ID, scope: "" },
+  };
+  const cases: Array<{ name: string; input: SignInPageCase; prompts: string[] }> = [
+    { name: "outlook-mail", input: { ...outlook, resource: OUTLOOK_MAIL_MCP_URL }, prompts: ["select_account"] },
+    {
+      name: "outlook-calendar",
+      input: { ...outlook, resource: OUTLOOK_CALENDAR_MCP_URL },
+      prompts: ["select_account"],
+    },
+    {
+      name: "outlook-own-client-id",
+      input: { ...outlook, resource: OUTLOOK_MAIL_MCP_URL, app: { clientId: OWN_CLIENT_ID, scope: "" } },
+      prompts: ["select_account"],
+    },
+    {
+      name: "outlook-own-client-id-and-scope",
+      input: {
+        ...outlook,
+        resource: OUTLOOK_MAIL_MCP_URL,
+        app: { clientId: OWN_CLIENT_ID, scope: "openid User.Read Mail.Read" },
+      },
+      prompts: ["select_account"],
+    },
+    {
+      name: "other-entra-server",
+      input: { ...other, authorizationEndpoint: ENTRA_AUTHORIZE },
+      prompts: ["select_account"],
+    },
+    {
+      name: "app-scope-adds-offline-access",
+      input: {
+        ...other,
+        authorizationEndpoint: ENTRA_AUTHORIZE,
+        scopes: ["api://example/.default"],
+        app: { clientId: OWN_CLIENT_ID, scope: "api://example/.default offline_access" },
+      },
+      prompts: ["select_account"],
+    },
+    {
+      name: "entra-metadata-adds-offline-access",
+      input: {
+        ...other,
+        authorizationEndpoint: ENTRA_AUTHORIZE,
+        scopes: ["api://example/.default"],
+        authorizationServerScopes: ["openid", "offline_access"],
+      },
+      prompts: ["select_account"],
+    },
+    {
+      name: "entra-server-without-offline-access",
+      input: { ...other, authorizationEndpoint: ENTRA_AUTHORIZE, scopes: ["api://example/.default"] },
+      prompts: [],
+    },
+    {
+      name: "entra-server-publishes-consent",
+      input: { ...other, authorizationEndpoint: `${ENTRA_AUTHORIZE}?prompt=consent` },
+      prompts: ["consent"],
+    },
+    {
+      name: "entra-server-publishes-consent-without-offline-access",
+      input: {
+        ...other,
+        authorizationEndpoint: `${ENTRA_AUTHORIZE}?prompt=consent`,
+        scopes: ["api://example/.default"],
+      },
+      prompts: ["consent"],
+    },
+    {
+      name: "entra-server-publishes-login",
+      input: { ...other, authorizationEndpoint: `${ENTRA_AUTHORIZE}?prompt=login` },
+      prompts: ["login"],
+    },
+    {
+      name: "other-sign-in-server-keeps-consent",
+      input: {
+        ...other,
+        issuer: "https://auth.example.com",
+        authorizationEndpoint: "https://auth.example.com/authorize",
+      },
+      prompts: ["consent"],
+    },
+    {
+      name: "lookalike-host-keeps-consent",
+      input: {
+        ...other,
+        issuer: "https://login.microsoftonline.com.example.com",
+        authorizationEndpoint: "https://login.microsoftonline.com.example.com/authorize",
+      },
+      prompts: ["consent"],
+    },
+  ];
+  for (const { name, input, prompts } of cases) {
+    await check(`sign-in-prompt-${name}`, async () => {
+      const page = await openedSignInPage(input);
+      assert.deepEqual(page.searchParams.getAll("prompt"), prompts, name);
+      if (input.resource === OUTLOOK_MAIL_MCP_URL && !input.app?.scope)
+        assert.equal(page.searchParams.get("scope"), OUTLOOK_MAIL_SCOPES);
+    });
+  }
+}
+
 async function runDraftSendChecks() {
   await check("outlook-draft-confirm-and-send", async () => {
     const calls: Array<{ method: string; url: string; contentType: string | null; hasBody: boolean }> = [];
@@ -806,37 +1131,17 @@ async function runDraftSendChecks() {
       return Response.json({});
     };
 
-    const badEvent = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_CALENDAR_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-cal"),
-          body: rpc("tools/call", {
-            name: "delete_event",
-            arguments: { calendarId: "cal-1", eventId: ".." },
-          }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const badEvent = await post(OUTLOOK_CALENDAR_MCP_URL, "tok-cal", fakeFetch, "tools/call", {
+      name: "delete_event",
+      arguments: { calendarId: "cal-1", eventId: ".." },
+    });
     const badEventPayload = toolCallResponseSchema.parse(await badEvent.json());
     assert.equal(badEventPayload.result.isError, true);
 
-    const badFolder = await Effect.runPromise(
-      handleMicrosoftGraphMcpRequest(
-        OUTLOOK_MAIL_MCP_URL,
-        {
-          method: "POST",
-          headers: makeHeaders("tok-1"),
-          body: rpc("tools/call", {
-            name: "list_messages",
-            arguments: { folder: "." },
-          }),
-        },
-        { fetch: fakeFetch },
-      ),
-    );
+    const badFolder = await post(OUTLOOK_MAIL_MCP_URL, "tok-1", fakeFetch, "tools/call", {
+      name: "list_messages",
+      arguments: { folder: "." },
+    });
     const badFolderPayload = toolCallResponseSchema.parse(await badFolder.json());
     assert.equal(badFolderPayload.result.isError, true);
 
@@ -893,8 +1198,11 @@ async function runDraftSendChecks() {
 }
 
 await runMailMcpChecks();
+await runMailFolderChecks();
 await runCalendarMcpChecks();
+await runBlankOptionalFieldChecks();
 await runSignInChecks();
+await runMicrosoftPromptChecks();
 await runDraftSendChecks();
 
 await mkdir(OUT, { recursive: true });

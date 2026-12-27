@@ -37,6 +37,7 @@ import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { useText } from "../../text";
 import { timeLabel } from "./WorkflowCanvasHud";
+import { lastRetryAt } from "./workflow-run-view";
 
 const QUEUED_SOURCE_LABEL: Record<WorkflowRunSource, AppTextKey> = {
   manual: "workflow.trigger.type.manual",
@@ -98,6 +99,26 @@ function formatElapsed(startedAt: string, nowMs: number): string {
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return `${minutes}:${remainder < 10 ? "0" : ""}${remainder}`;
+}
+
+function PastRunTime(props: { entry: WorkflowRunDetail }) {
+  const { t, format } = useText();
+  return (
+    <span class="wfn-runs-row-time">
+      <Show when={lastRetryAt(props.entry)} fallback={timeLabel(t, format, props.entry.run.startedAt)}>
+        {(retriedAt) => {
+          const time = () => timeLabel(t, format, retriedAt());
+          return (
+            <>
+              <RotateCcw class="wfn-runs-retried-icon" aria-hidden="true" />
+              <span class="sr-only">{t("workflow.runs.retriedAt", { time: time() })}</span>
+              <span aria-hidden="true">{time()}</span>
+            </>
+          );
+        }}
+      </Show>
+    </span>
+  );
 }
 
 function retryableStepId(entry: WorkflowRunDetail): string | undefined {
@@ -212,7 +233,10 @@ export function WorkflowRunsDrawer(props: WorkflowRunsDrawerProps) {
   const [pendingRule, setPendingRule] = createSignal<WorkflowConcurrency | undefined>(undefined);
   const [extraQueue, setExtraQueue] = createSignal<readonly WorkflowQueuedEvent[]>([]);
   const [searchedQueue, setSearchedQueue] = createSignal<WorkflowQueuePage | undefined>(undefined);
-  const [loadingQueue, setLoadingQueue] = createSignal(false);
+  const [searchingQueue, setSearchingQueue] = createSignal(false);
+  const [loadingMoreQueue, setLoadingMoreQueue] = createSignal(false);
+  const [moreQueueFailed, setMoreQueueFailed] = createSignal(false);
+  const loadingQueue = () => searchingQueue() || loadingMoreQueue();
 
   const activeConcurrency = createMemo<WorkflowConcurrency>(() => pendingRule() ?? props.concurrency);
 
@@ -286,20 +310,22 @@ export function WorkflowRunsDrawer(props: WorkflowRunsDrawerProps) {
     }),
     ({ open, text, hasRemoteMore, fetcher }) => {
       searchSeq += 1;
+      setMoreQueueFailed(false);
       const ticket = searchSeq;
       if (!open || !text || !hasRemoteMore || !fetcher) {
         setSearchedQueue(undefined);
+        setSearchingQueue(false);
         return;
       }
       const timer = setTimeout(() => {
-        setLoadingQueue(true);
+        setSearchingQueue(true);
         void fetcher({ limit: 25, offset: 0, query: text })
           .then((page) => {
             if (ticket === searchSeq) setSearchedQueue(page);
           })
           .catch(() => undefined)
           .finally(() => {
-            if (ticket === searchSeq) setLoadingQueue(false);
+            if (ticket === searchSeq) setSearchingQueue(false);
           });
       }, SEARCH_DEBOUNCE_MS);
       return () => clearTimeout(timer);
@@ -425,11 +451,14 @@ export function WorkflowRunsDrawer(props: WorkflowRunsDrawerProps) {
     const total = filteredQueuedTotal();
     const fetcher = props.onQueryQueue;
     if (nextLimit <= loaded || loaded >= total || !fetcher || loadingQueue()) return;
-    setLoadingQueue(true);
+    setLoadingMoreQueue(true);
+    setMoreQueueFailed(false);
     const q = normalizedQuery();
+    const ticket = searchSeq;
     void fetcher({ limit: Math.min(100, nextLimit - loaded), offset: loaded, ...(q ? { query: q } : {}) })
       .then((page) => {
         if (q) {
+          if (ticket !== searchSeq) return;
           setSearchedQueue((previous) =>
             previous ? { items: [...previous.items, ...page.items], total: page.total } : page,
           );
@@ -437,8 +466,10 @@ export function WorkflowRunsDrawer(props: WorkflowRunsDrawerProps) {
           setExtraQueue((previous) => [...previous, ...page.items]);
         }
       })
-      .catch(() => undefined)
-      .finally(() => setLoadingQueue(false));
+      .catch(() => {
+        if (ticket === searchSeq) setMoreQueueFailed(true);
+      })
+      .finally(() => setLoadingMoreQueue(false));
   };
 
   const loadMoreHistory = () => {
@@ -809,7 +840,7 @@ export function WorkflowRunsDrawer(props: WorkflowRunsDrawerProps) {
                       collapsed={collapsed().waiting}
                       onToggle={() => toggleSection("waiting")}
                       trailing={
-                        <Show when={showsEverything() && filteredQueuedTotal() > 0 && props.onClearQueue}>
+                        <Show when={showsEverything() && props.onClearQueue}>
                           {(clearAll) => (
                             <ConfirmBatchAction
                               label={t("workflow.runs.clear")}
@@ -896,6 +927,12 @@ export function WorkflowRunsDrawer(props: WorkflowRunsDrawerProps) {
                           </li>
                         </Show>
                       </ul>
+                      <Show when={moreQueueFailed()}>
+                        <p class="wfn-alert" data-tone="danger" role="alert">
+                          <CircleAlert aria-hidden="true" />
+                          <span class="wfn-alert-text">{t("workflow.page.failed")}</span>
+                        </p>
+                      </Show>
                     </Show>
                   </section>
                 </Show>
@@ -948,7 +985,7 @@ export function WorkflowRunsDrawer(props: WorkflowRunsDrawerProps) {
                                     <Show when={stopped()}>
                                       <span class="wfn-runs-pill-muted">{t("workflow.runs.stopped")}</span>
                                     </Show>
-                                    <span class="wfn-runs-row-time">{timeLabel(t, format, entry.run.startedAt)}</span>
+                                    <PastRunTime entry={entry} />
                                   </Button>
                                   <Show when={retryId()}>
                                     {(stepId) => (

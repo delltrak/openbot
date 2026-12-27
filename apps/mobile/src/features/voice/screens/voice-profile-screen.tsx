@@ -1,3 +1,4 @@
+import { concatBytes } from "@openbot/contracts/bytes";
 import { base64ToBytes } from "@openbot/team-client/base64";
 import { Stack } from "expo-router";
 import { Typography } from "heroui-native";
@@ -32,16 +33,6 @@ const SAMPLE_BYTES_PER_SECOND = 32_000;
 
 type Recording = { phase: "idle" } | { phase: "recording"; seconds: number } | { phase: "saving" };
 
-function joinChunks(chunks: readonly Uint8Array[]): Uint8Array {
-  const joined = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.byteLength, 0));
-  let offset = 0;
-  for (const chunk of chunks) {
-    joined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return joined;
-}
-
 function recordedMs(chunks: readonly Uint8Array[]): number {
   const bytes = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
   return (bytes / SAMPLE_BYTES_PER_SECOND) * 1_000;
@@ -65,13 +56,15 @@ export function useVoiceRecording(
   const chunks = useRef<Uint8Array[]>([]);
   const stopper = useRef<((keep: boolean) => void) | null>(null);
   const busy = useRef(false);
+  const closed = useRef(false);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
       stopper.current?.(false);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const save = async (pcm: Uint8Array) => {
     const { t } = currentText();
@@ -101,11 +94,17 @@ export function useVoiceRecording(
 
   const start = async () => {
     const native = speechNative;
-    const startCapture = native?.startCapture;
-    if (!native || !startCapture || busy.current) return;
+    if (!native || busy.current) return;
     busy.current = true;
     onError(null);
-    const permission = await speechRecognition?.requestMicrophonePermissionsAsync();
+    const permission = await speechRecognition?.requestMicrophonePermissionsAsync().catch((cause: unknown) => {
+      busy.current = false;
+      throw cause;
+    });
+    if (closed.current) {
+      busy.current = false;
+      return;
+    }
     if (!permission?.granted) {
       busy.current = false;
       showPermissionSheet("microphone");
@@ -136,21 +135,21 @@ export function useVoiceRecording(
       clearInterval(ticker);
       audio.remove();
       ended.remove();
-      native.cancelCapture?.();
-      native.setConversation?.(false, false);
+      native.cancelCapture();
+      native.setConversation(false, false);
     };
     const finish = (keep: boolean) => {
       close();
-      if (keep) void save(joinChunks(chunks.current));
+      if (keep) void save(concatBytes(chunks.current));
       else busy.current = false;
     };
     stopper.current = finish;
     setRecording({ phase: "recording", seconds: 0 });
     void haptics.impact("light");
-    native.setVoiceProfile?.(null, 0);
-    native.setConversation?.(true, isIOS || useVoiceSettings.getState().interruptions);
+    native.setVoiceProfile(null, 0);
+    native.setConversation(true, isIOS || useVoiceSettings.getState().interruptions);
     try {
-      await (isIOS ? startCapture("stream", undefined, true) : startCapture("stream"));
+      await (isIOS ? native.startCapture("stream", undefined, true) : native.startCapture("stream"));
     } catch (cause) {
       stopper.current = null;
       close();

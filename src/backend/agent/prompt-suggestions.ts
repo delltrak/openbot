@@ -1,20 +1,31 @@
-import { type AgentEvent, PROMPT_SUGGESTION_MAX_LENGTH } from "@openbot/contracts/ipc";
+import { type AgentEvent, type ConversationMessage, PROMPT_SUGGESTION_MAX_LENGTH } from "@openbot/contracts/ipc";
 import { createOpenBotLogger } from "@openbot/logging";
 import { Cause, Deferred, Effect } from "effect";
 import type { AgentClient } from "../agent-client";
 import { isRecord } from "../protocol";
+import { rememberNewestEntry } from "../remember-newest";
+import { scriptsOf, usesOnlyScripts, type WritingScripts } from "./writing-scripts";
 
 const logger = createOpenBotLogger("prompt-suggestions");
 
 const MAX_OPEN_OFFERS = 256;
 const CODEX_SAMPLE_TIMEOUT_MS = 60_000;
 const PROMPT_SUGGESTION_SAMPLE_PROMPT =
-  "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing.";
+  "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. Write it in the language of the conversation. If there is no clear next step, reply with nothing.";
+const RECENT_USER_MESSAGES = 5;
 
 interface PromptSuggestionOffer {
   agentId: string;
   publicThreadId: string;
   turnId: string;
+  userText: string;
+}
+
+interface OpenOffer {
+  agentId: string;
+  publicThreadId: string;
+  turnId: string;
+  chatScripts: WritingScripts | null;
 }
 
 interface PromptSuggestionsOptions {
@@ -23,21 +34,30 @@ interface PromptSuggestionsOptions {
   mask(text: string): string;
 }
 
-function remember<T>(entries: Map<string, T>, key: string, value: T): void {
-  entries.delete(key);
-  entries.set(key, value);
-  while (entries.size > MAX_OPEN_OFFERS) {
-    const oldest = entries.keys().next().value;
-    if (oldest === undefined) return;
-    entries.delete(oldest);
-  }
-}
-
 function decodeSampleText(value: unknown): string | null {
   return isRecord(value) && typeof value.text === "string" ? value.text : null;
 }
 
 const HAS_WORD_CHARACTER = /[\p{L}\p{N}]/u;
+const HAS_LETTER = /\p{L}/u;
+
+export function recentUserText(
+  messages: readonly Pick<ConversationMessage, "author" | "source" | "itemType" | "text">[],
+): string {
+  return messages
+    .filter((message) => message.author === "user" && message.source !== "routine" && !message.itemType)
+    .slice(-RECENT_USER_MESSAGES)
+    .map((message) => message.text)
+    .join("\n");
+}
+
+function chatScriptsOf(userText: string): WritingScripts | null {
+  return HAS_LETTER.test(userText) ? scriptsOf(userText) : null;
+}
+
+function fitsChatScripts(suggestion: string, chatScripts: WritingScripts | null): boolean {
+  return chatScripts === null || usesOnlyScripts(suggestion, chatScripts);
+}
 
 function codexSample(client: AgentClient, threadId: string, turnId: string) {
   return client.request(
@@ -50,16 +70,12 @@ function codexSample(client: AgentClient, threadId: string, turnId: string) {
 
 export class PromptSuggestions {
   readonly #options: PromptSuggestionsOptions;
-  readonly #offers = new Map<string, PromptSuggestionOffer>();
+  readonly #offers = new Map<string, OpenOffer>();
   readonly #early = new Map<string, { turnId: string; text: string }>();
   readonly #sampling = new Map<string, { turnId: string; stop: Deferred.Deferred<void> }>();
 
   constructor(options: PromptSuggestionsOptions) {
     this.#options = options;
-  }
-
-  enabled(): boolean {
-    return this.#options.enabled();
   }
 
   withdraw(threadId: string, turnId?: string): void {
@@ -79,12 +95,12 @@ export class PromptSuggestions {
     if (turnId === undefined || this.#early.get(threadId)?.turnId === turnId) this.#early.delete(threadId);
   }
 
-  offer(threadId: string, offer: PromptSuggestionOffer): boolean {
+  offer(threadId: string, { userText, ...offer }: PromptSuggestionOffer): boolean {
     this.#offers.delete(threadId);
     const early = this.#early.get(threadId);
     this.#early.delete(threadId);
     if (!this.#options.enabled()) return false;
-    remember(this.#offers, threadId, offer);
+    rememberNewestEntry(this.#offers, threadId, { ...offer, chatScripts: chatScriptsOf(userText) }, MAX_OPEN_OFFERS);
     if (early?.turnId === offer.turnId) this.received(threadId, early.turnId, early.text);
     return true;
   }
@@ -92,7 +108,7 @@ export class PromptSuggestions {
   received(threadId: string, turnId: string, text: string): void {
     const offer = this.#offers.get(threadId);
     if (!offer) {
-      remember(this.#early, threadId, { turnId, text });
+      rememberNewestEntry(this.#early, threadId, { turnId, text }, MAX_OPEN_OFFERS);
       return;
     }
     if (offer.turnId !== turnId) return;
@@ -100,6 +116,12 @@ export class PromptSuggestions {
     if (!this.#options.enabled()) return;
     const suggestion = this.#options.mask(text).trim();
     if (!HAS_WORD_CHARACTER.test(suggestion) || suggestion.length > PROMPT_SUGGESTION_MAX_LENGTH) return;
+    if (!fitsChatScripts(suggestion, offer.chatScripts)) {
+      logger.debug("The suggested next prompt uses a script that the chat does not use.", {
+        length: suggestion.length,
+      });
+      return;
+    }
     this.#options.emit({
       type: "prompt-suggestion",
       agentId: offer.agentId,

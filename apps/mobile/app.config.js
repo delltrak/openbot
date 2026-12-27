@@ -1,5 +1,6 @@
 const { existsSync } = require("node:fs");
 const { join } = require("node:path");
+const locales = require("./plugins/native-names.json");
 const { withEntitlementsPlist } = require("expo/config-plugins");
 
 // Android notifications come through Firebase Cloud Messaging, which needs the Firebase file of the
@@ -88,7 +89,7 @@ module.exports = ({ config }) => {
   const withServices = existsSync(join(__dirname, GOOGLE_SERVICES_FILE))
     ? { ...config, android: { ...config.android, googleServicesFile: GOOGLE_SERVICES_FILE } }
     : config;
-  const local = withLocalIosSigning(withServices);
+  const local = withLocalIosSigning({ ...withServices, locales });
   const updates = local.updates;
   if (updates?.url && /(^|\.)openbot\.run\.?$/iu.test(new URL(updates.url).hostname)) {
     return { ...local, updates: { enabled: false } };

@@ -1,7 +1,7 @@
 import type { InstallerProviderId, ManagedProviderId, ManagedToolRuntimeId } from "./agent-providers";
 import type { FollowUpPreferences } from "./follow-up-preferences";
 import type { AboveAppsSupport } from "./ipc-agent-dock";
-import type { AgentModelId, AvatarColor } from "./ipc-agent-identity";
+import type { AgentModelId, AgentReasoningEffort, AvatarColor } from "./ipc-agent-identity";
 import type { AgentProviderId } from "./ipc-agent-status";
 import { integerInRange, isFiniteNumber, isIdentifier } from "./ipc-bounded-values";
 import { decodeRecord, nullableNumber, requiredBoolean, requiredNumber, requiredString } from "./ipc-decoding";
@@ -122,6 +122,26 @@ export interface HostUpdateStatus {
   restart: ScheduledUpdateRestart | null;
 }
 
+export function hostUpdateRunning(status: HostUpdateStatus): boolean {
+  return (
+    status.phase === "checking" ||
+    status.phase === "downloading" ||
+    status.phase === "installing" ||
+    status.restart !== null
+  );
+}
+
+export function hostUpdateAvailable(status: HostUpdateStatus): boolean {
+  return (
+    status.remoteUpdates === "allowed" &&
+    status.availableVersion !== null &&
+    status.availableVersion !== status.currentVersion &&
+    status.phase !== "unsupported" &&
+    status.phase !== "up-to-date" &&
+    status.errorCode !== "install_failed"
+  );
+}
+
 export type HostUpdateSettingsChange = Partial<Pick<UpdatePreference, "autoDownload" | "autoInstall">>;
 
 export interface HostUpdateEarlyAccess {
@@ -155,14 +175,127 @@ export interface AppSetupState {
   completed: boolean;
   preferredProvider: AgentProviderId | null;
   preferredModel: AgentModelId | null;
+  preferredReasoningEffort?: AgentReasoningEffort;
 }
 
 export interface SaveSetupInput {
   preferredProvider: AgentProviderId;
   preferredModel: AgentModelId | null;
+  preferredReasoningEffort?: AgentReasoningEffort;
 }
 
-export type HostDefaultProvider = Pick<AppSetupState, "preferredProvider" | "preferredModel">;
+export const SETUP_HISTORY_PROVIDERS = ["claude", "codex", "antigravity"] as const satisfies readonly AgentProviderId[];
+export type SetupHistoryProvider = (typeof SETUP_HISTORY_PROVIDERS)[number];
+export const SETUP_HISTORY_ROLES = [
+  "debug",
+  "build",
+  "review",
+  "test",
+  "design",
+  "ship",
+  "data",
+  "automate",
+  "research",
+  "write",
+  "inbox",
+  "plan",
+  "language",
+  "marketing",
+] as const;
+export type SetupHistoryRole = (typeof SETUP_HISTORY_ROLES)[number];
+export const SETUP_HISTORY_TOOLS = [
+  "React",
+  "React Native",
+  "TypeScript",
+  "JavaScript",
+  "Next.js",
+  "Vue",
+  "SolidJS",
+  "CSS",
+  "HTML",
+  "Tailwind",
+  "Swift",
+  "SwiftUI",
+  "Kotlin",
+  "Flutter",
+  "iOS",
+  "Android",
+  "Python",
+  "Rust",
+  "Go",
+  "Java",
+  "Ruby",
+  "Node.js",
+  "Bun",
+  "SQL",
+  "PostgreSQL",
+  "SQLite",
+  "Supabase",
+  "GraphQL",
+  "Docker",
+  "Kubernetes",
+  "AWS",
+  "Cloudflare",
+  "GitHub",
+  "GitLab",
+  "Playwright",
+  "Jest",
+  "Vitest",
+  "Figma",
+  "Framer",
+  "Excel",
+  "Google Sheets",
+  "Power BI",
+  "Gmail",
+  "Outlook",
+  "Slack",
+  "Teams",
+  "Linear",
+  "Jira",
+  "Notion",
+  "Google Docs",
+  "PowerPoint",
+  "Salesforce",
+  "HubSpot",
+  "Zapier",
+  "n8n",
+  "WordPress",
+  "Shopify",
+  "LinkedIn",
+  "YouTube",
+  "Instagram",
+  "TikTok",
+  "Google Ads",
+] as const;
+export type SetupHistoryTool = (typeof SETUP_HISTORY_TOOLS)[number];
+export const SETUP_HISTORY_LIMIT = 100;
+export interface SetupHistoryMatch {
+  role: SetupHistoryRole;
+  count: number;
+  tools: SetupHistoryTool[];
+}
+export interface SetupHistorySummary {
+  requests: number;
+  matches: SetupHistoryMatch[];
+}
+
+export const SETUP_AGENT_ROLES = [...SETUP_HISTORY_ROLES, "shop", "sales"] as const;
+export type SetupAgentRole = (typeof SETUP_AGENT_ROLES)[number];
+export const SETUP_AGENT_LIMITS = { agents: 3, name: 40, job: 60, intro: 200, instruction: 1200 } as const;
+export interface SetupAgentSuggestion {
+  role: SetupAgentRole;
+  name: string;
+  job: string;
+  intro: string;
+  instruction: string;
+  count: number;
+}
+export interface SetupAgentSuggestions {
+  requests: number;
+  agents: SetupAgentSuggestion[];
+}
+
+export type HostDefaultProvider = Omit<AppSetupState, "completed">;
 
 export interface AnalyticsPreference {
   enabled: boolean;
@@ -416,6 +549,8 @@ export interface ChatWindowTarget {
   agentId: string;
 }
 
+export type NavigationSwipeDirection = "back" | "forward";
+
 export interface EmailWindowTarget {
   serverId: string;
 }
@@ -425,35 +560,38 @@ export interface SentMessageStats {
   sentCount: number;
 }
 
-export type ExternalDestination =
-  | "opencode-install"
-  | "opencode-auth"
-  | "agent-setup"
-  | "claude-install"
-  | "hermes-install"
-  | "feedback"
-  | "report-problem"
-  | "message"
-  | "changelog"
-  | "guides"
-  | "discord"
-  | "github"
-  | "x"
-  | "threads"
-  | "instagram"
-  | "tiktok"
-  | "facebook"
-  | "linkedin"
-  | "reddit"
-  | "x-post"
-  | "threads-post"
-  | "linkedin-post"
-  | "reddit-post"
-  | "facebook-post"
-  | "instagram-post"
-  | "tiktok-post"
-  | "grok-bot-export"
-  | "hosted-server-contact"
-  | "download"
-  | "chrome-extension"
-  | "mac-screen-recording";
+export const EXTERNAL_DESTINATION_IDS = [
+  "opencode-install",
+  "opencode-auth",
+  "agent-setup",
+  "claude-install",
+  "hermes-install",
+  "feedback",
+  "report-problem",
+  "message",
+  "changelog",
+  "guides",
+  "discord",
+  "github",
+  "x",
+  "threads",
+  "instagram",
+  "tiktok",
+  "facebook",
+  "linkedin",
+  "reddit",
+  "x-post",
+  "threads-post",
+  "linkedin-post",
+  "reddit-post",
+  "facebook-post",
+  "instagram-post",
+  "tiktok-post",
+  "grok-bot-export",
+  "hosted-server-contact",
+  "download",
+  "chrome-extension",
+  "mac-screen-recording",
+] as const;
+
+export type ExternalDestination = (typeof EXTERNAL_DESTINATION_IDS)[number];

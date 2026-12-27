@@ -12,10 +12,11 @@ import {
   SelectValue,
   Switch,
 } from "@openbot/ui";
-import { EMAIL_ERROR_KEYS, senderName } from "@openbot/ui/features/email/email-model";
+import { senderName } from "@openbot/ui/features/email/email-model";
 import { useText } from "@openbot/ui/text";
+import { EMAIL_ERROR_KEYS } from "@openbot/user-errors/email";
 import { createEffect, createSignal, Show } from "solid-js";
-import { createEmailEnabled } from "../email/email-enabled";
+import { createHostSwitch } from "../../host-switch";
 import type { EmailHost } from "../email/email-port";
 
 export function ServerEmailSetting(props: {
@@ -25,7 +26,7 @@ export function ServerEmailSetting(props: {
   run: (key: string, action: () => Promise<void>) => Promise<boolean>;
 }) {
   const { t } = useText();
-  const email = createEmailEnabled(() => props.host);
+  const email = createHostSwitch(() => props.host);
   const [accounts, setAccounts] = createSignal<readonly EmailAccount[]>([]);
   const [defaultAccountId, setDefaultAccountId] = createSignal<string | null>(null);
   createEffect(

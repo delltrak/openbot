@@ -13,8 +13,6 @@ export { routineScheduleFromDraft, routineScheduleToDraft } from "@openbot/team-
 
 export const ROUTINE_SAVED_DRAFT_KINDS = ROUTINE_DRAFT_KINDS.filter((option) => option.value !== "once");
 
-export const ROUTINE_LOCAL_DRAFT_KINDS = ROUTINE_DRAFT_KINDS;
-
 const PROBLEM_TEXT = {
   invalidDate: "routine.problem.invalidDate",
   cronRequired: "routine.problem.cronRequired",
@@ -28,14 +26,4 @@ export function routineDraftProblem(draft: RoutineScheduleDraft, t: AppTranslate
 
 export function routineOncePassed(schedule: RoutineSchedule, timezone: string, now = new Date()): boolean {
   return schedule.kind === "once" && routineOnceInstant(schedule, timezone).getTime() <= now.getTime();
-}
-
-export function routineOnceCompleted(routine: {
-  active: boolean;
-  timezone: string;
-  schedule: RoutineSchedule;
-  updatedAt: string;
-}): boolean {
-  if (routine.active || routine.schedule.kind !== "once") return false;
-  return Date.parse(routine.updatedAt) >= routineOnceInstant(routine.schedule, routine.timezone).getTime();
 }

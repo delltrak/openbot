@@ -1,4 +1,5 @@
 import { DEFAULT_TEAM_MEMBER_LIMIT } from "@openbot/contracts/input-limits";
+import { hostUpdateAvailable } from "@openbot/contracts/ipc";
 import { WAKE_RECONNECT_STATES } from "@openbot/team-client/hosted-server-wake";
 import { router } from "expo-router";
 import { Typography } from "heroui-native";
@@ -19,6 +20,7 @@ import {
   ServerPersonalityRow,
   ServerRemoteChatContentRow,
   ServerSkillLearningRow,
+  ServerSkillLimitRow,
 } from "@/features/servers/components/server-learning-rows";
 import { ServerSharedInstructionsRow } from "@/features/servers/components/server-shared-instructions";
 import {
@@ -37,7 +39,7 @@ import { useServerProviders } from "@/features/servers/model/use-server-provider
 import { signalLatencyTone, useServerSignalHome } from "@/features/servers/model/use-server-signal-home";
 import { useServerSites } from "@/features/servers/model/use-server-sites";
 import { useServerTimezone } from "@/features/servers/model/use-server-timezone";
-import { updateAvailable, useServerUpdate } from "@/features/servers/model/use-server-update";
+import { useServerUpdate } from "@/features/servers/model/use-server-update";
 import { SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { RowIcon } from "@/features/settings/components/settings-row-icon";
 import {
@@ -57,9 +59,9 @@ import {
   Bot,
   Clock,
   Download,
-  Earth,
   Fingerprint,
   FlaskConical,
+  Globe,
   HardDrive,
   KeyRound,
   LayoutGrid,
@@ -353,6 +355,7 @@ export function permitsAgentSettings(checks: ServerChecks, serverId: string): bo
     checks.canManageServerSharedInstructions(serverId) ||
     checks.canManageAgentMemoryLimit(serverId) ||
     checks.canManageMemoryReview(serverId) ||
+    checks.canManageAgentSkillLimit(serverId) ||
     checks.canManageSkillLearning(serverId) ||
     checks.canManageBrowsingMemory(serverId) ||
     checks.canManageRemoteChatContent(serverId) ||
@@ -453,6 +456,7 @@ export function ServerAgentsSection({ serverId }: { serverId: string }) {
   const sharedInstructions = useServerFlag(serverId, "canManageServerSharedInstructions");
   const memoryLimit = useServerFlag(serverId, "canManageAgentMemoryLimit");
   const memoryReview = useServerFlag(serverId, "canManageMemoryReview");
+  const skillLimit = useServerFlag(serverId, "canManageAgentSkillLimit");
   const skillLearning = useServerFlag(serverId, "canManageSkillLearning");
   const browsingMemory = useServerFlag(serverId, "canManageBrowsingMemory");
   const remoteChatContent = useServerFlag(serverId, "canManageRemoteChatContent");
@@ -472,6 +476,7 @@ export function ServerAgentsSection({ serverId }: { serverId: string }) {
     [
       memoryLimit ? <ServerMemoryLimitRow key="memoryLimit" serverId={serverId} /> : null,
       memoryReview ? <ServerMemoryReviewRow key="memoryReview" serverId={serverId} /> : null,
+      skillLimit ? <ServerSkillLimitRow key="skillLimit" serverId={serverId} /> : null,
       skillLearning ? <ServerSkillLearningRow key="skillLearning" serverId={serverId} /> : null,
       browsingMemory ? <ServerBrowsingMemoryRow key="browsingMemory" serverId={serverId} /> : null,
     ],
@@ -603,7 +608,7 @@ function ServerUpdatesRow({ serverId, update }: { serverId: string; update: Retu
         status ? (
           <TrailingValue
             value={
-              updateAvailable(status)
+              hostUpdateAvailable(status)
                 ? t("mobile.server.settings.updateAvailable")
                 : t("mobile.server.update.version", { version: status.currentVersion })
             }
@@ -687,7 +692,7 @@ function ServerSitesRow({ serverId }: { serverId: string }) {
   const list = query.data;
   return (
     <SettingsRow
-      leading={<RowIcon icon={Earth} />}
+      leading={<RowIcon icon={Globe} />}
       disabled={!online}
       trailing={
         list ? (

@@ -1,12 +1,11 @@
 import { isSkillCategory, type MarketplaceSkillQuery } from "@openbot/contracts/ipc";
 import { isOneOf } from "@openbot/contracts/runtime-values";
-import { STORY_AGENT_TEMPLATE_DETAIL } from "./agent-template-fixtures";
 import {
-  STORY_MARKETPLACE_AGENT_DETAILS,
   STORY_MARKETPLACE_AGENTS,
-  STORY_MARKETPLACE_SKILL_DETAILS,
   STORY_MARKETPLACE_SKILLS,
-} from "./fixtures";
+} from "@openbot/ui/features/marketplace/marketplace-story-fixtures";
+import { STORY_AGENT_TEMPLATE_DETAIL } from "./agent-template-fixtures";
+import { STORY_MARKETPLACE_AGENT_DETAILS, STORY_MARKETPLACE_SKILL_DETAILS } from "./fixtures";
 import { mockSkillPage } from "./mock-skills";
 import { matchesQuery } from "./mock-support";
 
@@ -76,10 +75,10 @@ function linkedListing(path: string) {
   return null;
 }
 
-export function mockAccountCatalogFetch(fallback: typeof fetch = fetch): typeof fetch {
+export function mockAccountCatalogFetch(): typeof fetch {
   return async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
-    if (!url.pathname.startsWith("/v1/")) return fallback(input, init);
+    if (!url.pathname.startsWith("/v1/")) return fetch(input, init);
     return catalogResponse(url.pathname, url.searchParams);
   };
 }

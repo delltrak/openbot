@@ -1,7 +1,11 @@
 import type { AgentTemplatePreview, AgentTemplatePublication } from "@openbot/contracts/ipc";
 import type { DynamicRecord } from "@openbot/contracts/runtime-values";
 import { isString } from "@openbot/contracts/runtime-values";
-import { AGENT_PUBLISH_CAPABILITY, AGENT_PUBLISH_ROUTES } from "@openbot/contracts/team-protocol/agent-publish-v1";
+import {
+  AGENT_PUBLISH_CAPABILITY,
+  AGENT_PUBLISH_PREVIEW_SKILLS,
+  AGENT_PUBLISH_ROUTES,
+} from "@openbot/contracts/team-protocol/agent-publish-v1";
 import { sourceText } from "@openbot/i18n/source";
 import { redactText } from "@openbot/logging";
 import { runCauseEffect } from "../../backend/effect-boundary";
@@ -10,7 +14,7 @@ import { requireString } from "../ipc/validation";
 import type { TeamApiAdmin } from "./dependencies";
 import { HttpError } from "./http-error";
 import type { RouteOutcome, TeamApiRequestContext } from "./request-context";
-import { readJson, requireAdmin, requireVisibleBodyAgent } from "./request-helpers";
+import { parsedInput, readJson, requireAdmin, requireVisibleBodyAgent } from "./request-helpers";
 
 export async function routeAgentPublish(
   context: TeamApiRequestContext,
@@ -46,11 +50,7 @@ function routeName(pathname: string): keyof typeof AGENT_PUBLISH_ROUTES | null {
 }
 
 function agentId(body: DynamicRecord): string {
-  try {
-    return requireString(body.agentId, "agentId");
-  } catch (error) {
-    throw new HttpError(400, error instanceof Error ? error.message : "Invalid agent publication.");
-  }
+  return parsedInput((value: unknown) => requireString(value, "agentId"), body.agentId, "Invalid agent publication.");
 }
 
 function publishInput(body: DynamicRecord) {
@@ -71,11 +71,13 @@ function previewBody({ avatarUrl: _avatarUrl, publication, ...preview }: AgentTe
     name: redactText(preview.name),
     title: redactText(preview.title),
     description: redactText(preview.description),
-    skills: preview.skills.map((skill) =>
-      skill.kind === "embedded"
-        ? { ...skill, name: redactText(skill.name), markdown: redactText(skill.markdown) }
-        : { ...skill, name: redactText(skill.name) },
-    ),
+    skills: preview.skills
+      .slice(0, AGENT_PUBLISH_PREVIEW_SKILLS)
+      .map((skill) =>
+        skill.kind === "embedded"
+          ? { ...skill, name: redactText(skill.name), markdown: redactText(skill.markdown) }
+          : { ...skill, name: redactText(skill.name) },
+      ),
     routines: preview.routines.map((routine) => ({
       ...routine,
       name: redactText(routine.name),

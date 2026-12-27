@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { redactText } from "@openbot/logging";
 import { Effect } from "effect";
 import { app, BrowserWindow, screen, type WebContents, webContents } from "electron";
@@ -11,10 +10,13 @@ import { runCauseEffect } from "../src/backend/effect-boundary";
 import type { DynamicToolCallParams, DynamicToolResult } from "../src/backend/protocol";
 import {
   argument,
+  browserToolParams,
   fixturePaths,
+  fixtureProgress,
   hiddenFixtureWindow,
   launchFixture,
   listenOnLoopback,
+  writeFixtureReport,
 } from "./browser-electron-fixture";
 
 const { fixtureRoot, reportPath } = fixturePaths();
@@ -23,7 +25,7 @@ const pagePreload = argument("page-preload");
 const armPagePreload = argument("arm-page-preload");
 const ARM_SOFTWARE_GPU: [string, string] = ["Google Inc. (Broadcom)", "ANGLE (Broadcom, V3D 4.2, OpenGL ES 3.1)"];
 
-const cases: string[] = [];
+const { cases, currentPhase, phase, recordCases } = fixtureProgress(runId);
 const timings: Record<string, number> = {};
 const sizeSchema = z.object({ outer: z.array(z.number()), inner: z.array(z.number()), visibility: z.string() });
 const chromeSchema = z.object({
@@ -68,7 +70,6 @@ if (process.platform === "linux") {
   app.commandLine.appendSwitch("enable-unsafe-swiftshader");
 }
 const THREAD_ID = "fixture-thread";
-const TURN_ID = "fixture-turn";
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>fingerprint</title>
 <input id="field" autocomplete="off"><input id="long" autocomplete="off"><input id="other" autocomplete="off">
@@ -98,15 +99,38 @@ const PRINT_PAGE = `<!doctype html><meta charset="utf-8"><title>print</title>
   window.__printResults.push(String(view.print()));
 </script>`;
 
+const LOCATION_PAGE = `<!doctype html><meta charset="utf-8"><title>location</title><button id="locate">Use my location</button>
+<script>
+  window.__answers = [];
+  navigator.permissions.query({ name: "geolocation" }).then((status) => {
+    window.__first = status.state;
+    locate.disabled = status.state === "denied";
+  });
+  locate.onclick = () => navigator.geolocation.getCurrentPosition(
+    (position) => window.__answers.push("latitude " + position.coords.latitude),
+    (error) => window.__answers.push("error " + error.code),
+  );
+</script>`;
+const INSECURE_HOST = "insecure.test";
+app.commandLine.appendSwitch("host-resolver-rules", `MAP ${INSECURE_HOST} 127.0.0.1`);
+
+function locationFrames(port: number): string {
+  const source = `http://localhost:${port}/location`;
+  return `<!doctype html><meta charset="utf-8"><title>frames</title>
+<iframe name="permitted" allow="geolocation" src="${source}"></iframe><iframe name="refused" src="${source}"></iframe>`;
+}
+
 const server = createServer((request, response) => {
   response.setHeader("Content-Type", "text/html; charset=utf-8");
-  response.end(request.url === "/print" ? PRINT_PAGE : PAGE);
+  if (request.url === "/location") response.end(LOCATION_PAGE);
+  else if (request.url === "/location-frames") response.end(locationFrames(request.socket.localPort ?? 0));
+  else response.end(request.url === "/print" ? PRINT_PAGE : PAGE);
 });
 
 let browser: BrowserHost | undefined;
 let window: BrowserWindow | undefined;
 let sequence = 0;
-let currentPhase = "entry";
+const toolParams = browserToolParams("fingerprint");
 
 void launchFixture(fixtureRoot, main);
 
@@ -123,18 +147,10 @@ async function main(): Promise<void> {
     });
     const host = browser;
 
+    const request = (tool: string, args: DynamicToolCallParams["arguments"]) =>
+      Effect.runPromise(host.handleDynamicTool(toolParams(tool, args)));
     const call = async (tool: string, args: DynamicToolCallParams["arguments"]): Promise<DynamicToolResult> => {
-      const result = await Effect.runPromise(
-        host.handleDynamicTool({
-          namespace: "openbot_browser",
-          tool,
-          arguments: args,
-          ownerAgentId: "fixture-agent",
-          threadId: THREAD_ID,
-          turnId: TURN_ID,
-          callId: `fingerprint-${++sequence}`,
-        } satisfies DynamicToolCallParams),
-      );
+      const result = await request(tool, args);
       const text = result.contentItems.find((content) => content.type === "inputText");
       assert.equal(result.success, true, text?.type === "inputText" ? text.text : `${tool} failed.`);
       return result;
@@ -168,13 +184,13 @@ async function main(): Promise<void> {
       const [innerWidth = 0, innerHeight = 0] = size.inner;
       assert(outerWidth >= innerWidth, `A hidden tab's outer width ${outerWidth} is below its viewport.`);
       assert(outerHeight > innerHeight, `A hidden tab's outer height ${outerHeight} is not above its viewport.`);
-      recordCase("hidden-tab-outer-size-holds-viewport");
+      recordCases("hidden-tab-outer-size-holds-viewport");
       const display = screen.getPrimaryDisplay().workAreaSize;
       assert.notDeepEqual(size.inner, [1200, 800], "A hidden tab still has the fixed 1200x800 viewport.");
       assert.equal(innerWidth, Math.max(800, display.width), "A hidden tab's width is not the display's width.");
-      recordCase("hidden-tab-viewport-follows-display");
+      recordCases("hidden-tab-viewport-follows-display");
       assert.equal(size.visibility, "visible", "A hidden agent tab tells the page that it is hidden.");
-      recordCase("hidden-tab-is-visible-to-page");
+      recordCases("hidden-tab-is-visible-to-page");
     }
 
     {
@@ -193,7 +209,7 @@ async function main(): Promise<void> {
       assert.deepEqual(chrome.types, ["function", "function", "object", "number"]);
       assert.equal(chrome.native, "function loadTimes() { [native code] }");
       assert.equal(chrome.constructs, false, "chrome.csi can be called with new.");
-      recordCase("window-chrome-matches-chrome");
+      recordCases("window-chrome-matches-chrome");
 
       const getter = await page(
         contents,
@@ -203,7 +219,7 @@ async function main(): Promise<void> {
       assert.equal(getter, "function get outerWidth() { [native code] }");
       const maskedToString = await page(contents, "Function.prototype.toString.toString()", z.string());
       assert.equal(maskedToString, "function toString() { [native code] }");
-      recordCase("replaced-functions-read-as-native");
+      recordCases("replaced-functions-read-as-native");
 
       const stacks = await page(
         contents,
@@ -217,7 +233,7 @@ async function main(): Promise<void> {
         stacks.every((stack) => stack !== "no error" && !/at Object\.apply \(<anonymous>:\d+/.test(stack)),
         `A replaced function shows its trap in the stack: ${stacks.join(" | ")}`,
       );
-      recordCase("replaced-function-errors-have-native-stacks");
+      recordCases("replaced-function-errors-have-native-stacks");
 
       const cyclic = await page(
         contents,
@@ -242,7 +258,7 @@ async function main(): Promise<void> {
         z.array(z.string()),
       );
       assert.deepEqual(cyclic, Array(4).fill("Cyclic __proto__ value"));
-      recordCase("replaced-functions-refuse-cyclic-prototypes");
+      recordCases("replaced-functions-refuse-cyclic-prototypes");
 
       const readGpu = `(() => ['webgl', 'webgl2'].map((kind) => {
         const gl = document.createElement('canvas').getContext(kind);
@@ -282,7 +298,7 @@ async function main(): Promise<void> {
           assert.deepEqual(tab[index], names, "An agent tab changed the name of a real GPU.");
         }
       });
-      recordCase("software-webgl-names-a-gpu");
+      recordCases("software-webgl-names-a-gpu");
 
       const arm64 = new BrowserWindow({
         show: false,
@@ -303,7 +319,256 @@ async function main(): Promise<void> {
           "An ARM64 tab does not name an ARM GPU for SwiftShader, or changed a real GPU.",
         );
       });
-      recordCase("arm64-software-webgl-names-an-arm-gpu");
+      recordCases("arm64-software-webgl-names-an-arm-gpu");
+    }
+
+    {
+      const locationSchema = z.object({
+        first: z.string(),
+        now: z.string(),
+        disabled: z.boolean(),
+        answers: z.array(z.string()),
+      });
+      const readLocation = `navigator.permissions.query({ name: "geolocation" }).then((status) => ({
+        first: window.__first, now: status.state, disabled: locate.disabled, answers: window.__answers,
+      }))`;
+      const openLocation = async (url: string) => {
+        const tab = await runCauseEffect(host.open(url, THREAD_ID, "fixture-agent"));
+        const contents = webContents.getAllWebContents().find((item) => item.getURL() === url);
+        assert(contents, "Missing the location page.");
+        await page(contents, "document.readyState", z.literal("complete"));
+        return { tabId: tab.id, contents };
+      };
+      const question = (id: string) => host.listTabs().find((tab) => tab.id === id)?.permissionRequest;
+      const askLocation = async (tab: { tabId: string; contents: WebContents }) => {
+        const asked = new Promise<string>((resolve) => {
+          const stop = host.onChanged(() => {
+            const request = question(tab.tabId);
+            if (!request) return;
+            stop();
+            resolve(request.id);
+          });
+        });
+        await tab.contents.executeJavaScript("locate.click()", true);
+        return asked;
+      };
+      const nextAnswer = (contents: WebContents) =>
+        page(
+          contents,
+          `new Promise((resolve) => {
+            const check = () => window.__answers.length > 0 ? resolve(window.__answers.at(-1)) : setTimeout(check, 20);
+            check();
+          })`,
+          z.string(),
+        );
+
+      const blocked = await openLocation(`${origin}/location`);
+      const unanswered = { first: "prompt", now: "prompt", disabled: false, answers: [] };
+      assert.deepEqual(await page(blocked.contents, readLocation, locationSchema), unanswered);
+      recordCases("unanswered-location-reads-prompt");
+      const requestId = await askLocation(blocked);
+      assert.deepEqual(await page(blocked.contents, readLocation, locationSchema), unanswered);
+      assert.equal(
+        await page(
+          blocked.contents,
+          `new Promise((resolve) => navigator.geolocation.getCurrentPosition(
+            () => resolve(0), (error) => resolve(error.code), { timeout: 50 },
+          ))`,
+          z.number(),
+        ),
+        3,
+      );
+      assert.equal((await page(blocked.contents, readLocation, locationSchema)).now, "prompt");
+      recordCases("location-timeout-keeps-prompt");
+      await runCauseEffect(host.answerPermission({ tabId: blocked.tabId, requestId, allow: false }));
+      assert.equal(await nextAnswer(blocked.contents), "error 1");
+      assert.equal((await page(blocked.contents, readLocation, locationSchema)).now, "denied");
+      recordCases("blocked-location-reads-denied");
+
+      const reloaded = new Promise<void>((resolve) => blocked.contents.once("did-finish-load", () => resolve()));
+      blocked.contents.reload();
+      await reloaded;
+      assert.deepEqual(await page(blocked.contents, readLocation, locationSchema), unanswered);
+      await blocked.contents.executeJavaScript("locate.click()", true);
+      assert.equal(await nextAnswer(blocked.contents), "error 1");
+      assert.equal(question(blocked.tabId), undefined, "A blocked site asked the person again.");
+      assert.equal((await page(blocked.contents, readLocation, locationSchema)).now, "denied");
+      recordCases("blocked-location-is-refused-again-after-reload");
+
+      const allowed = await openLocation(`http://localhost:${fixturePort}/location`);
+      const location = { latitude: 52.5, longitude: 13.4, accuracyMeters: 50 };
+      await runCauseEffect(
+        host.answerPermission({
+          tabId: allowed.tabId,
+          requestId: await askLocation(allowed),
+          allow: true,
+          location,
+        }),
+      );
+      assert.equal(await nextAnswer(allowed.contents), "latitude 52.5");
+      assert.equal((await page(allowed.contents, readLocation, locationSchema)).now, "granted");
+      recordCases("allowed-location-reads-granted");
+
+      const framed = await openLocation(`${origin}/location-frames`);
+      const states: Record<string, string> = {};
+      for (const frame of framed.contents.mainFrame.frames) {
+        states[frame.name] = z
+          .string()
+          .parse(
+            await frame.executeJavaScript("navigator.permissions.query({ name: 'geolocation' }).then((s) => s.state)"),
+          );
+      }
+      assert.deepEqual(states, { permitted: "prompt", refused: "denied" });
+      recordCases("frame-with-no-location-permission-reads-denied");
+
+      const insecure = await openLocation(`http://${INSECURE_HOST}:${fixturePort}/location`);
+      assert.equal(await page(insecure.contents, "isSecureContext", z.boolean()), false);
+      assert.equal((await page(insecure.contents, readLocation, locationSchema)).now, "denied");
+      recordCases("insecure-page-location-reads-denied");
+
+      assert.deepEqual(
+        await page(
+          insecure.contents,
+          `[
+            Geolocation.prototype.getCurrentPosition,
+            Geolocation.prototype.watchPosition,
+            Object.getOwnPropertyDescriptor(PermissionStatus.prototype, "state").get,
+          ].map((method) => method.toString())`,
+          z.array(z.string()),
+        ),
+        ["getCurrentPosition", "watchPosition", "get state"].map((name) => `function ${name}() { [native code] }`),
+      );
+      assert.equal(
+        await page(
+          insecure.contents,
+          `navigator.permissions.query({ name: "camera" }).then((status) => status.state)`,
+          z.string(),
+        ),
+        "denied",
+      );
+      recordCases("location-functions-read-native-and-camera-stays-denied");
+      for (const tab of [blocked, allowed, framed, insecure]) await runCauseEffect(host.close(tab.tabId));
+    }
+
+    {
+      const url = `http://localhost:${fixturePort}/passkey`;
+      const tab = await runCauseEffect(host.open(url, THREAD_ID, "fixture-agent"));
+      const passkeys = webContents.getAllWebContents().find((item) => item.getURL() === url);
+      assert(passkeys, "Missing the passkey page.");
+      const ownUserAgent = passkeys.getUserAgent();
+      passkeys.session.on("select-webauthn-account", (event, details, select) => {
+        event.preventDefault();
+        select(details.accounts[0]?.credentialId);
+      });
+      passkeys.debugger.attach("1.3");
+      await passkeys.debugger.sendCommand("WebAuthn.enable");
+      await passkeys.debugger.sendCommand("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+      const loadAs = async (userAgent: string) => {
+        const loaded = new Promise<void>((resolve) => passkeys.once("did-finish-load", () => resolve()));
+        passkeys.setUserAgent(userAgent);
+        passkeys.reload();
+        await loaded;
+        assert.equal(await page(passkeys, "navigator.userAgent", z.string()), userAgent);
+      };
+      const passkeyRequest = '{ publicKey: { challenge: new Uint8Array(32), rpId: "localhost" } }';
+      const answer = (options: string) =>
+        page(
+          passkeys,
+          `navigator.credentials.get({ ...${passkeyRequest}, ...${options} })
+            .then((credential) => credential.type, (error) => error.name)`,
+          z.string(),
+        );
+      const autofillThenSelect = (view: string) =>
+        page(
+          passkeys,
+          `(async () => {
+            const view = ${view};
+            const stop = new view.AbortController();
+            let autofill = "pending";
+            const stopped = view.navigator.credentials
+              .get({ ...${passkeyRequest}, mediation: "conditional", signal: stop.signal })
+              .then((credential) => { autofill = credential.type; }, (error) => { autofill = error.name; });
+            const selected = await view.navigator.credentials
+              .get(${passkeyRequest})
+              .then((credential) => credential.type, (error) => error.name);
+            const beforeStop = autofill;
+            stop.abort();
+            await stopped;
+            return { selected, beforeStop, afterStop: autofill };
+          })()`,
+          z.object({ selected: z.string(), beforeStop: z.string(), afterStop: z.string() }),
+        );
+      const held = { selected: "public-key", beforeStop: "pending", afterStop: "AbortError" };
+
+      const windowsUserAgent = ownUserAgent.replace(/\([^)]*\)/, "(Windows NT 10.0; Win64; x64)");
+      const macUserAgent = ownUserAgent.replace(/\([^)]*\)/, "(Macintosh; Intel Mac OS X 10_15_7)");
+      const createPasskey = (options: string, view = "window") =>
+        page(
+          passkeys,
+          `(() => {
+            const stop = new AbortController();
+            const created = ${view}.navigator.credentials.create({ publicKey: {
+              challenge: new Uint8Array(32), rp: { id: "localhost", name: "fixture" },
+              user: { id: new Uint8Array(8), name: "fixture", displayName: "fixture" },
+              pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+              authenticatorSelection: { residentKey: "required", userVerification: "required" },
+            }, signal: stop.signal, ...${options} }).then((credential) => credential.type, (error) => error.name);
+            if (${options}.mediation === "conditional") stop.abort();
+            return created;
+          })()`,
+          z.string(),
+        );
+      for (const userAgent of [windowsUserAgent, macUserAgent, ownUserAgent]) {
+        await loadAs(userAgent);
+        assert.equal(await createPasskey('{ mediation: "conditional" }'), "NotAllowedError");
+        assert.equal(
+          await createPasskey(
+            '{ mediation: "conditional" }',
+            "document.body.appendChild(document.createElement('iframe')).contentWindow",
+          ),
+          "NotAllowedError",
+        );
+        assert.equal(await createPasskey('{ mediation: "conditional", signal: AbortSignal.abort() }'), "AbortError");
+        assert.equal(await createPasskey("{}"), "public-key");
+        assert.equal(
+          await page(passkeys, "navigator.credentials.create.toString()", z.string()),
+          "function create() { [native code] }",
+        );
+      }
+      recordCases("background-passkey-creation-is-refused-at-once-and-a-normal-one-works");
+
+      await loadAs(windowsUserAgent);
+      assert.deepEqual(await autofillThenSelect("window"), held);
+      recordCases("windows-passkey-autofill-waits-and-a-selected-passkey-signs-in");
+      assert.deepEqual(
+        await autofillThenSelect("document.body.appendChild(document.createElement('iframe')).contentWindow"),
+        held,
+      );
+      recordCases("windows-passkey-autofill-in-a-blank-frame-waits");
+      assert.equal(
+        await answer('{ mediation: "conditional", signal: AbortSignal.abort(new DOMException("", "DataError")) }'),
+        "DataError",
+      );
+      recordCases("windows-stopped-passkey-autofill-fails-with-the-reason-of-the-page");
+      assert.equal(
+        await page(passkeys, "navigator.credentials.get.toString()", z.string()),
+        "function get() { [native code] }",
+      );
+
+      await loadAs(macUserAgent);
+      assert.equal(await answer("{}"), "NotAllowedError");
+      recordCases("mac-passkey-request-is-refused-at-once");
+      passkeys.debugger.detach();
+      await runCauseEffect(host.close(tab.id));
     }
 
     {
@@ -327,26 +592,16 @@ async function main(): Promise<void> {
         0,
         "The agent's evaluate lets DevTools read the page's console arguments.",
       );
-      recordCase("agent-evaluate-leaves-console-unread");
+      recordCases("agent-evaluate-leaves-console-unread");
 
-      const failed = await Effect.runPromise(
-        host.handleDynamicTool({
-          namespace: "openbot_browser",
-          tool: "evaluate",
-          arguments: { tabId, expression: "(() => { throw new Error('page failure') })()" },
-          ownerAgentId: "fixture-agent",
-          threadId: THREAD_ID,
-          turnId: TURN_ID,
-          callId: `fingerprint-${++sequence}`,
-        } satisfies DynamicToolCallParams),
-      );
+      const failed = await request("evaluate", { tabId, expression: "(() => { throw new Error('page failure') })()" });
       const failure = failed.contentItems.find((content) => content.type === "inputText");
       assert.equal(failed.success, false, "A page error in evaluate was reported as a success.");
       assert(
         failure?.type === "inputText" && failure.text.includes("page failure"),
         "The evaluate error does not hold the page's message.",
       );
-      recordCase("agent-evaluate-reports-page-errors");
+      recordCases("agent-evaluate-reports-page-errors");
     }
 
     {
@@ -361,7 +616,7 @@ async function main(): Promise<void> {
       assert.equal(printed.events, 0, "A page in an agent tab started to print.");
       assert.deepEqual(printed.results, Array(3).fill("undefined"));
       assert.equal(printed.native, "function print() { [native code] }");
-      recordCase("agent-tab-refuses-page-print");
+      recordCases("agent-tab-refuses-page-print");
       await runCauseEffect(host.close(printTab.id));
     }
 
@@ -392,9 +647,9 @@ async function main(): Promise<void> {
       assert.equal(frames.sync, "object", "A new srcdoc frame has no window.chrome.");
       assert.equal(frames.syncLoadTimes, "function");
       assert.equal(frames.loaded, "function", "The preload did not run in a loaded frame.");
-      recordCase("frame-window-chrome-matches-chrome");
+      recordCases("frame-window-chrome-matches-chrome");
       assert.equal(frames.openbot, "undefinedundefined", "The tab page can reach window.openbot or require.");
-      recordCase("page-has-no-openbot-bridge");
+      recordCases("page-has-no-openbot-bridge");
 
       const crossFrame = await page(
         contents,
@@ -425,7 +680,7 @@ async function main(): Promise<void> {
         "function get outerWidth() { [native code] }",
         "function toString() { [native code] }",
       ]);
-      recordCase("frames-read-each-others-functions-as-native");
+      recordCases("frames-read-each-others-functions-as-native");
     }
 
     {
@@ -445,7 +700,7 @@ async function main(): Promise<void> {
       assert.equal(keys[0]?.shift, true, "An upper-case letter was typed without Shift.");
       assert.equal(keys[0]?.code, "KeyH");
       assert.equal(keys.at(-1)?.code, "Digit1");
-      recordCase("short-text-types-key-events");
+      recordCases("short-text-types-key-events");
 
       const long = "a".repeat(200);
       const longStarted = performance.now();
@@ -457,12 +712,12 @@ async function main(): Promise<void> {
         0,
         "Long text was typed key by key.",
       );
-      recordCase("long-text-is-inserted");
+      recordCases("long-text-is-inserted");
 
       const mixed = "zażółć ok";
       await call("type", { tabId, target: { kind: "css", selector: "#other" }, text: mixed });
       assert.equal(await page(contents, "document.getElementById('other').value", z.string()), mixed);
-      recordCase("text-with-no-us-key-is-inserted");
+      recordCases("text-with-no-us-key-is-inserted");
 
       await takeEvents(contents);
       const code = "if (x) {";
@@ -473,7 +728,7 @@ async function main(): Promise<void> {
         0,
         "Text with an opening bracket was typed key by key.",
       );
-      recordCase("text-that-editors-complete-is-inserted");
+      recordCases("text-that-editors-complete-is-inserted");
     }
 
     const click = async () => {
@@ -497,7 +752,7 @@ async function main(): Promise<void> {
       const hidden = await click();
       timings.hiddenClickMs = hidden.elapsed;
       values.hiddenClick = { moves: hidden.moves.length, holdMs: hidden.holdMs };
-      recordCase("hidden-tab-click-lands-and-holds");
+      recordCases("hidden-tab-click-lands-and-holds");
     }
 
     {
@@ -510,7 +765,7 @@ async function main(): Promise<void> {
       values.shownClick = { moves: shown.moves.length, holdMs: shown.holdMs };
       assert(shown.moves.length >= 3, `The pointer moved in ${shown.moves.length} events, not along a path.`);
       assert(new Set(shown.moves.map((move) => `${move.x},${move.y}`)).size >= 3, "The pointer path has no length.");
-      recordCase("shown-tab-click-moves-along-path");
+      recordCases("shown-tab-click-moves-along-path");
     }
 
     await writeReport("passed");
@@ -524,35 +779,19 @@ async function main(): Promise<void> {
   }
 }
 
-function phase(name: string): void {
-  currentPhase = name;
-}
-
-function recordCase(name: string): void {
-  cases.push(name);
-}
-
 async function writeReport(status: "passed" | "failed", reason?: string): Promise<void> {
-  await mkdir(dirname(reportPath), { recursive: true });
-  await writeFile(
-    reportPath,
-    `${JSON.stringify(
-      {
-        status,
-        runId,
-        sourceSha: argument("source-sha"),
-        harnessRuntime: argument("harness-runtime"),
-        bunVersion: argument("bun-version"),
-        electron: process.versions.electron,
-        platform: process.platform,
-        phase: currentPhase,
-        cases,
-        timings,
-        values,
-        ...(reason === undefined ? {} : { reason: redactText(reason) }),
-      },
-      null,
-      2,
-    )}\n`,
-  );
+  await writeFixtureReport(reportPath, {
+    status,
+    runId,
+    sourceSha: argument("source-sha"),
+    harnessRuntime: argument("harness-runtime"),
+    bunVersion: argument("bun-version"),
+    electron: process.versions.electron,
+    platform: process.platform,
+    phase: currentPhase(),
+    cases,
+    timings,
+    values,
+    ...(reason === undefined ? {} : { reason: redactText(reason) }),
+  });
 }

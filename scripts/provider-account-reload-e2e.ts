@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFileSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { agentProviderName, type ProviderAccountState } from "@openbot/contracts/ipc";
@@ -18,6 +19,8 @@ import { BUILT_IN_PROVIDER_DRIVERS, NO_PROVIDER_CREDENTIALS } from "../src/backe
 
 import { claudeUsageQuery, writeProviderReport } from "./provider-fakes/host";
 
+const realNow = Date.now.bind(Date);
+const MINUTE = 60_000;
 const executableVars = { codex: "OPENBOT_CODEX_PATH", claude: "OPENBOT_CLAUDE_PATH" };
 type Provider = keyof typeof executableVars;
 const homeVars = { codex: "CODEX_HOME", claude: "CLAUDE_CONFIG_DIR" };
@@ -46,7 +49,12 @@ if (provider === "claude") {
 }
 const methods = {
   initialize: () => ({}),
-  "model/list": () => ({ data: [{ displayName: "GPT-5.5", model: "gpt-5.5" }] }),
+  "model/list": () => ({
+    data: [
+      { displayName: "GPT-5.5", model: "gpt-5.5" },
+      ...(folder.includes("default-") ? [] : [{ displayName: "GPT-6.2 Astra", model: "gpt-6.2-astra" }]),
+    ],
+  }),
   "config/batchWrite": () => ({}),
   "config/read": () => ({ layers: [], config: { mcp_servers: {} } }),
   "plugin/list": () => ({ marketplaces: [] }),
@@ -54,7 +62,11 @@ const methods = {
     const email = readLogin();
     return { account: email === null ? null : { email, type: "chatgpt" } };
   },
-  "account/rateLimits/read": () => ({ rateLimitsByLimitId: null, rateLimits: null }),
+  "account/rateLimits/read": () => {
+    const usage = join(folder, "usage.json");
+    const rateLimits = existsSync(usage) ? JSON.parse(readFileSync(usage, "utf8")) : null;
+    return { rateLimitsByLimitId: null, rateLimits };
+  },
 };
 function handle({ method, id }) {
   if (id === undefined) return;
@@ -108,6 +120,9 @@ export async function checkProviderAccountReload(): Promise<void> {
 
   let claudeUsageRefused = false;
   let claudeUsageReads = 0;
+  let claudeUsageResetsAt: number | null = null;
+  let claudeUsageError: string | null = null;
+  const claudeUsageLogs = join(root, "claude-state", "claude-usage-log");
 
   const clientFactory: AgentClientFactory = (provider, cli, _, accountEnvironment) => {
     const environment = (id: Provider) => ({ [homeVars[id]]: defaultHome(id), ...accountEnvironment });
@@ -115,12 +130,21 @@ export async function checkProviderAccountReload(): Promise<void> {
     assert.equal(provider, "claude");
     return new ClaudeAgentClient(
       cli,
-      claudeUsageQuery(() => {
-        if (!claudeUsageRefused) return { rate_limits_available: false };
-        claudeUsageReads += 1;
-        return { rate_limits_available: true };
+      claudeUsageQuery((debugFile) => {
+        if (claudeUsageRefused || claudeUsageResetsAt !== null) claudeUsageReads += 1;
+        if (claudeUsageRefused && claudeUsageError !== null) {
+          assert.ok(debugFile);
+          assert.equal(statSync(debugFile).mode & 0o077, 0, "Only the user can read the log of the usage read.");
+          appendFileSync(
+            debugFile,
+            `2026-12-27T00:00:00.000Z [ERROR] Failed to fetch MCP registry: connect ECONNREFUSED 127.0.0.1:9\n2026-12-27T00:00:00.000Z [ERROR] Failed to load usage data: ${claudeUsageError}\n`,
+          );
+        }
+        if (claudeUsageRefused) return { rate_limits_available: true };
+        if (claudeUsageResetsAt === null) return { rate_limits_available: false };
+        const resets_at = new Date(claudeUsageResetsAt).toISOString();
+        return { rate_limits_available: true, rate_limits: { five_hour: { utilization: 20, resets_at } } };
       }),
-      undefined,
       5_000,
       () => [],
       undefined,
@@ -167,17 +191,12 @@ export async function checkProviderAccountReload(): Promise<void> {
     });
   }
 
-  async function waitForAccounts(runtime: ProviderRuntime, expected: ProviderAccountState) {
+  async function waitForStatus(missing: string, ready: () => boolean) {
     const pending = Promise.withResolvers<void>();
     const check = () => {
-      const providers = runtime.status().providers;
-      for (const id of providersToCheck) {
-        const accounts = providers?.find((provider) => provider.id === id)?.accounts;
-        if (accounts?.length !== 2 || accounts[0]?.state !== "connected" || accounts[1]?.state !== expected) return;
-      }
-      pending.resolve();
+      if (ready()) pending.resolve();
     };
-    const timeout = setTimeout(() => pending.reject(new Error(`The second accounts did not reach ${expected}.`)), 5000);
+    const timeout = setTimeout(() => pending.reject(new Error(missing)), 5000);
     changes.on("status", check);
     try {
       check();
@@ -186,6 +205,18 @@ export async function checkProviderAccountReload(): Promise<void> {
       clearTimeout(timeout);
       changes.off("status", check);
     }
+  }
+
+  const accountRows = (runtime: ProviderRuntime, id: Provider) =>
+    runtime.status().providers?.find((provider) => provider.id === id)?.accounts;
+
+  function waitForAccounts(runtime: ProviderRuntime, expected: ProviderAccountState) {
+    return waitForStatus(`The second accounts did not reach ${expected}.`, () =>
+      providersToCheck.every((id) => {
+        const accounts = accountRows(runtime, id);
+        return accounts?.length === 2 && accounts[0]?.state === "connected" && accounts[1]?.state === expected;
+      }),
+    );
   }
 
   async function stop(instance: ProviderRuntime) {
@@ -272,9 +303,9 @@ export async function checkProviderAccountReload(): Promise<void> {
     await stop(runtime);
     runtime = undefined;
 
-    const turnLostLogin = new ProviderAccountStore(accountsPath, accountsRoot);
-    await runCauseEffect(turnLostLogin.load());
-    runtime = createRuntime(turnLostLogin);
+    const turnLostLogin = await loadAccounts();
+    const running = createRuntime(turnLostLogin);
+    runtime = running;
     await runCauseEffect(runtime.start());
     await waitForAccounts(runtime, "connected");
     for (const provider of providersToCheck) {
@@ -287,11 +318,7 @@ export async function checkProviderAccountReload(): Promise<void> {
       const turnFailed = (message: string) =>
         client.emit("notification", { method: "error", params: { threadId: "thread", turnId: "turn", message } });
       turnFailed("API Error: 403 Forbidden");
-      const row = () =>
-        runtime
-          ?.status()
-          .providers?.find((status) => status.id === provider)
-          ?.accounts?.find((a) => a.id === accountId);
+      const row = () => accountRows(running, provider)?.find((account) => account.id === accountId);
       assert.equal(row()?.state, "connected");
       turnFailed(sourceText("error.provider.signInExpired", { provider: agentProviderName(provider) }));
       assert.equal(row()?.state, "signed-out");
@@ -300,8 +327,7 @@ export async function checkProviderAccountReload(): Promise<void> {
     await stop(runtime);
     runtime = undefined;
 
-    const refusedUsage = new ProviderAccountStore(accountsPath, accountsRoot);
-    await runCauseEffect(refusedUsage.load());
+    const refusedUsage = await loadAccounts();
     const codexSecondary = refusedUsage.list("codex")[0];
     assert.ok(codexSecondary);
     await writeFile(join(refusedUsage.home(codexSecondary), "usage-refused"), "");
@@ -315,6 +341,122 @@ export async function checkProviderAccountReload(): Promise<void> {
     await rm(join(refusedUsage.home(codexSecondary), "usage-refused"));
     results.push({ name: "a background check whose usage read fails keeps the account connected", passed: true });
     await stop(runtime);
+    runtime = undefined;
+
+    const sleeping = await loadAccounts();
+    const usageHomes = [defaultHome("codex"), ...sleeping.list("codex").map((account) => sleeping.home(account))];
+    let skewMs = 0;
+    Date.now = () => realNow() + skewMs;
+    const allowUsage = async () => {
+      claudeUsageRefused = false;
+      claudeUsageResetsAt = Date.now() + 5 * 60 * MINUTE;
+      const resetsAt = Math.floor(claudeUsageResetsAt / 1_000);
+      const primary = { usedPercent: 20, windowDurationMins: 300, resetsAt };
+      for (const home of usageHomes) {
+        await rm(join(home, "usage-refused"), { force: true });
+        await writeFile(join(home, "usage.json"), JSON.stringify({ limitId: "codex", primary, secondary: null }));
+      }
+    };
+    const refuseUsage = async () => {
+      claudeUsageRefused = true;
+      for (const home of usageHomes) await writeFile(join(home, "usage-refused"), "");
+    };
+    await allowUsage();
+    const awake = createRuntime(sleeping);
+    runtime = awake;
+    await runCauseEffect(awake.start());
+    await waitForAccounts(awake, "connected");
+    const shownUsage = async () => {
+      const { limits } = await runCauseEffect(awake.usage());
+      return providersToCheck.flatMap((id) =>
+        ["default", sleeping.list(id)[0]?.id].map((accountId) => {
+          const limit = limits.find((row) => row.id === id && (row.accountId ?? "default") === accountId);
+          return limit ? (limit.readFailed ? "failed" : (limit.primary?.usedPercent ?? "empty")) : "missing";
+        }),
+      );
+    };
+    const refreshFails = async () =>
+      Promise.all(
+        providersToCheck.map(async (id) => (await runCauseEffect(awake.readUsageNow(id))).failedAccountIds.length),
+      );
+    const numbers = [20, 20, 20, 20];
+    const failures = ["failed", "failed", "failed", "failed"];
+    assert.deepEqual(await shownUsage(), numbers);
+
+    skewMs += 30 * MINUTE;
+    await refuseUsage();
+    assert.deepEqual(await shownUsage(), numbers, "A failed read keeps numbers whose window did not reset.");
+    skewMs += 8 * 60 * MINUTE;
+    assert.deepEqual(await shownUsage(), failures, "Each account whose read failed stays in the usage.");
+    results.push({ name: "an added account whose usage read fails stays in the usage", passed: true });
+
+    await allowUsage();
+    skewMs += MINUTE;
+    const readsInWait = claudeUsageReads;
+    assert.deepEqual(await refreshFails(), [2, 2], "A refresh without a wake keeps the wait.");
+    assert.equal(claudeUsageReads, readsInWait);
+    awake.recheckAfterWake();
+    assert.deepEqual(await refreshFails(), [0, 0], "A refresh after a wake reads each account.");
+    assert.equal(claudeUsageReads, readsInWait + 2, "A wake permits one read for each account.");
+    assert.deepEqual(await shownUsage(), numbers);
+    awake.recheckAfterWake();
+    assert.deepEqual(await shownUsage(), numbers);
+    assert.equal(claudeUsageReads, readsInWait + 2, "A wake after a good read adds no read.");
+    results.push({ name: "a wake ends the wait after a failed usage read for each account", passed: true });
+
+    claudeUsageRefused = true;
+    for (const [error, cause] of [
+      ["Request failed with status code 429", "rateLimited"],
+      ["Request failed with status code 403", "refused"],
+      ["getaddrinfo ENOTFOUND api.anthropic.com", "connection"],
+      ["connect ENETUNREACH 160.79.104.10:443", "connection"],
+      ["connect EHOSTUNREACH 160.79.104.10:443", "connection"],
+      ["Proxy connection ended before receiving CONNECT response", "connection"],
+      ["Request failed with status code 500", undefined],
+      ["A text of a newer Claude Code with sk-ant-oat01-secret", undefined],
+    ] as const) {
+      claudeUsageError = error;
+      skewMs += 6 * 60 * MINUTE;
+      const { limits } = await runCauseEffect(awake.usage());
+      const claude = limits.filter((limit) => limit.id === "claude");
+      assert.deepEqual(
+        claude.map((limit) => [limit.readFailed, limit.readFailedCause]),
+        [
+          [true, cause],
+          [true, cause],
+        ],
+        `Each Claude account names the cause of: ${error}`,
+      );
+      assert.ok(!JSON.stringify(limits).includes(error), "The text of the log does not leave the reader.");
+      assert.deepEqual(await readdir(claudeUsageLogs), [], "No log of a usage read stays.");
+    }
+    claudeUsageError = null;
+    skewMs += 5 * MINUTE;
+    await allowUsage();
+    awake.recheckAfterWake();
+    assert.deepEqual(await shownUsage(), numbers);
+    results.push({ name: "a failed Claude usage read names its cause and keeps no log", passed: true });
+
+    skewMs += 6 * 60 * MINUTE;
+    await refuseUsage();
+    awake.recheckAfterWake();
+    assert.deepEqual(await shownUsage(), failures);
+    skewMs += MINUTE;
+    const readsAfterFailedWake = claudeUsageReads;
+    assert.deepEqual(await refreshFails(), [2, 2]);
+    assert.equal(claudeUsageReads, readsAfterFailedWake, "A read that fails after a wake starts the wait again.");
+    claudeUsageRefused = false;
+    claudeUsageResetsAt = null;
+    for (const home of usageHomes) {
+      await rm(join(home, "usage-refused"));
+      await rm(join(home, "usage.json"));
+    }
+    awake.recheckAfterWake();
+    const afterAnswer = [...(await shownUsage()), ...(await shownUsage())];
+    assert.ok(!afterAnswer.includes("failed"), `A read that worked shows no failure: ${afterAnswer.join(", ")}`);
+    results.push({ name: "an answer with no plan usage clears the failed read", passed: true });
+    Date.now = realNow;
+    await stop(awake);
     runtime = undefined;
 
     for (const [expected, name] of [
@@ -332,11 +474,31 @@ export async function checkProviderAccountReload(): Promise<void> {
       await waitForAccounts(runtime, expected);
       await verifySavedAccounts(name);
       results.push({ passed: true, name });
+      if (expected === "error") {
+        const recovering = runtime;
+        for (const record of accounts.list()) {
+          await saveAccount(accounts.home(record), "recovered@example.invalid");
+          const { provider, id: providerAccountId } = record;
+          await runCauseEffect(recovering.ensureAgentClient({ ...agent, provider, providerAccountId }));
+          if (provider === "codex")
+            await waitForStatus("The recovered account did not list its own model.", () =>
+              Boolean(accountRows(recovering, provider)?.[1]?.models?.some((model) => model.id === "gpt-6.2-astra")),
+            );
+        }
+        await waitForAccounts(recovering, "connected");
+        for (const id of providersToCheck)
+          assert.equal(accountRows(recovering, id)?.[1]?.email, "recovered@example.invalid");
+        results.push({
+          passed: true,
+          name: "an agent that starts on a failed account makes the account available again",
+        });
+      }
       await stop(runtime);
       runtime = undefined;
     }
     passed = true;
   } finally {
+    Date.now = realNow;
     try {
       if (runtime) await stop(runtime);
     } finally {

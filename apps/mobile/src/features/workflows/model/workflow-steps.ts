@@ -45,7 +45,7 @@ const KIND_LABEL = {
   shape: "mobile.workflow.kind.note",
 } as const satisfies Record<WorkflowNodeKind, MobileTextKey>;
 
-const TRIGGER_LABEL = {
+export const TRIGGER_LABEL = {
   manual: "mobile.workflow.trigger.manual",
   schedule: "mobile.workflow.trigger.schedule",
   webhook: "mobile.workflow.trigger.webhook",
@@ -87,9 +87,10 @@ const REPEAT_LABEL = {
   monthly: "mobile.agent.record.repeat.monthly",
   yearly: "mobile.agent.record.repeat.yearly",
   custom: "mobile.agent.trigger.custom",
+  interval: "mobile.agent.trigger.interval",
 } as const satisfies Record<RoutineDraftKind, MobileTextKey>;
 
-const TRIGGER_TEXT = {
+export const TRIGGER_TEXT = {
   manual: "mobile.workflow.trigger.manualHint",
   schedule: "mobile.workflow.trigger.scheduleHint",
   webhook: "mobile.workflow.trigger.webhookHint",

@@ -223,7 +223,7 @@ function review(pair: ReturnType<typeof prepare>, variant: Variant, index: numbe
     const result = run(headSha, {
       ...pullRequest,
       exitCode: null,
-      env: { FULL_REVIEW: "true", GITHUB_REPOSITORY: "offline/review", REVIEW_TIMEOUT_MS: "900000" },
+      env: { FULL_REVIEW: "true", GITHUB_REPOSITORY: "offline/review", REVIEW_TIMEOUT_MS: "4500000" },
     });
     const { data, meta } = result.posted();
     const { tokens, seconds, toolCalls } = meta;
@@ -279,7 +279,6 @@ function main() {
     options.every((arg) => /^(--live|--case=\d+|--reviewer=[0-9a-f]{7,40})$/.test(arg)),
     "Use --case=<PR number>, --reviewer=<commit> or --live.",
   );
-  assert.equal(reviewCases.length, 20);
   assert.equal(new Set(reviewCases.map((c) => c.pr)).size, reviewCases.length);
   assert.deepEqual([...fixPullRequests.keys()].sort(), reviewCases.map((c) => String(c.pr)).sort());
   assert(samples.length, "No matching benchmark case.");

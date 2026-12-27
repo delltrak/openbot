@@ -9,8 +9,19 @@ import type { ChannelPageMeta, ConversationPageMeta } from "@openbot/contracts/t
 
 export interface ConversationSyncWindow {
   readonly olderCursor: string | null;
-  readonly newerCount?: number;
   readonly limit?: number;
+}
+
+function olderThanWindow(rows: readonly ConversationMessage[], meta: ConversationPageMeta): number {
+  return meta.messageCount - rows.length;
+}
+
+export function conversationSyncWindowStale(
+  rows: readonly ConversationMessage[],
+  meta: ConversationPageMeta,
+  window: ConversationSyncWindow,
+): boolean {
+  return window.olderCursor !== null && olderThanWindow(rows, meta) === 0;
 }
 
 export function conversationPageFromSync(
@@ -19,7 +30,7 @@ export function conversationPageFromSync(
   references: ReadonlyMap<string, ConversationMessage>,
   window: ConversationSyncWindow,
 ): ConversationPage | null {
-  const loadedOlderCount = meta.messageCount - rows.length - (window.newerCount ?? 0);
+  const loadedOlderCount = olderThanWindow(rows, meta);
   if (loadedOlderCount < 0 || loadedOlderCount > 0 !== (window.olderCursor !== null)) return null;
   const trimmed = window.limit === undefined ? 0 : Math.max(rows.length - window.limit, 0);
   const messages = rows.slice(trimmed);
@@ -70,16 +81,23 @@ function replyReferences(
 
 const SEQUENCE_CURSOR = /^\d{1,15}$/u;
 
+export function channelSyncWindowStale(
+  meta: ChannelPageMeta,
+  window: { readonly olderCursor: string | null },
+): boolean {
+  if (window.olderCursor === null) return false;
+  if (!SEQUENCE_CURSOR.test(window.olderCursor)) return true;
+  return meta.olderCursor === null || Number(window.olderCursor) > meta.olderCursor;
+}
+
 export function channelPageFromSync(
   rows: readonly ChannelMessage[],
   meta: ChannelPageMeta,
   window: { readonly olderCursor: string | null },
 ): ChannelPage | null {
-  const start = meta.olderCursor;
-  if (window.olderCursor !== null && !SEQUENCE_CURSOR.test(window.olderCursor)) return null;
-  const logStart = window.olderCursor === null ? null : Number(window.olderCursor);
-  if (start === null ? logStart !== null : logStart !== null && logStart > start) return null;
+  if (channelSyncWindowStale(meta, window)) return null;
   if (rows.some((item) => item.sequence > meta.throughSequence)) return null;
+  const start = meta.olderCursor;
   const messages = start === null ? [...rows] : rows.filter((item) => item.sequence >= start);
   return { ...meta, messages };
 }

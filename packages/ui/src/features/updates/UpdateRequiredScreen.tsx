@@ -1,14 +1,13 @@
-import { AppLogo, type AppLogoVariant } from "@openbot/brand";
+import type { AppLogoVariant } from "@openbot/brand";
 import type { UpdateStatus } from "@openbot/contracts/ipc";
 import { createSignal, Show } from "solid-js";
 import { Button } from "../../button";
 import { TriangleAlert } from "../../icons";
 import { Progress } from "../../progress";
 import { useText } from "../../text";
-import { restartReasonKey } from "./restart-reasons";
+import { AccountBrand } from "../account/AccountBrand";
+import { restartReasonKeys } from "./restart-reasons";
 import { needsManualDownload, presentUpdateStatus } from "./update-status";
-
-const PRODUCT_NAME = "OpenBot";
 
 export interface UpdateRequiredScreenProps {
   status: UpdateStatus;
@@ -24,7 +23,7 @@ export function UpdateRequiredScreen(props: UpdateRequiredScreenProps) {
   const waitingFor = () => {
     const restart = props.status.scheduledRestart;
     if (!restart || props.status.phase !== "ready") return null;
-    const reasons = restart.waitingFor.map((reason) => t(restartReasonKey(reason)));
+    const reasons = restartReasonKeys(restart.waitingFor).map((key) => t(key));
     return reasons.length === 0
       ? t("update.idleRestart.updateTitle")
       : `${t("update.idleRestart.updateTitle")}. ${t("update.idleRestart.waitingFor", { reasons: format.list(reasons) })}`;
@@ -49,10 +48,7 @@ export function UpdateRequiredScreen(props: UpdateRequiredScreenProps) {
   return (
     <main class="account-login-screen">
       <div class="account-login-shell">
-        <header class="account-login-brand-lockup">
-          <AppLogo variant={props.logoVariant} animation="blink" interactive class="account-login-logo" />
-          <span class="account-login-wordmark">{PRODUCT_NAME}</span>
-        </header>
+        <AccountBrand variant={props.logoVariant} />
         <section
           class="account-login update-required"
           aria-labelledby="update-required-title"

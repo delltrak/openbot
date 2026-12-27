@@ -5,14 +5,12 @@ import {
   useComposerDictation,
   useComposerDictationWithSettings,
 } from "@/features/chat/components/use-composer-dictation";
-import type { DictationPhase } from "@/features/chat/model/voice-dictation";
 import type { MobileEmailHost } from "@/features/email/api/email-host";
 import { useText } from "@/shared/lib/text";
 import { joinDictation } from "../model/compose-text";
 import { loadDictationCleanup, useDictationCleanup } from "../model/dictation-cleanup";
 
 export interface ComposeDictation {
-  phase: DictationPhase;
   listening: boolean;
   cleaning: boolean;
   busy: boolean;
@@ -100,6 +98,7 @@ export function useComposeDictation({
   const previousPhase = useRef(phase);
   useEffect(() => {
     const ended = previousPhase.current !== "idle" && phase === "idle";
+    if (previousPhase.current === "idle" && phase !== "idle") baseRef.current ??= bodyRef.current;
     previousPhase.current = phase;
     if (!ended) return;
     const base = baseRef.current;
@@ -122,7 +121,6 @@ export function useComposeDictation({
   }, [active, cleaning, finish, start]);
 
   return {
-    phase,
     listening: active,
     cleaning,
     busy: active || phase !== "idle" || cleaning,

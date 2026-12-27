@@ -8,7 +8,8 @@ import {
   OPENBOT_DOWNLOAD_PAGE_LINKS,
 } from "./landing-links";
 import { MOBILE_APP_ORDER, MOBILE_APPS, type MobilePlatform } from "./mobile-apps";
-import { OPENBOT_SITE_URL, OPENBOT_X_HANDLE, type PageSocialImage, pageSocialImageMeta } from "./site-metadata";
+import { OPENBOT_SITE_URL, type PageSocialImage } from "./site-metadata";
+import { englishPageHead } from "./site-page-head";
 import { OPENBOT_SOFTWARE_APPLICATION } from "./software-application";
 
 export const DOWNLOAD_PAGES_UPDATED_AT = "2026-10-15";
@@ -104,6 +105,9 @@ const ANDROID_APK = {
       {
         text: "Open the downloaded file. Android asks you to let the browser install apps: allow it, then select Install.",
       },
+      {
+        text: "Some Huawei phones refuse the APK and say that the package does not contain any certificates. On such a phone, open openbot.run/app in the browser, choose Continue in browser and sign in with your OpenBot account.",
+      },
       { text: "Open OpenBot and connect it to your computer with the QR code, as the steps above show." },
     ],
   },
@@ -111,11 +115,12 @@ const ANDROID_APK = {
     "The APK is the build that Google Play has, with the same signature.",
     "With the APK, the app tells you when a new version is ready. Download the APK from this page again and install it over the app. You keep your sign-in.",
     "Notifications come through Google's push service. A phone with no Google Play services gets none.",
+    "In the browser of an Android phone, OpenBot sends no notifications.",
   ],
   question: {
     question: "Can I install OpenBot for Android without Google Play?",
     answer:
-      "Yes. Download the APK from this page and open it on your phone. It is the build that Google Play has, and it is free.",
+      "Yes. Download the APK from this page and open it on your phone. It is the build that Google Play has, and it is free. Some Huawei phones refuse the APK. On such a phone, use OpenBot in the browser at openbot.run/app.",
   },
 } satisfies {
   installer: DownloadInstaller;
@@ -454,9 +459,6 @@ function breadcrumbData(platform: DownloadPagePlatform | "hub", siteUrl: string)
 
 export function downloadPageHead(platform: DownloadPagePlatform | "hub", siteUrl: string) {
   const page = platform === "hub" ? undefined : DOWNLOAD_PAGES[platform];
-  const title = page?.title ?? DOWNLOAD_HUB.title;
-  const description = page?.description ?? DOWNLOAD_HUB.description;
-  const url = downloadPageUrl(platform, siteUrl);
   const application = page
     ? {
         ...OPENBOT_SOFTWARE_APPLICATION,
@@ -464,28 +466,20 @@ export function downloadPageHead(platform: DownloadPagePlatform | "hub", siteUrl
         downloadUrl: page.installers.map((installer) => new URL(installer.href, siteUrl).toString()),
       }
     : OPENBOT_SOFTWARE_APPLICATION;
-  const image = pageSocialImageMeta(DOWNLOAD_SOCIAL_IMAGE, siteUrl);
+  const head = englishPageHead(siteUrl, {
+    path: downloadPagePath(platform),
+    title: page?.title ?? DOWNLOAD_HUB.title,
+    description: page?.description ?? DOWNLOAD_HUB.description,
+    image: DOWNLOAD_SOCIAL_IMAGE,
+  });
 
   return {
     meta: [
-      { title },
-      { name: "description", content: description },
-      { property: "og:type", content: "website" },
-      { property: "og:site_name", content: "OpenBot" },
-      { property: "og:locale", content: "en_US" },
-      { property: "og:url", content: url },
-      { property: "og:title", content: title },
-      { property: "og:description", content: description },
-      ...image.openGraph,
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: OPENBOT_X_HANDLE },
-      { name: "twitter:title", content: title },
-      { name: "twitter:description", content: description },
-      ...image.twitter,
+      ...head.meta,
       { "script:ld+json": application },
       { "script:ld+json": breadcrumbData(platform, siteUrl) },
       ...(page ? [{ "script:ld+json": faqStructuredData(page.faq) }] : []),
     ],
-    links: [{ rel: "canonical", href: url }],
+    links: head.links,
   };
 }

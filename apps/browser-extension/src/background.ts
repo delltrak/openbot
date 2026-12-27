@@ -7,6 +7,7 @@ import {
 } from "@openbot/contracts/browser-extension-x";
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { track } from "./analytics";
+import { OFFSCREEN_PAGE } from "./client-browser-messages";
 import { startClientBrowser } from "./client-browser-worker";
 import { openXChat, readSession, readSharingEnabled } from "./extension-storage";
 import { installPanelWindows, openPanel } from "./panel-window";
@@ -28,13 +29,13 @@ import {
   type XRequest,
 } from "./x-messages";
 import { type QueuedPost, readOutbox, retryWait, stillSendable, writeOutbox } from "./x-outbox";
+import { askPanels } from "./x-panel-route";
 
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 installPanelWindows();
 
 const RULES_KEY = "openbot.x-rules.v1";
 const RULES_CHECK_MS = 60 * 60 * 1_000;
-const OFFSCREEN_PAGE = "offscreen.html";
 const PANEL_PAGE = "sidepanel.html";
 const OUTBOX_ALARM = "openbot-x-outbox";
 const UPDATE_ALARM_PREFIX = "openbot-update:";
@@ -104,6 +105,7 @@ const panelWindows = new Map<chrome.runtime.Port, number>();
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== PANEL_PORT || !port.sender?.url?.startsWith(chrome.runtime.getURL(PANEL_PAGE))) return;
   panels.add(port);
+  clientBrowser.offscreenClosing();
   void chrome.offscreen.closeDocument().catch(() => undefined);
   port.onMessage.addListener((message) => {
     if (!isString(message) || !message.startsWith(PANEL_WINDOW_MESSAGE)) return;
@@ -135,9 +137,11 @@ const clientBrowser = startClientBrowser({
   closeOffscreenIfIdle,
 });
 
-async function ask<T>(request: XRequest, decode: (value: unknown) => T): Promise<T> {
-  const panel = await chrome.runtime.sendMessage({ ...request, kind: X_PANEL_MESSAGE }).catch(() => undefined);
-  if (isDynamicRecord(panel)) return decode(panel);
+async function ask<T>(request: XRequest, decode: (value: unknown) => T, windowId?: number): Promise<T> {
+  const panel = await askPanels(decode, [...panelWindows.values()], windowId, (panel) =>
+    chrome.runtime.sendMessage({ ...request, kind: X_PANEL_MESSAGE, panel }),
+  );
+  if (panel) return panel.answer;
   activeOffscreenRequests += 1;
   try {
     await ensureOffscreen();
@@ -148,7 +152,13 @@ async function ask<T>(request: XRequest, decode: (value: unknown) => T): Promise
   }
 }
 
-let flushing: Promise<void> | null = null;
+interface OutboxFlush {
+  tried: Set<string>;
+  sent: Set<string>;
+}
+
+let flushing: Promise<OutboxFlush> | null = null;
+let flushingForced = false;
 
 const LABELS_KEY = "openbot.x-labels.v1";
 
@@ -182,8 +192,18 @@ function changeOutbox<T>(change: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function flushOutbox(force = false): Promise<void> {
-  flushing ??= (async () => {
+function flushOutbox(force = false, triedBefore: ReadonlySet<string> = new Set()): Promise<OutboxFlush> {
+  if (flushing) {
+    if (!force || flushingForced) return flushing;
+    return flushing.then(async (before) => {
+      const next = await flushOutbox(true, new Set([...triedBefore, ...before.tried]));
+      return { tried: next.tried, sent: new Set([...before.sent, ...next.sent]) };
+    });
+  }
+  flushingForced = force;
+  flushing = (async () => {
+    const tried = new Set<string>();
+    const sent = new Set<string>();
     try {
       const now = Date.now();
       const stored = await readOutbox();
@@ -198,15 +218,17 @@ function flushOutbox(force = false): Promise<void> {
       }
       const kept: QueuedPost[] = [];
       for (const post of queued) {
-        if (!force && post.nextAt > now) {
+        if ((!force || triedBefore.has(post.id)) && post.nextAt > now) {
           kept.push(post);
           continue;
         }
+        tried.add(post.id);
         const answer = await ask(
           { kind: X_MESSAGE, action: "send", payload: post.payload, clientMessageId: post.id },
           decodeXSendResult,
         ).catch(() => null);
         if (answer?.ok) {
+          sent.add(post.id);
           void track("x_reply_action", { action: "sent", attempts: post.attempts });
           if (labels)
             await notify(
@@ -218,13 +240,13 @@ function flushOutbox(force = false): Promise<void> {
           continue;
         }
         const attempts = post.attempts + 1;
-        const reached = answer === null || answer.ok || answer.reached;
+        const reached = answer === null || answer.reached;
         void track("x_reply_action", { action: "retry", attempts, reached });
         kept.push({
           ...post,
           attempts,
           nextAt: Date.now() + retryWait(attempts),
-          error: answer && !answer.ok ? answer.error : null,
+          error: answer?.error ?? null,
           reachedAt: post.reachedAt ?? (reached ? Date.now() : null),
         });
       }
@@ -240,6 +262,7 @@ function flushOutbox(force = false): Promise<void> {
         await chrome.alarms.clear(OUTBOX_ALARM);
         await closeOffscreenIfIdle();
       }
+      return { tried, sent };
     } finally {
       flushing = null;
     }
@@ -327,7 +350,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (isDynamicRecord(message) && message.kind === OUTBOX_FLUSH_MESSAGE && fromExtensionPage(sender)) {
     void flushOutbox(true).then(
-      () => sendResponse({}),
+      ({ sent }) => sendResponse({ sent: [...sent] }),
       () => sendResponse({}),
     );
     return true;
@@ -342,7 +365,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (request.action === "status") {
-    void ask(request, decodeXStatus).then(
+    void ask(request, decodeXStatus, sender.tab.windowId).then(
       (status) => {
         if (status.labels) void chrome.storage.local.set({ [LABELS_KEY]: { ...status.labels } }).catch(() => undefined);
         sendResponse(status);

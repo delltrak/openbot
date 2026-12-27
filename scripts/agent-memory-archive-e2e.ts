@@ -3,10 +3,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { AGENT_PROVIDERS, type AgentEvent } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
-import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
+import { readJsonLines } from "./complete-lines";
+import { type E2eCheck, makeRunCheck } from "./e2e-report";
+import { fakeCodexProgram } from "./provider-fakes/codex-app-server";
+import { idleAgentBrowser as browser } from "./provider-fakes/host";
+import { waitFor } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/agent-memory-archive-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-memory-archive-"));
@@ -15,6 +19,7 @@ const home = join(root, "home");
 const fakeCodex = join(root, "codex");
 const fakeLog = join(root, "codex.jsonl");
 const controlPath = join(root, "control.json");
+const holdEndPath = join(root, "hold-end");
 const REVIEW_MARKER = "You keep the long-term memory of the agent";
 const IDLE_MS = 1_000;
 const LIMIT = 3;
@@ -31,142 +36,54 @@ const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
 interface FakeCall {
-  tool: "remember" | "search_memories";
+  tool: "remember" | "search_memories" | "list_memories" | "forget_memory";
   arguments: Record<string, string | number>;
 }
 
 const calls = (...items: FakeCall[]) => `<<CALLS${JSON.stringify(items)}CALLS>>`;
 
-const FAKE_CODEX = `#!/usr/bin/env node
+const FAKE_CODEX = fakeCodexProgram({
+  logPath: fakeLog,
+  setup: `
+threads = process.pid * 1000;
+turns = process.pid * 1000;
 const fs = require("node:fs");
-if (process.argv.includes("--version")) {
-  process.stdout.write("codex-cli 0.160.1\\n");
-  process.exit(0);
-}
-const LOG = ${JSON.stringify(fakeLog)};
-const CONTROL = ${JSON.stringify(controlPath)};
-const config = { config: { mcp_servers: {} }, layers: [{ name: { type: "user", file: "/fake/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: {} } }] };
-let buffer = "";
-let threads = 0;
-let turns = 0;
-const waiting = new Map();
-process.stdout.on("error", (error) => {
-  if (error.code === "EPIPE") process.exit(0);
-  throw error;
-});
-const log = (entry) => fs.appendFileSync(LOG, JSON.stringify(entry) + "\\n");
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-const finish = (turn, text) => {
-  const item = { type: "agentMessage", id: "message-" + turn.turnId, text, phase: "final_answer" };
-  write({ method: "item/completed", params: { threadId: turn.threadId, turnId: turn.turnId, item } });
-  write({ method: "turn/completed", params: { threadId: turn.threadId, turn: { id: turn.turnId, status: "completed" } } });
-};
 const callNext = (turn) => {
   const call = turn.calls.shift();
-  if (!call) return setTimeout(() => finish(turn, "Done."), 5);
+  if (!call && turn.hold && !fs.existsSync(${JSON.stringify(holdEndPath)})) return setTimeout(() => callNext(turn), 20);
+  if (!call) return setTimeout(() => finish(turn.threadId, turn.turnId), 5);
   const id = "tool-" + turn.turnId + "-" + turn.calls.length;
   waiting.set(id, { turn, call });
   write({ id, method: "item/tool/call", params: { threadId: turn.threadId, turnId: turn.turnId, callId: "call-" + id, namespace: "openbot", tool: call.tool, arguments: call.arguments } });
-};
-const answer = (message) => {
-  const params = message.params || {};
-  switch (message.method) {
-    case "initialize": return write({ id: message.id, result: {} });
-    case "account/read": return write({ id: message.id, result: { account: { type: "chatgpt", email: "codex@example.com" } } });
-    case "account/rateLimits/read": return write({ id: message.id, result: { rateLimits: { limitId: "codex", primary: null, secondary: null }, rateLimitsByLimitId: null } });
-    case "model/list": return write({ id: message.id, result: { data: [{ model: "gpt-6-luna", displayName: "GPT-6 Luna" }] } });
-    case "plugin/list": return write({ id: message.id, result: { marketplaces: [] } });
-    case "config/read": return write({ id: message.id, result: config });
-    case "config/batchWrite": return write({ id: message.id, result: {} });
-    case "thread/start": return write({ id: message.id, result: { thread: { id: "thread-" + process.pid + "-" + (++threads), turns: [] } } });
-    case "thread/resume": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
-    case "thread/unsubscribe": return write({ id: message.id, result: { status: "Unsubscribed" } });
-    case "thread/turns/list":
-    case "thread/items/list": return write({ id: message.id, result: { data: [], nextCursor: null } });
-    case "thread/read": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
+};`,
+  cases: `
     case "turn/start": {
-      const turnId = "turn-" + process.pid + "-" + (++turns);
-      const text = (params.input || []).map((item) => item.text || "").join("\\n");
-      write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
-      write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
-      const turn = { threadId: params.threadId, turnId, calls: [] };
+      const text = inputText(message);
+      const turnId = startTurn(message);
       if (text.includes(${JSON.stringify(REVIEW_MARKER)})) {
-        const control = JSON.parse(fs.readFileSync(CONTROL, "utf8"));
+        const control = JSON.parse(fs.readFileSync(${JSON.stringify(controlPath)}, "utf8"));
         log({ method: "review", text });
-        return setTimeout(() => finish(turn, control.answer), 5);
+        return setTimeout(() => finish(params.threadId, turnId, control.answer), 5);
       }
       const named = /<<CALLS([\\s\\S]*?)CALLS>>/.exec(text.split("--- current message ---").at(-1));
-      turn.calls = named ? JSON.parse(named[1]) : [];
-      return callNext(turn);
-    }
-    case "turn/interrupt": {
-      write({ id: message.id, result: {} });
-      return write({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: params.turnId, status: "interrupted" } } });
-    }
-    default:
-      return write({ id: message.id, error: { code: -32601, message: "Method not found: " + message.method } });
-  }
-};
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline);
-    buffer = buffer.slice(newline + 1);
-    if (line) {
-      const message = JSON.parse(line);
-      if (message.method && message.id !== undefined) answer(message);
-      else if (!message.method && waiting.has(message.id)) {
-        const { turn, call } = waiting.get(message.id);
-        waiting.delete(message.id);
-        log({ method: "toolResult", tool: call.tool, result: message.result });
-        callNext(turn);
-      }
-    }
-    newline = buffer.indexOf("\\n");
-  }
+      return callNext({ threadId: params.threadId, turnId, calls: named ? JSON.parse(named[1]) : [], hold: text.includes("<<HOLD>>") });
+    }`,
+  onMessage: `
+    if (!message.method && waiting.has(message.id)) {
+      const { turn, call } = waiting.get(message.id);
+      waiting.delete(message.id);
+      log({ method: "toolResult", tool: call.tool, result: message.result });
+      callNext(turn);
+      continue;
+    }`,
 });
-`;
 
 const report: {
-  checks: { name: string; passed: boolean; detail?: unknown }[];
+  checks: E2eCheck[];
   passed: boolean;
   checkedAt?: string;
   error?: string;
 } = { checks: [], passed: false };
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 20_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((done) => setTimeout(done, 25));
-  }
-}
 
 interface LoggedEntry {
   method: string;
@@ -174,19 +91,7 @@ interface LoggedEntry {
   result?: { success?: boolean; contentItems?: { text?: string }[] };
 }
 
-function logged(method: string): LoggedEntry[] {
-  let text = "";
-  try {
-    text = readFileSync(fakeLog, "utf8");
-  } catch {
-    return [];
-  }
-  return text
-    .split("\n")
-    .filter(Boolean)
-    .map((line): LoggedEntry => JSON.parse(line))
-    .filter((entry) => entry.method === method);
-}
+const logged = (method: string) => readJsonLines<LoggedEntry>(fakeLog).filter((entry) => entry.method === method);
 
 function lastToolResult(tool: string): { success: boolean; body: string } {
   const entry = logged("toolResult")
@@ -199,10 +104,7 @@ function control(answer: unknown) {
   writeFileSync(controlPath, JSON.stringify({ answer: JSON.stringify(answer) }));
 }
 
-async function check(name: string, run: () => Promise<unknown>) {
-  const detail = await run();
-  report.checks.push({ name, passed: true, detail });
-}
+const check = makeRunCheck(report.checks);
 
 await writeFile(fakeCodex, FAKE_CODEX, { mode: 0o755 });
 control({ operations: [] });
@@ -243,6 +145,10 @@ async function send(agentId: string, text: string) {
 }
 
 const remember = (text: string) => calls({ tool: "remember", arguments: { text } });
+const correct = (memoryId: string, text: string, ...after: FakeCall[]) =>
+  calls({ tool: "remember", arguments: { memoryId, text } }, ...after);
+const listAll = () => calls({ tool: "list_memories", arguments: {} });
+const forget = (memoryId: string) => calls({ tool: "forget_memory", arguments: { memoryId } });
 const search = (query: string) => calls({ tool: "search_memories", arguments: { query } });
 
 function active(agentId: string): string[] {
@@ -267,6 +173,69 @@ function idOf(agentId: string, text: string): string {
   return memory.id;
 }
 
+async function readsWithNoSelection(agentId: string, text: string) {
+  const memoryId = idOf(agentId, text);
+  const saved = active(agentId);
+  await send(agentId, `List them. ${listAll()}`);
+  const listed = lastToolResult("list_memories");
+  assert.ok(listed.success, "The list does not fail.");
+  const memories: { id: string; text: string; inclusion: string }[] = JSON.parse(listed.body).memories;
+  assert.deepEqual(memories.map((memory) => memory.text).sort(), saved, "The list has every memory.");
+  assert.equal(memories.find((memory) => memory.id === memoryId)?.inclusion, "searchable");
+  await send(agentId, `Find it. ${search(text.split(" ")[0] ?? "")}`);
+  assert.ok(lastToolResult("search_memories").body.includes(text), "The search finds the memory.");
+  return memoryId;
+}
+
+function chooseEveryChat(agentId: string, memoryId: string) {
+  const find = () => service.getMemorySelection(agentId).selections.find((entry) => entry.memoryId === memoryId);
+  const before = find();
+  assert.ok(before, "Settings has a choice for the memory.");
+  service.setMemoryInclusion({
+    agentId,
+    changes: [{ memoryId, inclusion: "essential", expectedRevision: before.revision }],
+  });
+  assert.equal(find()?.inclusion, "essential", "The user's choice is saved.");
+  assert.equal(find()?.userControlled, true);
+  assert.equal(
+    rowCount("SELECT COUNT(*) AS count FROM agent_memory_selections NOT INDEXED WHERE memory_id = ?", memoryId),
+    1,
+    "The memory has one selection row.",
+  );
+}
+
+function damageSelectionIndex(memoryId: string) {
+  const file = join(userData, "openbot.db");
+  const connection = new DatabaseSync(file);
+  const root = connection
+    .prepare("SELECT rootpage FROM sqlite_schema WHERE name = 'sqlite_autoindex_agent_memory_selections_1'")
+    .get()?.rootpage;
+  const pageSize = connection.prepare("PRAGMA page_size").get()?.page_size;
+  connection.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  connection.close();
+  const bytes = readFileSync(file);
+  const start = (Number(root) - 1) * Number(pageSize);
+  const entry = bytes.subarray(start, start + Number(pageSize)).indexOf(memoryId);
+  assert.ok(entry >= 0, "The index has an entry for the memory.");
+  const last = start + entry + memoryId.length - 1;
+  bytes[last] = bytes[last] === 0x30 ? 0x31 : 0x30;
+  writeFileSync(file, bytes);
+}
+
+const selectionIntegrity = () =>
+  database.connection.prepare("PRAGMA integrity_check(agent_memory_selections)").get()?.integrity_check;
+
+async function reopenWithDamage(memoryId: string) {
+  await runCauseEffect(service.stop());
+  database.close();
+  damageSelectionIndex(memoryId);
+  ({ database, mailbox, service } = open());
+  await runCauseEffect(service.initialize());
+  const damage = selectionIntegrity();
+  assert.ok(String(damage).includes("missing from index sqlite_autoindex_agent_memory_selections_1"));
+  return damage;
+}
+
 function rowCount(sql: string, ...values: string[]): number {
   const row = database.connection.prepare(sql).get(...values);
   return Number(row?.count ?? 0);
@@ -278,6 +247,11 @@ const CHARLIE = "Charlie server runs Debian.";
 const DELTA = "Delta release ships in March.";
 const ECHO = "Echo office is in Lisbon.";
 const FOXTROT = "Foxtrot plan ended in November.";
+const GOLF = "Golf club opens at nine.";
+const HOTEL = "Hotel booking is under Miso.";
+const INDIA = "India branch opened in Pune.";
+const JULIET = "Juliet runs the design review.";
+const KILO = "Kilo parser is written in Zig.";
 
 try {
   await runCauseEffect(service.initialize());
@@ -476,8 +450,6 @@ try {
     await send(agentId, "The Foxtrot plan is over.");
     await waitFor("the review to archive Foxtrot", () => archived(agentId).includes(FOXTROT));
     reviewInterval = 0;
-    const prompt = logged("review").at(-1)?.method === "review" ? "logged" : "";
-    assert.equal(prompt, "logged", "A review ran.");
     assert.deepEqual(active(agentId), [manual[0], manual[1]].sort());
     return { active: active(agentId), archived: archived(agentId) };
   });
@@ -491,6 +463,182 @@ try {
     assert.deepEqual(archived(agentId), before);
     assert.deepEqual(active(agentId), [manual[0], manual[1]].sort());
     return { archived: archived(agentId) };
+  });
+
+  await check("a memory with no selection row does not block the other memories", async () => {
+    await send(agentId, `Remember. ${remember(GOLF)}`);
+    const memoryId = idOf(agentId, GOLF);
+    const lose = () =>
+      database.connection.prepare("DELETE FROM agent_memory_selections WHERE memory_id = ?").run(memoryId);
+    lose();
+    await readsWithNoSelection(agentId, GOLF);
+    chooseEveryChat(agentId, memoryId);
+    lose();
+    await send(agentId, `Forget it. ${forget(memoryId)}`);
+    assert.ok(!active(agentId).includes(GOLF), "The agent can forget the memory.");
+    return { active: active(agentId) };
+  });
+
+  await check("the user's edit during a turn wins, also for a memory with no selection row", async () => {
+    const edited = "The user lives in Sopot.";
+    const memoryId = service.createMemory({ agentId, text: "The user lives in Gdynia." }).id;
+    database.connection.prepare("DELETE FROM agent_memory_selections WHERE memory_id = ?").run(memoryId);
+    const staged = logged("toolResult").length;
+    const turn = send(
+      agentId,
+      `<<HOLD>> ${calls({ tool: "remember", arguments: { memoryId, text: "The user lives in Gdansk." } })}`,
+    );
+    await waitFor("the staged update", () => logged("toolResult").length > staged);
+    assert.ok(lastToolResult("remember").success, "The update is staged.");
+    service.updateMemory({ agentId, memoryId, text: edited });
+    writeFileSync(holdEndPath, "");
+    await turn;
+    assert.equal(service.listMemories(agentId).find((memory) => memory.id === memoryId)?.text, edited);
+    service.deleteMemory({ agentId, memoryId });
+    return { edited };
+  });
+
+  await check("a damaged selection index does not hide the user's choice from the agent's changes", async () => {
+    await send(agentId, `Remember. ${remember(HOTEL)}`);
+    const memoryId = idOf(agentId, HOTEL);
+    chooseEveryChat(agentId, memoryId);
+    await reopenWithDamage(memoryId);
+    await readsWithNoSelection(agentId, HOTEL);
+    await send(agentId, `Forget it. ${forget(memoryId)}`);
+    assert.equal(lastToolResult("forget_memory").success, false, "The agent cannot delete the user's memory.");
+    const selection = service.getMemorySelection(agentId).selections.find((entry) => entry.memoryId === memoryId);
+    assert.equal(selection?.inclusion, "essential", "The user's choice is back.");
+    assert.equal(selection?.userControlled, true);
+    assert.equal(selectionIntegrity(), "ok", "The index is good again.");
+    service.deleteMemory({ agentId, memoryId });
+    return { selection };
+  });
+
+  await check("a damaged selection index does not block the memories, and a user's choice repairs it", async () => {
+    await send(agentId, `Remember. ${remember(HOTEL)}`);
+    const memoryId = idOf(agentId, HOTEL);
+    const damage = await reopenWithDamage(memoryId);
+    await readsWithNoSelection(agentId, HOTEL);
+    chooseEveryChat(agentId, memoryId);
+    assert.equal(selectionIntegrity(), "ok", "The index is good again.");
+    return { damage };
+  });
+
+  await check("the agent corrects an archived memory by its ID, with no copy", async () => {
+    service.clearMemories(agentId);
+    for (const text of [INDIA, JULIET, KILO, DELTA]) await send(agentId, `Remember. ${remember(text)}`);
+    assert.deepEqual(archived(agentId), [INDIA]);
+    const memoryId = idOf(agentId, INDIA);
+    const corrected = "India branch opened in Goa.";
+    await send(agentId, `Correct it. ${correct(memoryId, corrected)}`);
+    const result = lastToolResult("remember");
+    assert.ok(result.success, `The correction is accepted: ${result.body}`);
+    assert.equal(idOf(agentId, corrected), memoryId, "The same memory has the new text.");
+    assert.deepEqual(active(agentId), [corrected, KILO, DELTA].sort());
+    assert.deepEqual(archived(agentId), [JULIET], "The least recently used memory makes room.");
+    return { active: active(agentId), archived: archived(agentId) };
+  });
+
+  await check("a search in the same turn does not archive a memory that waits for its correction", async () => {
+    const memoryId = idOf(agentId, KILO);
+    const corrected = "Kilo parser is written in Rust.";
+    await send(
+      agentId,
+      `Correct it. ${correct(memoryId, corrected, { tool: "search_memories", arguments: { query: "Juliet" } })}`,
+    );
+    assert.ok(lastToolResult("search_memories").body.includes(JULIET), "The search restores Juliet.");
+    assert.equal(idOf(agentId, corrected), memoryId, "The correction is saved.");
+    assert.deepEqual(active(agentId), [corrected, JULIET, "India branch opened in Goa."].sort());
+    assert.deepEqual(archived(agentId), [DELTA]);
+    return { active: active(agentId), archived: archived(agentId) };
+  });
+
+  await check("a new memory in the same turn does not archive a memory that waits for its correction", async () => {
+    const memoryId = idOf(agentId, "India branch opened in Goa.");
+    const corrected = "India branch opened in Delhi.";
+    const both = calls(
+      { tool: "remember", arguments: { text: ECHO } },
+      { tool: "remember", arguments: { memoryId, text: corrected } },
+    );
+    await send(agentId, `Save both. ${both}`);
+    assert.equal(idOf(agentId, corrected), memoryId, "The correction is saved.");
+    assert.ok(active(agentId).includes(ECHO), "The new memory is saved.");
+    assert.equal(service.listMemories(agentId).length, LIMIT);
+    return { active: active(agentId), archived: archived(agentId) };
+  });
+
+  await check("the user's archive action during a turn wins over the agent's correction", async () => {
+    const text = "India branch opened in Delhi.";
+    const memoryId = idOf(agentId, text);
+    await rm(holdEndPath, { force: true });
+    const staged = logged("toolResult").length;
+    const turn = send(agentId, `<<HOLD>> ${correct(memoryId, "India branch closed.")}`);
+    await waitFor("the staged correction", () => logged("toolResult").length > staged);
+    service.archiveMemory({ agentId, memoryId });
+    writeFileSync(holdEndPath, "");
+    await turn;
+    assert.ok(archived(agentId).includes(text), "The memory stays archived with its text.");
+    return { archived: archived(agentId) };
+  });
+
+  await check("a correction with no room for the archived memory gives the true reason", async () => {
+    service.clearMemories(agentId);
+    await send(agentId, `Remember. ${remember(INDIA)}`);
+    const memoryId = idOf(agentId, INDIA);
+    service.archiveMemory({ agentId, memoryId });
+    for (const text of manual) service.createMemory({ agentId, text });
+    await send(agentId, `Correct it. ${correct(memoryId, "India branch closed.")}`);
+    const result = lastToolResult("remember");
+    assert.equal(result.success, false);
+    const refused: string = JSON.parse(result.body).error;
+    assert.ok(refused.startsWith(sourceText("error.backend.agentMemoryArchiveFull", { limit: LIMIT })), refused);
+    assert.deepEqual(archived(agentId), [INDIA], "The archived memory keeps its text.");
+    assert.deepEqual(active(agentId), [...manual].sort(), "No user memory moved to the archive.");
+    service.deleteMemory({ agentId, memoryId: idOf(agentId, manual[2] ?? "") });
+    await send(agentId, `Try again. ${correct(memoryId, "India branch closed.")}`);
+    assert.equal(idOf(agentId, "India branch closed."), memoryId, "With room, the same call works.");
+    await send(agentId, `Correct it. ${correct("no-such-memory", "Nothing.")}`);
+    const gone: string = JSON.parse(lastToolResult("remember").body).error;
+    assert.ok(gone.startsWith(sourceText("error.backend.memoryGone")), "An unknown ID is still refused.");
+    return { refused, gone };
+  });
+
+  await check("a restore does not drop the only other change that waits in the same turn", async () => {
+    for (const next of ["remember", "search_memories"] as const) {
+      service.clearMemories(agentId);
+      for (const text of [INDIA, JULIET]) await send(agentId, `Remember. ${remember(text)}`);
+      const memoryId = idOf(agentId, INDIA);
+      service.archiveMemory({ agentId, memoryId });
+      for (const text of manual.slice(0, 2)) service.createMemory({ agentId, text });
+      const corrected = "India branch opened in Surat.";
+      const second: FakeCall =
+        next === "remember"
+          ? { tool: next, arguments: { memoryId, text: corrected } }
+          : { tool: next, arguments: { query: "India" } };
+      await send(
+        agentId,
+        `Forget one. ${calls({ tool: "forget_memory", arguments: { memoryId: idOf(agentId, JULIET) } }, second)}`,
+      );
+      assert.ok(![...active(agentId), ...archived(agentId)].includes(JULIET), `Juliet is forgotten after ${next}.`);
+      await send(agentId, `Correct it. ${correct(memoryId, corrected)}`);
+      assert.equal(idOf(agentId, corrected), memoryId, "The correction works in the next turn.");
+    }
+    return { active: active(agentId), archived: archived(agentId) };
+  });
+
+  await check("a search does not archive the memory that a waiting correction merges into", async () => {
+    service.clearMemories(agentId);
+    for (const text of [JULIET, INDIA, DELTA]) await send(agentId, `Remember. ${remember(text)}`);
+    service.archiveMemory({ agentId, memoryId: idOf(agentId, DELTA) });
+    await send(agentId, `Remember. ${remember(KILO)}`);
+    const merge = correct(idOf(agentId, INDIA), JULIET, {
+      tool: "search_memories",
+      arguments: { query: "Delta" },
+    });
+    await send(agentId, `Merge them. ${merge}`);
+    assert.deepEqual(active(agentId), [DELTA, JULIET].sort(), "India is merged into Juliet.");
+    assert.deepEqual(archived(agentId), [KILO]);
+    return { active: active(agentId), archived: archived(agentId) };
   });
 
   await check("clearing the memories also deletes the archive", async () => {

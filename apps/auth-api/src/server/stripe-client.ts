@@ -7,8 +7,10 @@ import {
   parseStorageTierPrice,
 } from "@openbot/contracts/billing";
 import { type BillingAddress, type BillingBusiness, parseBillingAddress } from "@openbot/contracts/billing-details";
+import { CANCEL_COMMENT_LIMIT, CANCEL_REASONS, type CancelFeedback } from "@openbot/contracts/cancel-feedback";
 import { LICENSE_LOOKUP_KEYS, LICENSE_METADATA, LICENSE_METADATA_KIND } from "@openbot/contracts/license";
 import { isOneOf } from "@openbot/contracts/runtime-values";
+import { redactText } from "@openbot/logging";
 import { Effect, Option, Result, Schema } from "effect";
 import type { CheckoutTax } from "./billing-tax";
 import { constantTimeEqual, hexToBytes, importHmacSha256Key } from "./crypto";
@@ -174,6 +176,14 @@ const subscriptionSchema = Schema.Struct({
   cancel_at_period_end: Schema.Boolean,
   cancel_at: Schema.optional(Schema.NullOr(Schema.Int)),
   canceled_at: Schema.optional(Schema.NullOr(Schema.Int)),
+  cancellation_details: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        feedback: Schema.optional(Schema.NullOr(Schema.String)),
+        comment: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
   metadata: Metadata,
   current_period_end: Schema.optional(Schema.Int),
   start_date: Schema.optional(Schema.Int),
@@ -403,8 +413,15 @@ export class StripeClient {
     this: StripeClient,
     subscriptionId: string,
     cancelAtPeriodEnd: boolean,
+    feedback?: CancelFeedback,
   ): Effect.fn.Return<StripeSubscription, StripeRequestError | StripeTransportError> {
     const body = new URLSearchParams(cancelAtPeriodEnd ? { cancel_at_period_end: "true" } : { cancel_at: "" });
+    if (cancelAtPeriodEnd && feedback) {
+      body.set("cancellation_details[feedback]", feedback.reason);
+      if (feedback.comment) {
+        body.set("cancellation_details[comment]", redactText(feedback.comment).slice(0, CANCEL_COMMENT_LIMIT));
+      }
+    }
     body.set("expand[]", "latest_invoice");
     return yield* this.#requestEffect(
       "POST",
@@ -756,8 +773,7 @@ export class StripeClient {
       : null;
     const fallback = input.referralCouponId ? withDiscount(body, "coupon", input.referralCouponId) : body;
     const session = yield* promotionCodeId
-      ? // A code whose restrictions this order does not meet (a first order only, a minimum amount, other
-        create(withDiscount(body, "promotion_code", promotionCodeId)).pipe(
+      ? create(withDiscount(body, "promotion_code", promotionCodeId)).pipe(
           Effect.catchIf(isRefusedPromotionCode, () => create(fallback)),
         )
       : create(fallback);
@@ -1218,6 +1234,14 @@ export function subscriptionPeriodEnd(subscription: StripeSubscription): number 
   return seconds === undefined ? null : seconds * 1_000;
 }
 
+export function subscriptionCancelFeedback(subscription: StripeSubscription): CancelFeedback | null {
+  const details = subscription.cancellation_details;
+  const comment = details?.comment?.trim();
+  if (!details?.feedback && !comment) return null;
+  const reason = isOneOf(CANCEL_REASONS, details?.feedback) ? details.feedback : "other";
+  return { reason, ...(comment ? { comment } : {}) };
+}
+
 export function subscriptionAmount(subscription: StripeSubscription): number | null {
   const item = subscriptionMainItem(subscription);
   if (!item) return null;
@@ -1283,7 +1307,6 @@ export const verifyStripeSignature = Effect.fn("verifyStripeSignature")(function
   header: string | null,
   secret: string,
   now = Date.now(),
-  toleranceSeconds = SIGNATURE_TOLERANCE_SECONDS,
 ) {
   if (!header || !secret) return false;
   let timestamp: string | null = null;
@@ -1297,7 +1320,7 @@ export const verifyStripeSignature = Effect.fn("verifyStripeSignature")(function
     else if (name === "v1" && /^[0-9a-f]{64}$/u.test(value)) signatures.push(value);
   }
   if (!timestamp || !/^\d{1,12}$/u.test(timestamp) || signatures.length === 0) return false;
-  if (Math.abs(now / 1_000 - Number(timestamp)) > toleranceSeconds) return false;
+  if (Math.abs(now / 1_000 - Number(timestamp)) > SIGNATURE_TOLERANCE_SECONDS) return false;
   const key = yield* Effect.tryPromise({
     try: () => importHmacSha256Key(secret, "sign"),
     catch: () => new StripeTransportError({}),

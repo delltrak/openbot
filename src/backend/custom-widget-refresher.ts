@@ -1,8 +1,13 @@
+import { parseRecord } from "@openbot/contracts/json-value";
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
+import { createOpenBotLogger, toLogValue } from "@openbot/logging";
 import { Effect } from "effect";
 import { changeCustomWidgetValues } from "./agent/custom-widget-checks";
+import type { LoginPathCaller } from "./cli";
 import type { CustomWidgetRefreshResult, CustomWidgetStore, StoredCustomWidget } from "./custom-widget-store";
 import { commandFailure, type DashboardCommandRun, runShellCommand } from "./dashboard-refresher";
+
+const logger = createOpenBotLogger("custom-widget-refresher");
 
 const RUN_TIMEOUT_MS = 30_000;
 const MAX_RUNNING = 2;
@@ -18,8 +23,9 @@ interface CustomWidgetCommandContext {
 
 export interface CustomWidgetRefresherSources {
   store: Pick<CustomWidgetStore, "all" | "find" | "onChanged" | "recordRefresh">;
-  context: (agentId: string) => Effect.Effect<CustomWidgetCommandContext>;
+  context: (agentId: string, caller: LoginPathCaller) => Effect.Effect<CustomWidgetCommandContext>;
   runCommand?: (run: DashboardCommandRun) => Promise<string>;
+  startSpacingMs?: number;
 }
 
 interface Slot {
@@ -27,6 +33,7 @@ interface Slot {
   everyMinutes: number;
   nextAt: number;
   failures: number;
+  refreshed: boolean;
   controller: AbortController | null;
   running: Promise<CustomWidgetRefreshResult> | null;
 }
@@ -35,22 +42,13 @@ function clip(text: string): string {
   return text.length > DETAIL_LIMIT ? `${text.slice(0, DETAIL_LIMIT)}…` : text;
 }
 
-function jsonRecord(text: string): DynamicRecord | null {
-  try {
-    const parsed = JSON.parse(text);
-    return isDynamicRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 function outputValues(output: string): DynamicRecord | null {
   const lines = output
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
   for (const candidate of [output.trim(), lines.at(-1) ?? ""]) {
-    const values = jsonRecord(candidate)?.values;
+    const values = parseRecord(candidate)?.values;
     if (isDynamicRecord(values)) return values;
   }
   return null;
@@ -105,7 +103,7 @@ export class CustomWidgetRefresher {
   runNow(widgetId: string): Effect.Effect<CustomWidgetRefreshResult> {
     return Effect.promise(() => {
       const slot = this.#slots.get(widgetId);
-      if (slot) return slot.running ?? this.#start(widgetId, slot);
+      if (slot) return slot.running ?? this.#start(widgetId, slot, "start");
       const widget = this.#sources.store.find(widgetId);
       if (!widget) return Promise.resolve<CustomWidgetRefreshResult>({ status: "gone" });
       if (widget.refresh?.source !== "command" || widget.refreshCommand === undefined)
@@ -113,7 +111,7 @@ export class CustomWidgetRefresher {
       const manual = this.#manual.get(widgetId);
       if (manual) return manual.running;
       const controller = new AbortController();
-      const running = this.#execute(widgetId, widget.refreshCommand, controller.signal).finally(() =>
+      const running = this.#execute(widgetId, widget.refreshCommand, "start", controller.signal).finally(() =>
         this.#manual.delete(widgetId),
       );
       this.#manual.set(widgetId, { running, controller });
@@ -147,12 +145,13 @@ export class CustomWidgetRefresher {
       const slot = this.#slots.get(widget.id);
       if (slot && slot.command === scheduled.command && slot.everyMinutes === scheduled.everyMinutes) continue;
       slot?.controller?.abort();
-      delay += START_SPACING_MS;
+      delay += this.#sources.startSpacingMs ?? START_SPACING_MS;
       const last = lastRunAt(widget);
       this.#slots.set(widget.id, {
         ...scheduled,
         nextAt: Math.max(now + delay, last === null ? 0 : last + scheduled.everyMinutes * 60_000),
         failures: 0,
+        refreshed: false,
         controller: null,
         running: null,
       });
@@ -190,17 +189,18 @@ export class CustomWidgetRefresher {
       .sort(([, left], [, right]) => left.nextAt - right.nextAt);
     for (const [widgetId, slot] of due) {
       if (this.#runningCount() >= MAX_RUNNING) break;
-      void this.#start(widgetId, slot);
+      void this.#start(widgetId, slot, slot.refreshed ? "schedule" : "start");
     }
     this.#arm();
   }
 
-  #start(widgetId: string, slot: Slot): Promise<CustomWidgetRefreshResult> {
+  #start(widgetId: string, slot: Slot, caller: LoginPathCaller): Promise<CustomWidgetRefreshResult> {
     const controller = new AbortController();
     slot.controller = controller;
-    const running = this.#execute(widgetId, slot.command, controller.signal)
+    const running = this.#execute(widgetId, slot.command, caller, controller.signal)
       .then((result) => {
         if (this.#slots.get(widgetId) !== slot) return result;
+        slot.refreshed = result.status === "refreshed";
         slot.failures = result.status === "failed" ? slot.failures + 1 : 0;
         slot.nextAt =
           Date.now() +
@@ -216,7 +216,12 @@ export class CustomWidgetRefresher {
     return running;
   }
 
-  async #execute(widgetId: string, command: string, signal: AbortSignal): Promise<CustomWidgetRefreshResult> {
+  async #execute(
+    widgetId: string,
+    command: string,
+    caller: LoginPathCaller,
+    signal: AbortSignal,
+  ): Promise<CustomWidgetRefreshResult> {
     const widget = this.#sources.store.find(widgetId);
     if (!widget) return { status: "gone" };
     if (widget.refreshCommand !== command) return { status: "stopped" };
@@ -224,7 +229,7 @@ export class CustomWidgetRefresher {
       return this.#failed(widgetId, "output", "Only a widget with a design can refresh its values.");
     let output: string;
     try {
-      const context = await Effect.runPromise(this.#sources.context(widget.agentId));
+      const context = await Effect.runPromise(this.#sources.context(widget.agentId, caller));
       output = await this.#runCommand({ command, context, timeout: RUN_TIMEOUT_MS, signal });
     } catch (error) {
       if (signal.aborted) return { status: "stopped" };
@@ -261,7 +266,15 @@ export class CustomWidgetRefresher {
     detail: string,
   ): Promise<CustomWidgetRefreshResult> {
     await Effect.runPromise(
-      this.#sources.store.recordRefresh(widgetId, { at: new Date().toISOString(), failure }).pipe(Effect.ignore),
+      this.#sources.store
+        .recordRefresh(widgetId, { at: new Date().toISOString(), failure })
+        .pipe(
+          Effect.catch(({ cause }) =>
+            Effect.sync(() =>
+              logger.warn("Could not save a widget refresh failure.", { widgetId, error: toLogValue(cause) }),
+            ),
+          ),
+        ),
     );
     return { status: "failed", failure, detail };
   }

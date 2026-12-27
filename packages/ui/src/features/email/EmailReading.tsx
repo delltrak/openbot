@@ -31,7 +31,7 @@ import {
   Kbd,
   LabelTooltip,
   LabelTooltipTrigger,
-  Link,
+  Link2,
   Mail,
   MessageSquareReply,
   Plus,
@@ -42,6 +42,7 @@ import {
 } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
 import { createSignal, For, onCleanup, onSettled, Show, untrack } from "solid-js";
+import { MenuMark } from "../../components/MenuMark";
 import { Composer, composeContent, type EmailDraft, FromMenu } from "./EmailCompose";
 import { DictationGlow } from "./EmailDictation";
 import { EmailHtmlBody, type EmailHtmlHost } from "./EmailHtmlBody";
@@ -49,7 +50,6 @@ import { moveTo, senderHere, threadHere } from "./EmailList";
 import {
   EmailAddressMenu,
   FolderMark,
-  MenuMark,
   openReply,
   revealSelectedRow,
   SenderMark,
@@ -580,7 +580,7 @@ function MoveMenu(props: { view: EmailViewState; item: EmailListItem }) {
               <DropdownMenu.Item
                 class="email-move-item"
                 style={{ "--email-depth": String(entry.depth) }}
-                disabled={here(entry.folder.path)}
+                disabled={here(entry.folder.path) || !entry.folder.selectable}
                 onSelect={() => pick(entry.folder.path)}
               >
                 <FolderMark icon={entry.folder.icon} />
@@ -683,7 +683,7 @@ function MoreMenu(props: { view: EmailViewState; item: EmailListItem }) {
           <Show when={props.view.model.canLink}>
             <DropdownMenu.Separator />
             <DropdownMenu.Item onSelect={() => props.view.model.copyLink(props.item, "web")}>
-              <Link aria-hidden="true" />
+              <Link2 aria-hidden="true" />
               {t("email.action.copyLink")}
             </DropdownMenu.Item>
             <DropdownMenu.Item onSelect={() => props.view.model.copyLink(props.item, "app")}>

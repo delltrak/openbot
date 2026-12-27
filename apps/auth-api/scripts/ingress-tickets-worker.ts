@@ -1,14 +1,11 @@
-import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { parseIngressHomeRequest, parseIngressTicketRoutes } from "@openbot/contracts/remote-control-plane";
 import { Cause, Effect, Exit, Schema } from "effect";
 import { RemoteControlPlane, RemoteControlPlaneError } from "../src/server/remote-control-plane";
+import { migratedDatabase } from "../test/sqlite-d1";
 import { sqliteD1 } from "./sqlite-d1";
+import { tokenHash } from "./test-keys";
 
-const ROOT = resolve(import.meta.dirname, "../../..");
-const MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
 const OWNER = "ingress-owner";
 const NOT_FOUND_PAGE = "<!DOCTYPE html><html><head><title>Not Found</title></head><body>Not Found</body></html>";
 
@@ -22,6 +19,7 @@ interface ShimMode {
   combined: boolean;
   telegram: boolean;
   failWebhook: number;
+  d1DelayMs: number;
 }
 
 const ShimBody = Schema.Struct({
@@ -32,6 +30,7 @@ const ShimBody = Schema.Struct({
   combined: Schema.optional(Schema.Boolean),
   telegram: Schema.optional(Schema.Boolean),
   failWebhook: Schema.optional(Schema.Number),
+  d1DelayMs: Schema.optional(Schema.Number),
   ingressHome: Schema.optional(Schema.String),
   failedSignalUrl: Schema.optional(Schema.String),
   preferredSignalHome: Schema.optional(Schema.String),
@@ -53,10 +52,12 @@ const decodeSignalServiceBody = Schema.decodeUnknownSync(Schema.fromJsonString(S
 let seededHosts = 0;
 const counts: D1Counts = { roundTrips: 0, statements: 0, batches: 0 };
 const requests: string[] = [];
-const mode: ShimMode = { combined: true, telegram: true, failWebhook: 0 };
+const mode: ShimMode = { combined: true, telegram: true, failWebhook: 0, d1DelayMs: 0 };
 
 function countingD1(database: DatabaseSync): D1Database {
-  const source = sqliteD1(database);
+  const source = sqliteD1(database, async () => {
+    if (mode.d1DelayMs > 0) await Bun.sleep(Math.random() * mode.d1DelayMs);
+  });
   const inner = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
   const wrap = (statement: D1PreparedStatement): D1PreparedStatement => {
     const counted = (): void => {
@@ -105,10 +106,8 @@ function countingD1(database: DatabaseSync): D1Database {
   };
 }
 
-async function migratedDatabase(): Promise<DatabaseSync> {
-  const database = new DatabaseSync(":memory:");
-  database.exec("PRAGMA foreign_keys = ON");
-  for (const name of (await readdir(MIGRATIONS)).sort()) database.exec(await readFile(join(MIGRATIONS, name), "utf8"));
+function seededDatabase(): DatabaseSync {
+  const database = migratedDatabase();
   database
     .prepare("INSERT INTO users(id, identity_key, email, created_at, updated_at) VALUES (?, 'email:ingress', ?, 1, 1)")
     .run(OWNER, "ingress-owner@example.test");
@@ -128,7 +127,7 @@ function seedHost(database: DatabaseSync, input: { hostId: string; machineToken:
       `INSERT INTO remote_hosts(host_id, owner_user_id, name, machine_token_hash, created_at, updated_at)
        VALUES (?, ?, 'Ingress host', ?, 1, 1)`,
     )
-    .run(input.hostId, OWNER, createHash("sha256").update(input.machineToken).digest("base64url"));
+    .run(input.hostId, OWNER, tokenHash(input.machineToken));
   database
     .prepare(
       `INSERT INTO slack_workspace_routes(team_id, host_id, account_id, app_id, bot_user_id, connected_at)
@@ -170,13 +169,13 @@ const telegramBotId = process.env.INGRESS_E2E_TELEGRAM_BOT_ID ?? "";
 const signalHomes = {
   REMOTE_SIGNAL_HOMES: process.env.INGRESS_E2E_SIGNAL_HOMES ?? "",
   REMOTE_SIGNAL_HOME_COUNTRIES: process.env.INGRESS_E2E_SIGNAL_HOME_COUNTRIES ?? "",
-  REMOTE_SIGNAL_SPREAD_HOMES: process.env.INGRESS_E2E_SIGNAL_SPREAD_HOMES ?? "",
-  REMOTE_SIGNAL_REBALANCE_HOMES: process.env.INGRESS_E2E_SIGNAL_REBALANCE_HOMES ?? "",
+  REMOTE_SIGNAL_SPREAD_HOMES: "",
+  REMOTE_SIGNAL_REBALANCE_HOMES: "",
 };
 const servesSignal = process.env.INGRESS_E2E_SIGNAL_SERVICE === "on";
 if (!signalUrl || !telegramBotId)
   throw new Error("INGRESS_E2E_SIGNAL_URL and INGRESS_E2E_TELEGRAM_BOT_ID are required.");
-const database = await migratedDatabase();
+const database = seededDatabase();
 const DB = countingD1(database);
 const keys = await signingKeys();
 const buildPlanes = () => ({
@@ -263,6 +262,7 @@ async function control(path: string, body: ShimBody): Promise<Response> {
     if (body.combined !== undefined) mode.combined = body.combined;
     if (body.telegram !== undefined) mode.telegram = body.telegram;
     if (body.failWebhook !== undefined) mode.failWebhook = body.failWebhook;
+    if (body.d1DelayMs !== undefined) mode.d1DelayMs = body.d1DelayMs;
     return Response.json({ ...mode });
   }
   if (path === "/__signal-plan") {

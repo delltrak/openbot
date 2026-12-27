@@ -9,6 +9,7 @@ export const messages = {
   "routine.kind.monthly": "매월",
   "routine.kind.yearly": "매년",
   "routine.kind.custom": "사용자 지정",
+  "routine.kind.interval": "일정 간격",
 
   "routine.feed.calendarName": "OpenBot 루틴",
   "routine.feed.eventAgent": "에이전트: {name}",
@@ -27,9 +28,15 @@ export const messages = {
   "routine.summary.weeklySentence": "매주 {weekday} {time}에",
   "routine.summary.monthly": "매월 {day}일 {time}",
   "routine.summary.monthlySentence": "매월 {day}일 {time}에",
-  "routine.summary.intervalMinutes": "{amount}분마다",
-  "routine.summary.intervalHours": "{amount}시간마다",
-  "routine.summary.intervalDays": "{amount}일마다",
+  "routine.summary.intervalMinutes": {
+    other: "{count}분마다",
+  },
+  "routine.summary.intervalHours": {
+    other: "{count}시간마다",
+  },
+  "routine.summary.intervalDays": {
+    other: "{count}일마다",
+  },
   "routine.summary.advanced": "고급 일정",
   "routine.summary.cron": "Cron {expression}",
 
@@ -102,6 +109,8 @@ export const messages = {
   "routine.picker.cronExpression": "Cron 표현식",
   "routine.picker.lateMonthDay": "{day}일이 없는 달에는 건너뛰어요.",
   "routine.picker.cronHint": "필드 5개: 분, 시, 일, 월, 요일.",
+  "routine.picker.intervalFirstRun": "첫 실행: {start}",
+  "routine.picker.intervalStarted": "시작: {start}",
 
   "routine.history.title": "기록",
   "routine.history.empty": "아직 실행 기록이 없어요.",
@@ -118,6 +127,15 @@ export const messages = {
   "routine.history.skipped": { other: "{count}회 건너뜀: 예정 시간에 실행되지 않음" },
   "routine.history.skippedMore": { other: "{count}회 넘게 건너뜀: 예정 시간에 실행되지 않음" },
   "routine.history.ranLate": "{time}에 늦게 실행됨",
+  "routine.history.nothingNew": "새 소식 없음",
+  "routine.history.linkedFailed": "{name} 실패: {reason}",
+  "routine.history.linkedUnfinished": "{name}이(가) 완료하지 못했습니다.",
+  "routine.history.linkedNotStarted": "{name} 에이전트가 시작하지 않았어요",
+  "routine.history.linkedNotStartedMore": {
+    other: "{name} 외 에이전트 {count}개가 시작하지 않았어요",
+  },
+  "routine.history.notStarted.noReport": "앞의 에이전트가 보고 없이 끝났어요",
+  "routine.history.notStarted.notFinished": "앞의 에이전트가 작업을 끝내지 못했어요",
   "routine.history.range": "{from} – {until}",
   "routine.history.activityFailed": "웹훅 요청을 불러올 수 없어요.",
 
@@ -156,7 +174,6 @@ export const messages = {
   "routine.card.timeZone": "{city} 시간",
   "routine.card.saved": "저장됨",
   "routine.card.saveFailed": "일정을 저장할 수 없어요.",
-  "routine.card.deleted": "이 루틴은 삭제됐어요.",
   "routine.card.created": "루틴을 만들었어요",
   "routine.card.updated": "루틴을 업데이트했어요",
   "routine.card.open": "루틴 {name} 열기",
@@ -279,6 +296,7 @@ export const messages = {
   "routine.trigger.monthlyDescription": "정해진 날짜에 매월",
   "routine.trigger.yearlyDescription": "정해진 날짜에 매년",
   "routine.trigger.customDescription": "cron 일정에 따라",
+  "routine.trigger.intervalDescription": "정해진 간격으로",
   "routine.trigger.webhookDescription": "이 웹훅이 요청을 받을 때",
 
   "routine.webhook.url": "엔드포인트",
@@ -360,6 +378,9 @@ export const messages = {
   "routine.settings.instructionPlaceholderChannel": "이 채널이 할 일을 설명해 주세요.",
   "routine.settings.instructionNoUpdateHint":
     "보고할 내용이 없을 때 조용히 있으려면 에이전트에게 [[no-update]]로 답하도록 요청하세요.",
+  "routine.settings.model.agent": "에이전트와 동일 ({model}, {effort})",
+  "routine.settings.model.own": "다른 모델",
+  "routine.settings.model.saveFailed": "루틴은 저장됐지만 모델은 저장되지 않았어요. 다시 시도해 주세요.",
   "routine.settings.limitPolicy": "계정이 한도에 도달했을 때",
   "routine.settings.limitPolicy.wait": "초기화될 때까지 기다렸다가 실행",
   "routine.settings.limitPolicy.skip": "이번 실행 건너뛰기",

@@ -1,4 +1,12 @@
-import type { StorageBreakdown, StorageCategory, StoredFileRow } from "@openbot/contracts/ipc";
+import {
+  STORAGE_GROUP_OF,
+  STORAGE_GROUPS,
+  type StorageBreakdown,
+  type StorageCategory,
+  type StorageGroup,
+  type StoredFileRow,
+  storageSharePercent,
+} from "@openbot/contracts/ipc";
 import type { AppFormat, AppTextKey, AppTranslate } from "@openbot/i18n";
 import type { FileSort, FileTypeFilter } from "@openbot/team-client/stored-files";
 
@@ -6,9 +14,7 @@ export type {
   AgentStorageRow,
   ConversationStorageRow,
   StorageBreakdown,
-  StorageCategory,
-  StorageUsage,
-  StoredFileConversation,
+  StorageGroup,
   StoredFileRow,
   StoredFileSource,
   StoredFileStatus,
@@ -25,31 +31,18 @@ export const STORAGE_CATEGORY_LABELS = {
   caches: "files.category.caches",
   runtimes: "files.category.runtimes",
   logs: "files.category.logs",
+  shared: "files.category.shared",
 } as const satisfies Record<StorageCategory, AppTextKey>;
-
-export type StorageGroup = "workspaces" | "files" | "chats" | "downloads" | "runtimes" | "app";
-
-export const STORAGE_GROUPS: readonly StorageGroup[] = ["workspaces", "files", "chats", "downloads", "runtimes", "app"];
 
 export const STORAGE_GROUP_LABELS = {
   workspaces: "files.group.workspaces",
+  shared: "files.category.shared",
   files: "files.group.files",
   chats: "files.group.chats",
   downloads: "files.group.downloads",
   runtimes: "files.category.runtimes",
   app: "files.group.app",
 } as const satisfies Record<StorageGroup, AppTextKey>;
-
-const STORAGE_GROUP_OF: Record<StorageCategory, StorageGroup> = {
-  workspaces: "workspaces",
-  attachments: "files",
-  generated: "files",
-  chats: "chats",
-  downloads: "downloads",
-  caches: "app",
-  runtimes: "runtimes",
-  logs: "app",
-};
 
 export interface StorageGroupTotal {
   group: StorageGroup;
@@ -64,7 +57,7 @@ export function storageGroupTotals(breakdown: readonly StorageBreakdown[], t: Ap
     const bytes = breakdown
       .filter((entry) => STORAGE_GROUP_OF[entry.category] === group)
       .reduce((sum, entry) => sum + entry.bytes, 0);
-    return { group, label: t(STORAGE_GROUP_LABELS[group]), bytes, percent: sharePercent(bytes, total) };
+    return { group, label: t(STORAGE_GROUP_LABELS[group]), bytes, percent: storageSharePercent(bytes, total) };
   }).filter((entry) => entry.bytes > 0);
 }
 
@@ -76,16 +69,9 @@ export function storageBytes(breakdown: readonly StorageBreakdown[], category: S
   return breakdown.find((entry) => entry.category === category)?.bytes ?? 0;
 }
 
-export function sharePercent(bytes: number, total: number): number {
-  if (total <= 0 || bytes <= 0) return 0;
-  const percent = (bytes / total) * 100;
-  return percent < 1 ? Math.max(0.1, Math.round(percent * 10) / 10) : Math.round(percent);
-}
-
 export {
   type FileQuery,
   type FileSort,
-  type FileType,
   type FileTypeFilter,
   fileTypeCounts,
   fileTypeOf,
@@ -144,14 +130,6 @@ export function groupFilesByDay(
     else groups.push({ key: `${label}-${groups.length}`, label, files: [file] });
   }
   return groups;
-}
-
-export function fileCountLabel(count: number, t: AppTranslate): string {
-  return t("files.count", { count });
-}
-
-export function chatCountLabel(count: number, t: AppTranslate): string {
-  return t("files.chatCount", { count });
 }
 
 export function sharePercentLabel(percent: number, format: AppFormat): string {

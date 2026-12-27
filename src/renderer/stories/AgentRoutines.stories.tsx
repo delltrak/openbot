@@ -1,13 +1,21 @@
-import type { Routine, RoutineResultDelivery, RoutineResultDestination, RoutineRun } from "@openbot/contracts/ipc";
-import { onCleanup } from "solid-js";
+import type {
+  Routine,
+  RoutineModelChoice,
+  RoutineResultDelivery,
+  RoutineResultDestination,
+  RoutineRun,
+} from "@openbot/contracts/ipc";
+import { sourceText } from "@openbot/i18n/source";
 import { fn } from "storybook/test";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { AgentRoutinesSettings } from "../src/features/conversation/AgentRoutinesSettings";
 import AgentSettingsPanel from "../src/features/conversation/AgentSettingsPanel";
 import { desktopEventRoutinesApi } from "../src/features/conversation/routine-webhooks-api";
 import { agentRoutinesPort, eventRoutinesPort } from "../src/features/conversation/routines-port";
+import type { MockOpenBotOptions } from "../src/preview/mock-openbot";
 import { STORY_AGENT, STORY_AGENT_STATUS, STORY_MODELS, storyRuntimeSettings } from "./fixtures";
-import { createMockOpenBot, type MockOpenBotOptions } from "./mock-openbot";
+import { useStoredLayoutValue } from "./stored-layout-value";
+import { useMockOpenBot } from "./use-mock-openbot";
 
 const morningBrief: Routine = {
   id: "routine-morning-brief",
@@ -61,14 +69,8 @@ function RoutinesStory(props: {
   localHost?: boolean;
   results?: Pick<MockOpenBotOptions, "routineResultOptions" | "routineResultDestinations" | "routineResultDeliveries">;
 }) {
-  const previousApi = window.openbot;
-  const mock = createMockOpenBot({ routines: { chief: props.routines ?? storyRoutines }, ...props.results });
-  window.openbot = mock.api;
+  const mock = useMockOpenBot({ routines: { chief: props.routines ?? storyRoutines }, ...props.results });
   if (props.runs) mock.api.agent.listRoutineRuns = async () => structuredClone(props.runs ?? []);
-  onCleanup(() => {
-    mock.dispose();
-    window.openbot = previousApi;
-  });
   return (
     <main style={{ width: "380px", height: "720px", overflow: "auto", background: "var(--openbot-bg-canvas)" }}>
       <AgentRoutinesSettings
@@ -81,10 +83,31 @@ function RoutinesStory(props: {
   );
 }
 
+function RoutineModelStory(props: { model: RoutineModelChoice | null }) {
+  const mock = useMockOpenBot({
+    routines: { chief: storyRoutines },
+    routineModels: props.model ? { [morningBrief.id]: props.model } : {},
+  });
+  return (
+    <main style={{ width: "380px", height: "720px", overflow: "auto", background: "var(--openbot-bg-canvas)" }}>
+      <AgentRoutinesSettings
+        port={agentRoutinesPort("chief", { localHost: true, api: mock.api.agent })}
+        modelPicker={{
+          agent: storyRuntimeSettings(STORY_AGENT),
+          agentStatus: STORY_AGENT_STATUS,
+          modelOptions: STORY_MODELS,
+        }}
+        selectionRequest={{ nonce: 1, routineId: morningBrief.id, routineName: morningBrief.name }}
+        onCountChange={fn()}
+        onBack={fn()}
+        onClose={fn()}
+      />
+    </main>
+  );
+}
+
 function WebhookRoutineStory() {
-  const previousApi = window.openbot;
-  const mock = createMockOpenBot({ routines: { chief: [] } });
-  window.openbot = mock.api;
+  useMockOpenBot({ routines: { chief: [] } });
   const owner = { kind: "agent", id: "chief" } as const;
   const api = desktopEventRoutinesApi("story-server", false, true);
   const seeded = api.saveRoutine({
@@ -122,10 +145,6 @@ function WebhookRoutineStory() {
     },
     agentRoutinesPort("chief"),
   );
-  onCleanup(() => {
-    mock.dispose();
-    window.openbot = previousApi;
-  });
   return (
     <main style={{ width: "380px", height: "720px", overflow: "auto", background: "var(--openbot-bg-canvas)" }}>
       <AgentRoutinesSettings port={port} onCountChange={fn()} onBack={fn()} onClose={fn()} />
@@ -134,23 +153,10 @@ function WebhookRoutineStory() {
 }
 
 function FullSettingsPanelStory() {
-  const previousApi = window.openbot;
-  const previousWidth = window.localStorage.getItem("openbot:side-panel-width");
-  const mock = createMockOpenBot({ routines: { chief: storyRoutines } });
-  window.openbot = mock.api;
+  const mock = useMockOpenBot({ routines: { chief: storyRoutines } });
   mock.api.agent.listRoutineRuns = async (input) =>
     input.routineId === morningBrief.id ? structuredClone(fullPanelRuns) : [];
-  window.localStorage.setItem("openbot:side-panel-width", "380");
-
-  onCleanup(() => {
-    mock.dispose();
-    window.openbot = previousApi;
-    if (previousWidth === null) {
-      window.localStorage.removeItem("openbot:side-panel-width");
-      return;
-    }
-    window.localStorage.setItem("openbot:side-panel-width", previousWidth);
-  });
+  useStoredLayoutValue("openbot:side-panel-width", "380");
 
   return (
     <main class="agent-memories-story-stage">
@@ -182,7 +188,6 @@ function FullSettingsPanelStory() {
 const meta = {
   title: "Settings/Agent Routines",
   component: AgentRoutinesSettings,
-  args: { port: agentRoutinesPort("chief", { api: createMockOpenBot().api.agent }), onCountChange: fn() },
   parameters: { layout: "centered", a11y: { test: "error" } },
 } satisfies Meta<typeof AgentRoutinesSettings>;
 
@@ -211,20 +216,60 @@ export const RunHistoryStatuses: Story = {
   render: () => (
     <RoutinesStory
       runs={runStatuses.map((status, index) => ({
-        id: `run-${status}`,
-        routineId: morningBrief.id,
-        agentId: morningBrief.agentId,
-        triggerId: morningBrief.trigger.id,
-        kind: index === 0 ? "manual" : "scheduled",
-        scheduledFor: new Date(Date.now() - index * 3_600_000).toISOString(),
-        routineName: morningBrief.name,
-        instruction: morningBrief.instruction,
-        deliveryId: `delivery-${status}`,
-        status,
-        error: status === "failed" ? "Example failure" : null,
-        createdAt: new Date(Date.now() - index * 3_600_000).toISOString(),
-        updatedAt: new Date().toISOString(),
+        ...storyRun(`run-${status}`, status, index === 0 ? "manual" : "scheduled", index),
+        error: status === "failed" ? sourceText("error.provider.routineNoReport", { provider: "ChatGPT" }) : null,
+        ...(status === "succeeded" ? { quiet: true } : {}),
       }))}
+    />
+  ),
+};
+
+export const LinkedAgentFailed: Story = {
+  render: () => (
+    <RoutinesStory
+      localHost
+      routines={[morningBrief]}
+      runs={[
+        {
+          ...storyRun("run-linked-reason", "succeeded", "scheduled", 1),
+          linkedFailure: { agentId: "agent-mail", agentName: "Mail", error: "The mail server refused the sign-in." },
+        },
+        {
+          ...storyRun("run-linked-unfinished", "succeeded", "scheduled", 25),
+          linkedFailure: { agentId: "agent-mail", agentName: "Mail", error: null },
+        },
+        storyRun("run-linked-done", "succeeded", "scheduled", 49),
+      ]}
+    />
+  ),
+};
+
+export const LinkedAgentNotStarted: Story = {
+  render: () => (
+    <RoutinesStory
+      localHost
+      routines={[morningBrief]}
+      runs={[
+        {
+          ...storyRun("run-skip-one", "succeeded", "scheduled", 1),
+          linkedSkip: {
+            agentId: "agent-mail",
+            agentName: "Mail",
+            error: sourceText("error.backend.routineFlowNoReport"),
+            more: 0,
+          },
+        },
+        {
+          ...storyRun("run-skip-two", "succeeded", "scheduled", 25),
+          linkedSkip: {
+            agentId: "agent-mail",
+            agentName: "Mail",
+            error: sourceText("error.backend.routineFlowEarlierAgentEnded"),
+            more: 1,
+          },
+        },
+        { ...storyRun("run-skip-quiet", "succeeded", "scheduled", 49), quiet: true },
+      ]}
     />
   ),
 };
@@ -326,6 +371,14 @@ export const CheckScript: Story = {
       runs={[storyRun("run-today", "succeeded", "scheduled", 0)]}
     />
   ),
+};
+
+export const ModelOfAgent: Story = {
+  render: () => <RoutineModelStory model={null} />,
+};
+
+export const OwnModel: Story = {
+  render: () => <RoutineModelStory model={{ provider: "claude", model: "claude-opus-5-5", reasoningEffort: "high" }} />,
 };
 
 export const EndTimes: Story = {

@@ -8,6 +8,7 @@ export const messages = defineMessages("routine", {
   "routine.kind.monthly": "Monthly",
   "routine.kind.yearly": "Yearly",
   "routine.kind.custom": "Custom",
+  "routine.kind.interval": "Interval",
 
   "routine.feed.calendarName": "OpenBot routines",
   "routine.feed.eventAgent": "Agent: {name}",
@@ -26,9 +27,18 @@ export const messages = defineMessages("routine", {
   "routine.summary.weeklySentence": "On {weekday} at {time}",
   "routine.summary.monthly": "day {day} of every month at {time}",
   "routine.summary.monthlySentence": "On day {day} of every month at {time}",
-  "routine.summary.intervalMinutes": "Every {amount} minutes",
-  "routine.summary.intervalHours": "Every {amount} hours",
-  "routine.summary.intervalDays": "Every {amount} days",
+  "routine.summary.intervalMinutes": {
+    one: "Every minute",
+    other: "Every {count} minutes",
+  },
+  "routine.summary.intervalHours": {
+    one: "Every hour",
+    other: "Every {count} hours",
+  },
+  "routine.summary.intervalDays": {
+    one: "Every day",
+    other: "Every {count} days",
+  },
   "routine.summary.advanced": "Advanced schedule",
   "routine.summary.cron": "Cron {expression}",
 
@@ -101,6 +111,8 @@ export const messages = defineMessages("routine", {
   "routine.picker.cronExpression": "Cron expression",
   "routine.picker.lateMonthDay": "Skipped in months without day {day}.",
   "routine.picker.cronHint": "Five fields: minute, hour, day of month, month, day of week.",
+  "routine.picker.intervalFirstRun": "First run: {start}",
+  "routine.picker.intervalStarted": "Started: {start}",
 
   "routine.history.title": "History",
   "routine.history.empty": "No runs yet.",
@@ -123,6 +135,16 @@ export const messages = defineMessages("routine", {
     other: "More than {count} skipped: did not run at the scheduled time",
   },
   "routine.history.ranLate": "Ran late at {time}",
+  "routine.history.nothingNew": "Nothing new",
+  "routine.history.linkedFailed": "{name} failed: {reason}",
+  "routine.history.linkedUnfinished": "{name} did not finish.",
+  "routine.history.linkedNotStarted": "{name} did not start",
+  "routine.history.linkedNotStartedMore": {
+    one: "{name} and {count} more did not start",
+    other: "{name} and {count} more did not start",
+  },
+  "routine.history.notStarted.noReport": "the agent before it ended without a report",
+  "routine.history.notStarted.notFinished": "the agent before it did not finish",
   "routine.history.range": "{from} – {until}",
   "routine.history.activityFailed": "Could not load the webhook requests.",
 
@@ -161,7 +183,6 @@ export const messages = defineMessages("routine", {
   "routine.card.timeZone": "{city} time",
   "routine.card.saved": "Saved",
   "routine.card.saveFailed": "Could not save the schedule.",
-  "routine.card.deleted": "This routine was deleted.",
   "routine.card.created": "Created routine",
   "routine.card.updated": "Updated routine",
   "routine.card.open": "Open routine {name}",
@@ -291,6 +312,7 @@ export const messages = defineMessages("routine", {
   "routine.trigger.monthlyDescription": "Every month on a chosen day",
   "routine.trigger.yearlyDescription": "Every year on a chosen date",
   "routine.trigger.customDescription": "On a cron schedule",
+  "routine.trigger.intervalDescription": "At a fixed interval",
   "routine.trigger.webhookDescription": "When this webhook receives a request",
 
   "routine.webhook.url": "Endpoint",
@@ -372,6 +394,9 @@ export const messages = defineMessages("routine", {
   "routine.settings.instructionPlaceholderChannel": "Describe what this channel should do.",
   "routine.settings.instructionNoUpdateHint":
     "To stay silent when there is nothing to report, ask the agent to answer [[no-update]].",
+  "routine.settings.model.agent": "Same as agent ({model}, {effort})",
+  "routine.settings.model.own": "Another model",
+  "routine.settings.model.saveFailed": "The routine is saved, but its model is not. Try again.",
   "routine.settings.limitPolicy": "If the account is at its limit",
   "routine.settings.limitPolicy.wait": "Wait and run after the reset",
   "routine.settings.limitPolicy.skip": "Skip this run",

@@ -7,7 +7,9 @@ import type { AgentClient } from "../src/backend/agent-client";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { type AppServerNotification, getRecord, getString, isRecord } from "../src/backend/protocol";
 import { NO_PROVIDER_CREDENTIALS, requireProviderDriver } from "../src/backend/provider-drivers";
+import { isProcessAlive } from "./dev-automation/registry-files";
 import { installFakeAgent, readJsonl, startThread, stopClients } from "./provider-fakes/host";
+import { waitFor } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/antigravity-steer-e2e");
 const TURN_TIMEOUT_MS = 60_000;
@@ -53,6 +55,7 @@ interface Report {
   steered?: Finished & { turnId: string; prompts: LogEntry[]; cancelSent: boolean };
   twice?: Finished & { prompts: LogEntry[] };
   answerBeforeSteer?: { status: string | null; items: CompletedItem[] };
+  codeBeforeSteer?: Record<string, { status: string | null; items: CompletedItem[] }>;
   beforeAnswer?: Finished & { events: string[] };
   wrongTurn?: { refused: string; prompts: number };
   afterTurn?: { refused: string; prompts: number };
@@ -89,19 +92,34 @@ async function open(
   return { client, log };
 }
 
-async function waitForEntry(log: string, match: (entry: LogEntry) => boolean, timeoutMs = 10_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!(await readJsonl<LogEntry>(log)).some(match)) {
-    if (Date.now() > deadline) throw new Error("The fake agent did not log the expected request.");
-    await new Promise((settle) => setTimeout(settle, 25));
-  }
-}
+const waitForEntry = (log: string, match: (entry: LogEntry) => boolean, timeoutMs = 10_000) =>
+  waitFor(
+    "the expected request in the fake agent's log",
+    async () => (await readJsonl<LogEntry>(log)).some(match),
+    timeoutMs,
+  );
 
 const prompts = async (log: string) => (await readJsonl<LogEntry>(log)).filter((entry) => entry.event === "prompt");
 
 interface RunningTurn {
   id: string;
   done: Promise<Finished>;
+}
+
+function collectCompletedItems(client: AgentClient, thread: string): { items: CompletedItem[]; stop: () => void } {
+  const items: CompletedItem[] = [];
+  const collect = (notification: AppServerNotification) => {
+    if (notification.method !== "item/completed" || getString(notification.params, "threadId") !== thread) return;
+    const item = getRecord(notification.params, "item");
+    items.push({
+      id: getString(item, "id"),
+      type: getString(item, "type"),
+      phase: getString(item, "phase"),
+      text: getString(item, "text"),
+    });
+  };
+  client.on("notification", collect);
+  return { items, stop: () => client.off("notification", collect) };
 }
 
 async function startTurn(
@@ -142,11 +160,7 @@ async function startTurn(
   );
   const id = getString(getRecord(response, "turn"), "id");
   if (!id) throw new Error("turn/start answers no turn id.");
-  const deadline = Date.now() + 10_000;
-  while ((await prompts(log)).length <= before) {
-    if (Date.now() > deadline) throw new Error(`The fake agent did not get the prompt "${text}".`);
-    await new Promise((settle) => setTimeout(settle, 25));
-  }
+  await waitFor(`the fake agent to get the prompt "${text}"`, async () => (await prompts(log)).length > before, 10_000);
   return { id, done };
 }
 
@@ -179,22 +193,7 @@ async function sessionPid(log: string, text: string, index: number): Promise<num
   return pid;
 }
 
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function waitForExit(pid: number): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  while (isRunning(pid)) {
-    if (Date.now() > deadline) throw new Error(`The session process ${pid} did not end.`);
-    await new Promise((settle) => setTimeout(settle, 25));
-  }
-}
+const waitForExit = (pid: number) => waitFor(`the session process ${pid} to end`, () => !isProcessAlive(pid), 10_000);
 
 async function commandWake(name: string, env: Readonly<Record<string, string>>): Promise<CommandWake> {
   const run = await open(name, env, "antigravity-command-wake");
@@ -246,7 +245,7 @@ async function checkCommandProgress() {
       ? execFileSync("cmd.exe", ["/d", "/s", "/c", cmd], options)
       : execFileSync("/bin/sh", ["-c", cmd], options);
   const change = JSON.parse(result);
-  assert.deepEqual(change, { overwrite: { WaitMsBeforeAsync: 1000 } });
+  assert.deepEqual(change, { decision: "allow", overwrite: { WaitMsBeforeAsync: 1000 } });
   const events: string[] = [];
   client.on("notification", ({ method, params }) => {
     if (method !== "item/completed" || getString(params, "threadId") !== thread) return;
@@ -345,23 +344,12 @@ try {
   );
   report.twice = { ...twice, prompts: twicePrompts };
 
-  const completedItems: CompletedItem[] = [];
-  const collectItems = (notification: AppServerNotification) => {
-    if (notification.method !== "item/completed" || getString(notification.params, "threadId") !== thread) return;
-    const item = getRecord(notification.params, "item");
-    completedItems.push({
-      id: getString(item, "id"),
-      type: getString(item, "type"),
-      phase: getString(item, "phase"),
-      text: getString(item, "text"),
-    });
-  };
-  client.on("notification", collectItems);
+  const { items: completedItems, stop: stopCollecting } = collectCompletedItems(client, thread);
   const explainTurn = await startTurn(client, thread, log, "explain");
   assert.equal(await steer(client, thread, explainTurn.id, "use the other branch"), explainTurn.id);
   await writeFile(afterSteerRelease, "");
   const explained = await explainTurn.done;
-  client.off("notification", collectItems);
+  stopCollecting();
   report.answerBeforeSteer = { status: explained.status, items: completedItems };
   assert.equal(explained.status, "completed");
   const answers = completedItems.filter((item) => item.type === "agentMessage" && item.phase !== "commentary");
@@ -378,6 +366,30 @@ try {
     completedItems.every((item) => item.text !== EXPLANATION || item.phase === "final_answer"),
     "The answer before a steer must not also show as a step note.",
   );
+
+  report.codeBeforeSteer = {};
+  for (const prompt of ["code", "code on an old CLI", "code with ids", "code during a command"]) {
+    const duringCommand = prompt === "code during a command";
+    const { items, stop } = collectCompletedItems(client, thread);
+    const codeTurn = await startTurn(client, thread, log, prompt);
+    assert.equal(await steer(client, thread, codeTurn.id, "explain it", duringCommand), codeTurn.id);
+    const coded = await codeTurn.done;
+    stop();
+    report.codeBeforeSteer[prompt] = { status: coded.status, items };
+    assert.equal(coded.status, "completed");
+    assert.deepEqual(
+      items.filter((item) => item.type === "agentMessage").map(({ phase, text }) => ({ phase, text })),
+      [
+        {
+          phase: "final_answer",
+          text: "Here is the code:\n\n```python\ndef a():\n    return 1\n```\n\nThat is the code.",
+        },
+        { phase: "final_answer", text: "steered: explain it" },
+        ...(duringCommand ? [{ phase: "final_answer", text: "Done." }] : []),
+      ],
+      `The reply that streams on after a steer must stay whole (${prompt}).`,
+    );
+  }
 
   const slow = await startTurn(client, thread, log, "slow start");
   const beforeSlow = await readJsonl<LogEntry>(log);
@@ -445,11 +457,7 @@ try {
   ]);
   const cliRefusals = (await readJsonl<LogEntry>(log)).filter((entry) => entry.event === "refused").length;
   assert.equal(cliRefusals, 2, "Both steers must reach the CLI before its permission request.");
-  const deadline = Date.now() + 10_000;
-  while (approvals === approvalsBefore) {
-    if (Date.now() > deadline) throw new Error("The CLI did not ask for the permission.");
-    await new Promise((settle) => setTimeout(settle, 25));
-  }
+  await waitFor("the CLI to ask for the permission", () => approvals !== approvalsBefore, 10_000);
   heldApproval?.();
   const holdFinished = await holding.done;
   assert.equal(holdFinished.status, "completed");
@@ -487,9 +495,9 @@ try {
     laterPids.push(await sessionPid(held.log, "hello", index));
   }
   await Promise.all(laterPids.slice(0, 2).map((pid) => waitForExit(pid)));
-  const daemonRuns = isRunning(await sessionPid(held.log, "daemon", 0));
+  const daemonRuns = isProcessAlive(await sessionPid(held.log, "daemon", 0));
   assert.ok(daemonRuns, "The idle limit closed the session whose daemon command runs.");
-  const closedSessions = laterPids.filter((pid) => !isRunning(pid)).length;
+  const closedSessions = laterPids.filter((pid) => !isProcessAlive(pid)).length;
   report.heldWork = { status: daemon.status, releasable, closedSessions, daemonRuns };
 
   const notedPrompt = async (thread: string, text: string) => {

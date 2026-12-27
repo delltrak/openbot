@@ -24,6 +24,7 @@ import { openAuthSessionAsync } from "expo-web-browser";
 import { z } from "zod";
 import { signInUsesCloud } from "@/shared/lib/local-network";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
+import { withRequestTimeout } from "@/shared/lib/request-timeout";
 import { currentText } from "@/shared/lib/text";
 import * as LockedKeychain from "../../../shared/lib/locked-keychain";
 import { fetch } from "../../support/model/logged-fetch";
@@ -33,7 +34,6 @@ import { fetchMobileAccount, forgetMobileAccountAccess } from "./account-fetch";
 const MOBILE_SESSION_KEY = "openbot.mobile.session.v1";
 const MOBILE_REVOCATIONS_KEY = "openbot.mobile.pending-revocations.v1";
 const MOBILE_DEVICE_ID_KEY = "openbot.mobile.device-id.v1";
-const MOBILE_AUTH_REQUEST_TIMEOUT_MS = 10_000;
 const MOBILE_EMAIL_CODE_REQUEST_TIMEOUT_MS = 35_000;
 const MOBILE_COMPANY_START_TIMEOUT_MS = 20_000;
 
@@ -96,7 +96,7 @@ async function redeemMobileConnectSession(value: string): Promise<MobileSession>
   let body: unknown;
   try {
     const device = await mobileDeviceIdentity();
-    ({ response, body } = await withMobileAuthRequestTimeout(async (signal) => {
+    ({ response, body } = await withRequestTimeout(async (signal) => {
       const request = await fetch(new URL("/v1/mobile-auth/redeem", payload.apiUrl).toString(), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -302,7 +302,7 @@ async function mobileEmailRequest(
     );
   }
   try {
-    return await withMobileAuthRequestTimeout(
+    return await withRequestTimeout(
       async (signal) => {
         const request = await fetch(new URL(path, apiUrl).toString(), {
           method: "POST",
@@ -442,7 +442,7 @@ async function refreshMobileProfile(session: MobileSession): Promise<MobileSessi
     await deleteMobileSessionIfCurrent(session.sessionToken);
     return null;
   }
-  const { response, body } = await withMobileAuthRequestTimeout(async (signal) => {
+  const { response, body } = await withRequestTimeout(async (signal) => {
     const url = new URL("/v1/mobile-auth/session", session.apiUrl).toString();
     const request = await fetch(url, {
       headers: { ...accountBookmarkHeaders(url), Authorization: `Bearer ${session.sessionToken}` },
@@ -460,9 +460,8 @@ async function refreshMobileProfile(session: MobileSession): Promise<MobileSessi
   }
   const user = decodeUser(body);
   if (user.id !== session.user.id) throw new Error("The account service returned an invalid user.");
-  const updated = sameUser(user, session.user) ? session : { ...session, user };
-  await saveMobileSessionIfCurrent(updated);
-  return updated;
+  const updated = await saveMobileSessionIfCurrent({ ...session, user });
+  return sameUser(updated.user, session.user) ? session : updated;
 }
 
 const accountSessionSchema = z.object({
@@ -482,7 +481,7 @@ export async function listMobileAccountSessions(
 ): Promise<MobileAccountSession[]> {
   if (!isLocalOpenBotServiceUrl(session.apiUrl))
     throw new Error(currentText().t("mobile.auth.error.sessionsLoadFailed"));
-  return withMobileAuthRequestTimeout(async (signal) => {
+  return withRequestTimeout(async (signal) => {
     const response = await fetch(new URL("/v1/mobile-auth/devices?includeDesktop=true", session.apiUrl).toString(), {
       headers: { Authorization: `Bearer ${session.sessionToken}` },
       signal,
@@ -497,7 +496,7 @@ export async function revokeMobileAccountSession(session: MobileSession, target:
   if (!isLocalOpenBotServiceUrl(session.apiUrl)) throw new Error(currentText().t("mobile.auth.error.disconnectFailed"));
   if (target.current) throw new Error(currentText().t("mobile.auth.error.useSignOut"));
   if (target.kind === "desktop") throw new Error(currentText().t("mobile.auth.error.desktopSession"));
-  await withMobileAuthRequestTimeout(async (signal) => {
+  await withRequestTimeout(async (signal) => {
     const response = await fetch(
       new URL(
         `/v1/mobile-auth/devices/${encodeURIComponent(target.sessionId)}?includeDesktop=true`,
@@ -541,7 +540,7 @@ export function updateMobileProfile(
 }
 
 async function writeMobileAnalytics(session: MobileSession, enabled: boolean, ageMs: number): Promise<MobileSession> {
-  const { response, body } = await withMobileAuthRequestTimeout(async (signal) => {
+  const { response, body } = await withRequestTimeout(async (signal) => {
     const request = await fetchMobileAccount(session, "/v1/me/analytics", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -562,7 +561,7 @@ async function writeMobileFollowUpPreferences(
   session: MobileSession,
   preferences: FollowUpPreferences,
 ): Promise<MobileSession> {
-  const { response, body } = await withMobileAuthRequestTimeout(async (signal) => {
+  const { response, body } = await withRequestTimeout(async (signal) => {
     const request = await fetchMobileAccount(session, "/v1/me/follow-ups", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -580,7 +579,7 @@ async function writeMobileFollowUpPreferences(
 }
 
 export async function recordMobileAnalyticsRegion(session: MobileSession): Promise<void> {
-  const response = await withMobileAuthRequestTimeout((signal) =>
+  const response = await withRequestTimeout((signal) =>
     fetchMobileAccount(session, "/v1/me/analytics", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -593,7 +592,7 @@ export async function recordMobileAnalyticsRegion(session: MobileSession): Promi
 }
 
 async function writeMobileChatColor(session: MobileSession, chatColor: AvatarColor | null): Promise<MobileSession> {
-  const { response, body } = await withMobileAuthRequestTimeout(async (signal) => {
+  const { response, body } = await withRequestTimeout(async (signal) => {
     const request = await fetchMobileAccount(session, "/v1/me/chat-color", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -622,16 +621,14 @@ async function writeMobileProfile(session: MobileSession, change: MobileProfileF
     }
   }
   const isName = "name" in change;
-  const { response, body } = await withMobileAuthRequestTimeout(async (signal) => {
+  const { response, body } = await withRequestTimeout(async (signal) => {
     const request = await fetchMobileAccount(session, isName ? "/v1/me/profile" : "/v1/me/avatar", {
       method: isName ? "PATCH" : change.avatar ? "PUT" : "DELETE",
-      headers: {
-        ...(isName
-          ? { "Content-Type": "application/json" }
-          : change.avatar
-            ? { "Content-Type": change.avatar.mimeType }
-            : {}),
-      },
+      headers: isName
+        ? { "Content-Type": "application/json" }
+        : change.avatar
+          ? { "Content-Type": change.avatar.mimeType }
+          : {},
       body: isName
         ? JSON.stringify({ name: validateProfileName(change.name).name })
         : change.avatar
@@ -670,9 +667,7 @@ export async function logoutMobileSession(session: MobileSession): Promise<void>
 async function saveUpdatedUser(session: MobileSession, body: DynamicRecord | null): Promise<MobileSession> {
   const user = decodeUser(body);
   if (user.id !== session.user.id) throw new Error("The account service returned an invalid user.");
-  const updated = { ...session, user };
-  await saveMobileSessionIfCurrent(updated);
-  return updated;
+  return saveMobileSessionIfCurrent({ ...session, user });
 }
 
 export function sameCredential(left: MobileCredential, right: MobileCredential): boolean {
@@ -729,7 +724,7 @@ export function retryMobileSessionRevocations(): Promise<void> {
 async function revokeMobileCredential(session: MobileCredential): Promise<void> {
   if (!isLocalOpenBotServiceUrl(session.apiUrl)) return;
   try {
-    await withMobileAuthRequestTimeout(async (signal) => {
+    await withRequestTimeout(async (signal) => {
       const response = await fetch(new URL("/v1/mobile-auth/session", session.apiUrl).toString(), {
         method: "DELETE",
         headers: { Authorization: `Bearer ${session.sessionToken}` },
@@ -739,7 +734,7 @@ async function revokeMobileCredential(session: MobileCredential): Promise<void> 
     });
   } catch {
     try {
-      const revoked = await withMobileAuthRequestTimeout(async (signal) => {
+      const revoked = await withRequestTimeout(async (signal) => {
         const response = await fetch(new URL("/v1/mobile-auth/session", session.apiUrl).toString(), {
           headers: { Authorization: `Bearer ${session.sessionToken}` },
           signal,
@@ -767,22 +762,19 @@ function serialQueue() {
 export async function requestMobileAccount<T>(
   session: MobileSession,
   path: string,
-  init: { method?: "GET" | "POST" | "DELETE"; body?: string; headers?: Record<string, string> },
+  init: { method?: "GET" | "POST" | "DELETE"; body?: string },
   decode: (value: unknown) => T | null,
   failure: string,
   timeoutMs?: number,
 ): Promise<T> {
   if (!isLocalOpenBotServiceUrl(session.apiUrl)) throw new Error(failure);
-  return withMobileAuthRequestTimeout(
+  return withRequestTimeout(
     async (signal) => {
       let response: Response;
       try {
         response = await fetchMobileAccount(session, path, {
           method: init.method ?? "GET",
-          headers: {
-            ...(init.body === undefined ? {} : { "Content-Type": "application/json" }),
-            ...init.headers,
-          },
+          headers: init.body === undefined ? {} : { "Content-Type": "application/json" },
           ...(init.body === undefined ? {} : { body: init.body }),
           signal,
         });
@@ -808,24 +800,6 @@ async function checkMobileAuthorization(response: Response, session: MobileSessi
   throw new MobileSessionExpiredError();
 }
 
-async function withMobileAuthRequestTimeout<T>(
-  operation: (signal: AbortSignal) => Promise<T>,
-  signal?: AbortSignal,
-  timeoutMs = MOBILE_AUTH_REQUEST_TIMEOUT_MS,
-): Promise<T> {
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  signal?.addEventListener("abort", abort, { once: true });
-  if (signal?.aborted) controller.abort();
-  const timeout = setTimeout(abort, timeoutMs);
-  try {
-    return await operation(controller.signal);
-  } finally {
-    clearTimeout(timeout);
-    signal?.removeEventListener("abort", abort);
-  }
-}
-
 async function readResponseBody(response: Response, signal: AbortSignal): Promise<DynamicRecord | null> {
   try {
     const body = await response.json();
@@ -843,17 +817,27 @@ async function saveMobileSession(session: MobileSession): Promise<void> {
   await serializeMobileSessionStorage(() => LockedKeychain.setItemAsync(MOBILE_SESSION_KEY, JSON.stringify(session)));
 }
 
-async function saveMobileSessionIfCurrent(session: MobileSession): Promise<void> {
-  await serializeMobileSessionStorage(async () => {
+async function saveMobileSessionIfCurrent(session: MobileSession): Promise<MobileSession> {
+  return serializeMobileSessionStorage(async () => {
     const stored = await LockedKeychain.getItemAsync(MOBILE_SESSION_KEY);
-    if (!stored) return;
+    if (!stored) return session;
+    let saved: MobileSession;
     try {
-      if (decodeStoredMobileSession(JSON.parse(stored)).sessionToken !== session.sessionToken) return;
+      saved = decodeStoredMobileSession(JSON.parse(stored));
     } catch {
-      return;
+      return session;
     }
-    await LockedKeychain.setItemAsync(MOBILE_SESSION_KEY, JSON.stringify(session));
+    if (saved.sessionToken !== session.sessionToken) return session;
+    const updated = { ...session, user: withNewestFollowUpPreferences(session.user, saved.user) };
+    await LockedKeychain.setItemAsync(MOBILE_SESSION_KEY, JSON.stringify(updated));
+    return updated;
   });
+}
+
+function withNewestFollowUpPreferences(user: CentralAuthUser, saved: CentralAuthUser): CentralAuthUser {
+  const known = saved.followUpPreferences;
+  if (!known || user.id !== saved.id || (user.followUpPreferences?.revision ?? 0) >= known.revision) return user;
+  return { ...user, followUpPreferences: known };
 }
 
 async function deleteMobileSessionIfCurrent(sessionToken: string): Promise<void> {

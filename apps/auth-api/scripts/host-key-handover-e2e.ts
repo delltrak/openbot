@@ -1,20 +1,20 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
   HOST_KEY_HANDOVER_LIMIT,
   type HostKeyHandover,
   hostKeyHandoverStatement,
 } from "@openbot/contracts/host-key-handover";
 import { Effect } from "effect";
-import { encodeBase64Url } from "../src/server/crypto";
-import { RemoteControlPlane } from "../src/server/remote-control-plane";
+import { RemoteControlPlane, RemoteControlPlaneError } from "../src/server/remote-control-plane";
 import type { AuthUser } from "../src/server/types";
+import { migratedDatabase } from "../test/sqlite-d1";
+import { createChecks, reportChecks } from "./e2e-checks";
+import { type HostKey, hostKey, sign } from "./host-keys";
 import { sqliteD1 } from "./sqlite-d1";
+import { ticketKeys } from "./test-keys";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const OUT = join(ROOT, ".openbot-build", "host-key-handover-e2e");
-const MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
 const HOST_ID = "host-1";
 const OWNER: AuthUser = {
   id: "user-owner",
@@ -33,41 +33,9 @@ const OTHER: AuthUser = {
   chatColor: null,
 };
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
+const { checks, check } = createChecks();
 
-async function migratedDatabase() {
-  const database = new DatabaseSync(":memory:");
-  database.exec("PRAGMA foreign_keys = ON");
-  for (const name of (await readdir(MIGRATIONS)).sort()) database.exec(await readFile(join(MIGRATIONS, name), "utf8"));
-  return database;
-}
-
-const ticketKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-const publicJwk = await crypto.subtle.exportKey("jwk", ticketKeys.publicKey);
-const privateJwk = await crypto.subtle.exportKey("jwk", ticketKeys.privateKey);
-
-interface HostKey {
-  pem: string;
-  privateKey: CryptoKey;
-}
-
-async function hostKey(): Promise<HostKey> {
-  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey));
-  const base64 = Buffer.from(spki).toString("base64");
-  const lines = base64.match(/.{1,64}/gu) ?? [base64];
-  return {
-    pem: `-----BEGIN PUBLIC KEY-----\n${lines.join("\n")}\n-----END PUBLIC KEY-----`,
-    privateKey: pair.privateKey,
-  };
-}
-
-async function sign(key: CryptoKey, message: Uint8Array<ArrayBuffer>) {
-  return encodeBase64Url(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, key, message)));
-}
+const ticket = await ticketKeys();
 
 async function handover(
   previous: HostKey,
@@ -84,9 +52,10 @@ async function handover(
   };
 }
 
-async function setup() {
-  const database = await migratedDatabase();
+async function setup(options: { cuts?: string } = {}) {
+  const database = migratedDatabase();
   const now = Date.now();
+  let clock = now;
   const addUser = database.prepare(
     "INSERT INTO users(id, identity_key, email, name, avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?)",
   );
@@ -94,11 +63,10 @@ async function setup() {
   const plane = new RemoteControlPlane(
     {
       DB: sqliteD1(database),
-      REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({ ...privateJwk, kid: "ticket-1" }),
-      REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...publicJwk, kid: "ticket-1" }] }),
-      REMOTE_TICKET_KEY_ID: "ticket-1",
+      ...ticket,
+      ...(options.cuts ? { TRUTH_ADD_BACK_CUTS: options.cuts } : {}),
     },
-    { now: () => now, schedule: () => undefined },
+    { now: () => clock, schedule: () => undefined },
   );
   const first = await hostKey();
   const registered = await Effect.runPromise(
@@ -128,7 +96,22 @@ async function setup() {
   const events = () => count("SELECT COUNT(*) AS count FROM remote_auth_events");
   const hand = (step: HostKeyHandover, user = OWNER, machineToken = registered.machineToken ?? "") =>
     result(plane.handOverHostKey(user, { hostId: HOST_ID, machineToken, handover: step }));
-  return { plane, first, now, host, storedSteps, openLinks, events, hand, machineToken: registered.machineToken };
+  const setClock = (value: number) => {
+    clock = value;
+  };
+  return {
+    database,
+    plane,
+    first,
+    now,
+    setClock,
+    host,
+    storedSteps,
+    openLinks,
+    events,
+    hand,
+    machineToken: registered.machineToken,
+  };
 }
 
 async function result<A, E extends object>(operation: Effect.Effect<A, E>) {
@@ -362,7 +345,67 @@ async function anAcceptedOwnerTransferGivesTheHostAnOwnerSession() {
   );
 }
 
+async function twoCopiesOfOneServerDoNotReplaceEachOtherWithoutEnd() {
+  const { database, plane, first, now, setClock, host, events } = await setup({ cuts: "register,claim" });
+  const register = (machineToken: string | null) =>
+    Effect.runPromise(
+      Effect.result(
+        plane.registerHost(OWNER, {
+          hostId: HOST_ID,
+          name: "Studio",
+          ownerMembershipId: "membership-owner",
+          devicePublicKey: first.pem,
+          rotateCredential: machineToken === null,
+          ...(machineToken === null ? {} : { machineToken }),
+        }),
+      ),
+    );
+  const token = async () => {
+    const outcome = await register(null);
+    return outcome._tag === "Success" ? outcome.success.machineToken : null;
+  };
+  const refusal = async () => {
+    const outcome = await register(null);
+    if (outcome._tag === "Success") return null;
+    const failure = outcome.failure;
+    if (!(failure instanceof RemoteControlPlaneError)) return { code: failure.constructor.name };
+    return { status: failure.status, code: failure.code, retryAfterSeconds: failure.retryAfterSeconds };
+  };
+
+  let holder: string | null = null;
+  let replaced = 0;
+  while (host().epoch < 100) {
+    holder = await token();
+    if (!holder) break;
+    replaced += 1;
+  }
+  check("a server moves to another copy at once below 100 replacements", host().epoch === 100, { replaced });
+
+  const before = { ...host(), events: events() };
+  setClock(now + 60_000);
+  const held = await refusal();
+  check(
+    "from 100 replacements, a new one in the first 10 minutes gets 429 with the time left",
+    held?.status === 429 && held.code === "host_in_use_elsewhere" && held.retryAfterSeconds === 540,
+    held,
+  );
+  const after = { ...host(), events: events() };
+  check("the refused copy changes nothing", JSON.stringify(after) === JSON.stringify(before), { before, after });
+  const kept = await register(holder);
+  check(
+    "the copy that uses the server stays registered",
+    kept._tag === "Success" && kept.success.machineToken === null,
+  );
+
+  setClock(now + 10 * 60_000);
+  check("after 10 minutes the other copy gets the server", (await token()) !== null && host().epoch === 101, host());
+
+  database.prepare("UPDATE remote_hosts SET machine_token_hash = NULL WHERE host_id = ?").run(HOST_ID);
+  check("a server with a revoked credential registers at once", (await token()) !== null, host());
+}
+
 const scenarios = [
+  twoCopiesOfOneServerDoNotReplaceEachOtherWithoutEnd,
   aUsedOwnerMembershipIdConflicts,
   theHostMovesToTheNewKey,
   refusedHandoversChangeNothing,
@@ -380,9 +423,4 @@ for (const scenario of scenarios) {
   }
 }
 
-await mkdir(OUT, { recursive: true });
-const report = { passed: checks.every((entry) => entry.passed), checks };
-await writeFile(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-for (const entry of checks) console.log(`${entry.passed ? "PASS" : "FAIL"} ${entry.name}`);
-console.log(`Report: ${join(OUT, "report.json")}`);
-if (!report.passed) process.exitCode = 1;
+if (!(await reportChecks(OUT, checks))) process.exitCode = 1;

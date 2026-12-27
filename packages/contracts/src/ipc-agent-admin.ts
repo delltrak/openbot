@@ -5,11 +5,11 @@ import { isAgentTaskLimit } from "./ipc-agent-tasks";
 import {
   AGENT_DEFAULT_KEYS,
   type AgentAccess,
-  type AgentBackupModelChoice,
   type AgentBackupModels,
   type AgentDefaults,
   type AgentModelChoice,
   type AgentUsageLimitReturn,
+  agentBackupModelFields,
   isAgentAccess,
   isAgentBackupModels,
   isAgentDefaults,
@@ -158,15 +158,10 @@ function copyModelChoice({ provider, model, providerAccountId }: AgentModelChoic
   return { provider, model, ...(providerAccountId === undefined ? {} : { providerAccountId }) };
 }
 
-function copyBackupModelChoice(choice: AgentBackupModelChoice): AgentBackupModelChoice {
-  const { reasoningEffort } = choice;
-  return { ...copyModelChoice(choice), ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
-}
-
 function decodeBackupModels(value: unknown): AgentBackupModels | null {
   if (value === null) return null;
   if (!isAgentBackupModels(value)) throw new Error("Invalid backup models.");
-  return { automatic: value.automatic, order: value.order.map(copyBackupModelChoice) };
+  return agentBackupModelFields(value);
 }
 
 export function decodeAgentBackupModelSettings(value: unknown): AgentBackupModelSettings {

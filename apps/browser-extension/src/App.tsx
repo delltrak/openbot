@@ -5,6 +5,7 @@ import {
 } from "@openbot/contracts/team-protocol/client-browser-v1";
 import { sourceText } from "@openbot/i18n";
 import type { RemoteTeamHost } from "@openbot/team-client/remote-directory";
+import type { FirstAgentHost } from "@openbot/ui/features/agents/FirstAgentSetup";
 import { useText } from "@openbot/ui/text";
 import { createSignal, createStore, Match, onSettled, Show, Switch } from "solid-js";
 import { AgentSettingsScreen } from "./AgentSettingsScreen";
@@ -14,7 +15,7 @@ import {
   endSession,
   readAccount,
   SignInIssue,
-  saveAnalyticsAnswer,
+  sendAnalyticsAnswer,
   signInOutcome,
   startEmailSignIn,
   verifyEmailCode,
@@ -22,9 +23,11 @@ import {
 import { identify, type SignInMethod, track } from "./analytics";
 import { BrowserAsks } from "./BrowserSharing";
 import { ChannelScreen } from "./ChannelScreen";
-import { ChatScreen } from "./ChatScreen";
+import { ChatScreen, SLIDE_MS } from "./ChatScreen";
 import { ConnectingScreen } from "./ConnectingScreen";
+import { conversationKey } from "./chat-drafts";
 import { type ClientBrowserLink, createClientBrowserLink } from "./client-browser-link";
+import { OFFSCREEN_TARGET_RETRY_MS } from "./client-browser-messages";
 import {
   clearSession,
   type ExtensionSession,
@@ -56,6 +59,7 @@ import {
   type XSendResult,
   type XStatusAnswer,
 } from "./x-messages";
+import { onlineHostAfter, panelReply } from "./x-panel-route";
 
 const EMAIL_START_KEY_LIFE_MS = 10 * 60_000;
 const SLOW_STEP_MS = 400;
@@ -105,6 +109,7 @@ export function App() {
       return;
     }
     try {
+      await sendAnalyticsAnswer(saved);
       const user = await readAccount(saved.token);
       if (!user) {
         await clearSession();
@@ -226,10 +231,12 @@ interface ServerState {
   offline: boolean;
 }
 
-async function reportPanelWindow(port: chrome.runtime.Port): Promise<void> {
+async function reportPanelWindow(port: chrome.runtime.Port): Promise<number | null> {
   const { id, type } = await chrome.windows.getCurrent();
-  if (type !== "popup" && (await chrome.tabs.getCurrent())) return;
-  if (id !== undefined) port.postMessage(`${PANEL_WINDOW_MESSAGE}${id}`);
+  if (type !== "popup" && (await chrome.tabs.getCurrent())) return null;
+  if (id === undefined) return null;
+  port.postMessage(`${PANEL_WINDOW_MESSAGE}${id}`);
+  return id;
 }
 
 function ServerView(props: { session: ExtensionSession; onSignOut: () => void; onSessionEnded: () => void }) {
@@ -248,12 +255,18 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
   let capabilities: readonly string[] = [];
   let attempt = 0;
   let openedAs: "chosen" | "fallback" = "chosen";
+  let onlineHostId: string | null = null;
   let browserLink: ClientBrowserLink | null = null;
   const [presence, setPresence] = createSignal<ClientBrowserPresence>({ sharing: false, tabs: [] });
   const [canShare, setCanShare] = createSignal(false);
   const connectStep = createSlowStep();
+  let hiddenChatsTimer: number | undefined;
 
   const host = () => view.hosts.find((entry) => entry.hostId === view.hostId) ?? null;
+  const agentHost = (): FirstAgentHost | undefined => {
+    const active = host();
+    return active && view.hosts.length > 1 ? { kind: "server", name: active.name } : undefined;
+  };
 
   function clearWorkspace() {
     workspace()?.dispose();
@@ -261,6 +274,11 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     browserLink?.dispose();
     browserLink = null;
     setPushed(false);
+  }
+
+  async function signOut() {
+    await browserLink?.stop();
+    props.onSignOut();
   }
 
   async function open(
@@ -272,6 +290,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     reconnects.stop();
     const target = view.hosts.find((entry) => entry.hostId === hostId);
     if (!target || !connection) return "failed";
+    const left = view.hostId === hostId ? undefined : browserLink?.stop();
     clearWorkspace();
     setView((draft) => {
       draft.hostId = hostId;
@@ -282,6 +301,8 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     if (choice === "chosen") void saveServerId(hostId);
     connectStep.start();
     try {
+      await left;
+      if (current !== attempt) return "stale";
       const granted = await connection.connect(target);
       if (current !== attempt) return "stale";
       return await showWorkspace(connection, target, granted, current);
@@ -292,9 +313,8 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
         draft.message =
           error instanceof Error ? error.message : t("extension.connection.offline", { server: target.name });
       });
-      const off = hostProblem(error) === "server_off";
-      if (off && choice === "chosen") reconnects.waitForServer(hostId);
-      return off ? "off" : "failed";
+      if (choice === "chosen" && !workspace()) reconnects.retryAfter(hostId, error);
+      return hostProblem(error) === "server_off" ? "off" : "failed";
     }
   }
 
@@ -308,6 +328,8 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     setCanShare(granted.includes(CLIENT_BROWSER_CAPABILITY));
     browserLink = createClientBrowserLink({
       request: current.request,
+      hostId: target.hostId,
+      userId: props.session.user.id,
       capabilities: granted,
       onPresence: setPresence,
     });
@@ -356,6 +378,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
           error instanceof Error ? error.message : t("extension.connection.offline", { server: target?.name ?? "" });
       });
     },
+    foreground: () => document.hasFocus(),
   });
 
   async function start() {
@@ -367,15 +390,15 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
         },
         sync: (message) => workspace()?.receiveSync(message),
         state: (update) => {
+          onlineHostId = onlineHostAfter(onlineHostId, update);
           if (update.hostId !== view.hostId) return;
           workspace()?.connection(update);
           setView((draft) => {
             draft.offline = update.state === "offline";
           });
-          if (update.state === "offline" && !update.code && view.status === "ready")
-            void reconnects.reconnect(update.hostId);
+          if (update.state === "offline" && !update.code && view.status === "ready") reconnects.offline(update.hostId);
           if (update.state !== "online") return;
-          reconnects.reset();
+          reconnects.online();
           void workspace()?.reloadChat();
           browserLink?.refresh();
         },
@@ -450,10 +473,16 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     void start();
     let closed = false;
     let port: chrome.runtime.Port | null = null;
+    let windowId: number | null = null;
     const holdPort = () => {
       if (closed) return;
       port = chrome.runtime.connect({ name: PANEL_PORT });
-      void reportPanelWindow(port).catch(() => undefined);
+      void reportPanelWindow(port).then(
+        (id) => {
+          windowId = id;
+        },
+        () => undefined,
+      );
       port.onMessage.addListener((message: unknown) => {
         if (message === OPEN_X_CHAT_MESSAGE && view.status === "ready") void openChatFromX();
       });
@@ -468,17 +497,23 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
       const request = decodeXRequest(message, X_PANEL_MESSAGE);
       if (!request || sender.tab || request.action === "rules") return undefined;
       const target = xTarget();
+      const reply = panelReply(message, { online: target !== null && target.hostId === onlineHostId, windowId });
+      if (reply === "silent") return undefined;
+      const wake = (hostId: string, minimumWaitMs: number) =>
+        reply === "wake" ? reconnects.retryNow(hostId, minimumWaitMs) : Promise.resolve();
       const work: Promise<XStatusAnswer | XSendResult> =
         request.action === "status"
           ? target
-            ? xStatus(target)
+            ? wake(target.hostId, OFFSCREEN_TARGET_RETRY_MS).then(() => xStatus(target))
             : Promise.resolve(
                 view.status === "failed" || view.status === "empty"
                   ? xServerFailed(null)
                   : { ready: false, reason: "panel-connecting" },
               )
           : target
-            ? xSend(target, request.payload, request.clientMessageId ?? crypto.randomUUID())
+            ? wake(target.hostId, 0).then(() =>
+                xSend(target, request.payload, request.clientMessageId ?? crypto.randomUUID()),
+              )
             : Promise.resolve({
                 ok: false,
                 error: t("extension.connection.connecting", { server: host()?.name ?? "" }),
@@ -492,15 +527,19 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     chrome.runtime.onMessage.addListener(fromX);
     const leave = () => void connection?.abandon();
     const networkBack = () => reconnects.networkRestored(view.hostId);
+    const panelFocused = () => void reconnects.retryNow(view.hostId);
     window.addEventListener("pagehide", leave);
     window.addEventListener("online", networkBack);
+    window.addEventListener("focus", panelFocused);
     return () => {
       chrome.runtime.onMessage.removeListener(fromX);
       closed = true;
       port?.disconnect();
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("online", networkBack);
+      window.removeEventListener("focus", panelFocused);
       attempt += 1;
+      window.clearTimeout(hiddenChatsTimer);
       reconnects.stop();
       browserLink?.dispose();
       workspace()?.dispose();
@@ -511,6 +550,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
   function push(kind: Exclude<PushedScreen["kind"], "agent-settings">) {
     setScreen({ kind });
     setPushed(true);
+    closeHiddenChatsSoon();
   }
   function openAgent(agentId: string, taskId: string | null = null) {
     workspace()?.openChat(agentId, taskId);
@@ -526,17 +566,30 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
     if (current.threadsAvailable()) current.newThread(agentId);
     else current.openChat(agentId, null);
     push("chat");
-    void current.send(text).catch(() => undefined);
+    const key = current.state.chat && conversationKey(current.state.chat);
+    void current.send(text).catch(() => {
+      if (key) current.drafts.putBack(key, text);
+    });
   }
   function back() {
     setPushed(false);
+    closeHiddenChatsSoon();
+  }
+  function closeHiddenChatsSoon() {
+    window.clearTimeout(hiddenChatsTimer);
+    hiddenChatsTimer = window.setTimeout(() => {
+      const current = workspace();
+      const shown = pushed() ? screen().kind : null;
+      if (current?.state.chat && shown !== "chat" && shown !== "agent-settings") current.closeChat();
+      if (current?.state.channel && shown !== "channel") current.closeChannel();
+    }, SLIDE_MS);
   }
 
   return (
     <>
       <Switch>
         <Match when={view.status === "empty"}>
-          <NoServersScreen user={props.session.user} onRetry={listServersAgain} onSignOut={() => props.onSignOut()} />
+          <NoServersScreen user={props.session.user} onRetry={listServersAgain} onSignOut={() => void signOut()} />
         </Match>
         <Match when={(view.status === "failed" || (view.status !== "ready" && connectStep.slow())) && host()}>
           {(target) => (
@@ -547,7 +600,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
               failure={view.status === "failed" ? view.message : null}
               onSelectHost={(hostId) => void open(hostId)}
               onRetry={() => void open(target().hostId)}
-              onSignOut={() => props.onSignOut()}
+              onSignOut={() => void signOut()}
             />
           )}
         </Match>
@@ -557,7 +610,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
             <button type="button" class="ext-text-button" onClick={() => (view.hostId ? open(view.hostId) : start())}>
               {t("common.retry")}
             </button>
-            <button type="button" class="ext-text-button" onClick={() => props.onSignOut()}>
+            <button type="button" class="ext-text-button" onClick={() => void signOut()}>
               {t("extension.home.signOut")}
             </button>
           </div>
@@ -579,7 +632,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
                   }
                   onStartThread={startThread}
                   onSelectHost={(hostId) => void open(hostId)}
-                  onSignOut={() => props.onSignOut()}
+                  onSignOut={() => void signOut()}
                   onOpenSettings={() => push("settings")}
                   sharing={presence().sharing}
                   canShare={canShare()}
@@ -592,6 +645,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
                       <Match when={shown.kind === "new-agent"}>
                         <NewAgentScreen
                           workspace={current()}
+                          host={agentHost()}
                           onClose={back}
                           onCreated={(agentId) => openAgent(agentId)}
                         />
@@ -603,7 +657,7 @@ function ServerView(props: { session: ExtensionSession; onSignOut: () => void; o
                         <SettingsScreen
                           canShare={canShare()}
                           onBack={back}
-                          onAnalyticsChanged={(enabled) => void saveAnalyticsAnswer(props.session.token, enabled)}
+                          onAnalyticsChanged={() => void sendAnalyticsAnswer(props.session)}
                         />
                       </Match>
                       <Match when={shown.kind === "new-folder"}>

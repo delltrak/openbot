@@ -1,13 +1,9 @@
-import type {
-  RoutineCalendar as HostCalendar,
-  RoutineCalendarRunStatus,
-  RoutineCalendarWorkflow,
-} from "@openbot/contracts/ipc";
+import type { RoutineCalendar as HostCalendar, RoutineCalendarWorkflow } from "@openbot/contracts/ipc";
+import { routineRunOutcome } from "@openbot/team-client/routine-calendar";
 import {
   RoutineCalendar,
   type RoutineCalendarAgent,
   type RoutineCalendarRoutine,
-  type RoutineCalendarStatus,
 } from "@openbot/ui/features/conversation/RoutineCalendar";
 import { useText } from "@openbot/ui/text";
 import { createEffect, createMemo, createSignal, createStore, onSettled } from "solid-js";
@@ -79,23 +75,6 @@ function sameWorkflows(current: readonly RoutineCalendarWorkflow[], next: readon
   return JSON.stringify(current) === JSON.stringify(next);
 }
 
-function calendarStatus(status: RoutineCalendarRunStatus, routineActive: boolean): RoutineCalendarStatus {
-  switch (status) {
-    case "scheduled":
-      return routineActive ? "active" : "paused";
-    case "queued":
-    case "running":
-      return "active";
-    case "succeeded":
-    case "cancelled":
-      return "completed";
-    case "failed":
-    case "interrupted":
-    case "needs-attention":
-      return "failed";
-  }
-}
-
 export function SchedulePanel(props: SchedulePanelProps) {
   const { agentList, agentSetupOpen, creatingAgent, setSettingsRequest } = useAgents();
   const { selectAgent } = useNavigation();
@@ -152,15 +131,9 @@ export function ScheduleView(props: ScheduleViewProps) {
   const { t } = useText();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const [now, setNow] = createSignal(new Date());
-  const [state, setState] = createStore<{
-    phase: "loading" | "ready" | "error";
-    calendar: HostCalendar | null;
-    workflows: RoutineCalendarWorkflow[];
-  }>({
-    phase: "loading",
-    calendar: null,
-    workflows: [],
-  });
+  const [state, setState] = createStore<{ phase: "loading" | "ready" | "error" }>({ phase: "loading" });
+  const [shownCalendar, setShownCalendar] = createSignal<HostCalendar | null>(null);
+  const [shownWorkflows, setShownWorkflows] = createSignal<RoutineCalendarWorkflow[]>([]);
   let range = firstScheduleRange();
   let visible = firstVisibleRange();
   let generation = 0;
@@ -168,10 +141,9 @@ export function ScheduleView(props: ScheduleViewProps) {
   const refresh = coalesced(() => load(true));
   const refreshWorkflows = coalesced(() => loadWorkflows());
 
-  async function load(background = false): Promise<void> {
+  async function load(background = false, serverId = props.serverId): Promise<void> {
     const request = ++generation;
     workflowGeneration++;
-    const serverId = props.serverId;
     const requested = range;
     if (!background)
       setState((draft) => {
@@ -186,7 +158,7 @@ export function ScheduleView(props: ScheduleViewProps) {
       const kept = background ? (loadedSchedule(serverId, requested)?.workflows ?? []) : [];
       show(serverId, { range: requested, calendar, workflows: workflows ?? kept });
     } catch {
-      if (request !== generation || (background && state.calendar && state.phase !== "loading")) return;
+      if (request !== generation || (background && shownCalendar() && state.phase !== "loading")) return;
       setState((draft) => {
         draft.phase = "error";
       });
@@ -198,8 +170,8 @@ export function ScheduleView(props: ScheduleViewProps) {
     range = loaded.range;
     setNow(new Date());
     showWorkflows(loaded.workflows);
+    setShownCalendar(loaded.calendar);
     setState((draft) => {
-      draft.calendar = loaded.calendar;
       draft.phase = "ready";
     });
   }
@@ -231,18 +203,16 @@ export function ScheduleView(props: ScheduleViewProps) {
   }
 
   function showWorkflows(workflows: RoutineCalendarWorkflow[]): void {
-    if (sameWorkflows(state.workflows, workflows)) return;
-    setState((draft) => {
-      draft.workflows = workflows;
-    });
+    if (sameWorkflows(shownWorkflows(), workflows)) return;
+    setShownWorkflows(workflows);
   }
 
   const visibleRoutines = createMemo(() =>
-    (state.calendar?.routines ?? []).filter((routine) => props.channelsSupported || routine.owner.kind !== "channel"),
+    (shownCalendar()?.routines ?? []).filter((routine) => props.channelsSupported || routine.owner.kind !== "channel"),
   );
 
   const workflows = createMemo(
-    () => new Map(state.workflows.map((workflow) => [`workflow:${workflow.workflowId}:${workflow.nodeId}`, workflow])),
+    () => new Map(shownWorkflows().map((workflow) => [`workflow:${workflow.workflowId}:${workflow.nodeId}`, workflow])),
   );
 
   const routines = createMemo<RoutineCalendarRoutine[]>(() => {
@@ -269,13 +239,13 @@ export function ScheduleView(props: ScheduleViewProps) {
 
   const runs = createMemo(() => {
     const active = new Map(visibleRoutines().map((routine) => [routine.id, routine.active]));
-    const routineRuns = (state.calendar?.runs ?? [])
+    const routineRuns = (shownCalendar()?.runs ?? [])
       .filter((run) => active.has(run.routineId))
       .map((run) => ({
         id: run.id,
         routineId: run.routineId,
         at: run.at,
-        status: calendarStatus(run.status, active.get(run.routineId) ?? false),
+        status: routineRunOutcome(run.status, active.get(run.routineId) ?? false),
       }));
     const workflowRuns = [...workflows()].flatMap(([routineId, workflow]) =>
       workflow.runs.map((at) => ({ id: `${routineId}@${at}`, routineId, at, status: "active" as const })),
@@ -289,7 +259,7 @@ export function ScheduleView(props: ScheduleViewProps) {
       props.onOpenWorkflow(workflow.workflowId);
       return;
     }
-    const routine = state.calendar?.routines.find((candidate) => candidate.id === routineId);
+    const routine = shownCalendar()?.routines.find((candidate) => candidate.id === routineId);
     if (routine) props.onOpenRoutine(routine);
   }
 
@@ -299,13 +269,11 @@ export function ScheduleView(props: ScheduleViewProps) {
       const loaded = loadedSchedule(serverId, visible);
       if (loaded) {
         show(serverId, loaded);
-        void load(true);
+        void load(true, serverId);
       } else {
-        setState((draft) => {
-          draft.calendar = null;
-          draft.workflows = [];
-        });
-        void load();
+        setShownCalendar(null);
+        setShownWorkflows([]);
+        void load(false, serverId);
       }
       const unsubscribe = props.source.onStale(serverId, (change) =>
         change === "workflows" ? refreshWorkflows() : refresh(),

@@ -2,13 +2,12 @@ import type { AgentProviderId } from "@openbot/contracts/agent-providers";
 import { CopyAgentsDialog, type CopyAgentsServer } from "@openbot/ui/features/transfer/CopyAgentsDialog";
 import { InstanceTransferView } from "@openbot/ui/features/transfer/InstanceTransferView";
 import { createSignal, Show, untrack } from "solid-js";
-import { createServerCopyStore, type ServerCopyCalls } from "./server-copy-store";
+import { createServerCopyStore } from "./server-copy-store";
 import { createServerTransferStore, type ServerTransferCalls } from "./server-transfer-store";
 
 export interface ServerCopyOptions {
   servers: readonly CopyAgentsServer[];
   onOpenServer: (serverId: string) => void;
-  calls?: ServerCopyCalls;
 }
 
 export interface ServerTransferOptions {
@@ -32,11 +31,14 @@ export function ServerTransferPanel(props: ServerTransferOptions & { serverId: s
         screen={store.state.screen}
         onScreenChange={(screen) => store.setScreen(screen)}
         summary={store.state.summary}
+        restoredExportOptions={store.state.restoredExportOptions}
         exportPhase={store.state.exportPhase}
         exportFileName={store.state.exportFileName}
         exportWarnings={store.state.exportWarnings}
         exportError={store.state.exportError}
+        exportProgress={store.state.exportProgress}
         onExport={(options) => store.exportFile(options)}
+        onReloadSummary={() => store.reloadSummary()}
         historyAvailable={props.history}
         fullCopyAvailable={props.fullCopy}
         onShowExport={store.showExport}
@@ -66,7 +68,7 @@ function ServerCopy(props: { serverId: string; options: ServerCopyOptions; onClo
   const store = createServerCopyStore(
     untrack(() => props.serverId),
     () => props.options.servers,
-    untrack(() => props.options.calls) ?? window.openbot.instanceTransfer,
+    window.openbot.instanceTransfer,
   );
   const openServer = () => {
     const toId = store.state.toId;
@@ -81,7 +83,8 @@ function ServerCopy(props: { serverId: string; options: ServerCopyOptions; onClo
       onToChange={(id) => store.setTo(id)}
       fromAgents={store.state.fromAgents}
       toAgents={store.state.toAgents}
-      loadError={store.loadError()}
+      fromError={store.state.fromError}
+      toError={store.state.toError}
       phase={store.state.phase}
       progress={store.state.progress}
       result={store.state.result}

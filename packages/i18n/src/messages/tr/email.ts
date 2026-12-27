@@ -20,6 +20,8 @@ export const messages = {
   "email.list.label": "İleti dizileri",
   "email.list.empty": "E-posta yok",
   "email.list.noMatch": "Eşleşen e-posta yok",
+  "email.list.unsearchable":
+    "{mailboxes} posta sunucusu e-postalarda arama yapamıyor. E-posta sağlayıcınızın web postasında arayın.",
   "email.list.clear": "Aramayı ve filtreleri temizle",
   "email.list.loading": "E-postalar yükleniyor",
 
@@ -217,6 +219,9 @@ export const messages = {
   "email.compose.send": "Gönder",
   "email.compose.sent": "Gönderildi",
   "email.compose.saveFailed": "Taslak kaydedilemedi",
+  "email.compose.senderReplaced": "{address} adresinden gönderildi",
+  "email.compose.senderReplacedHint":
+    "Gmail {alias} adresini kullanmadı. Gmail'de Ayarlar > Hesaplar > Postayı şu adresten gönder bölümünde adresin ekli ve doğrulanmış olduğunu kontrol et.",
   "email.compose.failed": "E-posta gönderilemedi.",
   "email.compose.tooManyRecipients": "Alıcı, Bilgi ve Gizli alanlarında en fazla {limit} adres kullanın.",
   "email.compose.invalidRecipients": "Kırmızı adresleri düzeltin.",

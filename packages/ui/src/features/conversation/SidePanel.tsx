@@ -1,3 +1,4 @@
+import { fileReferenceTone } from "@openbot/brand/file-reference";
 import type { AppTextKey } from "@openbot/i18n";
 import {
   Archive,
@@ -11,6 +12,7 @@ import {
   ContextMenu,
   DropdownMenu,
   Ellipsis,
+  ExternalLink,
   FileNameText,
   Folder,
   fileNameHiddenWidth,
@@ -20,13 +22,13 @@ import {
   Maximize2,
   MessageCircleQuestionMark,
   MessageSquare,
+  MessageSquareReply,
   MessagesSquare,
   Minimize2,
   PanelRight,
   Plus,
   Rows2,
   Settings,
-  SquareArrowOutUpRight,
   SquareTerminal,
   Tabs,
   Trash2,
@@ -34,10 +36,7 @@ import {
   Workflow,
   X,
 } from "@openbot/ui";
-import {
-  AttachmentReferenceVisual,
-  attachmentReferenceTone,
-} from "@openbot/ui/features/conversation/AttachmentReference";
+import { AttachmentReferenceVisual } from "@openbot/ui/features/conversation/AttachmentReference";
 import { ComputerIcon } from "@openbot/ui/features/conversation/ConversationIcons";
 import { TabShape } from "@openbot/ui/features/conversation/TabShape";
 import { type ThreadItem, threadBusy } from "@openbot/ui/features/conversation/threads/thread-types";
@@ -98,6 +97,7 @@ const SIDE_PANEL_PANES = {
   },
   transcript: { label: "chat.meet.transcript", icon: () => <AudioLines aria-hidden="true" /> },
   subagent: { label: "conversation.sidePanel.pane.subagent", icon: () => <Workflow aria-hidden="true" /> },
+  teammate: { label: "conversation.sidePanel.pane.teammate", icon: () => <MessageSquareReply aria-hidden="true" /> },
 } as const satisfies Record<string, { label: AppTextKey; icon: () => JSX.Element }>;
 
 export type SidePanelPane = keyof typeof SIDE_PANEL_PANES;
@@ -249,7 +249,7 @@ function FileTabIcon(props: { file: SidePanelFileTab }): JSX.Element {
     <Show
       when={props.file.folder}
       fallback={
-        <span class="side-panel-file-badge" data-file-tone={attachmentReferenceTone(props.file.name)}>
+        <span class="side-panel-file-badge" data-file-tone={fileReferenceTone(props.file.name)}>
           <AttachmentReferenceVisual name={props.file.name} />
         </span>
       }
@@ -259,8 +259,10 @@ function FileTabIcon(props: { file: SidePanelFileTab }): JSX.Element {
   );
 }
 
-function paneLabel(t: TextValue["t"], pane: SidePanelPane, settingsLabel: string | undefined): string {
-  return pane === "settings" && settingsLabel !== undefined ? settingsLabel : t(SIDE_PANEL_PANES[pane].label);
+export type SidePanelPaneLabels = Partial<Record<SidePanelPane, string | undefined>>;
+
+function paneLabel(t: TextValue["t"], pane: SidePanelPane, labels: SidePanelPaneLabels | undefined): string {
+  return labels?.[pane] ?? t(SIDE_PANEL_PANES[pane].label);
 }
 
 export interface SidePanelToggleProps {
@@ -309,7 +311,7 @@ export interface SidePanelHeaderProps {
   available: readonly SidePanelPane[];
   badges?: Partial<Record<SidePanelPane, SidePanelPaneBadge>> | undefined;
   maximized: boolean;
-  settingsLabel?: string | undefined;
+  labels?: SidePanelPaneLabels | undefined;
   onSelect: (pane: SidePanelPane) => void;
   onClose: (pane: SidePanelPane) => void;
   onToggleMaximized: () => void;
@@ -580,7 +582,7 @@ export function SidePanelHeader(props: SidePanelHeaderProps) {
                 <Show when={props.windows?.[pane()]}>
                   {(open) => (
                     <ContextMenu.Item class="side-panel-menu-item" onSelect={() => open()()}>
-                      <SquareArrowOutUpRight aria-hidden="true" />
+                      <ExternalLink aria-hidden="true" />
                       {t("conversation.sidePanel.openWindow")}
                     </ContextMenu.Item>
                   )}
@@ -704,7 +706,7 @@ function SidePanelTabRow(
   const hasTabs = () => props.panes.length + threads().length + files().length > 0;
   const newBrowserTab = () =>
     props.panes.includes("browser") && props.available.includes("browser") ? props.onNewBrowserTab : undefined;
-  const labelOf = (pane: SidePanelPane) => paneLabel(t, pane, props.settingsLabel);
+  const labelOf = (pane: SidePanelPane) => paneLabel(t, pane, props.labels);
   const actionPane = () =>
     props.threads?.selectedId == null &&
     props.files?.selectedKey == null &&
@@ -866,7 +868,7 @@ function SidePanelTabRow(
               <DropdownMenu.Separator />
             </Show>
             <DropdownMenu.Item class="side-panel-menu-item" onSelectAfterClose={() => open()()}>
-              <SquareArrowOutUpRight aria-hidden="true" />
+              <ExternalLink aria-hidden="true" />
               {t("conversation.sidePanel.openWindow")}
             </DropdownMenu.Item>
           </>
@@ -1487,7 +1489,7 @@ function SidePanelTabRow(
 export function SidePanelLauncher(props: {
   available: readonly SidePanelPane[];
   badges?: Partial<Record<SidePanelPane, SidePanelPaneBadge>> | undefined;
-  settingsLabel?: string | undefined;
+  labels?: SidePanelPaneLabels | undefined;
   onOpen: (pane: SidePanelPane) => void;
 }) {
   const { t } = useText();
@@ -1502,7 +1504,7 @@ export function SidePanelLauncher(props: {
         {(pane) => (
           <Button variant="secondary" class="side-panel-launch" onClick={() => props.onOpen(pane)}>
             <PaneIcon pane={pane} />
-            {t("conversation.sidePanel.openPane", { name: paneLabel(t, pane, props.settingsLabel) })}
+            {t("conversation.sidePanel.openPane", { name: paneLabel(t, pane, props.labels) })}
             <PaneBadge badge={props.badges?.[pane]} />
           </Button>
         )}

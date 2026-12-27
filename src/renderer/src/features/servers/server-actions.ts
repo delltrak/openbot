@@ -4,6 +4,7 @@ import type { ServerActionCallbacks } from "@openbot/ui/features/servers/ServerA
 import type { HiddenServer } from "@openbot/ui/features/servers/ServerRail";
 import { useText } from "@openbot/ui/text";
 import { actionToast } from "../../action-toast";
+import { appPort } from "../../app-port";
 import { usePlatform } from "../../platform";
 import { useSettings } from "../settings/settings-context";
 import { openServerPlanCheckout } from "./ServerPlanReminder";
@@ -14,7 +15,7 @@ import { useServers } from "./servers-context";
 import { serversPort } from "./servers-port";
 
 export function renewServerPlan(serverId: string): Promise<void> {
-  return openServerPlanCheckout((id) => serversPort().hostedServers.openCheckout(id), serverId);
+  return openServerPlanCheckout((id) => serversPort().hostedServers.openCheckout(id), serverId, appPort().billing);
 }
 
 export function useServerActions() {
@@ -73,9 +74,7 @@ export function useServerActions() {
 
   function selectFailed(error: unknown): void {
     actionToast.error(t("server.select.failedTitle"), {
-      ...{
-        description: errorMessage(error, t("server.select.failedDescription")),
-      },
+      description: errorMessage(error, t("server.select.failedDescription")),
       report: { operation: "team", source: "action", cause_code: classifyFailure(error) },
     });
   }

@@ -11,13 +11,18 @@ import {
   type SkillConversationEvent,
   type SkillLearningMode,
 } from "@openbot/contracts/ipc";
+import type { UiConfirmBlock } from "@openbot/contracts/ui-blocks";
 import { translateFor } from "@openbot/i18n";
 import { notificationForAgentEvent } from "@openbot/team-client/agent-notifications";
 import { Effect } from "effect";
-import type { LearnedSkillDraft, SkillLearner } from "../src/backend/agent/skill-learning";
+import type { LearnedSkillDraft, SkillInstallSource, SkillLearner } from "../src/backend/agent/skill-learning";
 import type { LocalSkillTools } from "../src/backend/agent/skill-tools";
 import { THREAD_TITLE_MARKER } from "../src/backend/agent/thread-title";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
+import { readJsonLines } from "./complete-lines";
+import { makeRunCheck } from "./e2e-report";
+import { fakeCodexProgram } from "./provider-fakes/codex-app-server";
+import { idleAgentBrowser, unusedInCheck } from "./provider-fakes/host";
+import { waitFor } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/memory-review-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-memory-review-"));
@@ -33,9 +38,11 @@ const SECRET = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
 const IDLE_MS = 1_500;
 let followedAgent: string | null = null;
 const LOCAL_SKILL_ID = "local-skill-00000000-0000-4000-8000-000000000001";
+const UNSAVED_SKILL_ID = "local-skill-00000000-0000-4000-8000-000000000010";
 const REVIEW_SKILLS = [
-  { skillId: LOCAL_SKILL_ID, name: "Release notes", description: "How the user wants release notes." },
-  { skillId: "docs-style", name: "Docs style", description: "A Marketplace skill." },
+  { skillId: LOCAL_SKILL_ID, name: "Release notes", description: "How the user wants release notes.", updatable: true },
+  { skillId: "docs-style", name: "Docs style", description: "A Marketplace skill.", updatable: false },
+  { skillId: UNSAVED_SKILL_ID, name: "Old checklist", description: "Not in the skill library.", updatable: false },
 ];
 
 process.env.HOME = home;
@@ -50,78 +57,56 @@ const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { USER_BROWSING_RETENTION_MS, UserBrowsingLog } = await import("../src/backend/user-browsing-log");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
-interface FakeCall {
-  tool: "remember" | "search_memories" | "revise_skill";
-  arguments: Record<string, string | number>;
+interface FakeQuestion {
+  id: string;
+  header: string;
+  question: string;
+  isSecret?: boolean;
 }
+
+type FakeCall =
+  | { tool: "remember" | "search_memories" | "revise_skill"; arguments: Record<string, string | number> }
+  | { tool: "ask_user"; arguments: { questions: FakeQuestion[] } }
+  | { tool: "ask_ui"; arguments: { block: UiConfirmBlock } };
 
 const calls = (...items: FakeCall[]) => `<<CALLS${JSON.stringify(items)}CALLS>>`;
 
-const FAKE_CODEX = `#!/usr/bin/env node
-const fs = require("node:fs");
-if (process.argv.includes("--version")) {
-  process.stdout.write("codex-cli 0.160.1\\n");
-  process.exit(0);
-}
-const LOG = ${JSON.stringify(fakeLog)};
-const CONTROL = ${JSON.stringify(controlPath)};
-const config = { config: { mcp_servers: {} }, layers: [{ name: { type: "user", file: "/fake/.codex/config.toml", profile: null }, version: "1", config: { mcp_servers: {} } }] };
-let buffer = "";
-let threads = 0;
-let readOnlyProfile = false;
-const efforts = { defaultReasoningEffort: "medium", supportedReasoningEfforts: ["none", "low", "medium"].map((reasoningEffort) => ({ reasoningEffort })) };
-let turns = 0;
-const waiting = new Map();
-process.stdout.on("error", (error) => {
-  if (error.code === "EPIPE") process.exit(0);
-  throw error;
-});
-const log = (entry) => fs.appendFileSync(LOG, JSON.stringify(entry) + "\\n");
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
-const finish = (turn, text) => {
-  const item = { type: "agentMessage", id: "message-" + turn.turnId, text, phase: "final_answer" };
-  write({ method: "item/completed", params: { threadId: turn.threadId, turnId: turn.turnId, item } });
-  write({ method: "turn/completed", params: { threadId: turn.threadId, turn: { id: turn.turnId, status: "completed" } } });
+const efforts = {
+  defaultReasoningEffort: "medium",
+  supportedReasoningEfforts: ["none", "low", "medium"].map((reasoningEffort) => ({ reasoningEffort })),
 };
+const CODEX_MODELS = [
+  { model: "gpt-6-luna", displayName: "GPT-6 Luna", ...efforts },
+  { model: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", ...efforts },
+  { model: "gpt-6-unpriced", displayName: "GPT-6 Unpriced" },
+];
+const FAKE_CODEX = fakeCodexProgram({
+  logPath: fakeLog,
+  models: CODEX_MODELS,
+  setup: `
+const fs = require("node:fs");
+const CONTROL = ${JSON.stringify(controlPath)};
+let readOnlyProfile = false;
+const finishTurn = (turn, text) => finish(turn.threadId, turn.turnId, text);
 const callNext = (turn) => {
   const call = turn.calls.shift();
-  if (!call) return setTimeout(() => finish(turn, turn.reply || "Done."), 5);
+  if (!call) return setTimeout(() => finishTurn(turn, turn.reply), 5);
   const id = "tool-" + turn.turnId + "-" + turn.calls.length;
   waiting.set(id, turn);
   write({ id, method: "item/tool/call", params: { threadId: turn.threadId, turnId: turn.turnId, callId: "call-" + id, namespace: "openbot", tool: call.tool, arguments: call.arguments } });
-};
-const answer = (message) => {
-  const params = message.params || {};
-  switch (message.method) {
-    case "initialize": return write({ id: message.id, result: {} });
-    case "account/read": return write({ id: message.id, result: { account: { type: "chatgpt", email: "codex@example.com" } } });
-    case "account/rateLimits/read": return write({ id: message.id, result: { rateLimits: { limitId: "codex", primary: null, secondary: null }, rateLimitsByLimitId: null } });
-    case "model/list": return write({ id: message.id, result: { data: [
-      { model: "gpt-6-luna", displayName: "GPT-6 Luna", ...efforts },
-      { model: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", ...efforts },
-      { model: "gpt-6-unpriced", displayName: "GPT-6 Unpriced" },
-    ] } });
-    case "plugin/list": return write({ id: message.id, result: { marketplaces: [] } });
-    case "config/read": return write({ id: message.id, result: config });
-    case "config/batchWrite": return write({ id: message.id, result: {} });
+};`,
+  cases: `
     case "thread/start":
       readOnlyProfile = params.ephemeral === true && params.persistSession === false && params.sandbox === "read-only" && params.dynamicTools?.length === 0;
-      return write({ id: message.id, result: { thread: { id: "thread-" + process.pid + "-" + (++threads), turns: [] } } });
-    case "thread/resume": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
-    case "thread/unsubscribe": return write({ id: message.id, result: { status: "Unsubscribed" } });
-    case "thread/turns/list":
-    case "thread/items/list": return write({ id: message.id, result: { data: [], nextCursor: null } });
-    case "thread/read": return write({ id: message.id, result: { thread: { id: params.threadId, turns: [] } } });
+      return reply(message, { thread: { id: "thread-" + process.pid + "-" + (++threads), turns: [] } });
     case "thread/sample":
       log({method:"suggestion",text:params.expectedTurnId});
-      return write({id:message.id,result:{text:"Continue"}});
+      return reply(message, {text:"Continue"});
     case "turn/start": {
-      const turnId = "turn-" + process.pid + "-" + (++turns);
-      const text = (params.input || []).map((item) => item.text || "").join("\\n");
-      write({ id: message.id, result: { turn: { id: turnId, status: "inProgress", items: [] } } });
-      write({ method: "turn/started", params: { threadId: params.threadId, turn: { id: turnId } } });
+      const turnId = startTurn(message, "turn-" + process.pid + "-" + (++turns));
+      const text = inputText(message);
       const turn = { threadId: params.threadId, turnId, calls: [] };
-      if (text.startsWith(${JSON.stringify(THREAD_TITLE_MARKER)})) return finish(turn, '{"title":"Work"}');
+      if (text.startsWith(${JSON.stringify(THREAD_TITLE_MARKER)})) return finishTurn(turn, '{"title":"Work"}');
       if (text.includes("OpenBot note, not a message from the user.")) {
         log({method:"check-in",text,result:turnId});
         if (text.includes("Visit the venue by taxi")) {
@@ -141,7 +126,7 @@ const answer = (message) => {
           log({method:"primary",text,model:params.model,result:{readOnlyProfile,effort:params.effort}});
           const usage = {inputTokens:300,cachedInputTokens:20,cacheWriteInputTokens:0,outputTokens:75,reasoningOutputTokens:5};
           write({method:"thread/tokenUsage/updated",params:{threadId:turn.threadId,turnId,tokenUsage:{last:usage,total:usage}}});
-          return finish(turn,JSON.stringify({
+          return finishTurn(turn,JSON.stringify({
             items:[{source:request,topic:"goal",title:"Request the specification",reason:"The specification is missing.",evidence,draft:null,due:null,replaces:null}],
             resolved:[],
             offer:{source:request,kind:"nextStep",evidence,earlier:null,message:"I drafted a request for P-901.",draft:"Could you share the specification for P-901?"}
@@ -151,57 +136,39 @@ const answer = (message) => {
         if (visit >= 0) {
           const evidence = data.sources[visit].text;
           const dateQuote = evidence.slice(-16);
-          return finish(turn,JSON.stringify({items:[{
+          return finishTurn(turn,JSON.stringify({items:[{
             source:visit,topic:"commitment",title:evidence.includes("by taxi") ? "Visit the venue by taxi" : "Visit the venue",reason:"The visit is planned.",
             evidence,draft:null,due:dateQuote.replace(" ","T"),dateQuote,replaces:null,
           }],resolved:[]}));
         }
         const approval = data.sources.findIndex(item => item.text.includes("Maya must approve"));
-        if (approval >= 0 && data.open[0]) return finish(turn, JSON.stringify({
+        if (approval >= 0 && data.open[0]) return finishTurn(turn, JSON.stringify({
           items:[{source:approval, topic:"waiting",title:"Waiting for Maya’s approval",reason:"Approval comes first.",
             evidence:data.sources[approval].text,draft:null,due:null,change:"handoff",replaces:data.open[0].id}],resolved:[]}));
         const approved = data.sources.findIndex(item => item.text.includes("Maya approved"));
-        if (approved >= 0 && data.open[0]) return finish(turn,JSON.stringify({
+        if (approved >= 0 && data.open[0]) return finishTurn(turn,JSON.stringify({
           items:[],resolved:[{source:approved,id:data.open[0].id,evidence:"Maya approved it.",outcome:"done"}]}));
-        if (source < 0) return finish(turn, JSON.stringify({items:[], resolved:[]}));
-        return finish(turn,JSON.stringify({items:[{
+        if (source < 0) return finishTurn(turn, JSON.stringify({items:[], resolved:[]}));
+        return finishTurn(turn,JSON.stringify({items:[{
           source,topic:"commitment",title:"Send the release notes",reason:"You offered to send them.",
           evidence:"I will send the release notes.",draft:"Here are the release notes.",due:null,replaces:null,
         }],resolved:[]}));
       }
       if (text.includes(${JSON.stringify(WRITER_MARKER)})) {
         log({ method: "writer", text, model: params.model });
-        return setTimeout(() => finish(turn, JSON.parse(fs.readFileSync(${JSON.stringify(writerPath)}, "utf8")).answer), 5);
+        return setTimeout(() => finishTurn(turn, JSON.parse(fs.readFileSync(${JSON.stringify(writerPath)}, "utf8")).answer), 5);
       }
       if (text.includes(${JSON.stringify(REVIEW_MARKER)})) {
         const control = JSON.parse(fs.readFileSync(CONTROL, "utf8"));
         log({ method: "review", text, model: params.model });
-        return setTimeout(() => finish(turn, control.answer), control.delayMs || 5);
+        return setTimeout(() => finishTurn(turn, control.answer), control.delayMs || 5);
       }
       const named = /<<CALLS([\\s\\S]*?)CALLS>>/.exec(text.split("--- current message ---").at(-1));
       turn.calls = named ? JSON.parse(named[1]) : [];
       log({ method: "turn", text });
       return callNext(turn);
-    }
-    case "turn/interrupt": {
-      write({ id: message.id, result: {} });
-      return write({ method: "turn/completed", params: { threadId: params.threadId, turn: { id: params.turnId, status: "interrupted" } } });
-    }
-    default:
-      return write({ id: message.id, error: { code: -32601, message: "Method not found: " + message.method } });
-  }
-};
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline);
-    buffer = buffer.slice(newline + 1);
-    if (line) {
-      const message = JSON.parse(line);
-      if (message.method && message.id !== undefined) answer(message);
-      else if (!message.method && waiting.has(message.id)) {
+    }`,
+  onMessage: `if (!message.method && waiting.has(message.id)) {
         const turn = waiting.get(message.id);
         waiting.delete(message.id);
         log({ method: "toolResult", result: message.result });
@@ -209,12 +176,9 @@ process.stdin.on("data", (chunk) => {
           turn.reply = "You could text Sam:\\n\\n> Use the west entrance. I’ll call the front desk now.";
         }
         callNext(turn);
-      }
-    }
-    newline = buffer.indexOf("\\n");
-  }
+        continue;
+      }`,
 });
-`;
 
 const report: {
   checks: { name: string; passed: boolean; detail?: unknown }[];
@@ -223,9 +187,8 @@ const report: {
   error?: string;
 } = { checks: [], passed: false };
 
-const unused = () => Effect.die(new Error("Not used by this check."));
 const LOCAL_SKILL_TOOLS: LocalSkillTools = {
-  create: unused,
+  create: unusedInCheck,
   revise: () =>
     Effect.succeed({
       id: LOCAL_SKILL_ID,
@@ -244,16 +207,18 @@ const LOCAL_SKILL_TOOLS: LocalSkillTools = {
       files: ["SKILL.md"],
       instructions: "How the user wants release notes.",
     }),
-  list: unused,
-  get: unused,
-  install: unused,
-  listInstalled: unused,
-  setEnabled: unused,
-  uninstall: unused,
+  staleOwnFolders: () => Effect.succeed({ older: [], changed: [] }),
+  list: unusedInCheck,
+  get: unusedInCheck,
+  install: unusedInCheck,
+  edits: unusedInCheck,
+  listInstalled: unusedInCheck,
+  setEnabled: unusedInCheck,
+  uninstall: unusedInCheck,
 };
 
 const LEARNED_SKILL_ID = "local-skill-00000000-0000-4000-8000-000000000002";
-const learned: { agentId: string; draft: LearnedSkillDraft }[] = [];
+const learned: { agentId: string; draft: LearnedSkillDraft; source: SkillInstallSource }[] = [];
 let saveFails = false;
 let localSkillInstructions = "Write release notes as a short list.";
 const SKILL_LEARNER: SkillLearner = {
@@ -265,61 +230,21 @@ const SKILL_LEARNER: SkillLearner = {
           revision: 1,
         })
       : Effect.fail(new Error("No such skill.")),
-  save: (agentId, draft) =>
+  save: (agentId, draft, source) =>
     saveFails
       ? Effect.fail(new Error("The install failed."))
       : Effect.sync((): SkillConversationEvent => {
-          learned.push({ agentId, draft });
+          learned.push({ agentId, draft, source });
           return draft.action === "create"
             ? { action: "created", skillId: LEARNED_SKILL_ID, revision: 1, skillName: draft.name }
             : { action: "revised", skillId: draft.skillId, revision: 2, skillName: "Release notes" };
         }),
 };
 
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-
-async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 20_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((done) => setTimeout(done, 25));
-  }
-}
-
 function logged(method: string): { text: string; model: string; result: unknown }[] {
-  let text = "";
-  try {
-    text = readFileSync(fakeLog, "utf8");
-  } catch {
-    return [];
-  }
-  return text
-    .split("\n")
-    .slice(0, -1)
-    .filter(Boolean)
-    .map((line): { method: string; text: string; model: string; result: unknown } => JSON.parse(line))
-    .filter((entry) => entry.method === method);
+  return readJsonLines<{ method: string; text: string; model: string; result: unknown }>(fakeLog).filter(
+    (entry) => entry.method === method,
+  );
 }
 
 function writers(): string[] {
@@ -341,10 +266,7 @@ function control(answer: unknown, delayMs = 5) {
   );
 }
 
-async function check(name: string, run: () => Promise<unknown>) {
-  const detail = await run();
-  report.checks.push({ name, passed: true, detail });
-}
+const check = makeRunCheck(report.checks);
 
 await writeFile(fakeCodex, FAKE_CODEX, { mode: 0o755 });
 control({ operations: [] });
@@ -364,7 +286,7 @@ function open() {
   const service = new AgentService({
     store,
     mailbox,
-    browser,
+    browser: idleAgentBrowser,
     preferredProvider: "codex",
     followUpSources: {
       active: (member) => [SIGNED_OUT_CHANNEL_MEMBER_ID, "private", "sharing"].includes(member),
@@ -883,6 +805,7 @@ try {
     assert.ok(prompt.includes(`"id":"${LOCAL_SKILL_ID}"`), "The prompt lists the local skill.");
     assert.ok(/"name":"Release notes"[^}]*"canUpdate":true/.test(prompt), "A local skill can take an update.");
     assert.ok(/"name":"Docs style"[^}]*"canUpdate":false/.test(prompt), "A Marketplace skill cannot.");
+    assert.ok(/"name":"Old checklist"[^}]*"canUpdate":false/.test(prompt), "A skill missing from the library cannot.");
     assert.ok(prompt.includes("<work_steps>"), "The prompt has the work steps.");
     assert.ok(prompt.includes("<earlier_skill_questions>\n[]\n"), "No question came before.");
     control({ operations: [] });
@@ -899,6 +822,71 @@ try {
     assert.ok((reviews().at(-1) ?? "").includes(question), "A later review sees the earlier question.");
     assert.equal(suggestionLines(learner.id).length, 1, "The empty answer asks nothing.");
     return { agreedCharacters: agreed.length };
+  });
+
+  await check("a side thread review sees the agent's earlier skill questions, also after a restart", async () => {
+    const asker = await createAgent("Questions");
+    const other = await createAgent("Colleague");
+    const lesson = (index: number) => `Should I save lesson ${index} as the skill Lesson ${index}?`;
+    const reviewSideThread = async (agentId: string, text: string) => {
+      const count = reviews().length;
+      const task = await startTask(agentId, text);
+      await runCauseEffect(service.closeTask({ agentId, taskId: task.id }));
+      await reviewed(count + 1);
+      const prompt = reviews().at(-1) ?? "";
+      assert.ok(prompt.includes(text), "The review reads the side thread.");
+      return { task, prompt };
+    };
+    const askInSideThread = async (agentId: string, index: number) => {
+      control({
+        operations: [],
+        skill: { action: "create", signal: "technique", name: `Lesson ${index}`, message: lesson(index) },
+      });
+      const { task } = await reviewSideThread(agentId, `Work on lesson ${index}.`);
+      await waitFor(`question ${index}`, () =>
+        service.readTask(agentId, task.id).messages.some((message) => message.text === lesson(index)),
+      );
+      control({ operations: [] });
+      return task;
+    };
+
+    await askInSideThread(other.id, 99);
+    const first = await askInSideThread(asker.id, 1);
+    for (let index = 2; index <= 7; index += 1) await askInSideThread(asker.id, index);
+    await restart();
+    await send(asker.id, "Back after the restart.");
+    const { prompt } = await reviewSideThread(asker.id, "Work after the restart.");
+    for (let index = 1; index <= 7; index += 1)
+      assert.ok(prompt.includes(lesson(index)), `The review sees question ${index}.`);
+    assert.ok(!prompt.includes(lesson(99)), "The review does not see the question of another agent.");
+
+    await runCauseEffect(service.deleteTask({ agentId: asker.id, taskId: first.id }));
+    const afterDelete = (await reviewSideThread(asker.id, "Work after the delete.")).prompt;
+    assert.ok(!afterDelete.includes(lesson(1)), "A deleted side thread takes its question with it.");
+    assert.ok(afterDelete.includes(lesson(2)), "The other questions stay.");
+
+    for (let index = 8; index <= 21; index += 1) await askInSideThread(asker.id, index);
+    const branched = await askInSideThread(asker.id, 22);
+    service.reopenTask({ agentId: asker.id, taskId: branched.id });
+    await send(asker.id, "Go on in this thread.", branched.id);
+    const messageId = service
+      .readTask(asker.id, branched.id)
+      .messages.findLast((message) => message.author === "assistant")?.id;
+    assert.ok(messageId, "The side thread has an answer after its question.");
+    for (const requestId of ["branch-1", "branch-2", "branch-3"]) {
+      const branch = await runCauseEffect(
+        service.branchTask({ agentId: asker.id, taskId: branched.id, messageId, requestId }, "local"),
+      );
+      assert.ok(
+        service.readTask(asker.id, branch.id).messages.some((message) => message.text === lesson(22)),
+        "The branched thread has a copy of the question.",
+      );
+    }
+    const latest = (await reviewSideThread(asker.id, "Work after many questions.")).prompt;
+    assert.ok(!latest.includes(lesson(2)), "Only the last 20 questions go to the review.");
+    for (let index = 3; index <= 22; index += 1)
+      assert.equal(latest.split(lesson(index)).length, 2, `The review sees question ${index} one time.`);
+    return { promptCharacters: latest.length };
   });
 
   await check("a suggestion that does not fit is dropped, and the memory changes apply", async () => {
@@ -921,6 +909,16 @@ try {
           skillId: "local-skill-00000000-0000-4000-8000-000000000009",
           name: "Gone",
           message: "Add it to Gone?",
+        },
+      },
+      {
+        text: "The user checks the list twice.",
+        skill: {
+          action: "update",
+          signal: "technique",
+          skillId: UNSAVED_SKILL_ID,
+          name: "Old checklist",
+          message: "Add it to Old checklist?",
         },
       },
       {
@@ -1096,6 +1094,7 @@ try {
     assert.equal(learned.length, saves + 1, "The skill was saved once.");
     assert.deepEqual(learned.at(-1), {
       agentId: asker.id,
+      source: "manual",
       draft: { action: "create", name: "Worker deploys", ...WORKER_SKILL },
     });
     assert.equal(logged("turn").length, turns, "No agent turn ran.");
@@ -1179,6 +1178,7 @@ try {
     assert.equal(suggestionLines(auto.id).length, 0, "No question shows.");
     assert.deepEqual(learned.at(-1), {
       agentId: auto.id,
+      source: "automatic",
       draft: { action: "create", name: "Worker deploys", ...WORKER_SKILL },
     });
     assert.ok(
@@ -1227,6 +1227,7 @@ try {
     const line = await waitFor("the revised skill line", () => learnedLines(improver.id)[0]);
     assert.equal(line.itemType, `skill-event:revised:${LOCAL_SKILL_ID}:2`);
     assert.equal(line.text, "Release notes", "The line names the library skill.");
+    assert.equal(learned.at(-1)?.source, "automatic");
     assert.deepEqual(learned.at(-1)?.draft, {
       action: "update",
       skillId: LOCAL_SKILL_ID,
@@ -1359,6 +1360,90 @@ try {
     },
   );
 
+  await check("automatic: a revision that the secret filter would change asks the user", async () => {
+    const filtered = await createAgent("Filtered");
+    const saves = learned.length;
+    const count = reviews().length;
+    writer({
+      description: "How the user wants release notes.",
+      instructions: [
+        "Write release notes as a short list.",
+        "```python",
+        "prompt_tokens = None",
+        'body = {"model": model,',
+        '        "stream": True}',
+        "```",
+        "## Check",
+        "Count the tokens of each answer.",
+      ].join("\n"),
+    });
+    control({
+      operations: [],
+      skill: {
+        action: "update",
+        signal: "technique",
+        skillId: LOCAL_SKILL_ID,
+        name: "Notes",
+        message: "Change the notes with the token count?",
+      },
+    });
+    try {
+      await chat(filtered.id, 2, "Filtered tokens");
+      await reviewed(count + 1);
+      const question = await waitFor("the question after a filtered revision", () => suggestionLines(filtered.id)[0]);
+      assert.equal(question.itemType, `skill-suggestion:update:${LOCAL_SKILL_ID}`);
+      assert.equal(learnedLines(filtered.id).length, 0, "No saved skill shows.");
+      assert.equal(learned.length, saves, "Nothing was saved.");
+      return { questions: suggestionLines(filtered.id).length };
+    } finally {
+      control({ operations: [] });
+    }
+  });
+
+  await check("automatic: a skill with filter marks copied from the chat asks the user", async () => {
+    const saves = learned.length;
+    const copied = {
+      description: "How the user counts tokens.",
+      instructions: "Count the tokens.\nprompt_tokens = [redacted]\nbody = [redacted-unscanned]",
+    };
+    const documented = "Write release notes as a short list.\nWrite [redacted] in place of a customer name.";
+    const instructions = `${documented}\nTag each release first.`;
+    const update = { action: "update", skillId: LOCAL_SKILL_ID, name: "Notes" };
+    const learn = async (label: string, skill: { action: string; name: string; skillId?: string }) => {
+      const copier = await createAgent(`Copier-${label}`);
+      const count = reviews().length;
+      control({
+        operations: [],
+        skill: { signal: "technique", message: `Save the token count (${label})?`, ...skill },
+      });
+      await chat(copier.id, 1, `Copier ${label}`);
+      await send(copier.id, `Copier ${label}:\nprompt_tokens = None\nbody = {"model": model, "stream": True}`);
+      await reviewed(count + 1);
+      return copier.id;
+    };
+    try {
+      writer(copied);
+      const creator = await learn("create", { action: "create", name: "Token count" });
+      await waitFor("the question for the new skill", () => suggestionLines(creator)[0]);
+      const prompt = writers().at(-1) ?? "";
+      assert.ok(prompt.includes("prompt_tokens = [redacted]"), "The writer reads the filtered chat.");
+      assert.ok(!prompt.includes("prompt_tokens = None"), "The writer does not read the code.");
+      writer({ ...copied, instructions: "Write release notes as a short list.\nDeploy with REGION=•••." });
+      const reviser = await learn("update", update);
+      await waitFor("the question for the revision", () => suggestionLines(reviser)[0]);
+      assert.equal(learned.length, saves, "Nothing was saved.");
+      localSkillInstructions = documented;
+      writer({ description: "How the user wants release notes.", instructions });
+      const keeper = await learn("documented", update);
+      await waitFor("the revision that keeps its own mark", () => learnedLines(keeper)[0]);
+      assert.equal(learned.at(-1)?.draft.instructions, instructions);
+      return { saved: learned.length - saves };
+    } finally {
+      localSkillInstructions = "Write release notes as a short list.";
+      control({ operations: [] });
+    }
+  });
+
   await check("off: a review does not look for skills", async () => {
     skillLearningMode = "off";
     const quiet = await createAgent("Quiet");
@@ -1405,6 +1490,110 @@ try {
     return { reviews: reviews().length };
   });
 
+  await check("a review does not show the text of a routine as the user's words", async () => {
+    const count = reviews().length;
+    control({ operations: [] });
+    const agent = await createAgent("Planner");
+    const instruction = "Production check: all production is stopped until further notice.";
+    const routine = service.createRoutine(
+      {
+        agentId: agent.id,
+        name: "Production check",
+        instruction,
+        active: true,
+        timezone: "UTC",
+        schedule: { kind: "daily", time: "09:00" },
+        missedPolicy: "skip",
+        runIn: "chat",
+      },
+      { legacyChat: true },
+    );
+    const run = await runCauseEffect(service.testRoutine({ agentId: agent.id, routineId: routine.id }));
+    await waitFor("the routine run to end", () =>
+      service
+        .listRoutineRuns({ agentId: agent.id, routineId: routine.id })
+        .some((entry) => entry.id === run.id && entry.status === "succeeded"),
+    );
+    await send(agent.id, "Please make four new voices.");
+    await runCauseEffect(service.clearAgentContext(agent.id));
+    await reviewed(count + 1);
+    const prompt = reviews().at(-1) ?? "";
+    const chatText = /<chat>\n([^\n]*)\n<\/chat>/u.exec(prompt)?.[1] ?? "";
+    assert.ok(chatText.includes(JSON.stringify({ from: "Routine", text: instruction })), "The routine has its label.");
+    assert.ok(
+      chatText.includes(JSON.stringify({ from: "User", text: "Please make four new voices." })),
+      "The user's message keeps its label.",
+    );
+    assert.ok(prompt.includes("shows what the user said, wants, decided or ordered"), "The review has the rule.");
+    return { routineLabel: "Routine", userLabel: "User" };
+  });
+
+  await check("a review shows a person's card answer as their words, not a teammate's or a private one", async () => {
+    const count = reviews().length;
+    const interval = reviewInterval;
+    reviewInterval = 20;
+    control({ operations: [] });
+    const agent = await createAgent("Chooser");
+    const ask = async (call: FakeCall, answer: string, teammate?: string) => {
+      const since = events.length;
+      const sent = send(agent.id, `Go on. ${calls(call)}`);
+      const prompt = await waitFor("the card", () =>
+        events.slice(since).find((event) => event.type === "prompt" && event.agentId === agent.id),
+      );
+      assert.ok(prompt.type === "prompt");
+      const answers = Object.fromEntries(prompt.questions.map((question) => [question.id, [answer]]));
+      await runCauseEffect(
+        service.respondToPrompt(
+          { requestId: prompt.requestId, answers },
+          teammate ? { privileged: true, teammate } : undefined,
+        ),
+      );
+      await sent;
+    };
+    const question = (text: string, isSecret = false): FakeCall => ({
+      tool: "ask_user",
+      arguments: { questions: [{ id: "q1", header: "Choice", question: text, ...(isSecret ? { isSecret } : {}) }] },
+    });
+    await ask(question("Which language should reports use?"), "Polish");
+    await ask(question("Which narrator style fits?"), "Calm style", "Leo");
+    await ask(question("What is the one-time code?", true), "code-4821");
+    await ask(question("Which key does the old server use?"), SECRET);
+    await ask(
+      {
+        tool: "ask_ui",
+        arguments: {
+          block: {
+            type: "confirm",
+            title: "Stop production until 15 January?",
+            preview: "The user ordered this draft.",
+            actions: [
+              { id: "stop", label: "Stop production" },
+              { id: "keep", label: "Keep going" },
+            ],
+          },
+        },
+      },
+      "Stop production",
+    );
+    await runCauseEffect(service.clearAgentContext(agent.id));
+    await reviewed(count + 1);
+    reviewInterval = interval;
+    const prompt = reviews().at(-1) ?? "";
+    const chatText = /<chat>\n([^\n]*)\n<\/chat>/u.exec(prompt)?.[1] ?? "";
+    const card = (question: string, answer: string) =>
+      `${JSON.stringify({ from: "Chooser", text: question })},${JSON.stringify({ from: "User", text: answer })}`;
+    assert.ok(chatText.includes(card("Which language should reports use?", "Polish")), "The answer is the person's.");
+    assert.ok(
+      chatText.includes(card("Stop production until 15 January?", "Stop production")),
+      "The approval shows its title and the answer only.",
+    );
+    assert.ok(chatText.includes(card("Which key does the old server use?", "[redacted]")), "The key is redacted.");
+    assert.ok(!prompt.includes(SECRET), "The key is nowhere in the prompt.");
+    assert.ok(!prompt.includes("Calm style"), "A teammate's answer stays out.");
+    assert.ok(!prompt.includes("code-4821"), "A private answer stays out.");
+    return { cardAnswers: 3 };
+  });
+
   await check("a review adds a site memory, keeps a fact whose site is bad or null, and shows each site", async () => {
     const browsing = await createAgent("Browsing");
     const count = reviews().length;
@@ -1438,6 +1627,98 @@ try {
     assert.ok((reviews().at(-1) ?? "").includes('"site":"docs.example.org"'), "The review shows the site.");
     control({ operations: [] });
     return { memories: memories.length };
+  });
+
+  await check("a review promotes a saved memory with an update, and a choice of the user stays", async () => {
+    const promoter = await createAgent("Promoter");
+    const count = reviews().length;
+    const facts = ["The shop is called Baan Suan.", "The shop uses Loyverse.", "The user likes jazz."];
+    for (const text of facts) await send(promoter.id, `Save it. ${calls({ tool: "remember", arguments: { text } })}`);
+    const idOf = (text: string) => service.listMemories(promoter.id).find((memory) => memory.text === text)?.id ?? "";
+    const [same = "", changed = "", chosen = ""] = facts.map(idOf);
+    const selectionOf = (memoryId: string) =>
+      service.getMemorySelection(promoter.id).selections.find((entry) => entry.memoryId === memoryId);
+    service.setMemoryInclusion({
+      agentId: promoter.id,
+      changes: [
+        { memoryId: chosen, inclusion: "searchable", expectedRevision: selectionOf(chosen)?.revision ?? Number.NaN },
+      ],
+    });
+    control({
+      operations: [
+        { type: "update", memoryId: same, text: facts[0], inclusion: "essential" },
+        {
+          type: "update",
+          memoryId: changed,
+          text: "The shop uses Loyverse and exports CSV files.",
+          inclusion: "essential",
+        },
+        { type: "update", memoryId: chosen, text: facts[2], inclusion: "essential" },
+      ],
+    });
+    await runCauseEffect(service.clearAgentContext(promoter.id));
+    await reviewed(count + 1);
+    await waitFor("the promoted memories", () =>
+      [same, changed].every((memoryId) => selectionOf(memoryId)?.inclusion === "essential"),
+    );
+    assert.equal(selectionOf(chosen)?.inclusion, "searchable", "The user's choice stays.");
+    control({ operations: [{ type: "update", memoryId: same, text: "The shop is Baan Suan.", inclusion: null }] });
+    await send(promoter.id, "The shop is Baan Suan.");
+    await runCauseEffect(service.clearAgentContext(promoter.id));
+    await reviewed(count + 2);
+    await waitFor("the corrected memory", () => idOf("The shop is Baan Suan."));
+    assert.equal(selectionOf(same)?.inclusion, "essential", "An update without a choice keeps the memory essential.");
+    control({ operations: [] });
+    return { promoted: 2 };
+  });
+
+  await check("a review shows the related memory of a chat in a language without spaces between words", async () => {
+    const cafe = await createAgent("Cafe");
+    const count = reviews().length;
+    const old = "ร้านเปิดเวลาแปดโมงเช้าทุกวัน และปิดเวลาห้าโมงเย็น";
+    await send(cafe.id, `Save it. ${calls({ tool: "remember", arguments: { text: old } })}`);
+    const filler = "เมนูเครื่องดื่มฤดูหนาวใช้พื้นหลังสีเขียวและตัวอักษรขนาดใหญ่ ".repeat(6);
+    for (let index = 1; index <= 40; index += 1)
+      service.createMemory({ agentId: cafe.id, text: `${index}: ${filler}` });
+    await runCauseEffect(service.clearAgentContext(cafe.id));
+    await reviewed(count + 1);
+    await send(cafe.id, "ตอนนี้ร้านเปิดเวลาเก้าโมงเช้าทุกวันแล้วนะ");
+    await runCauseEffect(service.clearAgentContext(cafe.id));
+    await reviewed(count + 2);
+    const prompt = reviews().at(-1) ?? "";
+    const notShown = Number(/"notShown":\s*(\d+)/.exec(prompt)?.[1]);
+    assert.ok(notShown > 0, "Some searchable memories are not shown.");
+    assert.ok(prompt.includes(old), "The related memory is shown.");
+    return { notShown };
+  });
+
+  await check("a review leaves out a text with letters that it did not get, and deletes nothing with it", async () => {
+    const drift = await createAgent("Drift");
+    const count = reviews().length;
+    const old = "ผู้ใช้ทำร้านกาแฟที่เชียงใหม่";
+    await send(drift.id, `Save it. ${calls({ tool: "remember", arguments: { text: old } })}`);
+    const memoryId = service.listMemories(drift.id)[0]?.id ?? "";
+    const names = "ผู้ใช้เรียนภาษาเกาหลี (한국어)";
+    const hindi = "उपयोगकर्ता को छोटे जवाब पसंद हैं";
+    control({
+      operations: [
+        { type: "add", text: "ร้านกาแฟที่ الشركة ต้องการ 보고서 ทุกเช้า", inclusion: "searchable" },
+        { type: "add", text: names, inclusion: "searchable" },
+        { type: "add", text: hindi, inclusion: "searchable" },
+        { type: "forget", memoryId },
+      ],
+    });
+    await send(drift.id, "ฉันเรียนภาษาเกาหลี 한국어 อยู่");
+    await runCauseEffect(service.clearAgentContext(drift.id));
+    await reviewed(count + 1);
+    await waitFor("the readable memory", () => service.listMemories(drift.id).some((memory) => memory.text === names));
+    assert.deepEqual(
+      new Set(service.listMemories(drift.id).map((memory) => memory.text)),
+      new Set([old, names, hindi]),
+      "The damaged text is not saved and the old memory stays.",
+    );
+    control({ operations: [] });
+    return { memories: 3 };
   });
 
   await check("a review learns from the user's browsing steps, redacted, and deletes them", async () => {

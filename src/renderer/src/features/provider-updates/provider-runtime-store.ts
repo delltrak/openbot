@@ -1,5 +1,6 @@
 import {
   type AgentProviderId,
+  type AgentStatus,
   agentProviderName,
   INSTALLER_PROVIDERS,
   isInstallerProvider,
@@ -18,7 +19,7 @@ import {
   providerUpdatesToAnnounce,
 } from "@openbot/ui/features/provider-updates/provider-update";
 import { currentText } from "@openbot/ui/text";
-import { createEffect, createSignal, flush, onSettled } from "solid-js";
+import { createEffect, createMemo, createSignal, flush, onSettled, untrack } from "solid-js";
 import { desktopAnalytics } from "../../analytics";
 import { FALLBACK_PROVIDER_RUNTIMES } from "../../app-defaults";
 import {
@@ -29,7 +30,6 @@ import {
   showProviderUpdateToast,
 } from "./provider-update-toast";
 
-const PROVIDERS = MANAGED_RUNTIME_PROVIDERS;
 const DOWNLOADABLE_PROVIDERS = [...MANAGED_RUNTIME_PROVIDERS, ...INSTALLER_PROVIDERS];
 
 function downloadRuns(status: ProviderRuntimeStatus | undefined): boolean {
@@ -40,6 +40,7 @@ export type ProviderRuntimeSource = Omit<ProviderRuntimesDesktopApi, "measureDow
 
 const DOWNLOAD_FAILURE_CODES: Readonly<Record<string, string>> = {
   "error.provider.diskSpace": "disk_space",
+  "error.provider.storageLimit": "storage_limit",
   "error.provider.downloadHttp": "download_http",
   "error.provider.downloadIntegrity": "download_integrity",
   "error.provider.downloadSize": "download_size",
@@ -53,11 +54,18 @@ const DOWNLOAD_FAILURE_CODES: Readonly<Record<string, string>> = {
   "error.provider.largeMemoryPages": "large_memory_pages",
   "error.provider.ipv6Missing": "ipv6_missing",
   "error.provider.windowsBlocked": "windows_blocked",
+  "error.provider.windowsBlockedUpdate": "windows_blocked",
+  "error.provider.programRefused": "program_refused",
+  "error.provider.programRefusedUpdate": "program_refused",
+  "error.provider.programNotAllowed": "program_not_allowed",
   "error.provider.runtimeInstallFailed": "runtime_install_failed",
+  "error.provider.runtimeStartTimedOut": "runtime_start_timed_out",
+  "error.provider.runtimeFilesNotInstalled": "runtime_install_failed",
   "error.provider.runtimeSetupFailed": "runtime_setup_failed",
   "error.provider.cliUpdateFailed": "cli_update_failed",
   "error.provider.cliActivateFailed": "cli_activate_failed",
   "error.provider.cliNewVersionNotStarted": "cli_activate_failed",
+  "error.provider.cliVersionNotStarted": "cli_activate_failed",
   "error.provider.cliSelectFailed": "cli_select_failed",
   "error.provider.cliSigningIn": "cli_signing_in",
   "error.provider.off": "provider_off",
@@ -80,6 +88,7 @@ export interface ProviderCliOwners {
   isLocalServer?: () => boolean;
   managesRuntimes?: () => boolean;
   hostConnection?: () => number | undefined;
+  hostProviders?: () => AgentStatus["providers"] | undefined;
 }
 
 export function createProviderRuntimeStore(
@@ -184,31 +193,10 @@ export function createProviderRuntimeStore(
     const current = providerRuntimeSnapshot();
     if (snapshot.revision < current.revision && !hostReconnected) return;
     hostReconnected = false;
-    for (const provider of MANAGED_RUNTIME_PROVIDERS) {
-      const previousPhase = current.providers[provider].phase;
-      const nextPhase = snapshot.providers[provider].phase;
-      if (previousPhase !== "downloading" && previousPhase !== "finishing") continue;
-      if (nextPhase === "ready") {
-        desktopAnalytics.scope().track("provider_action", {
-          provider,
-          action: "download_completed",
-          result: "succeeded",
-        });
-      } else if (nextPhase === "download-error") {
-        desktopAnalytics.scope().track("provider_action", {
-          provider,
-          action: "download_completed",
-          result: "failed",
-          failure_code: downloadFailureCode(snapshot.providers[provider].message),
-        });
-      }
-    }
-    for (const provider of INSTALLER_PROVIDERS) {
-      const previousPhase = current.providers[provider]?.phase;
-      if (previousPhase !== "downloading" && previousPhase !== "finishing") continue;
-      const next = snapshot.providers[provider];
-      if (!next || next.phase === "downloading" || next.phase === "finishing" || next.phase === "not-downloaded")
-        continue;
+    for (const provider of DOWNLOADABLE_PROVIDERS) {
+      if (!downloadRuns(runtimeStatus(provider, current))) continue;
+      const next = runtimeStatus(provider, snapshot);
+      if (next?.phase !== "ready" && next?.phase !== "download-error") continue;
       desktopAnalytics.scope().track("provider_action", {
         provider,
         action: "download_completed",
@@ -302,7 +290,9 @@ export function createProviderRuntimeStore(
     if (downloadUpdate(provider)?.runtime.version === null) installing.add(provider);
     else installing.delete(provider);
     const update = downloadUpdate(provider);
-    const isUpdate = update !== null && (update.availableVersion !== null || update.install === true);
+    const isUpdate =
+      update !== null &&
+      (update.availableVersion !== null || update.install === true || update.runtime.phase === "download-error");
     if (update && isUpdate) {
       updating.add(provider);
       failed.delete(provider);
@@ -367,7 +357,7 @@ export function createProviderRuntimeStore(
   }
 
   createEffect(
-    () => (isLocalServer() ? PROVIDERS.map((provider) => providerUpdate(provider)) : null),
+    () => (isLocalServer() ? MANAGED_RUNTIME_PROVIDERS.map((provider) => providerUpdate(provider)) : null),
     (next) => {
       if (!next) return;
       for (const update of next) {
@@ -408,6 +398,21 @@ export function createProviderRuntimeStore(
     },
   );
 
+  const hostProviderStates = createMemo(() => {
+    const providers = owners.hostProviders?.();
+    return providers?.map((row) => `${row.id}:${row.state}:${row.off === true}:${row.version ?? ""}`).join("|");
+  });
+  createEffect(
+    () => {
+      if (hostProviderStates() === undefined) return undefined;
+      return untrack(() => (Object.values(providerRuntimeSnapshot().providers).some(downloadRuns) ? undefined : api()));
+    },
+    (source) => {
+      refreshProviderRuntimes(source);
+    },
+    { defer: true },
+  );
+
   onSettled(() => {
     return () => {
       disposed = true;
@@ -419,7 +424,9 @@ export function createProviderRuntimeStore(
     providerRuntimeStatuses: () => providerRuntimeSnapshot().providers,
     toolRuntimeStatuses: () => providerRuntimeSnapshot().toolRuntimes,
     providerAvailableVersions: () =>
-      Object.fromEntries(PROVIDERS.map((provider) => [provider, providerUpdate(provider).availableVersion])),
+      Object.fromEntries(
+        MANAGED_RUNTIME_PROVIDERS.map((provider) => [provider, providerUpdate(provider).availableVersion]),
+      ),
     providerRuntimeDownloadsAvailable: () => Boolean(api()),
     applyProviderRuntimeSnapshot,
     refreshProviderRuntimes: () => refreshProviderRuntimes(api()),

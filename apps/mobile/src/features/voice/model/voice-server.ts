@@ -11,13 +11,15 @@ import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import {
   decodeVoiceServerWav,
   encodeVoiceServerWav,
-  OPENAI_VOICES,
+  joinSpeechAudio,
+  serverAddressHost,
   shortVoiceServerModel,
   transcriptWithoutPromptEcho,
   VOICE_SERVER_VOICE_PATHS,
-  voiceServerHost,
   voiceServerModelLists,
+  voiceServerSpeechInputs,
   voiceServerVoiceNames,
+  voiceTranscriptionLanguageHint,
   voiceTranscriptionPrompt,
 } from "@openbot/contracts/voice-server";
 import { sourceText } from "@openbot/i18n/source";
@@ -34,6 +36,7 @@ const SPEECH_TIMEOUT_MS = 120_000;
 const LIST_BODY_LIMIT = 1024 * 1024;
 const SPEECH_BODY_LIMIT = 32 * 1024 * 1024;
 const VOICE_SERVER_CAPTURE_RATE = 16_000;
+const IOS_PLAIN_HTTP_REFUSAL = "App Transport Security";
 
 const SERVER_KEY = "openbot.mobile.voice-server.v1";
 const API_KEY_KEY = "openbot.mobile.voice-server-key.v1";
@@ -152,7 +155,7 @@ async function exchange<T extends string | Uint8Array>(
   signal?: AbortSignal,
   refused?: (status: number) => string | null,
 ): Promise<T> {
-  const host = voiceServerHost(target.address);
+  const host = serverAddressHost(target.address);
   let url: URL;
   try {
     url = new URL(target.address);
@@ -175,6 +178,7 @@ async function exchange<T extends string | Uint8Array>(
       ),
     );
   signal?.addEventListener("abort", abort);
+  if (signal?.aborted) abort();
   try {
     const headers: Record<string, string> = { Accept: "*/*" };
     if (init.contentType) headers["Content-Type"] = init.contentType;
@@ -190,6 +194,8 @@ async function exchange<T extends string | Uint8Array>(
       });
     } catch (error) {
       if (signal?.aborted) throw error;
+      if (error instanceof Error && error.message.includes(IOS_PLAIN_HTTP_REFUSAL))
+        throw new VoiceServerError("address", sourceText("error.voice.server.httpsRequired", { host }));
       throw unreachable();
     }
     const explained = response.ok ? null : (refused?.(response.status) ?? null);
@@ -224,7 +230,7 @@ async function exchange<T extends string | Uint8Array>(
 function invalidAnswer(target: Target): VoiceServerError {
   return new VoiceServerError(
     "address",
-    sourceText("error.voice.server.invalidAnswer", { host: voiceServerHost(target.address) }),
+    sourceText("error.voice.server.invalidAnswer", { host: serverAddressHost(target.address) }),
   );
 }
 
@@ -252,7 +258,7 @@ async function listVoices(target: Target): Promise<string[]> {
       if (voices.length > 0) return voices;
     } catch {}
   }
-  return [...OPENAI_VOICES];
+  return [];
 }
 
 export async function probeVoiceServer(address: string, apiKey: string | null): Promise<VoiceServerModels> {
@@ -262,13 +268,13 @@ export async function probeVoiceServer(address: string, apiKey: string | null): 
     await exchange(target, "models", { method: "GET" }, PROBE_TIMEOUT_MS, LIST_BODY_LIMIT, asText),
     voiceServerModelLists,
   );
-  if (!lists)
-    throw new VoiceServerError(
-      "address",
-      sourceText("error.provider.discoveryInvalid", { host: voiceServerHost(address) }),
-    );
-  const voices = lists.speech.length > 0 ? await listVoices(target) : [];
-  return { ...lists, voices };
+  const host = serverAddressHost(address);
+  if (!lists) throw new VoiceServerError("address", sourceText("error.provider.discoveryInvalid", { host }));
+  const { transcription, speech, other } = lists;
+  if (transcription.length + speech.length + other.length === 0)
+    throw new VoiceServerError("address", sourceText("error.voice.server.noModels", { host }));
+  const voices = speech.length + other.length > 0 ? await listVoices(target) : [];
+  return { transcription, speech, other, voices };
 }
 
 async function savedTarget(): Promise<{ server: VoiceServer; target: Target }> {
@@ -292,7 +298,7 @@ export async function transcribeWithVoiceServer(
     form.append("file", file, "audio.wav");
     form.append("model", model);
     form.append("response_format", "json");
-    if (language) form.append("language", language);
+    if (language) form.append(...voiceTranscriptionLanguageHint(model, language));
     const prompt = voiceTranscriptionPrompt(model, language);
     if (prompt) form.append("prompt", prompt);
     return readJson(
@@ -308,7 +314,7 @@ export async function transcribeWithVoiceServer(
         (status) =>
           status === 404
             ? sourceText("error.voice.server.modelUnsupported", {
-                host: voiceServerHost(target.address),
+                host: serverAddressHost(target.address),
                 model: shortVoiceServerModel(model),
               })
             : null,
@@ -331,24 +337,38 @@ export async function voiceServerSpeech(text: string, signal: AbortSignal, voice
   const chosen = voice ?? server.routes.voice;
   if (!speech || !speechModel || !chosen)
     throw new VoiceServerError("address", sourceText("error.voice.server.routeOff"));
-  const wav = await exchange(
-    target,
-    "audio/speech",
-    {
-      method: "POST",
-      contentType: "application/json",
-      body: JSON.stringify({ model: speechModel, input: text, voice: chosen, response_format: "wav" }),
-    },
-    SPEECH_TIMEOUT_MS,
-    SPEECH_BODY_LIMIT,
-    asBytes,
-    signal,
-  );
-  const audio = decodeVoiceServerWav(wav);
-  if (!audio)
-    throw new VoiceServerError(
+  const invalidAudio = () =>
+    new VoiceServerError(
       "address",
-      sourceText("error.voice.server.invalidAudio", { host: voiceServerHost(server.address) }),
+      sourceText("error.voice.server.invalidAudio", { host: serverAddressHost(server.address) }),
     );
+  const parts: SpeechAudio[] = [];
+  for (const input of voiceServerSpeechInputs(speechModel, text)) {
+    const wav = await exchange(
+      target,
+      "audio/speech",
+      {
+        method: "POST",
+        contentType: "application/json",
+        body: JSON.stringify({ model: speechModel, input, voice: chosen, response_format: "wav" }),
+      },
+      SPEECH_TIMEOUT_MS,
+      SPEECH_BODY_LIMIT,
+      asBytes,
+      signal,
+      (status) =>
+        status === 404
+          ? sourceText("error.voice.server.speechModelUnsupported", {
+              host: serverAddressHost(server.address),
+              model: shortVoiceServerModel(speechModel),
+            })
+          : null,
+    );
+    const part = decodeVoiceServerWav(wav);
+    if (!part) throw invalidAudio();
+    parts.push(part);
+  }
+  const audio = joinSpeechAudio(parts);
+  if (!audio) throw invalidAudio();
   return audio;
 }

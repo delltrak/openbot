@@ -1,13 +1,19 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isBoolean, isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
 import { Effect, Result } from "effect";
-import { forgetWindowsLookups, resolvePiCli, windowsLauncherScriptTarget } from "../src/backend/cli";
+import {
+  chooseInstalledFirst,
+  forgetWindowsLookups,
+  resolveOpencodeCli,
+  resolvePiCli,
+  windowsLauncherScriptTarget,
+} from "../src/backend/cli";
 import type { ProcessLaunch } from "../src/backend/process-launch";
-import { launchedProcessOutput } from "../src/backend/process-launch-output";
+import { type LaunchedProcessOutputOptions, launchedProcessOutput } from "../src/backend/process-launch-output";
 
 const execFileAsync = promisify(execFile);
 const MISSING_PROGRAM = "/openbot-missing/program";
@@ -45,23 +51,28 @@ interface LauncherScriptReport {
   execFile: LauncherScriptSource;
 }
 
+interface StdinScriptSource {
+  workingVersion: string | null;
+  waitingChoice: string | null;
+}
+
+interface StdinScriptReport {
+  launcher: StdinScriptSource;
+  fallback: StdinScriptSource;
+}
+
 export interface OutputReport {
   launcher: OutputCases;
   fallback: OutputCases;
   execFile: OutputCases;
   launcherScript: LauncherScriptReport | null;
+  stdinScript: StdinScriptReport | null;
 }
 
-interface CaseInput {
-  command: string;
-  args: readonly string[];
-  env: NodeJS.ProcessEnv;
-  timeoutMs?: number;
-  maxBuffer?: number;
-  windowsVerbatimArguments?: boolean;
-}
-
-function nodeProgram(source: string, extra: Partial<CaseInput> = {}): CaseInput {
+export function nodeProgram(
+  source: string,
+  extra: Partial<LaunchedProcessOutputOptions> = {},
+): LaunchedProcessOutputOptions {
   return {
     command: process.execPath,
     args: ["-e", source],
@@ -72,7 +83,7 @@ function nodeProgram(source: string, extra: Partial<CaseInput> = {}): CaseInput 
 
 const CASE_NAMES = ["success", "exitFailure", "timeout", "missing", "maxBuffer"] as const;
 
-const CASES: Record<keyof OutputCases, CaseInput> = {
+const CASES: Record<keyof OutputCases, LaunchedProcessOutputOptions> = {
   success: nodeProgram("process.stdout.write('version 1.2.3\\n'); process.stderr.write('note');"),
   exitFailure: nodeProgram("process.stdout.write('partial'); process.stderr.write('bad input'); process.exit(5);"),
   timeout: nodeProgram("setInterval(() => {}, 1000);", { timeoutMs: TIMEOUT_MS }),
@@ -114,12 +125,12 @@ function failureCase(error: unknown): OutputCase {
   };
 }
 
-async function launchedCase(launch: ProcessLaunch, input: CaseInput): Promise<OutputCase> {
+async function launchedCase(launch: ProcessLaunch, input: LaunchedProcessOutputOptions): Promise<OutputCase> {
   const result = await Effect.runPromise(Effect.result(launchedProcessOutput(launch, input)));
   return Result.isSuccess(result) ? successCase(result.success) : failureCase(result.failure.cause);
 }
 
-async function execFileCase(input: CaseInput): Promise<OutputCase> {
+async function execFileCase(input: LaunchedProcessOutputOptions): Promise<OutputCase> {
   try {
     return successCase(
       await execFileAsync(input.command, input.args, {
@@ -136,7 +147,7 @@ async function execFileCase(input: CaseInput): Promise<OutputCase> {
   }
 }
 
-async function runCases(run: (input: CaseInput) => Promise<OutputCase>): Promise<OutputCases> {
+async function runCases(run: (input: LaunchedProcessOutputOptions) => Promise<OutputCase>): Promise<OutputCases> {
   return {
     success: await run(CASES.success),
     exitFailure: await run(CASES.exitFailure),
@@ -156,7 +167,7 @@ async function cliVersion(script: string, launch: ProcessLaunch | undefined): Pr
 
 async function launcherScriptSource(
   script: string,
-  run: (input: CaseInput) => Promise<OutputCase>,
+  run: (input: LaunchedProcessOutputOptions) => Promise<OutputCase>,
   launch: ProcessLaunch | undefined,
 ): Promise<LauncherScriptSource> {
   return {
@@ -184,12 +195,64 @@ async function runLauncherScriptCases(
   }
 }
 
+async function writeOpencodeScript(folder: string, body: string): Promise<string> {
+  await mkdir(folder, { recursive: true });
+  const script = join(folder, "opencode.cmd");
+  await writeFile(script, `@echo off\r\n${body}echo opencode ${LAUNCHER_SCRIPT_VERSION}\r\n`);
+  return script;
+}
+
+async function stdinScriptSource(folder: string, launch: ProcessLaunch): Promise<StdinScriptSource> {
+  forgetWindowsLookups();
+  const working = await writeOpencodeScript(join(folder, "working"), "");
+  const waiting = await writeOpencodeScript(join(folder, "waiting"), "more >nul\r\n");
+  const managed = await writeOpencodeScript(join(folder, "managed"), "");
+  const read = await Effect.runPromise(
+    Effect.result(resolveOpencodeCli({ systemCandidates: [working], bundledExecutable: null, launchProcess: launch })),
+  );
+  const choice = await Effect.runPromise(
+    Effect.result(
+      chooseInstalledFirst(
+        (input) =>
+          resolveOpencodeCli({
+            systemCandidates: [waiting],
+            bundledExecutable: input.bundledExecutable ?? null,
+            launchProcess: launch,
+          }),
+        managed,
+        true,
+      ),
+    ),
+  );
+  return {
+    workingVersion: Result.isSuccess(read) ? read.success.version : null,
+    waitingChoice: Result.isSuccess(choice) ? (choice.success.cli.source ?? null) : null,
+  };
+}
+
+async function runStdinScriptCases(
+  launch: ProcessLaunch,
+  fallbackLaunch: ProcessLaunch,
+): Promise<StdinScriptReport | null> {
+  if (process.platform !== "win32") return null;
+  const folder = await mkdtemp(join(tmpdir(), "openbot stdin script "));
+  try {
+    return {
+      launcher: await stdinScriptSource(join(folder, "launcher"), launch),
+      fallback: await stdinScriptSource(join(folder, "fallback"), fallbackLaunch),
+    };
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 export async function runOutputCases(launch: ProcessLaunch, fallbackLaunch: ProcessLaunch): Promise<OutputReport> {
   return {
     launcher: await runCases((input) => launchedCase(launch, input)),
     fallback: await runCases((input) => launchedCase(fallbackLaunch, input)),
     execFile: await runCases(execFileCase),
     launcherScript: await runLauncherScriptCases(launch, fallbackLaunch),
+    stdinScript: await runStdinScriptCases(launch, fallbackLaunch),
   };
 }
 
@@ -239,6 +302,23 @@ export function outputChecks(report: OutputReport): Array<[string, boolean, stri
         scripts[source].cliVersion === LAUNCHER_SCRIPT_VERSION,
         [],
       ]);
+    }
+  }
+  const stdinScripts = report.stdinScript;
+  if (stdinScripts) {
+    for (const source of ["launcher", "fallback"] as const) {
+      checks.push(
+        [
+          `the OpenCode version read (${source}) reads an opencode.cmd`,
+          stdinScripts[source].workingVersion === LAUNCHER_SCRIPT_VERSION,
+          [],
+        ],
+        [
+          `OpenBot's OpenCode runs (${source}) when the installed opencode.cmd waits for its input to end`,
+          stdinScripts[source].waitingChoice === "managed",
+          [`chosen: ${String(stdinScripts[source].waitingChoice)}`],
+        ],
+      );
     }
   }
   const { launcher } = report;

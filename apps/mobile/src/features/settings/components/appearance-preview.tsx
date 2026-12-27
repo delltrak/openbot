@@ -1,25 +1,28 @@
 import { useIsFocused } from "expo-router";
 import { Typography } from "heroui-native";
-import { useThemeColor } from "heroui-native/hooks";
 import type { ComponentType } from "react";
 import { View } from "react-native";
 import { useCSSVariable, useUniwind } from "uniwind";
-import { ChatBackdropLayer, useChatBackdropBase } from "@/features/chat/components/chat-backdrop-layer";
+import {
+  ChatBackdropLayer,
+  useBackdropReplyFill,
+  useChatBackdropBase,
+  useChatScreenBackground,
+} from "@/features/chat/components/chat-backdrop-layer";
 import { readableOn } from "@/features/onboarding/model/onboarding-colors";
 import { useChatBackdrop } from "@/features/settings/model/chat-backdrop";
-import { useChatBackgroundColor } from "@/features/settings/model/chat-background";
 import {
   useMemoryChangesDisplayPreference,
   useThinkingDisplayPreference,
 } from "@/features/settings/model/chat-details";
 import {
-  mixColor,
   PLAIN_BUBBLE_SHARE,
   tintedMessageColor,
   useCustomMessageColor,
   useMessageColor,
 } from "@/features/settings/model/message-color";
 import { useRoutineCollapsePreference } from "@/features/settings/model/routine-collapse";
+import { mixColor } from "@/shared/lib/mix-color";
 import { useText } from "@/shared/lib/text";
 import { Bookmark, Brain, Repeat } from "@/shared/ui/icons";
 
@@ -67,12 +70,11 @@ export function AppearancePreview() {
   const surface = String(surfaceColor);
   const control = String(controlColor);
   const muted = String(mutedColor);
-  const background = String(useThemeColor("background"));
   const backdropBase = useChatBackdropBase();
-  const chatBackground = useChatBackgroundColor();
-  const base = backdropBase ?? chatBackground ?? background;
+  const base = useChatScreenBackground();
   const plain =
     seeThrough && backdropBase !== null ? `${control}99` : (mixColor(base, control, PLAIN_BUBBLE_SHARE) ?? control);
+  const reply = useBackdropReplyFill() ?? plain;
   const solid = pageColor ?? (mode === "custom" ? customColor : SAMPLE_AGENT_COLOR);
   const bubble = mode === "none" ? plain : style === "tint" ? tintedMessageColor(solid, surface, dark) : solid;
   return (
@@ -95,7 +97,7 @@ export function AppearancePreview() {
         {thinking ? (
           <DetailRow icon={Brain} label={t("mobile.settings.appearance.preview.thinking")} color={muted} />
         ) : null}
-        <View className="max-w-[85%] self-start rounded-2xl px-3 py-2" style={{ backgroundColor: plain }}>
+        <View className="max-w-[85%] self-start rounded-2xl px-3 py-2" style={{ backgroundColor: reply }}>
           <Typography type="body-sm" className="text-foreground">
             {t("mobile.settings.appearance.backdrop.previewAnswer")}
           </Typography>

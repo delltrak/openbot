@@ -8,6 +8,7 @@ import {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { createListeners } from "@/shared/lib/listeners";
 import { END_X } from "@/shared/lib/text-direction";
 
 export type PinChange = "pin" | "unpin";
@@ -20,12 +21,12 @@ const POP_SPRING = { damping: 14, stiffness: 260, mass: 0.9, reduceMotion: Reduc
 
 const motions = new Map<string, PinChange>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
-const listeners = new Set<() => void>();
+const { subscribe, notify } = createListeners();
 const movingOnUi = makeMutable<Record<string, PinChange>>({});
 
 function publish(): void {
   movingOnUi.set(Object.fromEntries(motions));
-  for (const listener of listeners) listener();
+  notify();
 }
 
 export function isPinMotionRunning(chatId: string): boolean {
@@ -50,32 +51,19 @@ export function clearPinMotion(chatId: string): void {
   if (motions.delete(chatId)) publish();
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
 export function usePinMotion(chatId: string): PinChange | null {
   const read = useCallback(() => motions.get(chatId) ?? null, [chatId]);
   return useSyncExternalStore(subscribe, read);
 }
 
-export function pinnedTileEntering(chatId: string) {
-  return (): LayoutAnimation => {
-    "worklet";
-    if (movingOnUi.get()[chatId] === "pin") {
-      return {
-        initialValues: { opacity: 0, transform: [{ scale: 0.5 }] },
-        animations: {
-          opacity: withTiming(1, { duration: 120, reduceMotion: ReduceMotion.System }),
-          transform: [{ scale: withSpring(1, POP_SPRING) }],
-        },
-      };
-    }
-    return {
-      initialValues: { opacity: 0 },
-      animations: { opacity: withTiming(1, { duration: 180, easing: EASE_OUT, reduceMotion: ReduceMotion.System }) },
-    };
+export function pinnedTileEntering(): LayoutAnimation {
+  "worklet";
+  return {
+    initialValues: { opacity: 0, transform: [{ scale: 0.5 }] },
+    animations: {
+      opacity: withTiming(1, { duration: 120, reduceMotion: ReduceMotion.System }),
+      transform: [{ scale: withSpring(1, POP_SPRING) }],
+    },
   };
 }
 

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isRecord } from "../../../src/backend/protocol";
-import { type AcpError, type AcpRequest, logEntry, serveFakeAcpAgent } from "../acp-agent";
+import { type AcpError, type AcpPeer, type AcpRequest, logEntry, serveFakeAcpAgent } from "../acp-agent";
 
 interface StoredSession {
   sessionId: string;
@@ -14,6 +14,8 @@ const state = process.env.FAKE_STATE ?? "";
 const sessionsFile = join(state, "sessions.json");
 const migrateSkipFile = join(state, "migrate-skip.json");
 const refuseResumeFile = join(state, "refuse-resume.json");
+const renewedSignInFile = join(state, "renewed-sign-in.json");
+const RENEWAL_REQUEST_MS = 150;
 const MODEL = "kimi-for-coding";
 const KIMI_CODE_SESSION = /^(?:session|ses)_/u;
 
@@ -49,6 +51,19 @@ function kimiCodeCredentialsSaved(): boolean {
   return existsSync(join(process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code"), "credentials", "kimi-code.json"));
 }
 
+function readRenewal(value: unknown): { path: string; text: string } | null {
+  return isRecord(value) && typeof value.path === "string" && typeof value.text === "string"
+    ? { path: value.path, text: value.text }
+    : null;
+}
+
+function renewSignIn(): void {
+  if (!kimiCode || !existsSync(renewedSignInFile)) return;
+  const renewal = readRenewal(JSON.parse(readFileSync(renewedSignInFile, "utf8")));
+  if (!renewal) process.exit(1);
+  setTimeout(() => writeFileSync(renewal.path, renewal.text), RENEWAL_REQUEST_MS);
+}
+
 function migrate(): void {
   const skip = new Set(readJsonArray(migrateSkipFile).filter((value) => typeof value === "string"));
   const known = sessions();
@@ -71,11 +86,12 @@ function models() {
   return { availableModels: [{ modelId: MODEL, name: "Kimi for Coding" }], currentModelId: MODEL };
 }
 
-function restore(request: AcpRequest, reply: (result: unknown) => void, fail: (error: AcpError) => void): void {
+function restore(request: AcpRequest, peer: AcpPeer): void {
   const sessionId = request.params.sessionId ?? "";
   const refused = readJsonArray(refuseResumeFile).includes(sessionId);
-  if (!refused && visibleSessions().some((session) => session.sessionId === sessionId)) reply({ models: models() });
-  else fail(unknownSession(sessionId));
+  if (!refused && visibleSessions().some((session) => session.sessionId === sessionId))
+    peer.reply(request, { models: models() });
+  else peer.fail(request, unknownSession(sessionId));
 }
 
 function promptText(request: AcpRequest): string {
@@ -100,11 +116,11 @@ if (args[0] === "migrate") {
   process.exit(0);
 }
 
-logEntry({ event: "acp", version, kimiCodeCredentials: kimiCodeCredentialsSaved() });
+logEntry({ event: "acp", version, pid: process.pid, kimiCodeCredentials: kimiCodeCredentialsSaved() });
 
 serveFakeAcpAgent(
   {
-    initialize: (request, peer) =>
+    initialize: (request, peer) => {
       peer.reply(request, {
         protocolVersion: 1,
         agentInfo: { name: kimiCode ? "Kimi Code CLI" : "Kimi CLI", version },
@@ -116,25 +132,17 @@ serveFakeAcpAgent(
           mcpCapabilities: { http: true, sse: true },
         },
         authMethods: [],
-      }),
+      });
+      renewSignIn();
+    },
     logout: (request, peer) => peer.reply(request, {}),
     "session/new": (request, peer) => {
       const sessionId = kimiCode ? `session_${randomUUID()}` : randomUUID();
       saveSessions([...sessions(), { sessionId, cwd: request.params.cwd ?? "" }]);
       peer.reply(request, { sessionId, models: models() });
     },
-    "session/load": (request, peer) =>
-      restore(
-        request,
-        (result) => peer.reply(request, result),
-        (error) => peer.fail(request, error),
-      ),
-    "session/resume": (request, peer) =>
-      restore(
-        request,
-        (result) => peer.reply(request, result),
-        (error) => peer.fail(request, error),
-      ),
+    "session/load": restore,
+    "session/resume": restore,
     "session/list": (request, peer) =>
       peer.reply(request, {
         sessions: visibleSessions()

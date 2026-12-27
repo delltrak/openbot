@@ -1,5 +1,6 @@
 import { isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
 import { useSyncExternalStore } from "react";
+import { createListeners } from "@/shared/lib/listeners";
 
 export interface RemoteDesktopStats {
   width: number | null;
@@ -26,16 +27,7 @@ interface Totals {
 let current: RemoteDesktopStats | null = null;
 let previous: Totals | null = null;
 let open = false;
-const listeners = new Set<() => void>();
-
-function notify() {
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const { subscribe, notify } = createListeners();
 
 function numberAt(record: unknown, key: string): number | null {
   if (!isDynamicRecord(record)) return null;
@@ -48,8 +40,9 @@ function perFrame(total: number | null, before: number | null, seconds: number, 
   return ((total - before) * 1000) / (fps * seconds);
 }
 
-export function receiveRemoteDesktopStats(value: unknown, now = Date.now()): void {
+export function receiveRemoteDesktopStats(value: unknown): void {
   if (!open || !isDynamicRecord(value)) return;
+  const now = Date.now();
   const transport = value.transport;
   const fps = numberAt(transport, "webrtcFps");
   const decode = numberAt(transport, "webrtcTotalDecodeTimeMs");

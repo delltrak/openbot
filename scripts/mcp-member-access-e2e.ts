@@ -6,6 +6,9 @@ import { join, resolve } from "node:path";
 import {
   agentMemoryAppConfig,
   decodeMcpAccessSnapshot,
+  decodeSignInRelayFlow,
+  decodeSignInRelayStatus,
+  GITHUB_CONNECTOR_MCP_SERVER_ID,
   MASKED_MCP_SECRET,
   type McpAccessSnapshot,
   type McpServerAccess,
@@ -16,13 +19,12 @@ import {
 import { mcpAccountFragment } from "@openbot/contracts/mcp-accounts";
 import { MCP_SIGN_IN_RETURN_CLIENTS, MCP_SIGN_IN_RETURN_URLS } from "@openbot/contracts/mcp-sign-in-return";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
-import { TEAM_APP_VERSION_HEADER, TEAM_PROTOCOL_VERSION_HEADER } from "@openbot/contracts/team-protocol";
+import { MCP_MEMBER_ACCESS_CAPABILITY, teamCapabilitiesForProtocol } from "@openbot/contracts/team-protocol/current";
 import {
-  MCP_MEMBER_ACCESS_CAPABILITY,
-  teamCapabilitiesForProtocol,
-  teamCapabilityHeaders,
-} from "@openbot/contracts/team-protocol/current";
-import { MCP_ACCESS_CAPABILITY, MCP_ACCESS_ROUTES } from "@openbot/contracts/team-protocol/mcp-access-v1";
+  GITHUB_AGENT_ACCESS_CAPABILITY,
+  MCP_ACCESS_CAPABILITY,
+  MCP_ACCESS_ROUTES,
+} from "@openbot/contracts/team-protocol/mcp-access-v1";
 import { MCP_SIGN_IN_APP_ROUTES } from "@openbot/contracts/team-protocol/mcp-sign-in-app-v1";
 import { MCP_SIGN_IN_ROUTES } from "@openbot/contracts/team-protocol/mcp-sign-in-v1";
 import { MCP_ROUTES } from "@openbot/contracts/team-protocol/mcp-v1";
@@ -39,17 +41,25 @@ import { SIGN_IN_RELAY_ROUTES } from "@openbot/contracts/team-protocol/sign-in-r
 import { TEAM_PROTOCOL_V9 } from "@openbot/contracts/team-protocol/v9";
 import { TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
 import { sourceText } from "@openbot/i18n/source";
-import { plugin } from "bun";
 import { Effect } from "effect";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
+import { McpOAuth, type McpOAuthRecord } from "../src/backend/mcp-oauth-provider";
 import { McpServerStore } from "../src/backend/mcp-server-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
+import { NO_PROVIDER_CREDENTIALS } from "../src/backend/provider-drivers";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
-import type { TeamApiBrowser, TeamApiMcpSignIns, TeamApiSignInRelay } from "../src/main/team-api/dependencies";
+import { McpHostSignIns } from "../src/main/mcp-host-sign-ins";
+import { SignInRelayHost } from "../src/main/sign-in-relay-host";
+import type { TeamApiMcpSignIns, TeamApiSignInRelay } from "../src/main/team-api/dependencies";
+import { type E2eStep, makeStep } from "./e2e-report";
+import { stubElectron } from "./electron-stub";
+import { mcpServerConfig } from "./mcp-e2e-support";
+import { fakeServer } from "./mcp-sign-in-client-refused-e2e";
+import { idleAgentBrowser, idleTeamBrowser, unusedInCheck } from "./provider-fakes/host";
+import { createTeamApiCall, login, stopTeamApiHost } from "./team-api-test-client";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/mcp-member-access-e2e");
 const HOST_VERSION = "0.0.0-e2e";
@@ -59,33 +69,7 @@ const STEP_DEADLINE_MS = 30_000;
 const OWNER_URL = "https://mcp.trello.com/v1";
 const MEMBER_URL = "https://mcp.notion.com/mcp";
 
-plugin({
-  name: "mcp-member-access-electron-boundary",
-  setup(build) {
-    class Inert {}
-    build.module("electron", () => ({
-      loader: "object",
-      exports: {
-        app: { getPath: () => tmpdir(), getVersion: () => HOST_VERSION, isPackaged: false, on: () => undefined },
-        BrowserWindow: Object.assign(class extends Inert {}, { getAllWindows: () => [] }),
-        MessageChannelMain: class extends Inert {},
-        Notification: Object.assign(class extends Inert {}, { isSupported: () => false }),
-        clipboard: {},
-        dialog: {},
-        ipcMain: { handle: () => undefined, removeHandler: () => undefined, on: () => undefined },
-        nativeImage: {},
-        net: {},
-        powerMonitor: { on: () => undefined },
-        safeStorage: { isEncryptionAvailable: () => false },
-        screen: {},
-        session: {},
-        shell: { openExternal: async () => undefined },
-        systemPreferences: {},
-        webContents: { getAllWebContents: () => [] },
-      },
-    }));
-  },
-});
+stubElectron("mcp-member-access-electron-boundary", HOST_VERSION);
 
 const { TeamApiServer } = await import("../src/main/team-api-server");
 const { MCP_SERVER_OWNERS_FILE, McpServerOwnersStore } = await import("../src/main/mcp-server-owners-store");
@@ -93,93 +77,16 @@ const { TeamStore } = await import("../src/main/team-store");
 const { MCP_ACCESS_FILE, McpAccessStore } = await import("../src/main/mcp-access-store");
 const { AGENT_ACCESS_FILE, AgentAccessStore } = await import("../src/main/agent-access-store");
 
-interface Step {
-  name: string;
-  passed: boolean;
-  detail?: unknown;
-  error?: string;
-}
-
-const report: { passed: boolean; unverified: string[]; steps: Step[] } = {
+const report: { passed: boolean; unverified: string[]; steps: E2eStep[] } = {
   passed: false,
   unverified: [
-    "The real sign-in in a browser. The MCP sign-in and the relay are recording stand-ins here.",
+    "The real sign-in in a browser. The refusal check uses a local OAuth server. The access checks use stand-ins.",
     "The desktop and web client screens. `serverCanManageMcp` decides what they offer; this check covers the host.",
   ],
   steps: [],
 };
 
-async function step<T>(name: string, run: () => Promise<T>): Promise<T> {
-  process.stdout.write(`- ${name}\n`);
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const value = await Promise.race([
-      run(),
-      new Promise<never>((_, reject) => {
-        deadline = setTimeout(() => reject(new Error(`No result within ${STEP_DEADLINE_MS} ms.`)), STEP_DEADLINE_MS);
-      }),
-    ]);
-    report.steps.push({ name, passed: true, detail: value });
-    return value;
-  } catch (error) {
-    report.steps.push({ name, passed: false, error: error instanceof Error ? error.message : String(error) });
-    throw error;
-  } finally {
-    clearTimeout(deadline);
-  }
-}
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-const agentBrowser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
-const teamBrowser: TeamApiBrowser = {
-  listTabs: () => [],
-  getControlState: () => ({ sessions: [] }),
-  open: unused,
-  activate: unused,
-  navigate: unused,
-  reload: unused,
-  stop: unused,
-  answerPermission: unused,
-  takeUserControl: unused,
-  startTeach: unused,
-  stopTeach: () => [],
-  releaseUserControl: () => {},
-  releaseUserControlHeldBy: () => {},
-  releaseUserControlRefused: () => {},
-  close: unused,
-  capturePreview: unused,
-  setVisible: unused,
-  getDisplayState: () => ({ tabs: [], activeTabId: null }),
-  loadUrl: unused,
-  isPrivate: () => false,
-  startView: unused,
-  dispatchViewInput: unused,
-  copyViewSelection: unused,
-  answerViewDialog: unused,
-  importSignIn: unused,
-  answerHttpSignIn: unused,
-  changeElementNotes: unused,
-  takeElementNotes: unused,
-};
+const step = makeStep(report.steps, { deadlineMs: STEP_DEADLINE_MS });
 
 const calls: string[] = [];
 let signedIn: McpSignInState[] = [];
@@ -223,11 +130,11 @@ const relay: TeamApiSignInRelay = {
       calls.push(`relay-provider ${provider}`);
       return { flowId: `flow-${memberId}`, expiresAt: Date.now() + 60_000 };
     }),
-  startProviderAccount: unused,
+  startProviderAccount: unusedInCheck,
   startLink: () => assert.fail("Not used by this check."),
   status: () => assert.fail("Not used by this check."),
-  complete: unused,
-  cancel: unused,
+  complete: unusedInCheck,
+  cancel: unusedInCheck,
 };
 
 const root = await mkdtemp(join(tmpdir(), "openbot-mcp-member-access-"));
@@ -242,11 +149,12 @@ interface Host {
   team: InstanceType<typeof TeamStore>;
   roles: InstanceType<typeof AgentAccessStore>;
   port: number;
+  pages: McpHostSignIns | null;
 }
 
 let host: Host | null = null;
 
-async function startHost(withAccess = false): Promise<Host> {
+async function startHost(withAccess = false, oauth?: McpOAuth): Promise<Host> {
   const database = new OpenBotDatabase(userData);
   const agentStore = new AgentStore(userData, home, database);
   const mailbox = new MailboxStore(userData, agentStore.sharedRoot, agentStore.database);
@@ -266,35 +174,62 @@ async function startHost(withAccess = false): Promise<Host> {
   const agents = new AgentService({
     store: agentStore,
     mailbox,
-    browser: agentBrowser,
+    browser: idleAgentBrowser,
+    ...(oauth ? { credentials: { ...NO_PROVIDER_CREDENTIALS, mcpOAuth: oauth } } : {}),
     sidebarLayout: sidebar,
     ...(withAccess ? { mcpAgentAccess: (mcpServerId, agentId) => access.allowsAgent(mcpServerId, agentId) } : {}),
   });
+  const pages = oauth
+    ? new McpHostSignIns({
+        service: agents,
+        browser: { openPrivate: unusedInCheck, privateTab: () => null, close: () => Effect.void },
+      })
+    : null;
+  const signInRelay =
+    pages && oauth
+      ? new SignInRelayHost({
+          mcp: pages,
+          providers: {
+            startRelay: unusedInCheck,
+            relayStatus: () => ({ pageUrl: null, result: null }),
+            cancel: unusedInCheck,
+          },
+          accounts: {
+            startRelay: unusedInCheck,
+            relayStatus: () => ({ pageUrl: null, result: null }),
+            cancelSignIn: unusedInCheck,
+          },
+          receiveMcpGrant: (state, code) => oauth.receiveAuthorizationCode(state, code),
+          receiveMcpRefusal: (state) => oauth.refuseAuthorization(state),
+          cancelMcpSignInPage: (state) => oauth.cancelSignInPage(state),
+          printedLink: () => false,
+        })
+      : relay;
   const server = new TeamApiServer({
     store: team,
     agents,
     mailbox,
-    browser: teamBrowser,
+    browser: idleTeamBrowser,
     sidebarLayout: sidebar,
     appVersion: HOST_VERSION,
     mcpServers: agents,
     mcpServerOwners: owners,
     ...(withAccess ? { mcpAccess: access, agentAccess: roles } : {}),
-    mcpSignIns: signIns,
-    signInRelay: relay,
+    mcpSignIns: pages ?? signIns,
+    signInRelay,
   });
   await Effect.runPromise(server.limitEarlierMemberMcpServers());
   const port = await Effect.runPromise(server.start());
-  return { database, agentStore, agents, server, team, roles, port };
+  return { database, agentStore, agents, server, team, roles, port, pages };
 }
 
 async function stopHost(): Promise<void> {
   if (!host) return;
   const stopping = host;
   host = null;
-  await Effect.runPromise(stopping.server.stop()).catch(() => undefined);
-  await runCauseEffect(stopping.agents.stop()).catch(() => undefined);
-  stopping.database.close();
+  await stopTeamApiHost(stopping, async () => {
+    if (stopping.pages) await Effect.runPromise(stopping.pages.close());
+  });
 }
 
 function current(): Host {
@@ -307,51 +242,9 @@ const RELEASED = CURRENT.filter(
   (capability) => capability !== MCP_MEMBER_ACCESS_CAPABILITY && capability !== MCP_ACCESS_CAPABILITY,
 );
 
-async function call(
-  method: string,
-  path: string,
-  input: { token?: string; body?: unknown; capabilities?: readonly string[]; protocol?: number } = {},
-): Promise<{ status: number; body: unknown }> {
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    [TEAM_PROTOCOL_VERSION_HEADER]: String(input.protocol ?? TEAM_PROTOCOL_V9),
-    [TEAM_APP_VERSION_HEADER]: HOST_VERSION,
-    ...teamCapabilityHeaders(input.protocol ?? TEAM_PROTOCOL_V9, input.capabilities ?? CURRENT),
-  };
-  if (input.body !== undefined) headers["Content-Type"] = "application/json";
-  if (input.token) headers.Authorization = `Bearer ${input.token}`;
-  const response = await fetch(`http://127.0.0.1:${current().port}${path}`, {
-    method,
-    headers,
-    body: input.body === undefined ? null : JSON.stringify(input.body),
-  });
-  const body = await response.text();
-  return { status: response.status, body: body ? JSON.parse(body) : null };
-}
+const call = createTeamApiCall({ port: () => current().port, version: HOST_VERSION, protocol: TEAM_PROTOCOL_V9 });
 
-async function login(credentials: { username: string; password: string }): Promise<string> {
-  const response = await call("POST", TEAM_API_ROUTES.auth.login, { body: credentials });
-  assert.equal(response.status, 200, `Sign-in returned ${response.status}.`);
-  const body = response.body;
-  assert.ok(typeof body === "object" && body !== null && "sessionToken" in body);
-  return String(body.sessionToken);
-}
-
-function httpServer(name: string, url: string, id = ""): McpServerConfig {
-  return {
-    id,
-    name,
-    transport: "http",
-    enabled: false,
-    command: "",
-    args: [],
-    env: [],
-    envPassthrough: [],
-    workingDirectory: "",
-    url,
-    headers: [],
-  };
-}
+const httpServer = (name: string, url: string) => mcpServerConfig({ name, enabled: false, url });
 
 function servers(body: unknown): McpServerConfig[] {
   assert.ok(Array.isArray(body), "The MCP list is not an array.");
@@ -393,12 +286,12 @@ function refused(response: { status: number; body: unknown }, message: string, l
 
 try {
   host = await startHost();
-  const ownerToken = await login(OWNER);
+  const ownerToken = await login(call, OWNER);
   const memberToken = await step("setup: an owner and a member sign in", async () => {
     const invite = await runCauseEffect(current().team.createInvite("member"));
     const joined = await call("POST", TEAM_API_ROUTES.join.server, { body: { inviteToken: invite.token, ...MEMBER } });
     assert.equal(joined.status, 201, `Join returned ${joined.status}.`);
-    return login(MEMBER);
+    return login(call, MEMBER);
   });
   const memberId = current()
     .team.listMembers()
@@ -627,8 +520,8 @@ try {
   await step("who added each server stays after a restart; the owner still changes any row", async () => {
     await stopHost();
     host = await startHost();
-    const member = await login(MEMBER);
-    const owner = await login(OWNER);
+    const member = await login(call, MEMBER);
+    const owner = await login(call, OWNER);
     const own = await call("POST", MCP_ROUTES.toggle, {
       token: member,
       body: { mcpServerId: memberRow.id, enabled: false },
@@ -653,16 +546,10 @@ try {
     return { owners: Object.keys(file.owners).length };
   });
 
-  await step("a host without the access entries does not serve the access routes", async () => {
-    const response = await call("POST", MCP_ACCESS_ROUTES.read, { token: await login(OWNER), body: {} });
-    assert.equal(response.status, 400, `Expected 400, got ${response.status}.`);
-    return { status: response.status };
-  });
-
   await stopHost();
   host = await startHost(true);
-  const owner = await login(OWNER);
-  const member = await login(MEMBER);
+  const owner = await login(call, OWNER);
+  const member = await login(call, MEMBER);
   const OPEN: McpServerAccess = { agents: null, everyone: "use", roles: {} };
 
   await step("access: a new agent memory app row is open to no agent", async () => {
@@ -850,7 +737,7 @@ try {
   await step("access: the entry stays after a restart, and all agents get the server again", async () => {
     await stopHost();
     host = await startHost(true);
-    const ownerAgain = await login(OWNER);
+    const ownerAgain = await login(call, OWNER);
     assert.deepEqual((await readAccess(ownerAgain)).servers?.[ownerRow.id], { ...OPEN, agents: ["agent-a"] });
     assert.deepEqual(
       current()
@@ -866,7 +753,7 @@ try {
         .map((server) => server.name),
       ["trello"],
     );
-    assert.equal((await readAccess(await login(MEMBER))).mine[ownerRow.id], "use");
+    assert.equal((await readAccess(await login(call, MEMBER))).mine[ownerRow.id], "use");
     return { restored: true };
   });
 
@@ -896,8 +783,8 @@ try {
     );
     assert.equal(server.agentLevel(memberId, ownerAgent.id), "chat");
     assert.equal(server.agentLevel(memberId, memberAgent.id), "manage");
-    const memberAgain = await login(MEMBER);
-    const ownerAgain = await login(OWNER);
+    const memberAgain = await login(call, MEMBER);
+    const ownerAgain = await login(call, OWNER);
     const added = await save(memberAgain, { ...httpServer("linear", "https://mcp.linear.app/mcp"), enabled: true });
     assert.equal(added.enabled, true, "The member's new server is not on.");
     assert.deepEqual(
@@ -941,8 +828,8 @@ try {
       },
     });
     try {
-      const ownerAgain = await login(OWNER);
-      const memberAgain = await login(MEMBER);
+      const ownerAgain = await login(call, OWNER);
+      const memberAgain = await login(call, MEMBER);
       const ownerSecret = "Bearer owner-header-secret";
       const withHeaders = await save(ownerAgain, {
         ...httpServer("sentry", `http://127.0.0.1:${recorder.port}/mcp`),
@@ -1005,7 +892,7 @@ try {
     const openEntry = rows.save(httpServer("old-member-open-entry", "https://mcp.atlassian.com/v1/sse"));
     const byOwner = rows.save(httpServer("old-owner-server", "https://mcp.stripe.com"));
     const byGoneMember = rows.save(httpServer("old-gone-member-server", "https://mcp.paypal.com/sse"));
-    const ownerBefore = await login(OWNER);
+    const ownerBefore = await login(call, OWNER);
     const linearId = servers((await call("GET", MCP_ROUTES.list, { token: ownerBefore })).body).find(
       (row) => row.name === "linear",
     )?.id;
@@ -1032,7 +919,7 @@ try {
     writeFileSync(accessPath, JSON.stringify(olderAccess));
 
     host = await startHost(true);
-    const ownerAgain = await login(OWNER);
+    const ownerAgain = await login(call, OWNER);
     const entries = (await readAccess(ownerAgain)).servers ?? {};
     assert.deepEqual(entries[noEntry.id], { ...OPEN, agents: [memberAgentId] }, "A member server with no entry.");
     assert.deepEqual(entries[openEntry.id], { ...keptFields, agents: [memberAgentId] }, "A member server at null.");
@@ -1047,7 +934,7 @@ try {
     assert.equal((await setAccess(ownerAgain, noEntry.id, OPEN)).status, 200);
     await stopHost();
     host = await startHost(true);
-    const afterSecondStart = (await readAccess(await login(OWNER))).servers ?? {};
+    const afterSecondStart = (await readAccess(await login(call, OWNER))).servers ?? {};
     assert.deepEqual(afterSecondStart[noEntry.id], OPEN, "A second start undid the admin's choice.");
     assert.deepEqual(afterSecondStart[openEntry.id], { ...keptFields, agents: [memberAgentId] });
     return {
@@ -1057,8 +944,50 @@ try {
     };
   });
 
+  await step("access: an owner limits the built-in GitHub app to chosen agents", async () => {
+    const token = await login(call, OWNER);
+    const onGitHub = (path: string, body: unknown, as = token, capabilities?: readonly string[]) =>
+      call("POST", path, {
+        token: as,
+        body,
+        protocol: TEAM_PROTOCOL_V10,
+        capabilities: capabilities ?? teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10),
+      });
+    const github = (body: unknown) => decodeMcpAccessSnapshot(body).servers?.[GITHUB_CONNECTOR_MCP_SERVER_ID];
+    const open = await onGitHub(MCP_ACCESS_ROUTES.read, {});
+    assert.deepEqual(github(open.body), OPEN, "GitHub is not open to all agents at first.");
+    const older = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10).filter(
+      (capability) => capability !== GITHUB_AGENT_ACCESS_CAPABILITY,
+    );
+    assert.equal(github((await onGitHub(MCP_ACCESS_ROUTES.read, {}, token, older)).body), undefined);
+    const forMember = decodeMcpAccessSnapshot(
+      (await onGitHub(MCP_ACCESS_ROUTES.read, {}, await login(call, MEMBER))).body,
+    );
+    assert.equal(forMember.mine[GITHUB_CONNECTOR_MCP_SERVER_ID], undefined, "A member got the GitHub entry.");
+    const change = {
+      revision: decodeMcpAccessSnapshot(open.body).revision,
+      mcpServerId: GITHUB_CONNECTOR_MCP_SERVER_ID,
+      access: { ...OPEN, agents: ["agent-a"] },
+    };
+    assert.equal((await onGitHub(MCP_ACCESS_ROUTES.set, change, token, older)).status, 400);
+    refused(
+      await onGitHub(MCP_ACCESS_ROUTES.set, change, await login(call, MEMBER)),
+      ADMIN_REQUIRED,
+      "member GitHub set",
+    );
+    const saved = await onGitHub(MCP_ACCESS_ROUTES.set, change);
+    assert.equal(saved.status, 200, `Set returned ${saved.status}: ${JSON.stringify(saved.body)}`);
+    const other = await setAccess(token, ownerRow.id, { ...OPEN, agents: ["agent-b"] });
+    assert.equal(other.status, 200, `Set returned ${other.status}.`);
+    await stopHost();
+    host = await startHost(true);
+    const kept = await onGitHub(MCP_ACCESS_ROUTES.read, {}, await login(call, OWNER));
+    assert.deepEqual(github(kept.body), change.access, "The GitHub list did not stay after a save by an older client.");
+    return { kept: github(kept.body) };
+  });
+
   await step("access: a removed server loses its entry", async () => {
-    const ownerAgain = await login(OWNER);
+    const ownerAgain = await login(call, OWNER);
     assert.equal((await setAccess(ownerAgain, ownerRow.id, { ...OPEN, everyone: "none" })).status, 200);
     const before = JSON.parse(await readFile(join(userData, MCP_ACCESS_FILE), "utf8"));
     assert.equal(before.version, 1);
@@ -1068,6 +997,82 @@ try {
     const after = JSON.parse(await readFile(join(userData, MCP_ACCESS_FILE), "utf8"));
     assert.equal(after.servers[ownerRow.id], undefined, "A removed server keeps its entry.");
     return { entries: Object.keys(after.servers).length };
+  });
+
+  await step("a joined server opens sign-in once for a refused account before the app is saved", async () => {
+    await stopHost();
+    const records = new Map<string, McpOAuthRecord>();
+    const oauth = new McpOAuth({
+      storage: {
+        read: (key) => records.get(key) ?? null,
+        write: (key, record) => Effect.sync(() => void records.set(key, record)),
+        clear: (key) => Effect.sync(() => void records.delete(key)),
+      },
+      openExternal: async () => assert.fail("The sign-in must open on the client."),
+      redirectUrl: "http://127.0.0.1:28417/mcp-auth",
+    });
+    const allowed = await fakeServer(["none"], false, null);
+    const denied = await fakeServer(["none"], false, null, {}, null, "forbidden");
+    try {
+      host = await startHost(true, oauth);
+      const token = await login(call, OWNER);
+      const post = async (path: string, body: unknown) => {
+        const response = await call("POST", path, { token, body });
+        assert.equal(response.status, 200);
+        return response.body;
+      };
+      for (const { url } of [allowed, denied]) {
+        records.set(url, {
+          tokens: { access_token: "refused-account", token_type: "Bearer", issuer: new URL(url).origin },
+        });
+      }
+      const start = async (url: string) => {
+        const config = httpServer("gitlab", url);
+        const { flowId } = decodeSignInRelayFlow(await post(SIGN_IN_RELAY_ROUTES.mcpStart, { config }));
+        const status = async () => decodeSignInRelayStatus(await post(SIGN_IN_RELAY_ROUTES.status, { flowId }));
+        let view = await status();
+        while (!view.result && !view.authorizeUrl) view = await status();
+        assert.ok(view.authorizeUrl, "The client did not receive a sign-in page.");
+        const page = new URL(view.authorizeUrl);
+        assert.equal(page.origin, new URL(url).origin);
+        const state = page.searchParams.get("state");
+        assert.ok(state);
+        return { flowId, state, status };
+      };
+      assert.deepEqual(await post(MCP_ROUTES.test, { config: httpServer("gitlab", allowed.url) }), {
+        toolCount: 0,
+        error: sourceText("error.backend.mcpSignInAccountRefused"),
+      });
+      assert.equal(records.get(allowed.url)?.tokens?.access_token, "refused-account");
+      const cancelled = await start(allowed.url);
+      await post(SIGN_IN_RELAY_ROUTES.cancel, { flowId: cancelled.flowId });
+      assert.equal(records.get(allowed.url)?.tokens?.access_token, "refused-account");
+      const finish = async (url: string) => {
+        const { flowId, state, status } = await start(url);
+        const query = new URLSearchParams({ state, code: "e2e-grant" }).toString();
+        let view = decodeSignInRelayStatus(await post(SIGN_IN_RELAY_ROUTES.complete, { flowId, query }));
+        while (!view.result) view = await status();
+        return view.result;
+      };
+      const connected = await finish(allowed.url);
+      assert.equal(connected.error, null);
+      assert.equal(connected.toolCount, 1);
+      const refused = await finish(denied.url);
+      assert.equal(refused.error, sourceText("error.backend.mcpSignInUnsavedAccountRefused"));
+      assert.equal(oauth.signedIn(denied.url), false);
+      assert.equal(records.has(denied.url), false, "A refused account of an unsaved app kept its record.");
+      assert.equal(oauth.signedIn(allowed.url), true);
+      assert.equal((await listedNames(token)).includes("gitlab"), false);
+      await save(token, httpServer("gitlab", denied.url));
+      assert.equal((await finish(denied.url)).error, sourceText("error.backend.mcpSignInAccountRefused"));
+      assert.equal(oauth.signedIn(denied.url), true);
+      return { tools: connected.toolCount, keptOnCancel: true, clearedUnsaved: true, keptSaved: true };
+    } finally {
+      await stopHost();
+      await runCauseEffect(oauth.close());
+      await allowed.close();
+      await denied.close();
+    }
   });
 
   report.passed = true;

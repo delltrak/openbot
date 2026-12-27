@@ -1,5 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import type {
   CreditMediaGenerationKind,
   CreditMediaJobRequest,
@@ -9,7 +8,12 @@ import type { MediaApprovalChoice, MediaApprovalOffer } from "@openbot/contracts
 import { sourceText } from "@openbot/i18n/source";
 import { Deferred, Effect, Exit, Fiber, Scope } from "effect";
 import { z } from "zod";
-import type { CreditsHoldAnswer, CreditsHoldCall, CreditsHoldWallet } from "../src/backend/agent/attention-registry";
+import {
+  AttentionRegistry,
+  type CreditsHoldAnswer,
+  type CreditsHoldCall,
+  type CreditsHoldWallet,
+} from "../src/backend/agent/attention-registry";
 import {
   CREDIT_MEDIA_TOOL_DEFINITIONS,
   type CreditAsksPerson,
@@ -19,15 +23,21 @@ import {
   CreditMediaToolInputFailed,
   CreditMediaTools,
   DEFAULT_MEDIA_APPROVAL_CREDITS,
+  type StoppedMediaNotMade,
 } from "../src/backend/agent/credit-media-tools";
+import { CodexAppServerClient } from "../src/backend/app-server-client";
+import { claudeAnswerBeforeMs, claudeTimeoutSignal, isClaudeMediaCall } from "../src/backend/claude-client";
 import { OPENBOT_TOOL_DEFINITIONS } from "../src/backend/openbot-tools";
-import type { DynamicToolResult } from "../src/backend/protocol";
+import type { DynamicToolResult, RequestId } from "../src/backend/protocol";
 import {
   type CreditMediaGateway,
   CreditMediaGatewayFailed,
   type CreditMediaUpload,
   CreditMediaWorkflows,
 } from "../src/backend/workflows/credit-media";
+import { creditMediaModel } from "./credit-media-e2e-support";
+import { type E2eCheck, finishChecks, makeRecord } from "./e2e-report";
+import { idleAttentionOptions, writeProviderReport } from "./provider-fakes/host";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/credit-media-agent-tools-e2e");
 const PNG = new Uint8Array([
@@ -36,34 +46,11 @@ const PNG = new Uint8Array([
 ]);
 const MP4 = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
-
-function model(fields: Partial<CreditMediaModel> & Pick<CreditMediaModel, "id" | "kind">): CreditMediaModel {
-  return {
-    name: fields.id,
-    maker: "Maker",
-    variant: null,
-    aspects: ["1:1"],
-    defaultAspect: "1:1",
-    resolutions: [],
-    defaultResolution: null,
-    durations: [],
-    defaultDuration: null,
-    frames: 0,
-    references: 0,
-    audio: false,
-    maxCount: 1,
-    promptRequired: true,
-    prices: [{ resolution: null, unit: fields.kind === "video" ? "second" : "item", credits: 1, silentCredits: null }],
-    ...fields,
-  };
-}
+const checks: E2eCheck[] = [];
+const check = makeRecord(checks);
 
 const MODELS: CreditMediaModel[] = [
-  model({
+  creditMediaModel({
     id: "image-text",
     kind: "image",
     aspects: ["16:9", "1:1", "3:4"],
@@ -75,8 +62,8 @@ const MODELS: CreditMediaModel[] = [
       { resolution: "2K", unit: "item", credits: 3, silentCredits: null },
     ],
   }),
-  model({ id: "image-edit", kind: "image", variant: "Edit", references: 4 }),
-  model({
+  creditMediaModel({ id: "image-edit", kind: "image", variant: "Edit", references: 4 }),
+  creditMediaModel({
     id: "video-both",
     kind: "video",
     aspects: ["9:16", "16:9"],
@@ -92,17 +79,17 @@ const MODELS: CreditMediaModel[] = [
       { resolution: "1080p", unit: "second", credits: 15.5, silentCredits: 8 },
     ],
   }),
-  model({ id: "video-refs", kind: "video", durations: [5], defaultDuration: 5, references: 3 }),
+  creditMediaModel({ id: "video-refs", kind: "video", durations: [5], defaultDuration: 5, references: 3 }),
 ];
 
 const FREE_MODELS: CreditMediaModel[] = [
-  model({
+  creditMediaModel({
     id: "image-free",
     kind: "image",
     welcome: true,
     prices: [{ resolution: null, unit: "item", credits: 2, silentCredits: null }],
   }),
-  model({
+  creditMediaModel({
     id: "video-free",
     kind: "video",
     welcome: true,
@@ -123,6 +110,7 @@ let catalogModels = MODELS;
 let walletWelcome: number | undefined;
 const submits: { request: CreditMediaJobRequest; inputs: readonly CreditMediaUpload[] }[] = [];
 const runningJobs = new Map<string, boolean>();
+const failedJobs = new Set<string>();
 let heldJob: Deferred.Deferred<string> | null = null;
 let signedIn = true;
 let walletBalance = 100;
@@ -171,6 +159,17 @@ function jobNotFound() {
   return Effect.fail(new CreditMediaGatewayFailed({ message: "Not found.", status: 404, code: "not_found" }));
 }
 function jobLookup(jobId: string) {
+  if (failedJobs.has(jobId))
+    return Effect.succeed({
+      jobId,
+      model: "video-both",
+      status: "failed" as const,
+      credits: 0,
+      pollAfterSeconds: 0,
+      outputs: [],
+      failure: "failed" as const,
+      reason: null,
+    });
   const finished = runningJobs.get(jobId);
   if (finished === undefined) return jobNotFound();
   return Effect.succeed({
@@ -207,6 +206,8 @@ const mutes: (CreditAsksPerson | null)[] = [];
 const toolScope = Scope.makeUnsafe();
 const reports: CreditMediaReport[] = [];
 let nextReport: Deferred.Deferred<CreditMediaReport> | null = null;
+const notMade: StoppedMediaNotMade[] = [];
+let nextNotMade: Deferred.Deferred<StoppedMediaNotMade> | null = null;
 const tools = new CreditMediaTools({
   media: () => activeWorkflows,
   scope: () => toolScope,
@@ -236,6 +237,10 @@ const tools = new CreditMediaTools({
     reports.push(report);
     if (nextReport) Deferred.doneUnsafe(nextReport, Effect.succeed(report));
   },
+  stoppedNotMade: (job) => {
+    notMade.push(job);
+    if (nextNotMade) Deferred.doneUnsafe(nextNotMade, Effect.succeed(job));
+  },
 });
 let creditsChanges = 0;
 const workflows = new CreditMediaWorkflows({
@@ -255,7 +260,15 @@ const ToolData = z.looseObject({
   balance: z.number().nullable().optional(),
   askAboveCredits: z.number().optional(),
   defaultModels: z.object({ image: z.string().nullable(), video: z.string().nullable() }).optional(),
-  models: z.array(z.looseObject({ name: z.string(), firstFrame: z.boolean().optional() })).optional(),
+  models: z
+    .array(
+      z.looseObject({
+        name: z.string(),
+        firstFrame: z.boolean().optional(),
+        firstFrameSetsAspect: z.boolean().optional(),
+      }),
+    )
+    .optional(),
 });
 
 function toolData(text: string) {
@@ -293,6 +306,7 @@ async function call(
     approve?: boolean;
     choice?: MediaApprovalChoice;
     unreadable?: string;
+    picture?: Uint8Array;
     unsaved?: boolean;
     hold?: (wallet: CreditsHoldWallet) => CreditsHoldAnswer;
     requesters?: readonly string[];
@@ -309,7 +323,9 @@ async function call(
   const result = await Effect.runPromise(
     tools.handle({
       agentId: "agent-1",
+      threadId: "thread-1",
       turnId: "turn-1",
+      closeCard: () => undefined,
       tool,
       arguments: args,
       readInputs: (paths) =>
@@ -317,7 +333,7 @@ async function call(
           reads.push([...paths]);
           if (options.unreadable && paths.includes(options.unreadable))
             return Effect.fail(new CreditMediaToolInputFailed(`${options.unreadable} was not found.`));
-          return Effect.succeed(paths.map(() => PNG));
+          return Effect.succeed(paths.map(() => options.picture ?? PNG));
         }),
       approve: (reason, offer) =>
         Effect.sync(() => {
@@ -364,6 +380,14 @@ async function flow() {
     "the openbot namespace lists list_media_models, generate_image and generate_video",
     CREDIT_MEDIA_TOOL_DEFINITIONS.every((definition) =>
       OPENBOT_TOOL_DEFINITIONS.some((tool) => tool.name === definition.name),
+    ),
+  );
+
+  check(
+    "an agent whose own media tool has no balance may use credits only when the user agrees",
+    CREDIT_MEDIA_TOOL_DEFINITIONS.filter((definition) => definition.name !== "list_media_models").every(
+      ({ description }) =>
+        description.includes("yours fails for balance, sign-in or usage limit and the user, asked once, agrees"),
     ),
   );
 
@@ -748,6 +772,35 @@ async function flow() {
     otherModel.result.success && otherModel.submitted?.request.model === "image-edit",
     otherModel.submitted?.request,
   );
+  check(
+    "a result that the user changed in the approval names the change to the agent",
+    chosen.data?.note?.includes("aspect from 1:1 to 16:9, resolution from 2K to 1K.") === true &&
+      otherModel.data?.note?.includes("model from image-text to image-edit.") === true,
+    { settings: chosen.data, model: otherModel.data },
+  );
+
+  const videoArgs = { prompt: "A lake", model: "video-both", resolution: "1080p", duration: 4, audio: false };
+  const videoChoice = { model: "video-both", aspect: "16:9", resolution: "1080p", duration: 4, audio: false };
+  const silentVideo = await call("generate_video", videoArgs, { choice: videoChoice });
+  const soundVideo = await call("generate_video", videoArgs, { choice: { ...videoChoice, audio: true } });
+  const allowedOnly = await call("generate_video", videoArgs);
+  const noSoundSetting = await call("generate_video", videoArgs, {
+    choice: { model: "video-refs", aspect: "1:1", resolution: null, duration: 5, audio: false },
+  });
+  check(
+    "a silent video that the user moved to a model with no sound setting tells the agent that it can have sound",
+    noSoundSetting.data?.note?.includes("video-refs has no sound setting, so the video can have sound.") === true,
+    noSoundSetting.data,
+  );
+  check(
+    "a changed sound setting is named, and an approval with no change has no note",
+    soundVideo.data?.note?.includes("sound from off to on.") === true &&
+      silentVideo.result.success &&
+      silentVideo.data?.note === undefined &&
+      allowedOnly.result.success &&
+      allowedOnly.data?.note === undefined,
+    { sound: soundVideo.data, same: silentVideo.data, allowed: allowedOnly.data },
+  );
 
   defaultModels = { image: ["image-edit"], video: [] };
   const preferred = await call("generate_image", { prompt: "A tree" });
@@ -850,7 +903,9 @@ async function stoppedCall() {
   const running = Effect.runFork(
     tools.handle({
       agentId: "agent-1",
+      threadId: "thread-1",
       turnId: "turn-2",
+      closeCard: () => undefined,
       tool: "generate_video",
       arguments: { prompt: "Slow waves", duration: 4 },
       readInputs: (paths) => Effect.succeed(paths.map(() => PNG)),
@@ -862,6 +917,8 @@ async function stoppedCall() {
   );
   const jobId = await Effect.runPromise(Deferred.await(submitted));
   const stopped = await Effect.runPromise(Fiber.interrupt(running).pipe(Effect.andThen(Fiber.await(running))));
+  const stopJobs = tools.showStop("thread-1", "turn-2");
+  const otherJobs = [tools.showStop("thread-1", "turn-1"), tools.showStop("thread-2", "turn-2")].flat();
   runningJobs.set(jobId, true);
   const shown = await Effect.runPromise(Deferred.await(delivered));
   const stoppedReport = await Effect.runPromise(Deferred.await(report));
@@ -880,16 +937,105 @@ async function stoppedCall() {
     Exit.hasInterrupts(stopped) && shown.itemType === "video_generation" && submits.length === before + 1,
     { jobId, interrupted: Exit.hasInterrupts(stopped), shown: shown.name },
   );
+  check(
+    "a stop names the running paid job and its price, only for its own turn and chat",
+    stopJobs.length === 1 &&
+      stopJobs[0]?.kind === "video" &&
+      stopJobs[0].cost === 28 &&
+      !stopJobs[0].agentKnows &&
+      otherJobs.length === 0 &&
+      notMade.length === 0,
+    { stopJobs, otherJobs, notMade },
+  );
 }
 
-function answerBeforeCall(turnId: string, answerBefore: CreditMediaAnswerBefore, shown: CreditMediaShown[]) {
-  return tools.handle({
+async function stoppedJobNotMade() {
+  const submitted = Deferred.makeUnsafe<string>();
+  heldJob = submitted;
+  const told = Deferred.makeUnsafe<StoppedMediaNotMade>();
+  nextNotMade = told;
+  const shown: CreditMediaShown[] = [];
+  const running = Effect.runFork(tools.handle(stoppableCall("turn-3", shown)));
+  const jobId = await Effect.runPromise(Deferred.await(submitted));
+  await Effect.runPromise(Fiber.interrupt(running));
+  tools.showStop("thread-1", "turn-3");
+  failedJobs.add(jobId);
+  const failed = await Effect.runPromise(Deferred.await(told));
+  nextNotMade = null;
+  check(
+    "a paid job that fails after the stop is told once, with no credits used",
+    failed.turnId === "turn-3" && !failed.creditsUsed && notMade.length === 1 && shown.length === 0,
+    notMade,
+  );
+}
+
+async function oneOfTwoStoppedJobsNotMade() {
+  const jobIds: string[] = [];
+  const shown: CreditMediaShown[] = [];
+  const calls = [];
+  for (const prompt of ["First waves", "Second waves"]) {
+    const submitted = Deferred.makeUnsafe<string>();
+    heldJob = submitted;
+    const call = { ...stoppableCall("turn-4", shown), arguments: { prompt, duration: 4 } };
+    calls.push(Effect.runFork(tools.handle(call)));
+    jobIds.push(await Effect.runPromise(Deferred.await(submitted)));
+  }
+  for (const running of calls) await Effect.runPromise(Fiber.interrupt(running));
+  const stopped = tools.showStop("thread-1", "turn-4");
+  const outcomes: StoppedMediaNotMade[] = [];
+  for (const jobId of jobIds) {
+    const told = Deferred.makeUnsafe<StoppedMediaNotMade>();
+    nextNotMade = told;
+    failedJobs.add(jobId);
+    outcomes.push(await Effect.runPromise(Deferred.await(told)));
+  }
+  nextNotMade = null;
+  check(
+    "when one of two stopped jobs fails, the other job stays in the stop line until it fails too",
+    stopped.length === 2 && outcomes[0]?.others.length === 1 && outcomes[1]?.others.length === 0,
+    { stopped, outcomes },
+  );
+}
+
+function stoppableCall(turnId: string, shown: CreditMediaShown[]) {
+  return {
     agentId: "agent-1",
+    threadId: "thread-1",
     turnId,
     tool: "generate_video",
-    arguments: { prompt: "Slow waves", duration: 4 },
+    arguments: { prompt: `Slow waves of ${turnId}`, duration: 4 },
+    closeCard: () => undefined,
+    readInputs: (paths: readonly string[]) => Effect.succeed(paths.map(() => PNG)),
+    approve: () => Effect.succeed({ accepted: true, choice: null, via: "remote" as const }),
+    hold: () => Effect.succeed({ action: "skip" as const }),
+    requesters: ["member-1"],
+    show: (media: CreditMediaShown) =>
+      Effect.sync(() => {
+        shown.push(media);
+        return savedPath(media);
+      }),
+  };
+}
+
+function answerBeforeCall(
+  turnId: string,
+  answerBefore: CreditMediaAnswerBefore,
+  shown: CreditMediaShown[],
+  {
+    threadId = "thread-1",
+    prompt = "Slow waves",
+    approved = Effect.succeed(null),
+  }: { threadId?: string; prompt?: string; approved?: Effect.Effect<MediaApprovalChoice | null> } = {},
+) {
+  return tools.handle({
+    agentId: "agent-1",
+    threadId,
+    turnId,
+    closeCard: () => undefined,
+    tool: "generate_video",
+    arguments: { prompt, duration: 4 },
     readInputs: (paths) => Effect.succeed(paths.map(() => PNG)),
-    approve: () => Effect.succeed({ accepted: true, choice: null, via: "local" as const }),
+    approve: () => approved.pipe(Effect.map((choice) => ({ accepted: true, choice, via: "local" as const }))),
     hold: () => Effect.succeed({ action: "skip" as const }),
     requesters: ["member-1"],
     show: (media) =>
@@ -947,6 +1093,488 @@ async function answeredBeforeProviderLimit() {
         `${sourceText("status.agent.creditVideoLateShown")} ${sourceText("status.agent.creditMediaLateFile", { file })}` &&
       submits.length === before + 1,
     { lateText, shown: shown.map((item) => item.name), submits: submits.length - before },
+  );
+}
+
+const JOINED_TEXT = "No second video was started or charged";
+
+async function parallelTakesStayApart() {
+  const submitted = Deferred.makeUnsafe<string>();
+  const shown: CreditMediaShown[] = [];
+  const before = submits.length;
+  heldJob = submitted;
+  const takes = ["turn-10", "turn-11", "turn-12"].map((turnId) =>
+    Effect.runPromise(answerBeforeCall(turnId, { at: Date.now() + 60_000, late: () => undefined }, shown)),
+  );
+  runningJobs.set(await Effect.runPromise(Deferred.await(submitted)), true);
+  const results = await Promise.all(takes);
+  check(
+    "equal calls that run at the same time make one file each, as the agent asked for several takes",
+    submits.length === before + 3 && shown.length === 3 && !JSON.stringify(results).includes(JOINED_TEXT),
+    { submits: submits.length - before, shown: shown.length },
+  );
+}
+
+async function nextCallWaitsForSlowJob() {
+  const submitted = Deferred.makeUnsafe<string>();
+  const shown: CreditMediaShown[] = [];
+  const before = submits.length;
+  const options = { prompt: "Slow snow" };
+  heldJob = submitted;
+  const first = await Effect.runPromise(answerBeforeCall("turn-13", { at: Date.now(), late: null }, shown, options));
+  const jobId = await Effect.runPromise(Deferred.await(submitted));
+  const next = Effect.runPromise(answerBeforeCall("turn-13", { at: Date.now() + 60_000, late: null }, shown, options));
+  runningJobs.set(jobId, true);
+  const result = await next;
+  check(
+    "in a chat with no late note, a slow job asks for the same call again, and that call gets the file of the one job",
+    JSON.stringify(first).includes("Call generate_video again") &&
+      JSON.stringify(result).includes("shown") &&
+      submits.length === before + 1 &&
+      shown.length === 1,
+    { first, submits: submits.length - before, shown: shown.length },
+  );
+}
+
+const cardClient = new CodexAppServerClient("/nonexistent/codex");
+const openCards = new Set<RequestId>();
+const cardRegistry = new AttentionRegistry({
+  ...idleAttentionOptions,
+  conversation: {
+    agentForThread: () => "agent-1",
+    publicThreadId: (_agentId, threadId) => threadId,
+    ensureSnapshot: () => {
+      throw new Error("The cards need no chat.");
+    },
+    emitConversation: () => undefined,
+  },
+  emit: (event) => {
+    if (event.type === "approval") openCards.add(event.approval.requestId);
+    if (event.type === "agent-input-resolved") openCards.delete(event.requestId);
+  },
+});
+let nextCard = 1;
+
+function cardCalls(turnId: string, prompt: string) {
+  const cards: RequestId[] = [];
+  const shown: CreditMediaShown[] = [];
+  const call = (waitMs: number, args = { prompt, duration: 4 }, stop?: AbortSignal) => {
+    const id = `card-${nextCard++}`;
+    const request = {
+      id,
+      method: "item/tool/call",
+      params: {
+        threadId: "thread-1",
+        turnId,
+        callId: id,
+        namespace: "openbot",
+        tool: "generate_video",
+        arguments: args,
+      },
+    };
+    const card = (reason: string) => {
+      cards.push(id);
+      return {
+        requestId: id,
+        agentId: "agent-1",
+        threadId: "thread-1",
+        turnId,
+        kind: "permissions" as const,
+        command: null,
+        cwd: null,
+        reason,
+        grantRoot: null,
+        permissions: null,
+      };
+    };
+    return Effect.runPromise(
+      tools.handle({
+        agentId: "agent-1",
+        threadId: "thread-1",
+        turnId,
+        tool: "generate_video",
+        arguments: args,
+        closeCard: () => cardRegistry.closeCard(id),
+        readInputs: (paths) => Effect.succeed(paths.map(() => PNG)),
+        approve: (reason, offer) =>
+          cardRegistry.awaitMediaApproval(cardClient, request, card(reason), offer).pipe(
+            Effect.map(({ decision, choice, via }) => ({
+              accepted: decision === "accept",
+              choice: choice ?? null,
+              via: decision === "cancel" ? null : via,
+            })),
+          ),
+        hold: (reason, hold) => cardRegistry.awaitCreditsHold(cardClient, request, card(reason), hold),
+        requesters: ["member-1"],
+        show: (media) =>
+          Effect.sync(() => {
+            shown.push(media);
+            return savedPath(media);
+          }),
+        answerBefore: { at: Date.now() + waitMs, late: null },
+      }),
+      stop ? { signal: stop } : undefined,
+    ).then((result) => JSON.stringify(result));
+  };
+  const answer = (decision: "accept" | "decline") => {
+    const requestId = cards.at(-1);
+    if (requestId === undefined) throw new Error("No card showed.");
+    return Effect.runPromise(cardRegistry.respondToApproval({ requestId, decision }));
+  };
+  const isOpen = () => cards.some((id) => openCards.has(id));
+  return { cards, shown, call, answer, isOpen };
+}
+
+async function cardsOutliveTheCall() {
+  const before = submits.length;
+  approvalCredits = 0;
+  const slow = cardCalls("turn-20", "Slow card");
+  const other = cardCalls("turn-20", "Other card");
+  const waits = await Promise.all([slow.call(20), other.call(20)]);
+  waits.push(await slow.call(20, { duration: 4, prompt: "Slow card" }));
+  const stayedOpen = slow.isOpen() && other.isOpen();
+  await slow.answer("accept");
+  await other.answer("decline");
+  const ends = await Promise.all([slow.call(60_000), other.call(60_000)]);
+  approvalCredits = DEFAULT_MEDIA_APPROVAL_CREDITS;
+  check(
+    "a price card stays open for the same call, and an answer between two calls counts: one card and one paid job each",
+    waits.every((text) => text.includes("The card stays open")) &&
+      stayedOpen &&
+      ends[0]?.includes("shown") === true &&
+      ends[1]?.includes(sourceText("error.agent.creditMediaDeclined")) === true &&
+      slow.cards.length === 1 &&
+      other.cards.length === 1 &&
+      submits.length === before + 1,
+    { waits, stayedOpen, ends, submits: submits.length - before },
+  );
+
+  walletBalance = 1;
+  const empty = cardCalls("turn-21", "Empty wallet");
+  const waiting = await empty.call(20);
+  walletBalance = 100;
+  await empty.answer("accept");
+  const paid = await empty.call(60_000);
+  walletBalance = 1;
+  const skipped = cardCalls("turn-22", "Skipped wallet");
+  await skipped.call(20);
+  await skipped.answer("decline");
+  const skip = await skipped.call(60_000);
+  walletBalance = 100;
+  check(
+    "a credits card stays open while the user adds credits, and the same call then gets the file or the skip",
+    waiting.includes("The card stays open") &&
+      paid.includes("shown") &&
+      skip.includes("The user skipped this step") &&
+      empty.cards.length === 1 &&
+      skipped.cards.length === 1 &&
+      submits.length === before + 2,
+    { waiting, paid, skip, submits: submits.length - before },
+  );
+}
+
+async function secondCardWaitsForTheNextCall() {
+  const before = submits.length;
+  const clock = Date.now;
+  approvalCredits = 0;
+  walletBalance = 1;
+  const calls = cardCalls("turn-24", "Two cards");
+  await calls.call(20);
+  Date.now = () => clock() + 19 * 60_000;
+  walletBalance = 100;
+  await calls.answer("accept");
+  await Effect.runPromise(Effect.yieldNow);
+  const cardsBetweenCalls = calls.cards.length;
+  Date.now = () => clock() + 21 * 60_000;
+  const waiting = await calls.call(20);
+  const next = calls.call(60_000);
+  await calls.answer("accept");
+  const paid = await next;
+  Date.now = clock;
+  approvalCredits = DEFAULT_MEDIA_APPROVAL_CREDITS;
+  check(
+    "a price card after a credits card waits for the next call and gets its own 20 minutes",
+    cardsBetweenCalls === 1 &&
+      calls.cards.length === 2 &&
+      waiting.includes("The card stays open") &&
+      paid.includes("shown") &&
+      submits.length === before + 1,
+    { cardsBetweenCalls, waiting, paid, submits: submits.length - before },
+  );
+}
+
+async function endedWaitClosesItsCard() {
+  const before = submits.length;
+  const clock = Date.now;
+  const ended = [];
+  for (const [kind, credits, balance] of [
+    ["price", 0, 100],
+    ["credits", DEFAULT_MEDIA_APPROVAL_CREDITS, 1],
+  ] as const) {
+    approvalCredits = credits;
+    walletBalance = balance;
+    const calls = cardCalls(`turn-23-${kind}`, "Nobody home");
+    const waiting = await calls.call(20);
+    const openBefore = calls.isOpen();
+    Date.now = () => clock() + 21 * 60_000;
+    const text = await calls.call(20);
+    Date.now = clock;
+    walletBalance = 100;
+    const late = await calls.answer("accept").then(
+      () => "accepted",
+      () => "refused",
+    );
+    ended.push({ kind, waiting, openBefore, text, openAfter: calls.isOpen(), late });
+  }
+  approvalCredits = 0;
+  const stopped = cardCalls("turn-25", "Stopped call");
+  await stopped.call(20);
+  const stop = new AbortController();
+  const joined = stopped.call(60_000, undefined, stop.signal).catch(() => "interrupted");
+  stop.abort();
+  const stoppedCall = await joined;
+  approvalCredits = DEFAULT_MEDIA_APPROVAL_CREDITS;
+  check(
+    "a price or credits card with no answer for 20 minutes closes with a clear text, and a late answer is refused and spends nothing",
+    ended.every(
+      ({ waiting, openBefore, text, openAfter, late }) =>
+        waiting.includes("The card stays open") &&
+        openBefore &&
+        text.includes("Nobody answered in 20 minutes") &&
+        !openAfter &&
+        late === "refused",
+    ) && submits.length === before,
+    { ended, submits: submits.length - before },
+  );
+  check(
+    "when the provider stops the next call, the card of the first call closes",
+    stoppedCall === "interrupted" && !stopped.isOpen() && submits.length === before,
+    { stoppedCall, open: stopped.isOpen() },
+  );
+}
+
+async function retryJoinsRunningJob() {
+  const submitted = Deferred.makeUnsafe<string>();
+  const firstLate = Deferred.makeUnsafe<string>();
+  const lateResults: string[] = [];
+  const late = (text: string) => {
+    lateResults.push(text);
+    Deferred.doneUnsafe(firstLate, Effect.succeed(text));
+  };
+  const shown: CreditMediaShown[] = [];
+  const otherShown: CreditMediaShown[] = [];
+  const prompt = "Slow tide";
+  const before = submits.length;
+  heldJob = submitted;
+  const first = await Effect.runPromise(answerBeforeCall("turn-5", { at: Date.now(), late }, shown, { prompt }));
+  const jobId = await Effect.runPromise(Deferred.await(submitted));
+  const otherSubmitted = Deferred.makeUnsafe<string>();
+  heldJob = otherSubmitted;
+  const otherCall = Effect.runPromise(
+    answerBeforeCall("turn-6", { at: Date.now() + 60_000, late }, otherShown, { prompt, threadId: "thread-2" }),
+  );
+  runningJobs.set(await Effect.runPromise(Deferred.await(otherSubmitted)), true);
+  const other = await otherCall;
+  const retry = await Effect.runPromise(answerBeforeCall("turn-7", { at: Date.now(), late }, shown, { prompt }));
+  const statusOf = (result: DynamicToolResult) =>
+    toolData(result.contentItems[0]?.type === "inputText" ? result.contentItems[0].text : "")?.status;
+  check(
+    "a retry of a running paid job in the same chat joins it, also after the same request ran in another chat, and starts no second job",
+    statusOf(first) === "making" && statusOf(retry) === "making" && submits.length === before + 2,
+    { first: statusOf(first), retry: statusOf(retry), submits: submits.length - before },
+  );
+  check(
+    "only the joined answer says that it is the earlier job and how to get another take",
+    !JSON.stringify(first).includes(JOINED_TEXT) && JSON.stringify(retry).includes(JOINED_TEXT),
+    { first, retry },
+  );
+  check(
+    "the same request from another chat does not join the running job",
+    statusOf(other) === "shown" && otherShown.length === 1,
+    { other: statusOf(other), shown: otherShown.length },
+  );
+  runningJobs.set(jobId, true);
+  await Effect.runPromise(Deferred.await(firstLate));
+  await Effect.runPromise(Effect.yieldNow);
+  check(
+    "a joined job shows in the chat once and sends one late result",
+    shown.length === 1 && lateResults.length === 1,
+    { shown: shown.length, late: lateResults },
+  );
+}
+
+async function answerCardsOfCallAndRetry(
+  prompt: string,
+  order: readonly (0 | 1)[],
+  choices: readonly [MediaApprovalChoice | null, MediaApprovalChoice | null],
+) {
+  const submitted = Deferred.makeUnsafe<string>();
+  const lateResults: string[] = [];
+  const firstLate = Deferred.makeUnsafe<void>();
+  const late = (text: string) => {
+    lateResults.push(text);
+    Deferred.doneUnsafe(firstLate, Effect.void);
+  };
+  const shown: CreditMediaShown[] = [];
+  const before = submits.length;
+  approvalCredits = 0;
+  heldJob = submitted;
+  const startAtCard = async (turnId: string, at: number) => {
+    const waits = Deferred.makeUnsafe<void>();
+    const card = Deferred.makeUnsafe<MediaApprovalChoice | null>();
+    const approved = Effect.suspend(() => {
+      Deferred.doneUnsafe(waits, Effect.void);
+      return Deferred.await(card);
+    });
+    const result = Effect.runPromise(answerBeforeCall(turnId, { at, late }, shown, { prompt, approved }));
+    await Effect.runPromise(Deferred.await(waits));
+    return { card, result };
+  };
+  const calls = [
+    await startAtCard(`${prompt}-first`, Date.now()),
+    await startAtCard(`${prompt}-retry`, Date.now() + 60_000),
+  ] as const;
+  for (const index of order) Deferred.doneUnsafe(calls[index].card, Effect.succeed(choices[index]));
+  runningJobs.set(await Effect.runPromise(Deferred.await(submitted)), true);
+  const answers = await Promise.all(calls.map(({ result }) => result));
+  await Effect.runPromise(Deferred.await(firstLate));
+  approvalCredits = DEFAULT_MEDIA_APPROVAL_CREDITS;
+  return {
+    submits: submits.length - before,
+    shown: shown.length,
+    late: lateResults.length,
+    lateResults,
+    answers: answers.map(({ contentItems: [item] }) => (item?.type === "inputText" ? item.text : "")),
+    resolutions: submits.slice(before).map(({ request }) => request.resolution),
+  };
+}
+
+async function retryAtCards() {
+  const inOrder = await answerCardsOfCallAndRetry("Slow dunes", [0, 1], [null, null]);
+  const retryFirst = await answerCardsOfCallAndRetry("Slow clouds", [1, 0], [null, null]);
+  check(
+    "a call and its retry that both wait at a card start one paid job, in each order of the answers",
+    [inOrder, retryFirst].every((run) => run.submits === 1 && run.shown === 1 && run.late === 1),
+    { inOrder, retryFirst },
+  );
+  const choice = { model: "video-both", aspect: "16:9", duration: 4, audio: true };
+  const picked = await answerCardsOfCallAndRetry(
+    "Slow rain",
+    [0, 1],
+    [
+      { ...choice, resolution: "720p" },
+      { ...choice, resolution: "1080p" },
+    ],
+  );
+  check(
+    "a card that the user answers with other settings makes the video with those settings",
+    picked.submits === 2 && picked.shown === 2 && picked.resolutions.join() === "720p,1080p",
+    picked,
+  );
+  const changed = await answerCardsOfCallAndRetry(
+    "Slow leaves",
+    [0, 1],
+    [
+      { ...choice, resolution: "1080p" },
+      { ...choice, resolution: "1080p" },
+    ],
+  );
+  const change = "resolution from 720p to 1080p.";
+  check(
+    "a slow job that the user changed in the approval names the change in the early answer, not in the late chat message",
+    changed.answers[0]?.includes('"making"') === true &&
+      changed.answers[0].includes(change) &&
+      changed.lateResults.length === 1 &&
+      changed.lateResults[0]?.includes("approval card") === false,
+    changed,
+  );
+}
+
+async function unknownLimit() {
+  const submitted = Deferred.makeUnsafe<string>();
+  const firstLate = Deferred.makeUnsafe<void>();
+  const lateResults: string[] = [];
+  const late = (text: string) => {
+    lateResults.push(text);
+    Deferred.doneUnsafe(firstLate, Effect.void);
+  };
+  const shown: CreditMediaShown[] = [];
+  const prompt = "Slow fog";
+  const before = submits.length;
+  heldJob = submitted;
+  const provider = new AbortController();
+  const first = Effect.runPromise(
+    answerBeforeCall("turn-15", { at: null, timedOut: claudeTimeoutSignal(provider.signal), late }, shown, { prompt }),
+  );
+  const jobId = await Effect.runPromise(Deferred.await(submitted));
+  provider.abort("SdkError: Request timed out");
+  await first;
+  const retryCall = new AbortController();
+  const retry = Effect.runPromise(
+    answerBeforeCall("turn-16", { at: null, timedOut: claudeTimeoutSignal(retryCall.signal), late }, shown, { prompt }),
+  );
+  runningJobs.set(jobId, true);
+  const joined = await retry;
+  await Effect.runPromise(Deferred.await(firstLate));
+  check(
+    "when the provider times out with no known limit, the result comes as one late note and a retry joins the paid job",
+    submits.length === before + 1 &&
+      shown.length === 1 &&
+      lateResults.length === 1 &&
+      JSON.stringify(joined).includes(JOINED_TEXT),
+    { submits: submits.length - before, shown: shown.length, late: lateResults },
+  );
+
+  const waitSubmitted = Deferred.makeUnsafe<string>();
+  heldJob = waitSubmitted;
+  const waitShown: CreditMediaShown[] = [];
+  const stopped = new AbortController();
+  const waiting = Effect.runPromise(
+    answerBeforeCall("turn-17", { at: null, timedOut: claudeTimeoutSignal(stopped.signal), late }, waitShown),
+  );
+  const waitJob = await Effect.runPromise(Deferred.await(waitSubmitted));
+  stopped.abort("AbortError: remote-cancel");
+  runningJobs.set(waitJob, true);
+  const waited = await waiting;
+  check(
+    "with no limit, and after a stop by the user, a slow call keeps its result in the same call and sends no late note",
+    JSON.stringify(waited).includes("shown") && waitShown.length === 1 && lateResults.length === 1,
+    { waited, late: lateResults },
+  );
+}
+
+function claudeMediaLimit() {
+  const params = (tool: string, args: unknown, namespace = "openbot") => ({
+    threadId: "thread-1",
+    turnId: "turn-1",
+    callId: "call-1",
+    namespace,
+    tool,
+    arguments: args,
+  });
+  const media = [
+    params("generate_video", { prompt: "Waves" }),
+    params("tool_call", { name: "openbot.generate_image", arguments: { prompt: "Kite" } }),
+  ].map(isClaudeMediaCall);
+  const others = [params("ask_ui", {}), params("request_takeover", {}, "openbot_browser")].map(isClaudeMediaCall);
+  check(
+    "Claude Code media calls, direct or deferred, are known, and other tools are not media calls",
+    media.every(Boolean) && !others.some(Boolean),
+    { media, others },
+  );
+  const limits = { minute: "60000", number: 120_000, short: "10000", huge: "99999999999" };
+  const answers = Object.fromEntries(
+    Object.entries(limits).map(([name, limit]) => [name, claudeAnswerBeforeMs(limit)]),
+  );
+  const none = [undefined, "", "soon", "0", "-5"].map(claudeAnswerBeforeMs);
+  check(
+    "the answer comes before the tool limit that the user set for Claude Code, and there is no early answer without one",
+    answers.minute === 45_000 &&
+      answers.number === 105_000 &&
+      answers.short === 5_000 &&
+      (answers.huge ?? Number.POSITIVE_INFINITY) < 2 ** 31 &&
+      none.every((value) => value === undefined),
+    { answers, none },
   );
 }
 
@@ -1053,24 +1681,149 @@ async function freeFlow() {
     !noFree.result.success && noFree.holds.length === 1 && noFree.submitted === undefined,
     { text: noFree.text, holds: noFree.holds },
   );
+}
 
-  catalogModels = MODELS;
-  activeWorkflows = workflows;
-  walletBalance = 100;
+function pngOf(width: number, height: number) {
+  const bytes = new Uint8Array(PNG);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
+function turnedJpegOf(storedWidth: number, storedHeight: number) {
+  const exif = [...Buffer.from("Exif\0\0MM\0*", "latin1"), 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0];
+  const frame = [8, storedHeight >> 8, storedHeight & 0xff, storedWidth >> 8, storedWidth & 0xff, 3];
+  return new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, exif.length + 2, ...exif, 0xff, 0xc0, 0, 8, ...frame, 0, 0]);
+}
+
+async function firstFrameShapeFlow() {
+  const follows = creditMediaModel({
+    id: "seedance-2.6",
+    kind: "video",
+    aspects: ["16:9", "9:16", "adaptive"],
+    defaultAspect: "16:9",
+    resolutions: ["720p"],
+    defaultResolution: "720p",
+    durations: [7, 8],
+    defaultDuration: 7,
+    frames: 2,
+    audio: true,
+    prices: [{ resolution: "720p", unit: "second", credits: 7, silentCredits: null }],
+  });
+  const open = (models: CreditMediaModel[]) => {
+    catalogModels = models;
+    activeWorkflows = new CreditMediaWorkflows({ gateway, warn: () => undefined, creditsChanged: () => undefined });
+  };
+  open([...MODELS, follows]);
+  walletBalance = 1_000;
+  walletWelcome = undefined;
+  approvalCredits = DEFAULT_MEDIA_APPROVAL_CREDITS;
+  const picture = pngOf(1024, 1536);
+  const args = { prompt: "A walk", model: "seedance-2.6", aspect: "9:16", duration: 7, firstFrame: "/tmp/first.png" };
+
+  const listed = await call("list_media_models", { kind: "video" });
+  check(
+    "list_media_models marks the model whose first frame sets the shape",
+    JSON.stringify(listed.data?.models?.map((model) => model.firstFrameSetsAspect ?? null)) ===
+      JSON.stringify([null, null, true]),
+    listed.data?.models,
+  );
+
+  const refused = await call("generate_video", args, { picture });
+  check(
+    "a 9:16 video from a 1024 × 1536 first frame is refused before the card and the charge, with the reason",
+    !refused.result.success &&
+      refused.submitted === undefined &&
+      refused.approvals.length === 0 &&
+      refused.creditsChanges === 0 &&
+      refused.error?.startsWith("Nothing was spent. seedance-2.6 takes the shape") === true &&
+      refused.error.includes("1024 × 1536, not 9:16") &&
+      refused.reports[0]?.outcome === "invalid",
+    { text: refused.text, submitted: refused.submitted, reports: refused.reports },
+  );
+
+  const allowed = {
+    cropped: await call("generate_video", args, { picture: pngOf(864, 1536) }),
+    nearlySame: await call("generate_video", args, { picture: pngOf(768, 1344) }),
+    turnedPhoto: await call("generate_video", args, { picture: turnedJpegOf(1920, 1080) }),
+    unknownSize: await call("generate_video", args, { picture: new Uint8Array(MP4) }),
+    noAspect: await call("generate_video", { ...args, aspect: undefined }, { picture }),
+    adaptive: await call("generate_video", { ...args, aspect: "adaptive" }, { picture }),
+    noFrame: await call("generate_video", { ...args, firstFrame: undefined }),
+    otherModel: await call("generate_video", { ...args, model: "video-both", duration: 4 }, { picture }),
+  };
+  const stopped = Object.entries(allowed).filter(
+    ([name, run]) => run.submitted === undefined && name !== "unknownSize",
+  );
+  check(
+    "a matching or turned picture, no aspect, adaptive, no first frame and another model still make the video",
+    stopped.length === 0,
+    stopped.map(([name, run]) => [name, run.text]),
+  );
+  check(
+    "a picture with an unknown size is not refused for its shape",
+    allowed.unknownSize.error?.includes("takes the shape") !== true,
+    allowed.unknownSize.text,
+  );
+
+  const card = { model: "seedance-2.6", aspect: "16:9", resolution: "720p", duration: 8, audio: true };
+  const noAspectArgs = { ...args, aspect: undefined, duration: 8 };
+  const cardKept = await call("generate_video", noAspectArgs, { picture, choice: card });
+  const cardChanged = await call("generate_video", noAspectArgs, { picture, choice: { ...card, aspect: "9:16" } });
+  const cardModel = await call(
+    "generate_video",
+    { ...args, model: "video-both", duration: 8 },
+    { picture, choice: { ...card, aspect: "9:16" } },
+  );
+  check(
+    "a shape or model that the user picks on the card gets the same check, and a kept default shape does not",
+    cardKept.submitted !== undefined &&
+      [cardChanged, cardModel].every(
+        (run) =>
+          run.approvals.length === 1 &&
+          run.submitted === undefined &&
+          run.error?.includes("1024 × 1536, not 9:16") === true &&
+          run.error.includes("The user changed this on the approval card:"),
+      ) &&
+      cardModel.error?.includes("model from video-both to seedance-2.6") === true,
+    { kept: cardKept.text, changed: cardChanged.text, model: cardModel.text },
+  );
+
+  open([...MODELS, follows, { ...follows, id: "video-two-three", aspects: ["2:3", "16:9"], defaultAspect: "2:3" }]);
+  const cardFallback = await call(
+    "generate_video",
+    { ...args, model: "video-two-three", aspect: "2:3", duration: 8 },
+    { picture, choice: card },
+  );
+  check(
+    "a default shape that replaces the agent's shape after a model change on the card is not refused",
+    cardFallback.approvals.length === 1 && cardFallback.submitted?.request.model === "seedance-2.6",
+    { text: cardFallback.text, request: cardFallback.submitted?.request },
+  );
 }
 
 let passed = false;
 try {
   await flow();
   await stoppedCall();
+  await stoppedJobNotMade();
+  await oneOfTwoStoppedJobsNotMade();
   await answeredBeforeProviderLimit();
+  await retryJoinsRunningJob();
+  await nextCallWaitsForSlowJob();
+  await cardsOutliveTheCall();
+  await secondCardWaitsForTheNextCall();
+  await endedWaitClosesItsCard();
+  await parallelTakesStayApart();
+  await retryAtCards();
+  await unknownLimit();
+  claudeMediaLimit();
   await freeFlow();
+  await firstFrameShapeFlow();
   passed = checks.every((item) => item.passed);
 } finally {
   await Effect.runPromise(Scope.close(toolScope, Exit.void));
-  await mkdir(OUT, { recursive: true });
-  await writeFile(join(OUT, "report.json"), `${JSON.stringify({ passed, checks }, null, 2)}\n`);
+  await writeProviderReport(OUT, { passed, checks });
 }
-for (const item of checks) process.stdout.write(`${item.passed ? "ok  " : "FAIL"} ${item.name}\n`);
-process.stdout.write(`Report: ${join(OUT, "report.json")}\n`);
-if (!passed) process.exit(1);
+finishChecks(OUT, checks, passed);

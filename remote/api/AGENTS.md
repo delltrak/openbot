@@ -49,11 +49,22 @@ and an answer only to a callback query delivered to it. A result has only the re
 `TelegramCallResult`. Files go through short signed tokens (`TelegramFileTokens`); an upload token
 works once.
 
+`POST /internal/connected-hosts` needs the bearer token `REMOTE_FLEET_TOKEN`. It gives only which of the
+asked host IDs have a socket on this home, and the OpenBot version that a hosted server sent. Never let
+it list hosts that the request does not name, and never log its token or the IDs.
+
 Signal also relays Apple Watch requests. `POST /v1/watch/request` reads only the watch ticket
 claims, the timestamp and the proof, and passes the request to the `ingress` socket of the ticket's
 host in transit (`watch-delivery`). The request and the reply are sealed between the watch and the
 host. Signal never opens them, never queues, keeps or logs them, and never logs a watch ticket or a
 proof. Keep the ticket, clock, proof, revoked epoch and revoked membership checks before a delivery.
+
+Signal also relays requests to the MCP server of a Cloud server (`POST /v1/mcp/<route ID>`). It uses a
+webhook route to find the host. It checks the size, the content type and the shape of the bearer key,
+and passes the key and the body to the `ingress` socket of the host in transit (`mcp-delivery`). The
+host checks the key and answers in chunks (`mcp-delivery-result`), which Signal joins in memory until
+the reply is complete. Signal can read these requests and replies, so never log, queue or keep a path,
+key, body or reply. Refuse a request with an `Origin` header. Decided by the developer on 2026-12-22.
 
 Signal also holds the OpenBot Discord bot. `src/discord-gateway.ts` holds the bot token and the
 Gateway connection; `src/discord-events.ts` turns a Gateway event into a delivery for the `ingress`

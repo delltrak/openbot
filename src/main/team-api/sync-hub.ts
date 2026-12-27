@@ -11,6 +11,10 @@ import {
   type SyncServerMessage,
   type SyncUpsert,
 } from "@openbot/contracts/team-protocol/sync-v1";
+import {
+  TEAM_PROTOCOL_V2_MAX_JSON_DEPTH,
+  TEAM_PROTOCOL_V2_MAX_JSON_ENTRIES,
+} from "@openbot/contracts/team-protocol/webrtc-framing";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -80,22 +84,35 @@ export const SYNC_SLOW_CLIENT_BYTES = 4 * 1_024 * 1_024;
 export const SYNC_STALLED_CLIENT_BYTES = 16 * 1_024 * 1_024;
 const SYNC_DRAIN_CHECK_MS = 100;
 
-type PendingKeys = ReadonlySet<string> | "all" | null;
+interface FlushReads<Viewer> {
+  readonly cache: ReadCache;
+  readonly viewer: ViewerOf<Viewer>;
+}
 
-interface CollectionSubscription {
+type PendingKeys = ReadonlySet<string> | "all";
+
+interface PendingLog<Viewer> {
+  readonly reads: FlushReads<Viewer> | null;
+}
+
+interface PendingCollection<Viewer> extends PendingLog<Viewer> {
+  readonly keys: PendingKeys;
+}
+
+interface CollectionSubscription<Viewer> {
   readonly name: string;
   readonly target: SyncName;
   versions: Map<string, string> | null;
-  pending: PendingKeys;
+  pending: PendingCollection<Viewer> | null;
 }
 
-interface LogSubscription {
+interface LogSubscription<Viewer> {
   readonly name: string;
   readonly param: string;
   readonly limit: number;
   cursor: string | null;
   metaVersion: string | null;
-  pending: boolean;
+  pending: PendingLog<Viewer> | null;
 }
 
 interface LogMeta {
@@ -108,8 +125,8 @@ interface LogMeta {
 interface ClientState<Viewer> {
   readonly port: SyncHubClient<Viewer>;
   readonly queue: SerialQueue;
-  readonly collections: Map<string, CollectionSubscription>;
-  readonly logs: Map<string, LogSubscription>;
+  readonly collections: Map<string, CollectionSubscription<Viewer>>;
+  readonly logs: Map<string, LogSubscription<Viewer>>;
   readonly pendingHave: Map<string, Map<string, string>>;
   readonly drop: () => void;
   readonly drainWaiters: (() => void)[];
@@ -138,7 +155,8 @@ interface ReadCache {
   readonly diffs: Map<string, MaybePromise<LogResult>>;
   readonly windows: Map<string, MaybePromise<SyncLogWindow | null>>;
   readonly changes: Map<string, readonly Outgoing[]>;
-  readonly logChanges: WeakMap<SyncLogDiff, Map<string, readonly Outgoing[]>>;
+  readonly logItems: WeakMap<SyncLogDiff | SyncLogWindow, readonly LogItem[]>;
+  readonly logChanges: WeakMap<SyncLogDiff | SyncLogWindow, Map<string, readonly Outgoing[]>>;
   readonly metas: Map<string, MaybePromise<LogMeta | null>>;
 }
 
@@ -148,6 +166,7 @@ function readCache(): ReadCache {
     diffs: new Map(),
     windows: new Map(),
     changes: new Map(),
+    logItems: new WeakMap(),
     logChanges: new WeakMap(),
     metas: new Map(),
   };
@@ -276,7 +295,7 @@ export class SyncHub<Viewer, Client> {
         setImmediate(() => {
           if (this.#clients.get(client) !== state) return;
           this.flush();
-          this.#queuePending(state, readCache(), false);
+          this.#queuePending(state, false);
           state.queue.run(() =>
             then(this.#ready(state, false), (ready) => {
               if (ready && this.#clients.get(client) === state)
@@ -341,58 +360,59 @@ export class SyncHub<Viewer, Client> {
     this.#dirtyLogs.clear();
     const cache = readCache();
     for (const state of [...this.#clients.values()]) {
-      const viewer = viewerMemo(state.port);
+      const reads = flushReads(state, cache);
       for (const subscription of state.collections.values()) {
         const keys = dirtyKeys(collections, subscription);
         if (keys === undefined) continue;
-        subscription.pending = mergePending(subscription.pending, keys);
-        state.queue.run(() => this.#pushCollection(state, subscription, cache, viewer, true));
+        subscription.pending = { keys: mergeKeys(subscription.pending?.keys, keys), reads };
+        state.queue.run(() => this.#pushCollection(state, subscription, true));
       }
       for (const subscription of state.logs.values()) {
         const target = parseSyncName(subscription.name);
         if (!target || !(logs.has(subscription.name) || logs.has(target.base))) continue;
-        subscription.pending = true;
-        state.queue.run(() => this.#pushLog(state, subscription, cache, viewer, true));
+        subscription.pending = { reads };
+        state.queue.run(() => this.#pushLog(state, subscription, true));
       }
     }
   }
 
-  #queuePending(state: ClientState<Viewer>, cache: ReadCache, deferrable: boolean): void {
-    const viewer = viewerMemo(state.port);
+  #queuePending(state: ClientState<Viewer>, deferrable: boolean): void {
     for (const subscription of state.collections.values())
-      if (subscription.pending !== null)
-        state.queue.run(() => this.#pushCollection(state, subscription, cache, viewer, deferrable));
+      if (subscription.pending !== null) state.queue.run(() => this.#pushCollection(state, subscription, deferrable));
     for (const subscription of state.logs.values())
-      if (subscription.pending) state.queue.run(() => this.#pushLog(state, subscription, cache, viewer, deferrable));
+      if (subscription.pending !== null) state.queue.run(() => this.#pushLog(state, subscription, deferrable));
   }
 
   #pushCollection(
     state: ClientState<Viewer>,
-    subscription: CollectionSubscription,
-    cache: ReadCache,
-    viewer: ViewerOf<Viewer>,
+    subscription: CollectionSubscription<Viewer>,
     deferrable: boolean,
   ): MaybePromise<void> {
     if (subscription.pending === null || !this.#live(state, subscription)) return;
     return then(this.#ready(state, deferrable), (ready) => {
-      const keys = subscription.pending;
-      if (!ready || keys === null || !this.#live(state, subscription)) return;
+      const pending = subscription.pending;
+      if (pending === null || !this.#live(state, subscription)) return;
+      if (!ready) {
+        subscription.pending = { keys: pending.keys, reads: null };
+        return;
+      }
       subscription.pending = null;
-      return this.#refresh(state, subscription, keys === "all" ? null : keys, cache, viewer);
+      const { cache, viewer } = pending.reads ?? flushReads(state);
+      return this.#refresh(state, subscription, pending.keys === "all" ? null : pending.keys, cache, viewer);
     });
   }
 
-  #pushLog(
-    state: ClientState<Viewer>,
-    subscription: LogSubscription,
-    cache: ReadCache,
-    viewer: ViewerOf<Viewer>,
-    deferrable: boolean,
-  ): MaybePromise<void> {
-    if (!subscription.pending || !this.#live(state, subscription)) return;
+  #pushLog(state: ClientState<Viewer>, subscription: LogSubscription<Viewer>, deferrable: boolean): MaybePromise<void> {
+    if (subscription.pending === null || !this.#live(state, subscription)) return;
     return then(this.#ready(state, deferrable), (ready) => {
-      if (!ready || !subscription.pending || !this.#live(state, subscription)) return;
-      subscription.pending = false;
+      const pending = subscription.pending;
+      if (pending === null || !this.#live(state, subscription)) return;
+      if (!ready) {
+        subscription.pending = { reads: null };
+        return;
+      }
+      subscription.pending = null;
+      const { cache, viewer } = pending.reads ?? flushReads(state);
       return this.#advance(state, subscription, cache, viewer);
     });
   }
@@ -432,7 +452,7 @@ export class SyncHub<Viewer, Client> {
       return;
     }
     state.drainObservedBuffered = null;
-    this.#queuePending(state, readCache(), true);
+    this.#queuePending(state, true);
   }
 
   #batchCache(): ReadCache {
@@ -483,27 +503,29 @@ export class SyncHub<Viewer, Client> {
       return;
     }
     state.pendingHave.delete(name);
-    const subscription: CollectionSubscription = { name, target, versions: null, pending: null };
+    const subscription: CollectionSubscription<Viewer> = { name, target, versions: null, pending: null };
     state.collections.set(name, subscription);
     const cache = this.#batchCache();
     state.queue.run(() =>
-      this.#guardReady(state, subscription, () =>
-        then(this.#readView(collection, target, cache, state.port.viewer()), (view) => {
+      this.#guardReady(state, subscription, () => {
+        const viewer = state.port.viewer();
+        const viewKey = viewCacheKey(target, cacheViewerKey(viewer, collection.shared));
+        return then(this.#readView(collection, target, cache, viewer), (view) => {
           if (!this.#live(state, subscription)) return;
           if (!view) return this.#unavailable(state, subscription.name);
           const upserts: ReadUpsert[] = [];
           for (const [key, row] of view) if (have.get(key) !== row.version) upserts.push({ key, row });
           const deletes = [...have.keys()].filter((key) => !view.has(key));
           subscription.versions = versionsOf(view);
-          this.#send(state, collectionChunks(name, upserts, deletes));
-        }),
-      ),
+          this.#send(state, sharedChanges(cache, viewKey, name, upserts, deletes));
+        });
+      }),
     );
   }
 
   #refresh(
     state: ClientState<Viewer>,
-    subscription: CollectionSubscription,
+    subscription: CollectionSubscription<Viewer>,
     keys: ReadonlySet<string> | null,
     cache: ReadCache,
     viewerOf: ViewerOf<Viewer>,
@@ -561,13 +583,13 @@ export class SyncHub<Viewer, Client> {
       state.queue.run(() => sendMessage(state.port, { type: "sync-unavailable", collection: name }));
       return;
     }
-    const subscription: LogSubscription = {
+    const subscription: LogSubscription<Viewer> = {
       name,
       param: target.param,
       limit: message.limit,
       cursor: null,
       metaVersion: null,
-      pending: false,
+      pending: null,
     };
     state.logs.set(name, subscription);
     const cache = this.#batchCache();
@@ -587,12 +609,7 @@ export class SyncHub<Viewer, Client> {
             if (!this.#live(state, subscription)) return;
             subscription.cursor = result.cursor;
             subscription.metaVersion = meta?.version ?? null;
-            this.#send(
-              state,
-              meta
-                ? logChunks(name, result.rows, result.deletes, result.cursor, false, null, result.references, meta)
-                : sharedLogChanges(cache, name, result),
-            );
+            this.#send(state, sharedLogChanges(cache, name, result, meta));
           });
         });
       }),
@@ -601,7 +618,7 @@ export class SyncHub<Viewer, Client> {
 
   #reset(
     state: ClientState<Viewer>,
-    subscription: LogSubscription,
+    subscription: LogSubscription<Viewer>,
     log: SyncHostLog<Viewer>,
     cache: ReadCache,
     viewer: SyncHubViewer<Viewer>,
@@ -617,26 +634,14 @@ export class SyncHub<Viewer, Client> {
         if (!this.#live(state, subscription)) return;
         subscription.cursor = window.cursor;
         subscription.metaVersion = meta?.version ?? null;
-        this.#send(
-          state,
-          logChunks(
-            subscription.name,
-            window.rows,
-            [],
-            window.cursor,
-            true,
-            window.olderCursor,
-            window.references,
-            meta,
-          ),
-        );
+        this.#send(state, sharedLogWindow(cache, subscription.name, window, meta));
       });
     });
   }
 
   #advance(
     state: ClientState<Viewer>,
-    subscription: LogSubscription,
+    subscription: LogSubscription<Viewer>,
     cache: ReadCache,
     viewerOf: ViewerOf<Viewer>,
   ): MaybePromise<void> {
@@ -659,21 +664,8 @@ export class SyncHub<Viewer, Client> {
           if (result.cursor === cursor && result.rows.length === 0 && result.deletes.length === 0 && !changedMeta)
             return;
           subscription.cursor = result.cursor;
-          if (!changedMeta) return this.#send(state, sharedLogChanges(cache, subscription.name, result));
-          subscription.metaVersion = changedMeta.version;
-          this.#send(
-            state,
-            logChunks(
-              subscription.name,
-              result.rows,
-              result.deletes,
-              result.cursor,
-              false,
-              null,
-              result.references,
-              changedMeta,
-            ),
-          );
+          if (changedMeta) subscription.metaVersion = changedMeta.version;
+          this.#send(state, sharedLogChanges(cache, subscription.name, result, changedMeta));
         });
       });
     });
@@ -681,14 +673,13 @@ export class SyncHub<Viewer, Client> {
 
   #readMeta(
     log: SyncHostLog<Viewer>,
-    subscription: LogSubscription,
+    subscription: LogSubscription<Viewer>,
     viewer: SyncHubViewer<Viewer>,
-    cache: ReadCache | null,
+    cache: ReadCache,
   ): MaybePromise<LogMeta | null> {
     const readMeta = log.meta;
     if (!readMeta) return null;
     const read = () => then(readMeta.call(log, viewer.value, subscription.param), logMeta);
-    if (!cache) return read();
     return cached(cache.metas, `meta\n${subscription.name}\n${cacheViewerKey(viewer, log.sharedMeta)}`, read);
   }
 
@@ -711,7 +702,7 @@ export class SyncHub<Viewer, Client> {
     );
   }
 
-  #live(state: ClientState<Viewer>, subscription: CollectionSubscription | LogSubscription): boolean {
+  #live(state: ClientState<Viewer>, subscription: CollectionSubscription<Viewer> | LogSubscription<Viewer>): boolean {
     if (state.closed) return false;
     return (
       state.collections.get(subscription.name) === subscription || state.logs.get(subscription.name) === subscription
@@ -726,7 +717,7 @@ export class SyncHub<Viewer, Client> {
 
   #guardReady(
     state: ClientState<Viewer>,
-    subscription: CollectionSubscription | LogSubscription,
+    subscription: CollectionSubscription<Viewer> | LogSubscription<Viewer>,
     task: () => MaybePromise<void>,
   ): MaybePromise<void> {
     return then(this.#ready(state, false), (ready) => {
@@ -736,7 +727,7 @@ export class SyncHub<Viewer, Client> {
 
   #guard(
     state: ClientState<Viewer>,
-    subscription: CollectionSubscription | LogSubscription,
+    subscription: CollectionSubscription<Viewer> | LogSubscription<Viewer>,
     task: () => MaybePromise<void>,
   ): MaybePromise<void> {
     const fail = (error: unknown) => {
@@ -805,7 +796,11 @@ function cached<T>(cache: Map<string, MaybePromise<T>>, key: string, read: () =>
   return value;
 }
 
-function mergePending(current: PendingKeys, keys: ReadonlySet<string> | null): PendingKeys {
+function flushReads<Viewer>(state: ClientState<Viewer>, cache = readCache()): FlushReads<Viewer> {
+  return { cache, viewer: viewerMemo(state.port) };
+}
+
+function mergeKeys(current: PendingKeys | undefined, keys: ReadonlySet<string> | null): PendingKeys {
   if (current === "all" || keys === null) return "all";
   return new Set([...(current ?? []), ...keys]);
 }
@@ -826,19 +821,57 @@ function sharedChanges(
   return outgoing;
 }
 
-function sharedLogChanges(cache: ReadCache, log: string, diff: SyncLogDiff): readonly Outgoing[] {
-  const byLog = cache.logChanges.get(diff) ?? new Map<string, readonly Outgoing[]>();
-  cache.logChanges.set(diff, byLog);
-  const existing = byLog.get(log);
+function cachedLogItems(
+  cache: ReadCache,
+  source: SyncLogDiff | SyncLogWindow,
+  rows: readonly SyncLogRow[],
+  deletes: readonly string[],
+  references?: readonly SyncLogReference[],
+): readonly LogItem[] {
+  const existing = cache.logItems.get(source);
   if (existing) return existing;
-  const outgoing = logChunks(log, diff.rows, diff.deletes, diff.cursor, false, null, diff.references);
-  byLog.set(log, outgoing);
+  const items = logItems(rows, deletes, references);
+  cache.logItems.set(source, items);
+  return items;
+}
+
+function sharedLogChanges(
+  cache: ReadCache,
+  log: string,
+  diff: SyncLogDiff,
+  meta: LogMeta | null = null,
+): readonly Outgoing[] {
+  const byKey = cache.logChanges.get(diff) ?? new Map<string, readonly Outgoing[]>();
+  cache.logChanges.set(diff, byKey);
+  const key = meta ? `${log}\n${meta.version}` : log;
+  const existing = byKey.get(key);
+  if (existing) return existing;
+  const items = cachedLogItems(cache, diff, diff.rows, diff.deletes, diff.references);
+  const outgoing = logChunksFromItems(log, items, diff.cursor, false, null, meta);
+  byKey.set(key, outgoing);
   return outgoing;
 }
 
-function dirtyKeys(
+function sharedLogWindow(
+  cache: ReadCache,
+  log: string,
+  window: SyncLogWindow,
+  meta: LogMeta | null = null,
+): readonly Outgoing[] {
+  const byKey = cache.logChanges.get(window) ?? new Map<string, readonly Outgoing[]>();
+  cache.logChanges.set(window, byKey);
+  const key = meta ? `${log}\n${meta.version}` : log;
+  const existing = byKey.get(key);
+  if (existing) return existing;
+  const items = cachedLogItems(cache, window, window.rows, [], window.references);
+  const outgoing = logChunksFromItems(log, items, window.cursor, true, window.olderCursor, meta);
+  byKey.set(key, outgoing);
+  return outgoing;
+}
+
+function dirtyKeys<Viewer>(
   dirty: ReadonlyMap<string, Set<string> | null>,
-  subscription: CollectionSubscription,
+  subscription: CollectionSubscription<Viewer>,
 ): ReadonlySet<string> | null | undefined {
   const exact = dirty.get(subscription.name);
   const base = subscription.target.param === null ? undefined : dirty.get(subscription.target.base);
@@ -857,10 +890,35 @@ function versionsOf(view: ReadView): Map<string, string> {
   return new Map([...view].map(([key, row]) => [key, row.version]));
 }
 
+const MAX_SYNC_JSON_DEPTH = TEAM_PROTOCOL_V2_MAX_JSON_DEPTH - 3;
+const MAX_SYNC_JSON_ENTRIES = TEAM_PROTOCOL_V2_MAX_JSON_ENTRIES;
+
+function isValidSyncJson(value: unknown, depth = 0): boolean {
+  if (depth > MAX_SYNC_JSON_DEPTH) return false;
+  if (value === undefined) return depth > 0;
+  if (value === null || typeof value === "boolean" || typeof value === "string") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) {
+    if (value.length > MAX_SYNC_JSON_ENTRIES) return false;
+    for (const item of value) if (!isValidSyncJson(item, depth + 1)) return false;
+    return true;
+  }
+  if (!isDynamicRecord(value)) return false;
+  if (typeof value.toJSON === "function") return value instanceof Date;
+  let count = 0;
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    count += 1;
+    if (count > MAX_SYNC_JSON_ENTRIES || !isValidSyncJson(value[key], depth + 1)) return false;
+  }
+  return true;
+}
+
 function readRows(entries: Iterable<readonly [string, unknown]>, full: boolean): ReadView {
   const view: ReadView = new Map();
   for (const [key, value] of entries) {
     if (!isSyncKey(key) || view.has(key)) throw new Error("Invalid sync key.");
+    if (!isValidSyncJson(value)) throw new Error("Invalid sync entity.");
     const json = JSON.stringify(value);
     const bytes = Buffer.byteLength(json);
     if (bytes > SYNC_LIMITS.rowBytes) throw new Error("Sync entity is too large.");
@@ -935,6 +993,7 @@ type LogItem =
   | { readonly delete: string };
 
 function logValue(key: string, value: unknown): { json: string; bytes: number } {
+  if (!isValidSyncJson(value)) throw new Error("Invalid sync log row.");
   const json = JSON.stringify(value);
   const bytes = Buffer.byteLength(json);
   if (!isSyncKey(key) || bytes > SYNC_LIMITS.rowBytes) throw new Error("Invalid sync log row.");
@@ -996,21 +1055,15 @@ function logGroup(items: readonly LogItem[]): LogGroup {
   };
 }
 
-function logChunks(
+function logChunksFromItems(
   log: string,
-  rows: readonly SyncLogRow[],
-  deletes: readonly string[],
+  items: readonly LogItem[],
   cursor: string,
   reset: boolean,
   olderCursor: string | null,
-  references?: readonly SyncLogReference[],
   meta: LogMeta | null = null,
 ): Outgoing[] {
-  const groups = chunked(
-    logItems(rows, deletes, references),
-    logItemBytes,
-    meta ? meta.bytes + LOG_META_OVERHEAD_BYTES : 0,
-  );
+  const groups = chunked(items, logItemBytes, meta ? meta.bytes + LOG_META_OVERHEAD_BYTES : 0);
   const head = `{"type":"sync-log-changes","log":${JSON.stringify(log)},"rows":`;
   const cursorJson = JSON.stringify(cursor);
   const olderJson = JSON.stringify(olderCursor);
@@ -1041,7 +1094,7 @@ const LOG_META_OVERHEAD_BYTES = 16;
 
 function logMeta(value: unknown): LogMeta | null {
   if (value === undefined) return null;
-  if (!isDynamicRecord(value)) throw new Error("Sync log meta is not a record.");
+  if (!isDynamicRecord(value) || !isValidSyncJson(value)) throw new Error("Sync log meta is not a record.");
   const json = JSON.stringify(value);
   const bytes = Buffer.byteLength(json);
   if (bytes > SYNC_LIMITS.metaBytes) throw new Error("Sync log meta is too large.");

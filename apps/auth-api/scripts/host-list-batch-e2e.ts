@@ -1,6 +1,6 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { LEGACY_MEMBER_LIMITS } from "@openbot/contracts/billing";
 import { HOST_KEY_HANDOVER_LIMIT } from "@openbot/contracts/host-key-handover";
 import { DEFAULT_TEAM_MEMBER_LIMIT } from "@openbot/contracts/input-limits";
@@ -8,27 +8,19 @@ import { Effect } from "effect";
 import { HOST_D1_TABLES } from "../src/server/host-d1-tables";
 import { observedD1 } from "../src/server/observed-d1";
 import { RemoteControlPlane } from "../src/server/remote-control-plane";
+import { migratedDatabase } from "../test/sqlite-d1";
+import { createChecks, reportChecks } from "./e2e-checks";
 import { sqliteD1 } from "./sqlite-d1";
+import { ticketKeys } from "./test-keys";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 const OUT = join(ROOT, ".openbot-build", "host-list-batch-e2e");
-const MIGRATIONS = join(ROOT, "apps", "auth-api", "migrations");
 const NOW = Date.parse("2026-11-27T13:00:00Z");
 const DAY_MS = 24 * 60 * 60 * 1000;
 const VIEWER = "user-viewer";
 const HOST_TABLE = new RegExp(`\\b(?:${HOST_D1_TABLES.map((table) => table.name).join("|")})\\b`, "u");
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
-
-async function migratedDatabase() {
-  const database = new DatabaseSync(":memory:");
-  database.exec("PRAGMA foreign_keys = ON");
-  for (const name of (await readdir(MIGRATIONS)).sort()) database.exec(await readFile(join(MIGRATIONS, name), "utf8"));
-  return database;
-}
+const { checks, check } = createChecks();
 
 interface CallCounts {
   calls: number;
@@ -103,8 +95,87 @@ function addHost(database: DatabaseSync, hostId: string, ownerId: string, viewer
   addMembership.run(`${hostId}-viewer`, hostId, VIEWER, "member", NOW, NOW);
 }
 
+interface HostedCase {
+  plan: "starter" | "standard" | "pro";
+  raises: boolean;
+  limit: number;
+  status?: "active" | "past_due";
+  canceled?: boolean;
+  legacy?: boolean;
+  licenseUsers?: number;
+  customLimit?: number;
+  configured?: boolean;
+}
+
+const HOSTED_CASES: Readonly<Record<string, HostedCase>> = {
+  "starter with no license": { plan: "starter", raises: true, limit: 1 },
+  "starter with a license for 2 users": { plan: "starter", raises: true, limit: 1, licenseUsers: 2 },
+  "starter with the old limit": { plan: "starter", raises: true, limit: 3, legacy: true },
+  "standard with a license for 5 users": { plan: "standard", raises: true, limit: 5, licenseUsers: 5 },
+  "standard with a license for 2 users": { plan: "standard", raises: false, limit: 2, licenseUsers: 2 },
+  "pro, the largest plan": { plan: "pro", raises: false, limit: 25 },
+  "starter that ends at the renewal": { plan: "starter", raises: false, limit: 1, canceled: true },
+  "starter with a failed payment": { plan: "starter", raises: false, limit: 1, status: "past_due" },
+  "starter with a custom limit": { plan: "starter", raises: false, limit: 2, customLimit: 2 },
+  "a configured server": { plan: "starter", raises: false, limit: 1, configured: true },
+};
+const HOSTED_VIEWER = "user-hosted-viewer";
+
+function addHostedCase(database: DatabaseSync, name: string, hosted: HostedCase) {
+  const owner = `owner ${name}`;
+  const addMembership = database.prepare(
+    "INSERT INTO remote_memberships(membership_id, host_id, user_id, role, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
+  );
+  database
+    .prepare("INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(owner, owner, `${owner}@example.test`, owner, NOW, NOW);
+  database
+    .prepare("INSERT INTO remote_hosts(host_id, owner_user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .run(name, owner, name, NOW, NOW);
+  addMembership.run(`${name} owner`, name, owner, "owner", NOW, NOW);
+  addMembership.run(`${name} admin`, name, HOSTED_VIEWER, "admin", NOW, NOW);
+  database
+    .prepare(
+      `INSERT INTO hosted_servers(server_id, owner_user_id, name, size, plan, billing_interval, currency, desired_state,
+         observed_state, idempotency_key, legacy_member_limits, configuration, created_at, updated_at)
+       VALUES (?, ?, ?, 'small', ?, 'month', 'eur', 'running', 'running', ?, ?, ?, ?, ?)`,
+    )
+    .run(name, owner, name, hosted.plan, name, hosted.legacy ? 1 : 0, hosted.configured ? "{}" : null, NOW, NOW);
+  database
+    .prepare(
+      `INSERT INTO billing_subscriptions(stripe_subscription_id, user_id, stripe_customer_id, server_id, plan, interval,
+         currency, amount, status, current_period_end, cancel_at_period_end, updated_at)
+       VALUES (?, ?, 'cus_hosted', ?, ?, 'month', 'eur', 900, ?, ?, ?, ?)`,
+    )
+    .run(
+      `sub ${name}`,
+      owner,
+      name,
+      hosted.plan,
+      hosted.status ?? "active",
+      NOW + DAY_MS,
+      hosted.canceled ? 1 : 0,
+      NOW,
+    );
+  if (hosted.licenseUsers)
+    database
+      .prepare(
+        `INSERT INTO licenses(stripe_subscription_id, user_id, stripe_customer_id, users, currency, status,
+           current_period_end, cancel_at_period_end, updated_at)
+         VALUES (?, ?, 'cus_hosted', ?, 'eur', 'active', ?, 0, ?)`,
+      )
+      .run(`license ${name}`, owner, hosted.licenseUsers, NOW + DAY_MS, NOW);
+  if (hosted.customLimit)
+    database
+      .prepare(
+        `INSERT INTO server_member_limits(server_id, owner_user_id, member_limit, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(name, owner, hosted.customLimit, NOW, NOW);
+}
+
 async function main() {
-  const database = await migratedDatabase();
+  const database = migratedDatabase();
   const addUser = database.prepare(
     "INSERT INTO users(id, identity_key, email, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
   );
@@ -173,16 +244,14 @@ async function main() {
     );
   }
 
-  const ticketKeys = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-  const publicJwk = await crypto.subtle.exportKey("jwk", ticketKeys.publicKey);
-  const privateJwk = await crypto.subtle.exportKey("jwk", ticketKeys.privateKey);
+  addUser.run(HOSTED_VIEWER, HOSTED_VIEWER, "hosted-viewer@example.test", HOSTED_VIEWER, NOW, NOW);
+  for (const [name, hosted] of Object.entries(HOSTED_CASES)) addHostedCase(database, name, hosted);
+
   const counts: CallCounts = { calls: 0, host: 0, main: 0 };
   const plane = new RemoteControlPlane(
     {
       DB: observedD1(countedD1(database, counts)),
-      REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({ ...privateJwk, kid: "ticket-1" }),
-      REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({ keys: [{ ...publicJwk, kid: "ticket-1" }] }),
-      REMOTE_TICKET_KEY_ID: "ticket-1",
+      ...(await ticketKeys()),
     },
     { now: () => NOW, schedule: () => undefined },
   );
@@ -241,11 +310,27 @@ async function main() {
     calls: counts.calls,
   });
 
-  const passed = checks.every((entry) => entry.passed);
-  await mkdir(OUT, { recursive: true });
+  check(
+    "a larger plan does not raise the limit of a server with no hosted plan",
+    hosts.every((host) => host.planRaisesMemberLimit === false),
+  );
+  const hostedLists = await Promise.all(
+    [HOSTED_VIEWER, ...Object.keys(HOSTED_CASES).map((name) => `owner ${name}`)].map((user) =>
+      Effect.runPromise(plane.listHosts(user)),
+    ),
+  );
+  for (const [name, hosted] of Object.entries(HOSTED_CASES)) {
+    const listed = hostedLists.flat().filter((host) => host.hostId === name);
+    check(
+      `${name}: a larger plan ${hosted.raises ? "raises" : "does not raise"} the limit, for the owner and an admin`,
+      listed.length === 2 &&
+        listed.every((host) => host.planRaisesMemberLimit === hosted.raises && host.memberLimit === hosted.limit),
+      listed.map((host) => ({ role: host.role, limit: host.memberLimit, raises: host.planRaisesMemberLimit })),
+    );
+  }
+
+  const passed = await reportChecks(OUT, checks);
   await writeFile(join(OUT, "hosts.json"), `${JSON.stringify(hosts, null, 2)}\n`);
-  await writeFile(join(OUT, "report.json"), `${JSON.stringify({ passed, checks }, null, 2)}\n`);
-  for (const entry of checks) console.log(`${entry.passed ? "ok" : "FAIL"} ${entry.name}`);
   if (!passed) process.exit(1);
 }
 

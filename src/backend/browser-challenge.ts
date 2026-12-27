@@ -96,7 +96,7 @@ const CHALLENGE_SCRIPT = String.raw`(() => {
   if (short && frame(/_Incapsula_Resource/)) return found("imperva", "interactive", "incapsula-frame");
   if (/^access denied/i.test(title) && /reference #\s*\d+\.[0-9a-f]+/i.test(text))
     return found("akamai", "block", "akamai-reference");
-  if (short && has("#sec-if-cpt-container, #sec-cpt-if, #sec-container"))
+  if (short && [...document.querySelectorAll("#sec-if-cpt-container, #sec-cpt-if, #sec-container")].some(visible))
     return found("akamai", "non-interactive", "akamai-sec-cpt");
   if (has("html:has(head > script[src*='.awswaf.com/'][src$='/captcha.js']) > body > #captcha-container"))
     return found("aws-waf", "interactive", "aws-waf-captcha");
@@ -189,7 +189,7 @@ function widgetCheckbox(box: FrameBox, viewport: unknown): DetectedChallenge["ch
 export const detectChallenge = Effect.fn("Browser.detectChallenge")(function* (
   contents: WebContents,
   send: SendCommand,
-  childFrameIds: readonly string[] = [],
+  childFrameIds: readonly string[],
 ) {
   if (contents.isDestroyed()) return null;
   const url = contents.getURL();
@@ -224,9 +224,9 @@ export function describeChallenge(
   detected: DetectedChallenge | null,
   clearedVendor: string | null,
   waitedMs: number,
-  checking = false,
-  clickOnce: DetectedChallenge["checkbox"] = null,
-  afterTakeover = false,
+  checking: boolean,
+  clickOnce: DetectedChallenge["checkbox"],
+  afterTakeover: boolean,
 ): BrowserChallenge | undefined {
   if (detected?.kind === "block")
     return {

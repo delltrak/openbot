@@ -102,6 +102,8 @@ function routeWakeOf({ home, ...wake }: typeof RouteWakeAnswer.Type): RouteWake 
   return Option.isSome(decoded) ? { ...wake, home: decoded.value } : wake;
 }
 
+const asTokenError = (error: ControlPlaneError) => new RemoteTokenError({ message: error.message });
+
 class ControlPlane extends Context.Service<
   ControlPlane,
   {
@@ -181,6 +183,38 @@ class ControlPlane extends Context.Service<
       const resumeChecks = Semaphore.makeUnsafe(RESUME_CHECK_CONCURRENCY);
       const unavailable = () => new ControlPlaneError({ message: "The account service is unavailable." });
       const invalidAnswer = () => new ControlPlaneError({ message: "The account service response is invalid." });
+      const confirmRoute = <A>(
+        request: Effect.Effect<Response, ControlPlaneError>,
+        answer: Schema.Decoder<A>,
+        refusal: string,
+      ) =>
+        Effect.acquireUseRelease(
+          request,
+          (response) =>
+            Effect.gen(function* () {
+              if (!response.ok) return yield* new ControlPlaneError({ message: refusal });
+              return yield* readJson(response).pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(answer)),
+                Effect.mapError(invalidAnswer),
+              );
+            }),
+          releaseResponse,
+        );
+      const askWake = (request: Effect.Effect<Response, ControlPlaneError>, refusal: string) =>
+        Effect.acquireUseRelease(
+          request,
+          (response) =>
+            Effect.gen(function* () {
+              if (response.status === 404) return { hostId: null, state: "not_hosted" as const };
+              if (!response.ok) return yield* new ControlPlaneError({ message: refusal });
+              return yield* readJson(response).pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(RouteWakeAnswer)),
+                Effect.map(routeWakeOf),
+                Effect.mapError(invalidAnswer),
+              );
+            }),
+          releaseResponse,
+        );
       const validateOne = (claims: import("./protocol").RemoteTicketClaims) =>
         Effect.acquireUseRelease(
           ask("/v2/remote/resume/validate", claims),
@@ -255,58 +289,25 @@ class ControlPlane extends Context.Service<
           }),
         ),
         validateSlackRoute: Effect.fn("ControlPlane.validateSlackRoute")((hostId, teams) =>
-          Effect.acquireUseRelease(
+          confirmRoute(
             ask("/v2/remote/slack-route/validate", { hostId, teams }),
-            (response) =>
-              Effect.gen(function* () {
-                if (!response.ok)
-                  return yield* new ControlPlaneError({
-                    message: "The account service did not confirm the Slack route.",
-                  });
-                const result = yield* readJson(response).pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(SlackValidation)),
-                  Effect.mapError(() => new ControlPlaneError({ message: "The account service response is invalid." })),
-                );
-                return [...result.teams];
-              }),
-            releaseResponse,
-          ),
+            SlackValidation,
+            "The account service did not confirm the Slack route.",
+          ).pipe(Effect.map((result) => [...result.teams])),
         ),
         validateDiscordRoute: Effect.fn("ControlPlane.validateDiscordRoute")((hostId, guilds) =>
-          Effect.acquireUseRelease(
+          confirmRoute(
             ask("/v2/remote/discord-route/validate", { hostId, guilds }),
-            (response) =>
-              Effect.gen(function* () {
-                if (!response.ok)
-                  return yield* new ControlPlaneError({
-                    message: "The account service did not confirm the Discord route.",
-                  });
-                const result = yield* readJson(response).pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(DiscordValidation)),
-                  Effect.mapError(() => new ControlPlaneError({ message: "The account service response is invalid." })),
-                );
-                return [...result.guilds];
-              }),
-            releaseResponse,
-          ),
+            DiscordValidation,
+            "The account service did not confirm the Discord route.",
+          ).pipe(Effect.map((result) => [...result.guilds])),
         ),
         validateWebhookRoute: Effect.fn("ControlPlane.validateWebhookRoute")((hostId, routes) =>
-          Effect.acquireUseRelease(
+          confirmRoute(
             ask("/v2/remote/webhook-route/validate", { hostId, routes }),
-            (response) =>
-              Effect.gen(function* () {
-                if (!response.ok)
-                  return yield* new ControlPlaneError({
-                    message: "The account service did not confirm the webhook route.",
-                  });
-                const result = yield* readJson(response).pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(WebhookValidation)),
-                  Effect.mapError(() => new ControlPlaneError({ message: "The account service response is invalid." })),
-                );
-                return [...result.routes];
-              }),
-            releaseResponse,
-          ),
+            WebhookValidation,
+            "The account service did not confirm the webhook route.",
+          ).pipe(Effect.map((result) => [...result.routes])),
         ),
         reconcileDiscordGuilds: Effect.fn("ControlPlane.reconcileDiscordGuilds")((guildIds, before) =>
           Effect.acquireUseRelease(
@@ -321,39 +322,15 @@ class ControlPlane extends Context.Service<
           ),
         ),
         routeWake: Effect.fn("ControlPlane.routeWake")((route, wake) =>
-          Effect.acquireUseRelease(
+          askWake(
             ask("/v2/remote/route-wake", { route, wake }, 30_000),
-            (response) =>
-              Effect.gen(function* () {
-                if (response.status === 404) return { hostId: null, state: "not_hosted" as const };
-                if (!response.ok)
-                  return yield* new ControlPlaneError({
-                    message: "The account service did not answer the route wake.",
-                  });
-                return yield* readJson(response).pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(RouteWakeAnswer)),
-                  Effect.map(routeWakeOf),
-                  Effect.mapError(() => new ControlPlaneError({ message: "The account service response is invalid." })),
-                );
-              }),
-            releaseResponse,
+            "The account service did not answer the route wake.",
           ),
         ),
         hostWake: Effect.fn("ControlPlane.hostWake")((hostId) =>
-          Effect.acquireUseRelease(
+          askWake(
             ask("/v2/remote/host-wake", { hostId, wake: true }, HOST_WAKE_DEADLINE_MILLISECONDS),
-            (response) =>
-              Effect.gen(function* () {
-                if (response.status === 404) return { hostId: null, state: "not_hosted" as const };
-                if (!response.ok)
-                  return yield* new ControlPlaneError({ message: "The account service did not answer the host wake." });
-                return yield* readJson(response).pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(RouteWakeAnswer)),
-                  Effect.map(routeWakeOf),
-                  Effect.mapError(() => new ControlPlaneError({ message: "The account service response is invalid." })),
-                );
-              }),
-            releaseResponse,
+            "The account service did not answer the host wake.",
           ),
         ),
         supportsRouteWake: Effect.fn("ControlPlane.supportsRouteWake")(() =>
@@ -405,25 +382,14 @@ class ControlPlane extends Context.Service<
           ),
         ),
         validateTelegramRoute: Effect.fn("ControlPlane.validateTelegramRoute")((hostId, chats) =>
-          Effect.acquireUseRelease(
+          confirmRoute(
             ask("/v2/remote/telegram-route/validate", {
               hostId,
               chats: chats.map(({ id, botId, linkedAt }) => ({ id, botId, linkedAt })),
             }),
-            (response) =>
-              Effect.gen(function* () {
-                if (!response.ok)
-                  return yield* new ControlPlaneError({
-                    message: "The account service did not confirm the Telegram route.",
-                  });
-                const result = yield* readJson(response).pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(TelegramValidation)),
-                  Effect.mapError(() => new ControlPlaneError({ message: "The account service response is invalid." })),
-                );
-                return [...result.chats];
-              }),
-            releaseResponse,
-          ),
+            TelegramValidation,
+            "The account service did not confirm the Telegram route.",
+          ).pipe(Effect.map((result) => [...result.chats])),
         ),
         linkTelegramChat: Effect.fn("ControlPlane.linkTelegramChat")((botId, chatId, code) =>
           Effect.acquireUseRelease(
@@ -477,25 +443,15 @@ const tokens = new RemoteTokenService(
   {
     turnHost: (hostId) => turnRelays.pick(hostId),
     validateSlackRoute: (hostId, teams) =>
-      controlPlaneService
-        .validateSlackRoute(hostId, teams)
-        .pipe(Effect.mapError((error) => new RemoteTokenError({ message: error.message }))),
+      controlPlaneService.validateSlackRoute(hostId, teams).pipe(Effect.mapError(asTokenError)),
     validateTelegramRoute: (hostId, chats) =>
-      controlPlaneService
-        .validateTelegramRoute(hostId, chats)
-        .pipe(Effect.mapError((error) => new RemoteTokenError({ message: error.message }))),
+      controlPlaneService.validateTelegramRoute(hostId, chats).pipe(Effect.mapError(asTokenError)),
     linkTelegramChat: (botId, chatId, code) =>
-      controlPlaneService
-        .linkTelegramChat(botId, chatId, code)
-        .pipe(Effect.mapError((error) => new RemoteTokenError({ message: error.message }))),
+      controlPlaneService.linkTelegramChat(botId, chatId, code).pipe(Effect.mapError(asTokenError)),
     validateDiscordRoute: (hostId, guilds) =>
-      controlPlaneService
-        .validateDiscordRoute(hostId, guilds)
-        .pipe(Effect.mapError((error) => new RemoteTokenError({ message: error.message }))),
+      controlPlaneService.validateDiscordRoute(hostId, guilds).pipe(Effect.mapError(asTokenError)),
     validateWebhookRoute: (hostId, routes) =>
-      controlPlaneService
-        .validateWebhookRoute(hostId, routes)
-        .pipe(Effect.mapError((error) => new RemoteTokenError({ message: error.message }))),
+      controlPlaneService.validateWebhookRoute(hostId, routes).pipe(Effect.mapError(asTokenError)),
   },
 );
 await controlPlane.runPromise(tokens.initialize());
@@ -504,7 +460,6 @@ const signal = new SignalService(
   config.maximumConnectionsPerUser,
   config.maximumConnectionsPerIp,
   config.maximumMessagesPerMinute,
-  undefined,
   {
     discord: config.discord !== null,
     telegram: config.telegram
@@ -566,7 +521,6 @@ const discordWhileEntry: Effect.Effect<void> = discordConfig
       }),
     )
   : Effect.void;
-const startedAt = Date.now();
 const processLoad = startProcessLoad();
 let lastAuthEventAt: number | null = null;
 const stateDirectory = config.stateDirectory;
@@ -610,7 +564,6 @@ const writeSnapshotWhenIdle = () => {
   if (pendingSnapshotWrite === null && handoff.role === null && handoff.state !== "draining") void writeSnapshot();
 };
 const handoff = new SignalHandoff({
-  healthPort: config.healthPort,
   mainPort: config.port,
   peerPort: config.handoffPeerPort,
   token: config.handoffToken,
@@ -826,7 +779,7 @@ handoff.ready();
 if (entry.isEntry && handoff.role === null) setTelegramWebhooks();
 const snapshotTimer = stateDirectory ? setInterval(writeSnapshotWhenIdle, config.snapshotSeconds * 1_000) : null;
 if (stateDirectory && handoff.role === null) void writeSnapshot();
-console.log(`OpenBot Signal health is at http://${config.healthHost}:${healthServer.port} (${startedAt}).`);
+console.log(`OpenBot Signal health is at http://${config.healthHost}:${healthServer.port}.`);
 
 const protocol = tlsPaths ? "https" : "http";
 console.log(`OpenBot Remote API is ready at ${protocol}://${config.host}:${config.port}`);

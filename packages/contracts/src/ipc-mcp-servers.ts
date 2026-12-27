@@ -1,5 +1,5 @@
 import { INPUT_LIMITS } from "./input-limits";
-import { isBoolean, isDynamicRecord, isNumber, isOneOf, isString } from "./runtime-values";
+import { isBoolean, isDynamicRecord, isNumber, isOneOf, isString, parseHttpUrl } from "./runtime-values";
 
 export const MCP_SERVERS_CAPABILITY = "mcp-servers-v1";
 
@@ -148,6 +148,12 @@ export function mcpConfigErrors(config: McpServerConfig): McpConfigErrors {
 export function isMcpHeaderName(key: string): boolean {
   const name = key.trim();
   return !name || /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name);
+}
+
+const MCP_CREDENTIAL_HEADER = /auth|key|token|secret/i;
+
+export function hasMcpCredentialHeader(config: Pick<McpServerConfig, "headers">): boolean {
+  return config.headers.some(({ key, value }) => MCP_CREDENTIAL_HEADER.test(key) && value.trim().length > 0);
 }
 
 export function mcpConfigIsValid(config: McpServerConfig): boolean {
@@ -389,11 +395,5 @@ function isErrorText(value: unknown): value is string | null {
 
 function isHttpUrl(value: string): boolean {
   const trimmed = value.trim();
-  if (!trimmed || trimmed.length > INPUT_LIMITS.mcpUrl) return false;
-  try {
-    const { protocol } = new URL(trimmed);
-    return protocol === "http:" || protocol === "https:";
-  } catch {
-    return false;
-  }
+  return trimmed.length <= INPUT_LIMITS.mcpUrl && parseHttpUrl(trimmed) !== null;
 }

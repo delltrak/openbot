@@ -1,7 +1,7 @@
-import type { AppTextKey } from "@openbot/i18n";
+import type { ConnectorId } from "@openbot/contracts/ipc";
+import { type AppTextKey, translateFor } from "@openbot/i18n";
 import { Button, Server, Store } from "@openbot/ui";
 import { CONNECTOR_LISTINGS } from "@openbot/ui/features/connectors/connector-catalog";
-import type { ConnectorId } from "@openbot/ui/features/connectors/connectors";
 import { waitForSettingRow } from "@openbot/ui/features/conversation/agent-setting-links";
 import { createEffect, createSignal, For, flush, onCleanup, Show } from "solid-js";
 import { useI18n } from "../../i18n-context";
@@ -20,7 +20,14 @@ import {
 import { useServerSettings } from "../servers/server-settings";
 import { useServers } from "../servers/servers-context";
 import { useSettings } from "../settings/settings-context";
-import { navItem, navItems, type SettingsTab, settingsRowShown, settingsTabShown } from "../settings/settings-tabs";
+import {
+  navItem,
+  navItems,
+  networkRouteSettingShown,
+  type SettingsTab,
+  settingsRowShown,
+  settingsTabShown,
+} from "../settings/settings-tabs";
 import {
   openFirstSettingsSection,
   PersonalSettingsLink,
@@ -39,6 +46,7 @@ type PersonalRow = {
   anchor?: AppTextKey;
   macOS?: boolean;
   windows?: boolean;
+  linux?: false;
 };
 
 type ServerRow = {
@@ -58,7 +66,6 @@ const SEARCH_ROWS: ReadonlyArray<PersonalRow> = navItems.flatMap((item) => [
     tab: item.value,
     titleKey: item.titleKey,
     descriptionKey: item.descriptionKey,
-    ...(item.searchKeys && { searchKeys: item.searchKeys }),
   },
   ...item.rows.map((row) => ({ tab: item.value, ...row, anchor: row.titleKey })),
 ]);
@@ -99,22 +106,44 @@ const MARKETPLACE_APPS_ROW: MarketplaceRow = { app: null, titleKey: "app.setting
 
 const SEARCH_LIMIT = 12;
 
-function rankRows(query: string, rows: ReadonlyArray<SearchRow>, text: (key: AppTextKey) => string): SearchRow[] {
-  const needle = query.toLocaleLowerCase();
+const englishText = translateFor("en");
+const ENGLISH_RANK_OFFSET = 3;
+
+type RowText = { text: (key: AppTextKey) => string; lower: (value: string) => string };
+
+const ENGLISH_ROW_TEXT: RowText = {
+  text: (key) => englishText(key),
+  lower: (value) => value.toLocaleLowerCase("en"),
+};
+
+function rowRank(query: string, row: SearchRow, { text, lower }: RowText): number {
+  const needle = lower(query);
+  const title = lower(text(row.titleKey));
+  if (title.startsWith(needle)) return 0;
+  if (title.includes(needle)) return 1;
+  const described = [
+    ...(row.descriptionKey ? [text(row.descriptionKey)] : []),
+    ...("searchKeys" in row ? (row.searchKeys ?? []).map(text) : []),
+    ...("section" in row ? (row.searchNames ?? []) : []),
+  ];
+  return described.some((words) => lower(words).includes(needle)) ? 2 : Number.POSITIVE_INFINITY;
+}
+
+function rankRows(
+  query: string,
+  rows: ReadonlyArray<SearchRow>,
+  text: (key: AppTextKey) => string,
+  matchEnglish: boolean,
+): SearchRow[] {
+  const shownText: RowText = { text, lower: (value) => value.toLocaleLowerCase() };
   const score = (row: SearchRow) => {
-    const title = text(row.titleKey).toLocaleLowerCase();
-    if (title.startsWith(needle)) return 0;
-    if (title.includes(needle)) return 1;
-    const described = [
-      ...(row.descriptionKey ? [text(row.descriptionKey)] : []),
-      ...("searchKeys" in row ? (row.searchKeys ?? []).map(text) : []),
-      ...("section" in row ? (row.searchNames ?? []) : []),
-    ];
-    return described.some((words) => words.toLocaleLowerCase().includes(needle)) ? 2 : 3;
+    const shown = rowRank(query, row, shownText);
+    if (Number.isFinite(shown) || !matchEnglish) return shown;
+    return rowRank(query, row, ENGLISH_ROW_TEXT) + ENGLISH_RANK_OFFSET;
   };
   return rows
     .map((row) => ({ row, rank: score(row) }))
-    .filter((entry) => entry.rank < 3)
+    .filter((entry) => Number.isFinite(entry.rank))
     .sort((a, b) => a.rank - b.rank)
     .slice(0, SEARCH_LIMIT)
     .map((entry) => entry.row);
@@ -127,7 +156,7 @@ export function SettingsPage(props: { kind: SettingsKind; followUps: FollowUpSea
   const serverSettings = useServerSettings();
   const platform = usePlatform();
   const connectors = useConnectors();
-  const { activeServer } = useServers();
+  const { activeServer, servers } = useServers();
   const { signedInAccount } = useAuth();
   const [personalQuery, setPersonalQuery] = createSignal("");
   const query = () => (props.kind === "personal" ? personalQuery() : windowPage.serverSettingsQuery());
@@ -147,6 +176,7 @@ export function SettingsPage(props: { kind: SettingsKind; followUps: FollowUpSea
         tabShown(row.tab) &&
         (row.anchor !== "computerUse.browserProfileAccess.title" || !platform.secondaryWindow) &&
         (row.anchor !== "followUps.primary" || props.followUps?.hasAssistance) &&
+        (row.anchor !== "settings.mobileConnect.route.title" || networkRouteSettingShown(servers())) &&
         settingsRowShown(row, platform.appInfo()?.platform, platform.appInfo()?.meetEnabled),
     );
     if (!server) return personal;
@@ -171,7 +201,9 @@ export function SettingsPage(props: { kind: SettingsKind; followUps: FollowUpSea
     ];
   };
   const results = () =>
-    props.kind === "personal" && query().trim() ? rankRows(query().trim(), searchRows(), (key) => i18n.t(key)) : null;
+    props.kind === "personal" && query().trim()
+      ? rankRows(query().trim(), searchRows(), (key) => i18n.t(key), i18n.locale() !== "en")
+      : null;
   const resultStatus = () => {
     const rows = results();
     if (!rows) return "";

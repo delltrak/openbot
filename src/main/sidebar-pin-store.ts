@@ -1,8 +1,10 @@
 import {
   isSidebarPin,
   SIDEBAR_PIN_LIMIT,
+  SIGNED_OUT_CHANNEL_MEMBER_ID,
   type SidebarPin,
   type SidebarPinsSnapshot,
+  samePinList,
   sidebarPinKey,
 } from "@openbot/contracts/ipc";
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
@@ -11,6 +13,10 @@ import { isMissingFileError } from "../backend/file-errors";
 import { type PreferenceFileFailure, readPreferenceFile, writePreferenceFile } from "./preference-file";
 
 export const OWNER_PIN_KEY = "owner";
+
+export function sidebarPinKeyForPerson(personId: string, ownerMemberId: string | null): string {
+  return personId === SIGNED_OUT_CHANNEL_MEMBER_ID || personId === ownerMemberId ? OWNER_PIN_KEY : personId;
+}
 
 interface MemberPins {
   items: readonly SidebarPin[];
@@ -76,6 +82,15 @@ export class SidebarPinStore {
     return this.snapshot(key, hidden);
   });
 
+  readonly unpin = Effect.fn("SidebarPins.unpin")(function* (this: SidebarPinStore, key: string, pin: SidebarPin) {
+    const unpinned = sidebarPinKey(pin);
+    yield* this.#update(key, (current) =>
+      current?.items.some((item) => sidebarPinKey(item) === unpinned)
+        ? { items: current.items.filter((item) => sidebarPinKey(item) !== unpinned), folderItems: current.folderItems }
+        : null,
+    );
+  });
+
   readonly removeMember = Effect.fn("SidebarPins.removeMember")(function* (this: SidebarPinStore, key: string) {
     yield* this.#writes.withPermit(
       Effect.uninterruptible(
@@ -100,7 +115,7 @@ export class SidebarPinStore {
             const next = change(current);
             if (
               !next ||
-              (current && samePins(current.items, next.items) && samePins(current.folderItems, next.folderItems))
+              (current && samePinList(current.items, next.items) && samePinList(current.folderItems, next.folderItems))
             )
               return Effect.succeed(false);
             const updatedAt = new Date().toISOString();
@@ -163,16 +178,6 @@ function merged(
     result.push({ kind: pin.kind, id: pin.id });
   }
   return result.slice(0, SIDEBAR_PIN_LIMIT);
-}
-
-function samePins(left: readonly SidebarPin[], right: readonly SidebarPin[]): boolean {
-  return (
-    left.length === right.length &&
-    left.every((pin, index) => {
-      const other = right[index];
-      return other !== undefined && sidebarPinKey(pin) === sidebarPinKey(other);
-    })
-  );
 }
 
 function decodeFile(parsed: unknown): Record<string, MemberPins> | null {

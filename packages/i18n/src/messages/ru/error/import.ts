@@ -15,9 +15,12 @@ export const messages = {
   "error.import.routineLimit": "{name}: импортируются только первые регулярные задачи, не больше {limit}.",
   "error.import.routineInvalid":
     "{name}: регулярная задача «{routine}» пропущена, потому что её имя, текст или расписание недопустимы.",
-  "error.import.memoriesSkipped":
-    "{name}: пропущено записей памяти: {skipped}, потому что они пусты или длиннее {limit} символов.",
+  "error.import.memoriesSkipped": {
+    other: "{name}: пропущено записей памяти: {count}, потому что они пусты или длиннее {limit} символов.",
+  },
   "error.import.memoryLimit": "{name}: импортируются только первые записи памяти, не больше {limit}.",
+  "error.import.memoryInclusionReset":
+    "{name}: OpenBot не смог восстановить, какие воспоминания используются в каждом чате, и выбрал их заново.",
   "error.import.manifestMissing": "В экспорте должен быть {manifest}.",
   "error.import.skillFolderMissing": "{name}: в папке навыка {skill} отсутствует SKILL.md.",
   "error.import.avatarSkipped": "{name}: аватар пропущен: он должен быть PNG, JPEG или WebP не крупнее 512 КБ.",
@@ -41,8 +44,26 @@ export const messages = {
   "error.import.zipInvalid":
     "Выбранный файл не является корректным .zip. Если Grok Bot ещё сохраняет его, подождите и выберите его снова.",
   "error.import.entryDamaged": "Файл в экспорте повреждён.",
-  "error.import.foldersSkipped":
-    "Файлы в папках .git и node_modules не импортируются: {number}. Инструмент может создать их снова.",
+  "error.import.foldersSkipped": {
+    other: "Файлы в папках .git и node_modules не импортируются: {count}. Инструмент может создать их снова.",
+  },
+  "error.import.fullPathsSkipped": {
+    one: "{count} файл пропущен, потому что его имя — полный путь на компьютере.",
+    few: "{count} файла пропущены, потому что их имена — полные пути на компьютере.",
+    many: "{count} файлов пропущены, потому что их имена — полные пути на компьютере.",
+    other: "{count} файла пропущены, потому что их имена — полные пути на компьютере.",
+  },
+  "error.import.fullPathSkillsSkipped": {
+    one: "{name}: {count} навык пропущен, потому что имя его папки — полный путь на компьютере.",
+    few: "{name}: {count} навыка пропущены, потому что имена их папок — полные пути на компьютере.",
+    many: "{name}: {count} навыков пропущены, потому что имена их папок — полные пути на компьютере.",
+    other: "{name}: {count} навыка пропущены, потому что имена их папок — полные пути на компьютере.",
+  },
+  "error.import.onlyFullPaths":
+    "Все имена файлов в экспорте — полные пути на компьютере, поэтому ничего нельзя импортировать. Создайте экспорт заново с помощью агента экспорта OpenBot.",
+  "error.import.transferChannelThreadsLeftOut": "Ветки канала {name} не переносятся, только его основной чат.",
+  "error.import.transferFoldersLeftOut":
+    "Папки вроде node_modules, .venv и .git не входят в файлы рабочих пространств.",
   "error.import.empty": "Экспорт ничего не содержит.",
   "error.import.remoteZipTooLarge":
     "Чтобы импортировать на подключённый сервер, экспорт должен быть файлом .zip размером меньше 100 МБ.",
@@ -70,9 +91,15 @@ export const messages = {
   "error.import.transferSettingsInvalid": "Настройки приложения в файле некорректны, поэтому они не импортированы.",
   "error.import.transferModelMissing":
     "{name}: модель «{model}» здесь пока недоступна, поэтому агент использует модель по умолчанию. Выберите модель снова, когда её провайдер будет готов.",
+  "error.import.transferModelWaits":
+    "{name}: агент сохраняет модель «{model}». Чтобы использовать агента, подключите {provider}.",
   "error.import.transferSettingSkipped": "{name}: не импортировано. {reason}",
+  "error.import.transferRoutineModelMissing":
+    "{name}: модель «{model}» регулярной задачи «{routine}» здесь пока недоступна, поэтому задача использует модель агента.",
   "error.import.transferRunsSkipped": "{name}: история запусков регулярной задачи «{routine}» не импортирована.",
   "error.import.transferSharedSkillsSkipped": "Не удалось прочитать общие навыки, поэтому их нет в файле.",
+  "error.import.transferThreadModelMissing":
+    "{name}: модель «{model}» ветки «{thread}» здесь пока недоступна, поэтому ветка использует модель агента.",
   "error.import.transferSharedSkillsNotAdded": "Не удалось добавить на этот сервер общие навыки из файла.",
   "error.import.transferMemberPreferencesSkipped": {
     one: "Не удалось сохранить выбор {count} участника.",
@@ -90,9 +117,21 @@ export const messages = {
   "error.import.transferRoutineFlowSkipped": "Схема регулярной задачи не импортирована. {reason}",
   "error.import.transferCustomAgentCommand":
     "{name}: собственные агенты не импортируются, потому что они запускают команду. Проверьте команду «{command}» и снова добавьте агента в настройках.",
+  "error.import.transferOlderSkillLimit":
+    "Более старая версия OpenBot импортирует только первые {limit} навыков каждого агента.",
   "error.import.transferSkillLimit":
     "{name}: в файле только первые {limit} из {total} навыков, потому что у агента может быть не больше {limit} навыков.",
-  "error.import.transferFilesGone": "Файлы ({number}) были удалены во время экспорта, поэтому их нет в файле.",
+  "error.import.transferFilesGone": {
+    other: "Файлы ({count}) были удалены во время экспорта, поэтому их нет в файле.",
+  },
+  "error.import.transferFileBusy":
+    "Другая программа использует «{item}», поэтому экспорт не может это прочитать. Закройте эту программу и повторите попытку.",
+  "error.import.transferFileNoAccess":
+    "У OpenBot нет разрешения на чтение «{item}». Измените разрешения и повторите попытку.",
+  "error.import.transferFilePathLong":
+    "Путь к «{item}» слишком длинный, поэтому экспорт не может это прочитать. Переместите или переименуйте этот элемент, чтобы сократить путь, и повторите попытку.",
+  "error.import.transferFileUnreadable":
+    "Экспорт не может прочитать «{item}». Закройте программы, которые это используют, или переместите это из папки и повторите попытку.",
   "error.import.transferProviderKey": "{name}: снова введите API-ключ в настройках.",
   "error.import.transferAgentEnv": "{name}: снова введите значения {names} в настройках.",
   "error.import.transferMcpValues":
@@ -101,10 +140,17 @@ export const messages = {
     "{name}: приложение добавлено выключенным. Подключите его снова и включите в разделе Каталог, Приложения.",
   "error.import.transferValuesCleared":
     "{name}: значения, которые могут содержать секрет, удалены из аргументов или адреса. Снова введите их в настройках.",
-  "error.import.transferSharedKept":
-    "Файлы в общей папке ({number}) уже есть здесь, поэтому они оставлены без изменений.",
+  "error.import.transferSharedKept": {
+    other: "Файлы в общей папке ({count}) уже есть здесь, поэтому они оставлены без изменений.",
+  },
   "error.import.transferPartSkipped":
     "Некоторые части файла не удалось импортировать. Остальные части уже на этом сервере, поэтому не импортируйте файл повторно.",
   "error.import.transferStalled":
     "Загрузка остановилась, потому что сервер не ответил. Проверьте подключение и повторите попытку.",
+  "error.import.transferDiskFull":
+    "На диске сервера недостаточно свободного места для файла переноса. Освободите место на сервере и повторите попытку.",
+  "error.import.transferQuotaReached":
+    "Сервер достиг лимита хранилища и не может сохранить файл переноса. Освободите место на сервере и повторите попытку.",
+  "error.import.transferStillPreparing":
+    "Сервер ещё готовит файл. Подождите несколько минут и повторите попытку с теми же параметрами.",
 } as const satisfies PartialTranslation<typeof source>;

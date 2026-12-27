@@ -1,14 +1,20 @@
-import { AppLogo } from "@openbot/brand";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type { CentralAuthState } from "@openbot/contracts/ipc";
 import { Button, Input } from "@openbot/ui";
+import { AccountBrand } from "@openbot/ui/features/account/AccountBrand";
 import { AccountLogin } from "@openbot/ui/features/account/AccountLogin";
 import { ResultWave } from "@openbot/ui/features/conversation/ResultWave";
 import { FAILED, type ResultWaveTransition, SUCCEEDED } from "@openbot/ui/features/conversation/result-waves";
 import { useText } from "@openbot/ui/text";
 import type { JSX } from "@solidjs/web";
 import { createSignal, Match, onCleanup, Show, Switch } from "solid-js";
-import { APP_SIGN_IN_NUMBER, AppSignInFailed, type AppSignInResult, AppSignInWaiting } from "./AppSignInCard";
+import {
+  APP_SIGN_IN_NUMBER,
+  AppSignInFailed,
+  type AppSignInResult,
+  AppSignInWaiting,
+  type OtherSignInWays,
+} from "./AppSignInCard";
 import {
   type ConnectionBlock,
   endSession,
@@ -22,7 +28,6 @@ import { startAppSignIn, waitForAppApproval } from "./app-sign-in";
 import { ConnectedNotice, ConnectionNotice } from "./ConnectionNotice";
 import type { ExtensionSession } from "./extension-storage";
 
-const PRODUCT_NAME = "OpenBot";
 const MINUTE_SECONDS = 60;
 
 interface SignInScreenProps {
@@ -65,10 +70,7 @@ function SignInPanel(props: { compact?: boolean; children: JSX.Element }) {
   return (
     <div class={["account-login-screen", { "ext-app-signin-compact": props.compact === true }]}>
       <div class="account-login-shell">
-        <header class="account-login-brand-lockup">
-          <AppLogo variant={variant} animation="blink" interactive class="account-login-logo" />
-          <span class="account-login-wordmark">{PRODUCT_NAME}</span>
-        </header>
+        <AccountBrand variant={variant} />
         {props.children}
       </div>
     </div>
@@ -190,8 +192,8 @@ export function SignInScreen(props: SignInScreenProps) {
       });
       setStep(end.status);
     } catch (error) {
-      setBusy(null);
       if (current.signal.aborted) return;
+      setBusy(null);
       void track("account_sign_in_completed", { method: "app", ...signInOutcome(error) });
       showFailure(error, sendToApps);
       setStep("start");
@@ -204,6 +206,18 @@ export function SignInScreen(props: SignInScreenProps) {
     void track("account_sign_in_completed", { method: "app", result: "cancelled" });
     setStep("start");
   }
+
+  function leaveAppSignIn(startOther: () => void) {
+    if (step() === "waiting") cancel();
+    else if (step() === "expired") setStep("start");
+    else return;
+    startOther();
+  }
+
+  const otherWays: OtherSignInWays = {
+    onWeb: () => leaveAppSignIn(() => void signIn()),
+    onEmailCode: () => leaveAppSignIn(() => setWithCode(true)),
+  };
 
   async function finish(session: ExtensionSession) {
     try {
@@ -307,14 +321,14 @@ export function SignInScreen(props: SignInScreenProps) {
         <Match when={shown() === "waiting" && sent()}>
           {(request) => (
             <SignInPanel compact>
-              <AppSignInWaiting email={request().email} number={request().number} onCancel={cancel} />
+              <AppSignInWaiting email={request().email} number={request().number} ways={otherWays} onCancel={cancel} />
             </SignInPanel>
           )}
         </Match>
         <Match when={failedResult(shown())}>
           {(result) => (
             <SignInPanel compact>
-              <AppSignInFailed result={result()} onRetry={() => setStep("start")} />
+              <AppSignInFailed result={result()} ways={otherWays} onRetry={() => setStep("start")} />
             </SignInPanel>
           )}
         </Match>

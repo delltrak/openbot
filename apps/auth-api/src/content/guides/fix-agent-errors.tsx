@@ -60,7 +60,7 @@ export function FixAgentErrors() {
           </tr>
           <tr>
             <td>
-              <code>workspace routing discovery failed</code>
+              <code>workspace routing discovery failed</code> or <code>timed out (code -32603)</code>
             </td>
             <td>Codex (ChatGPT)</td>
             <td>Codex could not connect to its service.</td>
@@ -83,8 +83,8 @@ export function FixAgentErrors() {
       <ol>
         <li>Choose a lower effort for the agent, or choose another model.</li>
         <li>
-          If you use a custom endpoint, open Settings, then Custom provider. Click Edit on the endpoint and set a larger
-          Max output for this model. Use a value that the model supports.
+          If you use a custom endpoint, open Server settings, then Providers, then Custom provider. Click Edit on the
+          endpoint and set a larger Max output for this model. Use a value that the model supports.
         </li>
         <li>Send your message again. For a large task, ask for the result in smaller parts or in a file.</li>
       </ol>
@@ -129,17 +129,23 @@ export function FixAgentErrors() {
       </p>
 
       <ol>
-        <li>Open the model picker of the agent, or the ChatGPT provider in Settings.</li>
+        <li>Open the model picker of the agent, or ChatGPT in Server settings, then Providers.</li>
         <li>Click the sign-in action and sign in to ChatGPT again.</li>
         <li>Send your message again. The agent keeps its workspace and conversation.</li>
       </ol>
 
-      <h2>"workspace routing discovery failed"</h2>
+      <h2>"workspace routing discovery failed" or "timed out (code -32603)"</h2>
 
       <p>
-        This error, or "workspace routing discovery timed out", means that Codex could not connect to its service when
-        it started. The usual cause is a network that is not ready yet, a VPN, a proxy or a firewall. On Windows, some
-        root certificates that Codex cannot read can also cause it.
+        The full error is often <code>account/read failed: workspace routing discovery timed out (code -32603)</code>.
+        The first part means that Codex could not read your ChatGPT account. The code -32603 is a general code for an
+        internal error, so it does not tell you the cause.
+      </p>
+
+      <p>
+        Both forms of the error mean that Codex could not connect to its service when it started. The usual cause is a
+        network that is not ready yet, a VPN, a proxy or a firewall. On Windows, some root certificates that Codex
+        cannot read can also cause it.
       </p>
 
       <ol>

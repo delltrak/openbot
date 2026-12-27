@@ -12,8 +12,8 @@ import {
 export interface AgentDatabaseSupervisorOptions {
   spawnHost: () => AgentDatabaseHostProcess;
   statementDeadlineMs?: number;
+  writeDeadlineMs?: number;
   hostStartDeadlineMs?: number;
-  queueWaitMs?: number;
   hostStartRetryDelayMs?: number;
   onHostStartFailed?: (failure: AgentDatabaseHostStartFailure) => void;
   onStatementSettled?: (durationMs: number, request: string) => void;
@@ -40,7 +40,7 @@ const STOPPED_MESSAGE =
   "That statement ran longer than allowed and was stopped. Nothing it was writing was saved. Narrow the query, add an index, or work in smaller batches.";
 
 const WRITE_STOPPED_MESSAGE =
-  "That statement ran longer than allowed and was stopped. It may have been saved before it stopped: read the rows it writes before you run it again. Narrow the query, add an index, or work in smaller batches.";
+  "That write ran longer than allowed and was stopped. It may have been saved before it stopped: read the rows it writes before you run it again. The disk can be slow or busy. If the write changes many rows, work in smaller batches.";
 
 const EXITED_MESSAGE = "The database process stopped unexpectedly. Try the call again.";
 
@@ -52,8 +52,8 @@ const UNAVAILABLE_MESSAGE =
 export class AgentDatabaseSupervisor {
   readonly #spawnHost: () => AgentDatabaseHostProcess;
   readonly #statementDeadlineMs: number;
+  readonly #writeDeadlineMs: number;
   readonly #hostStartDeadlineMs: number;
-  readonly #queueWaitMs: number;
   readonly #onStatementSettled: ((durationMs: number, request: string) => void) | undefined;
   readonly #hostStartRetryDelayMs: number;
   readonly #onHostStartFailed: ((failure: AgentDatabaseHostStartFailure) => void) | undefined;
@@ -73,8 +73,9 @@ export class AgentDatabaseSupervisor {
   constructor(options: AgentDatabaseSupervisorOptions) {
     this.#spawnHost = options.spawnHost;
     this.#statementDeadlineMs = options.statementDeadlineMs ?? AGENT_DATABASE_LIMITS.statementDeadlineMs;
+    this.#writeDeadlineMs =
+      options.writeDeadlineMs ?? options.statementDeadlineMs ?? AGENT_DATABASE_LIMITS.writeDeadlineMs;
     this.#hostStartDeadlineMs = options.hostStartDeadlineMs ?? AGENT_DATABASE_LIMITS.hostStartDeadlineMs;
-    this.#queueWaitMs = options.queueWaitMs ?? AGENT_DATABASE_LIMITS.queueWaitMs;
     this.#onStatementSettled = options.onStatementSettled;
     this.#hostStartRetryDelayMs = options.hostStartRetryDelayMs ?? AGENT_DATABASE_LIMITS.hostStartRetryDelayMs;
     this.#onHostStartFailed = options.onHostStartFailed;
@@ -130,7 +131,7 @@ export class AgentDatabaseSupervisor {
     if (!this.#hostReady) return;
     const next = this.#queue.shift();
     if (!next) return;
-    if (Date.now() - next.queuedAt > this.#queueWaitMs) {
+    if (Date.now() - next.queuedAt > AGENT_DATABASE_LIMITS.queueWaitMs) {
       next.settle(failed("busy", "The database queue was busy for too long. Try the call again."));
       this.#pump();
       return;
@@ -138,9 +139,12 @@ export class AgentDatabaseSupervisor {
 
     this.#inFlight = next;
     const generation = this.#generation;
-    const stopped =
-      next.request.kind === "statement" && next.request.mode === "write" ? WRITE_STOPPED_MESSAGE : STOPPED_MESSAGE;
-    this.#deadline = setTimeout(() => this.#discardHost(generation, stopped), this.#statementDeadlineMs);
+    const isWrite = next.request.kind === "statement" && next.request.mode === "write";
+    const stopped = isWrite ? WRITE_STOPPED_MESSAGE : STOPPED_MESSAGE;
+    this.#deadline = setTimeout(
+      () => this.#discardHost(generation, stopped),
+      isWrite ? this.#writeDeadlineMs : this.#statementDeadlineMs,
+    );
     this.#deadline.unref();
     this.#sentAt = performance.now();
     host.send(next.request);

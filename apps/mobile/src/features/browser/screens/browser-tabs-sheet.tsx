@@ -1,3 +1,4 @@
+import { browserAddressUrl } from "@openbot/contracts/browser-address";
 import * as Clipboard from "expo-clipboard";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { Button, Typography } from "heroui-native";
@@ -20,7 +21,7 @@ import {
   CircleX,
   ClipboardList,
   Globe,
-  Link2,
+  Link,
   type OpenBotIcon,
   Plus,
   RotateCw,
@@ -29,7 +30,7 @@ import {
 } from "@/shared/ui/icons";
 import { useBrowserLandscape } from "../components/use-browser-landscape";
 import { latestBrowserSheetControls, useBrowserSheetControls } from "../model/browser-sheet-bridge";
-import { browserAddressUrl, browserTabHost, browserTabTitle } from "../model/browser-tabs";
+import { browserTabHost, browserTabTitle } from "../model/browser-tabs";
 
 const COPIED_MS = 1_500;
 
@@ -193,7 +194,7 @@ export function BrowserTabsSheet() {
             isDisabled={!tab}
             onPress={() => void copyLink()}
           >
-            {copied ? <Check color={String(accent)} size={18} /> : <Link2 color={iconColor} size={18} />}
+            {copied ? <Check color={String(accent)} size={18} /> : <Link color={iconColor} size={18} />}
           </Button>
           <Button
             isIconOnly

@@ -1,19 +1,53 @@
 import type { AgentDockVoice, AgentDockVoiceTarget } from "@openbot/ui/features/agent-dock/AgentDock";
-import { appendVoiceTranscript } from "@openbot/ui/voice-recording";
+import type { AgentDockChatVoice } from "@openbot/ui/features/agent-dock/AgentDockChat";
+import { appendVoiceTranscript, VOICE_LEVEL_COUNT } from "@openbot/ui/voice-recording";
 import { createSignal, onCleanup } from "solid-js";
 import { EMPTY_DRAFT } from "../conversation/composer-draft";
 import { composerDraftKey } from "../conversation/conversation-keys";
+import type { ConversationRuntime } from "../conversation/conversation-runtime";
 import type { ComposerDraft } from "../conversation/conversation-types";
-import { createVoiceStore, VOICE_LEVEL_COUNT, type VoiceStoreDeps } from "../conversation/stores/voice-store";
-import { voiceStopNoticeText } from "../conversation/voice-status";
+import { createVoiceStore, type VoiceStoreDeps } from "../conversation/stores/voice-store";
+import { voiceStopText } from "../conversation/voice-status";
 
-export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
+export function composerVoice(
+  voice: AgentDockVoice,
+  target: () => AgentDockVoiceTarget,
+  blocked: () => boolean,
+): AgentDockChatVoice {
+  return {
+    get phase() {
+      return voice.phase;
+    },
+    get levels() {
+      return voice.levels;
+    },
+    get elapsedSeconds() {
+      return voice.elapsedSeconds;
+    },
+    get liveText() {
+      return voice.liveText;
+    },
+    get modelProgress() {
+      return voice.modelProgress;
+    },
+    get blocked() {
+      return blocked();
+    },
+    onStart: () => voice.onStart(target()),
+    onCancel: voice.onCancel,
+    onFinish: voice.onFinish,
+    onSend: voice.onSend,
+  };
+}
+
+export function createAgentDockVoice(serverId: () => string, runtime?: ConversationRuntime): AgentDockVoice {
   const [phase, setPhase] = createSignal<ReturnType<VoiceStoreDeps["voicePhase"]>>("idle");
   const [levels, setLevels] = createSignal<number[]>(Array.from({ length: VOICE_LEVEL_COUNT }, () => 0));
   const [elapsedSeconds, setElapsedSeconds] = createSignal(0);
   const [liveText, setLiveText] = createSignal("");
   const [modelProgress, setModelProgress] = createSignal<number | null>(null);
   let current: AgentDockVoiceTarget | undefined;
+  let showLeftReason: ((message: string) => void) | undefined;
   const target = () => current;
   let mounted = true;
   const recordingTarget = () => ({ agentId: target()?.seatKey ?? "", serverId: serverId() });
@@ -40,6 +74,7 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
   };
   const store = createVoiceStore({
     props: {
+      runtime,
       get agent() {
         const seatKey = target()?.seatKey;
         return seatKey ? { id: seatKey } : undefined;
@@ -63,11 +98,13 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
     setConversationErrors: (update) => showError(update({})[key()] ?? null),
     setComposerError: showError,
     setComposerFocusRequest: () => target()?.focus(),
-    clearConversationError: () => {},
+    clearConversationError: () => target()?.clearError(),
+    replaceConversationError: (_target, shown, next) => target()?.replaceError(shown, next),
     setConversationError: (_target, message) => showError(message),
     viewIsMounted: () => mounted,
-    setVoiceStopNotice: (_target, notice) => {
-      if (notice === "microphone") showError(voiceStopNoticeText(notice));
+    setVoiceStopNotice: (stop) => {
+      if (stop?.reason === "left") showLeftReason?.(voiceStopText(stop));
+      else if (stop) showError(voiceStopText(stop));
     },
     hooks: {
       saveEdit: async () => false,
@@ -123,6 +160,10 @@ export function createAgentDockVoice(serverId: () => string): AgentDockVoice {
     },
     onCancel: store.cancelVoiceRecording,
     onFinish: store.stopVoiceRecording,
+    onLeave(showReason) {
+      showLeftReason = showReason;
+      store.stopRecordingOfLeftChat();
+    },
     onSend() {
       if (phase() !== "recording") return;
       resources.voiceSubmitRequest = { ...recordingTarget(), draft: draft(), queuedEdit: undefined };

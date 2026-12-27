@@ -20,6 +20,8 @@ export const messages = {
   "email.list.label": "السلاسل",
   "email.list.empty": "لا يوجد بريد",
   "email.list.noMatch": "لا يوجد بريد مطابق",
+  "email.list.unsearchable":
+    "لا يمكن لخادم البريد الخاص بـ {mailboxes} البحث في البريد. ابحث في بريد الويب لدى مزوّد بريدك.",
   "email.list.clear": "مسح البحث وعوامل التصفية",
   "email.list.loading": "جارٍ تحميل البريد",
 
@@ -235,6 +237,9 @@ export const messages = {
   "email.compose.send": "إرسال",
   "email.compose.sent": "تم الإرسال",
   "email.compose.saveFailed": "لم تُحفظ المسودة",
+  "email.compose.senderReplaced": "أُرسلت من {address}",
+  "email.compose.senderReplacedHint":
+    "لم يستخدم Gmail العنوان {alias}. تحقق في Gmail من إضافته وتأكيده في الإعدادات > الحسابات > إرسال البريد باسم.",
   "email.compose.failed": "تعذّر إرسال الرسالة.",
   "email.compose.tooManyRecipients": "استخدم {limit} عنوانًا أو أقل في «إلى» و«نسخة» و«نسخة مخفية».",
   "email.compose.invalidRecipients": "صحّح العناوين المميزة بالأحمر.",

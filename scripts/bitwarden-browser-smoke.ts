@@ -1,14 +1,12 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { parseTwoStepKey, twoStepCode } from "@openbot/contracts/two-step-code";
 import { Effect, Result } from "effect";
-import { webContents } from "electron";
 import type { BrowserHost } from "../src/backend/browser-host";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import type { VaultLogin } from "../src/backend/password-vault";
 import { passwordVaultRouter } from "../src/backend/password-vault-router";
 import { BitwardenConnectorService } from "../src/main/bitwarden-connector-service";
-import { waitForPresentedFrame } from "./browser-smoke-frames";
+import { presentedContentsAt, secretCall } from "./browser-secret-fixture";
+import { writeJsonReport } from "./electron-fixture";
 
 const ORIGIN = "https://authentication.openbot.test";
 const ID = "12345678-1234-1234-1234-123456789abc";
@@ -17,6 +15,8 @@ const SEED = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 const STEAM_KEY = "steam://FIXTURESTEAMKEY";
 const STEAM_CODE = "K7Q2M";
 const PREMIUM_REFUSAL = "Premium status is required to use this feature.";
+const SITE_URIS = [{ uri: "accounts.openbot.test", match: null }];
+const HTTP_PAGE = "http://intranet.openbot.test:8080/login";
 
 export function bitwardenLoginFixture(kind: "password" | "authenticator"): Response {
   const refused =
@@ -37,6 +37,7 @@ export async function runBitwardenBrowserSmoke(browser: BrowserHost): Promise<vo
   let savedKey = SEED;
   let codeReads = 0;
   let vaultLogins: VaultLogin[] = [];
+  let savedUris: { uri: string; match: number | null }[] = SITE_URIS;
   const connector = new BitwardenConnectorService({
     findCli: () => Effect.succeed({ executable: "/fixture/bw" }),
     runCli: async (_executable, args) => {
@@ -62,7 +63,7 @@ export async function runBitwardenBrowserSmoke(browser: BrowserHost): Promise<vo
           username: "fixture@example.test",
           password: PASSWORD,
           totp: savedKey,
-          uris: [{ uri: "accounts.openbot.test", match: null }],
+          uris: savedUris,
         },
       };
       return JSON.stringify(args[1] === "items" ? [item] : item);
@@ -96,25 +97,17 @@ export async function runBitwardenBrowserSmoke(browser: BrowserHost): Promise<vo
     for (const method of ["password", "authenticator"] as const) {
       const tab = await runCauseEffect(browser.open(`${ORIGIN}/bitwarden-${method}`, "secret-thread", "secret-agent"));
       try {
-        const contents = webContents.getAllWebContents().find((entry) => entry.getURL() === tab.url);
-        if (!contents) throw new Error("Missing Bitwarden fixture page.");
-        await waitForPresentedFrame(contents);
+        await presentedContentsAt(tab.url);
         const prepared = await runCauseEffect(
-          browser.prepareSecret({
-            namespace: "openbot_browser",
-            tool: "submit_secret",
-            threadId: "secret-thread",
-            ownerAgentId: "secret-agent",
-            turnId: "secret-turn",
-            callId: `bitwarden-${method}`,
-            arguments: {
+          browser.prepareSecret(
+            secretCall("submit_secret", `bitwarden-${method}`, {
               tabId: tab.id,
               method,
               targets: [{ kind: "css", selector: "#vault-secret" }],
               submission: "click",
               submitTarget: { kind: "css", selector: "#vault-submit" },
-            },
-          }),
+            }),
+          ),
         );
         if (!prepared.vaultFillable || prepared.agentScriptedOrigin)
           throw new Error("Vault fixture is not safe to fill.");
@@ -169,16 +162,51 @@ export async function runBitwardenBrowserSmoke(browser: BrowserHost): Promise<vo
     if ((await runCauseEffect(vault.loginsFor(ORIGIN)))?.[0]?.id !== login.id || connector.status().error !== null)
       throw new Error("A working Bitwarden read did not clear the error.");
     checks.push("the next working read lists the Bitwarden login and clears the error");
+    savedUris = [{ uri: "http://intranet.openbot.test:8080/", match: null }];
+    const httpLogins = await runCauseEffect(vault.loginsFor(HTTP_PAGE));
+    if (
+      httpLogins?.[0]?.id !== login.id ||
+      (await runCauseEffect(vault.secretFor(login.id, HTTP_PAGE, "password"))) !== PASSWORD
+    )
+      throw new Error("An http:// Bitwarden login was not listed and filled on its http:// page.");
+    if ((await runCauseEffect(vault.loginsFor("https://intranet.openbot.test/login")))?.[0]?.id !== login.id)
+      throw new Error("An http:// Bitwarden login was not listed on an HTTPS page of its hostname.");
+    for (const page of ["http://intranet.openbot.test:8081/login", "http://other.openbot.test:8080/login"])
+      if ((await runCauseEffect(vault.loginsFor(page)))?.length)
+        throw new Error("An http:// Bitwarden login was listed on another host or port.");
+    checks.push(
+      "an http:// Bitwarden login fills on its http:// page and on HTTPS pages of its hostname, not on another host or port",
+    );
+    savedUris = [{ uri: "http://intranet.openbot.test:8080/", match: 1 }];
+    for (const page of [HTTP_PAGE, "https://intranet.openbot.test:8080/login"])
+      if ((await runCauseEffect(vault.secretFor(login.id, page, "password"))) !== PASSWORD)
+        throw new Error("An http:// Bitwarden login with the Host rule did not fill on its host and port.");
+    for (const page of ["https://intranet.openbot.test/login", "https://intranet.openbot.test:9443/login"])
+      if (
+        (await runCauseEffect(vault.loginsFor(page)))?.length ||
+        (await runCauseEffect(vault.secretFor(login.id, page, "password")))
+      )
+        throw new Error("An http:// Bitwarden login with the Host rule was offered on another port.");
+    checks.push("an http:// Bitwarden login with the Host rule fills only on its host and port");
+    for (const uri of ["https://intranet.openbot.test:8080/", "intranet.openbot.test:8080"]) {
+      savedUris = [{ uri, match: null }];
+      if (
+        (await runCauseEffect(vault.loginsFor(HTTP_PAGE)))?.length ||
+        (await runCauseEffect(vault.secretFor(login.id, HTTP_PAGE, "password")))
+      )
+        throw new Error("An HTTPS Bitwarden login was offered on an http:// page.");
+    }
+    checks.push("an HTTPS Bitwarden login, also one saved with no scheme, is not offered or filled on an http:// page");
+    savedUris = SITE_URIS;
     await runCauseEffect(connector.disconnect());
     if (await runCauseEffect(vault.secretFor(login.id, ORIGIN, "password")))
       throw new Error("Disconnected vault returned a password.");
     checks.push("disconnect blocks further reads");
-    const directory = join(process.cwd(), ".openbot-build", "bitwarden");
-    await mkdir(directory, { recursive: true });
-    await writeFile(
-      join(directory, "browser-smoke.json"),
-      JSON.stringify({ passed: true, source: "synthetic CLI", checks }, null, 2),
-    );
+    await writeJsonReport(".openbot-build/bitwarden/browser-smoke.json", {
+      passed: true,
+      source: "synthetic CLI",
+      checks,
+    });
   } finally {
     await runCauseEffect(connector.disconnect());
   }

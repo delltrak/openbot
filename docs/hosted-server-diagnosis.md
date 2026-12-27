@@ -46,6 +46,9 @@ This works also when the main process does not respond.
   journal has. Not confirmed in the code.
 - A real stop: `journalctl -u openbot.service _PID=1` shows the systemd stop, and main logs
   `Quitting: <reason>.` (for example a member that asked the server to restart).
+- A failed start: `The server is offline because its start failed: <reason>`, once for each new
+  reason, while the server tries again about once a minute. Then `The server is online after a failed
+  start.`
 - A Signal outage: `Host Signal socket closed with code 1006` or `1013`, then `Host Signal move failed`.
 - `logs/resources.ndjson` has one sample each minute (`cpuPct`, `mainLoopMs`, `database`). A gap of
   more than 5 minutes is a stop of OpenBot or of the machine. "Random restarts" are often idle stops.
@@ -80,6 +83,9 @@ This works also when the main process does not respond.
   and the claim recovery in [Move a server from boat](hosted-servers.md#move-a-server-from-boat).
   Electron rewrites its process title, so its `/proc/<pid>/environ` is empty: read the D-Bus address
   from the `gnome-keyring-d` process.
+- Signed out with "The account service ended the session" and no `[secret-storage]` line: the session
+  was revoked in the account. Read `deletion_scheduled_at` of `hosted_servers` first. When it has a
+  value, the owner asked to delete the server at the end of the paid period: do not sign it in again.
 - The web client shows `webClient.error.otherTab`: another tab holds the host. Close the other tabs
   and reload.
 

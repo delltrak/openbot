@@ -1,6 +1,6 @@
 import { ProviderLogo } from "@openbot/brand";
 import type { AppTextKey } from "@openbot/i18n";
-import { Bot, Button, buttonVariants, ChevronDown, DropdownMenu, Play, TriangleAlert } from "@openbot/ui";
+import { Bot, buttonVariants, ChevronDown, DropdownMenu, MessagesSquare, TriangleAlert } from "@openbot/ui";
 import { Show, untrack } from "solid-js";
 import type { AgentProfile } from "../../data";
 import { useText } from "../../text";
@@ -15,10 +15,11 @@ import { NameField } from "./workflow-name-field";
 import {
   asString,
   Field,
+  NodeRunButton,
   NodeShell,
   NodeToolbar,
   ResultField,
-  RunReason,
+  ToolAction,
   useField,
   useLocked,
   useStepRun,
@@ -114,21 +115,14 @@ function AgentModel(props: { agent: AgentProfile }) {
   );
 }
 
-export function AgentNode(props: { id: string; agentId?: string; task?: string }) {
+export function AgentNode(props: { id: string }) {
   const board = useBoard();
   const { t } = useText();
-  const [agentId] = useField(
-    () => props.id,
-    "agentId",
-    untrack(() => props.agentId ?? board.catalogs().agents[0]?.id ?? ""),
-    asString,
-  );
+  const [agentId] = useField(() => props.id, "agentId", "", asString);
   const agent = () => board.catalogs().agents.find((candidate) => candidate.id === agentId());
-  const [task, setTask] = useTextField(
-    () => props.id,
-    "task",
-    untrack(() => props.task ?? ""),
-  );
+  const [task, setTask] = useTextField(() => props.id, "task", "");
+  const [runIn, setRunIn] = useField(() => props.id, "runIn", "", asString);
+  const inThread = () => board.catalogs().stepThread === true && runIn() === "thread";
   const [locked, setLocked] = useLocked(() => props.id);
   const run = useStepRun(untrack(() => props.id));
   const runReason = (): AppTextKey | undefined => {
@@ -140,21 +134,15 @@ export function AgentNode(props: { id: string; agentId?: string; task?: string }
   return (
     <NodeShell
       action={
-        <RunReason reason={runReason()}>
-          <Button
-            class="wfn-run"
-            fullWidth
-            loading={run.running()}
-            loadingLabel={board.waiting(props.id) ? t("workflow.node.waiting") : t("workflow.node.running")}
-            disabled={runReason() !== undefined}
-            onClick={run.start}
-          >
-            {t("workflow.agent.run")}
-            <Play aria-hidden="true" />
-          </Button>
-        </RunReason>
+        <NodeRunButton
+          run={run}
+          reason={runReason()}
+          label={t("workflow.agent.run")}
+          loadingLabel={board.waiting(props.id) ? t("workflow.node.waiting") : undefined}
+        />
       }
       id={props.id}
+      retryReason={agent() ? undefined : "workflow.node.reason.agent"}
       label={t("workflow.agent.title")}
       icon={<Bot aria-hidden="true" />}
       kind="agent"
@@ -163,6 +151,14 @@ export function AgentNode(props: { id: string; agentId?: string; task?: string }
       toolbar={
         <NodeToolbar id={props.id} name={t("workflow.agent.name")} locked={locked()} onLock={setLocked}>
           <AnswerAction id={props.id} field="answer" locked={locked()} />
+          <Show when={board.catalogs().stepThread === true && !locked()}>
+            <ToolAction
+              text={t("workflow.agent.runInThread")}
+              pressed={inThread()}
+              icon={<MessagesSquare />}
+              onClick={() => setRunIn(inThread() ? "chat" : "thread")}
+            />
+          </Show>
           <StepSettingsAction id={props.id} kind="agent" />
         </NodeToolbar>
       }
@@ -187,6 +183,11 @@ export function AgentNode(props: { id: string; agentId?: string; task?: string }
             disabled={locked()}
             onChange={(choice) => board.setFields(props.id, { agentId: choice.id, provider: choice.provider })}
           />
+          <Show when={inThread()}>
+            <span class="wfn-thread-mark" role="img" aria-label={t("workflow.agent.runInThread")}>
+              <MessagesSquare aria-hidden="true" />
+            </span>
+          </Show>
           <Show when={agent()}>{(found) => <AgentModel agent={found()} />}</Show>
         </div>
       </Field>

@@ -7,13 +7,14 @@ import type {
   RemoteDesktopConnection,
   RemoteDesktopStream,
 } from "@/features/workspace/components/remote-team-transport";
+import { StrictUtf8Decoder } from "@/features/workspace/model/strict-utf8-decoder";
 import { currentText } from "@/shared/lib/text";
 import { remoteViewerProxyNative, type ViewerProxyRequest } from "./remote-viewer-proxy-native";
 import { VIEWER_NETWORK_FILE, VIEWER_STATS_FILE } from "./viewer-page-script";
 
 type ViewerState = "connecting" | "connected" | "error";
 export type ViewerRoute = "p2p" | "relay";
-type ViewerNetworkState = "checking" | "connected" | "failed";
+type ViewerNetworkState = "checking" | "connected" | "failed" | "unavailable";
 
 export interface ViewerNetworkReport {
   page: number;
@@ -22,7 +23,7 @@ export interface ViewerNetworkReport {
   state: ViewerNetworkState;
 }
 
-export interface ViewerReport {
+interface ViewerReport {
   state: ViewerState;
   route: ViewerRoute | null;
   message: string | null;
@@ -33,6 +34,7 @@ export interface ViewerProxy {
   stop(): Promise<void>;
 }
 
+const utf8 = new StrictUtf8Decoder();
 const REQUESTS_IN_FLIGHT = 4;
 const REQUEST_DEADLINE_MS = 60_000;
 const MAX_PENDING_SIGNAL_BYTES = 1024 * 1024;
@@ -54,19 +56,6 @@ function sendableCloseCode(code: number): number {
 
 function utf8Base64(text: string): string {
   return bytesToBase64(new TextEncoder().encode(text));
-}
-
-function utf8Text(bytes: Uint8Array): string {
-  let text = "";
-  for (let index = 0; index < bytes.length; ) {
-    const first = bytes[index] ?? 0;
-    const size = first < 0x80 ? 1 : first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : first >= 0xc0 ? 2 : 1;
-    let point = size === 1 ? first : first & (0xff >> (size + 1));
-    for (let next = 1; next < size; next += 1) point = (point << 6) | ((bytes[index + next] ?? 0) & 0x3f);
-    text += String.fromCodePoint(point);
-    index += size;
-  }
-  return text;
 }
 
 function rewriteNamespace(base64: string, prefix: string): string {
@@ -97,7 +86,7 @@ function decodeNetworkReport(body: string): ViewerNetworkReport | null {
     if (!isDynamicRecord(value)) return null;
     const { page, peer, seq, state } = value;
     if (!Number.isSafeInteger(page) || !Number.isSafeInteger(peer) || !Number.isSafeInteger(seq)) return null;
-    if (state !== "checking" && state !== "connected" && state !== "failed") return null;
+    if (state !== "checking" && state !== "connected" && state !== "failed" && state !== "unavailable") return null;
     return { page: Number(page), peer: Number(peer), seq: Number(seq), state };
   } catch {
     return null;
@@ -168,7 +157,7 @@ export async function startViewerProxy(
     if (route.pathname === statsPath) {
       if (request.method === "POST" && request.bodyBase64) {
         try {
-          onStats(JSON.parse(utf8Text(base64ToBytes(request.bodyBase64))));
+          onStats(JSON.parse(utf8.decode(base64ToBytes(request.bodyBase64))));
         } catch {}
       }
       return respond(request.requestId, 204, {});
@@ -176,7 +165,7 @@ export async function startViewerProxy(
     if (route.pathname === networkPath) {
       const report =
         request.method === "POST" && request.bodyBase64
-          ? decodeNetworkReport(utf8Text(base64ToBytes(request.bodyBase64)))
+          ? decodeNetworkReport(utf8.decode(base64ToBytes(request.bodyBase64)))
           : null;
       if (report) onNetwork(report);
       return respond(request.requestId, 204, {});
@@ -187,7 +176,7 @@ export async function startViewerProxy(
     let upload: { name: string; mimeType: string; base64: string } | undefined;
     if (method !== "GET" && request.bodyBase64) {
       if (contentType.includes("json")) {
-        const text = utf8Text(base64ToBytes(request.bodyBase64));
+        const text = utf8.decode(base64ToBytes(request.bodyBase64));
         if (route.pathname === `${sessionPath}/viewer-state`) {
           const update = decodeViewerState(text);
           if (update) onViewerReport(update);

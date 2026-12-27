@@ -21,7 +21,7 @@ const SOURCES = [
   join(ROOT, "apps/mobile/wear/src/main/java/run/openbot/mobile/wear/core/WatchCrypto.kt"),
   join(ROOT, "scripts/wear-crypto-interop/Main.kt"),
 ];
-const KOTLIN_VERSION = process.env.OPENBOT_WEAR_KOTLIN_VERSION ?? "2.2.10";
+const KOTLIN_VERSION = "2.2.10";
 const GRADLE_CACHE = join(homedir(), ".gradle", "caches", "modules-2", "files-2.1");
 const COMPILER_ARTIFACTS = [
   ["org.jetbrains.kotlin", "kotlin-compiler-embeddable", KOTLIN_VERSION],
@@ -209,7 +209,6 @@ async function main() {
   check("raw public key restores to the same public key", sealedOut.restoredPublicKey === publicKey);
 
   const opened = await openWatchRequest(host.privateKey, hostId, ticketId, sealed);
-  check("TS opens a Kotlin-sealed request", true);
   check("request id matches", opened.id === sealedOut.id);
   check("request ts matches", opened.ts === ts);
   check("response key matches", opened.responseKey === sealedOut.responseKey);

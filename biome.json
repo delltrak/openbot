@@ -38,7 +38,6 @@
       "!!Shared",
       "!!.worktrees",
       "!!.agents",
-      "!src/renderer/src/vendor",
       "!packages/whatsapp/vendor",
       "!marketplace/production-catalog/bundles"
     ]
@@ -89,7 +88,7 @@
   },
   "overrides": [
     {
-      "includes": ["src/renderer/src/styles/app-shell.css", "src/renderer/src/features/conversation/conversation.css"],
+      "includes": ["src/renderer/src/styles/app-shell.css"],
       "linter": {
         "rules": {
           "style": {
@@ -99,12 +98,7 @@
       }
     },
     {
-      "includes": [
-        "packages/contracts/src/**/*.ts",
-        "packages/team-client/src/**/*.ts",
-        "!packages/contracts/src/**/*.test.ts",
-        "!packages/team-client/src/**/*.test.ts"
-      ],
+      "includes": ["packages/contracts/src/**/*.ts", "packages/team-client/src/**/*.ts"],
       "linter": {
         "rules": {
           "correctness": {
@@ -299,7 +293,10 @@
         "!src/renderer/src/preview/**",
         "!src/renderer/src/setupTests.ts"
       ],
-      "plugins": ["./tools/ui-foundation/no-hardcoded-ui-text.grit"]
+      "plugins": [
+        "./tools/ui-foundation/no-hardcoded-ui-text.grit",
+        "./tools/ui-foundation/no-hardcoded-ui-message.grit"
+      ]
     },
     {
       "includes": ["packages/ui/src/**/*.ts", "packages/ui/src/**/*.tsx"],

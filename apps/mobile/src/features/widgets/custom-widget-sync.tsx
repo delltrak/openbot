@@ -11,7 +11,7 @@ import {
 import { useCustomWidgetServers } from "@/features/custom-widgets/model/use-custom-widgets";
 import { supportLog, supportLogValue } from "@/features/support/model/support-log";
 import { useMobileWorkspaceActions } from "@/features/workspace/context/workspace-store";
-import type { MobileAgent, MobileServer } from "@/features/workspace/model/workspace-types";
+import type { MobileServer } from "@/features/workspace/model/workspace-types";
 import { currentText, type MobileText, useText } from "@/shared/lib/text";
 import { useAppForeground } from "@/shared/lib/use-app-foreground";
 import {
@@ -42,7 +42,9 @@ import {
   buildCustomWidgetProps,
   type CustomWidgetProps,
   type CustomWidgetServerInput,
+  customWidgetKey,
   customWidgetOptions,
+  NEWEST_CUSTOM_WIDGET,
 } from "./model/custom-widget-props";
 import { widgetRefreshUrl } from "./model/widget-links";
 import type { WidgetKit } from "./widget-kit.types";
@@ -59,7 +61,14 @@ function customWidgetFiles(dir: string): ReadonlySet<string> {
 function sendCustomWidget(kit: WidgetKit, props: CustomWidgetProps, text: MobileText): boolean {
   try {
     kit.updateCustom(props);
-    kit.configureCustom(customWidgetOptions(props, text.t));
+    const empty = props.notice ?? props.empty;
+    kit.configureCustom({
+      title: text.t("mobile.widget.custom.choose"),
+      emptyTitle: empty.title,
+      emptyDetail: empty.detail,
+      done: text.t("common.done"),
+      options: customWidgetOptions(props, text.t),
+    });
     return true;
   } catch (error) {
     supportLog.add("warn", "app", `Custom widget not updated: ${supportLogValue(error)}`);
@@ -72,8 +81,18 @@ function removeCustomWidgetFiles(dir: string): void {
   removeCustomWidgetArt(dir);
 }
 
+function removeCustomChoices(kit: WidgetKit, removed: (choice: string) => boolean): void {
+  try {
+    const values = kit.customChoices().filter(removed);
+    if (values.length > 0) kit.removeCustomChoices(values);
+  } catch (error) {
+    supportLog.add("warn", "app", `Widget choices not removed: ${supportLogValue(error)}`);
+  }
+}
+
 export function resetCustomWidget(kit: WidgetKit): void {
   deleteSavedCustomWidgets(kit.dir);
+  removeCustomChoices(kit, () => true);
   removeCustomWidgetFiles(kit.dir);
   const text = currentText();
   sendCustomWidget(
@@ -90,22 +109,14 @@ export function resetCustomWidget(kit: WidgetKit): void {
   );
 }
 
-interface ServerWidgets {
-  serverId: string;
-  serverName: string;
-  widgets: readonly CustomWidget[];
-}
-
 export function CustomWidgetSync({
   kit,
   servers,
   serversReady,
-  agents,
 }: {
   kit: WidgetKit;
   servers: readonly MobileServer[];
   serversReady: boolean;
-  agents: readonly MobileAgent[];
 }): null {
   const text = useText();
   const { loadCustomWidgetPicture } = useMobileWorkspaceActions();
@@ -117,7 +128,7 @@ export function CustomWidgetSync({
   const groups = useCustomWidgetServers(!locked);
   const loadedRef = useRef(new Map<string, readonly CustomWidget[]>());
   const [files, setFiles] = useState(() => customWidgetFiles(kit.dir));
-  const [drawing, setDrawing] = useState(false);
+  const artRunsInProgress = useRef(0);
   const triedArt = useRef(new Set<string>());
   const loaded = useMemo(() => {
     const next = new Map<string, readonly CustomWidget[]>();
@@ -150,7 +161,7 @@ export function CustomWidgetSync({
     keepCustomWidgetServers(kit.dir, new Set(servers.map((server) => server.id)));
   }, [kit.dir, locked, servers, serversReady, savedLoaded]);
 
-  const shown = useMemo<ServerWidgets[]>(
+  const shown = useMemo<CustomWidgetServerInput[]>(
     () =>
       locked
         ? []
@@ -162,6 +173,21 @@ export function CustomWidgetSync({
           }),
     [locked, servers, loaded, saved],
   );
+
+  useEffect(() => {
+    if (locked || !serversReady || !savedLoaded) return;
+    const known = new Set(
+      shown.flatMap(({ serverId, widgets }) => widgets.map((widget) => customWidgetKey(serverId, widget.id))),
+    );
+    const pending = servers.filter((server) => !shown.some(({ serverId }) => serverId === server.id));
+    removeCustomChoices(
+      kit,
+      (choice) =>
+        choice !== NEWEST_CUSTOM_WIDGET &&
+        !known.has(choice) &&
+        !pending.some((server) => choice.startsWith(customWidgetKey(server.id, ""))),
+    );
+  }, [kit, locked, savedLoaded, servers, serversReady, shown]);
 
   useEffect(() => {
     if (locked || !savedLoaded) return;
@@ -204,10 +230,6 @@ export function CustomWidgetSync({
     keepCustomWidgetPictures(kit.dir, new Set(shown.flatMap(({ widgets }) => customWidgetPictureNames(widgets))));
   }, [kit.dir, locked, serversReady, savedLoaded, shown]);
 
-  const agentNames = useMemo(
-    () => new Map(agents.map((agent) => [`${agent.serverId}/${agent.id}`, agent.name])),
-    [agents],
-  );
   const built = useMemo(() => {
     const plan: DesignArtPlan = {
       scale: PixelRatio.get(),
@@ -217,23 +239,16 @@ export function CustomWidgetSync({
       requests: new Map<string, CustomWidgetArtSpec>(),
       used: new Set<string>(),
     };
-    const android = Platform.OS === "android";
     const now = Date.now();
-    const inputs: CustomWidgetServerInput[] = shown.map(({ serverId, serverName, widgets }) => ({
-      serverId,
-      serverName,
-      widgets,
-      agentName: (agentId: string) => agentNames.get(`${serverId}/${agentId}`) ?? "",
-    }));
     const props = buildCustomWidgetProps({
       status: locked ? "locked" : "ready",
-      servers: inputs,
+      servers: shown,
       androidChoice: locked ? "" : saved.androidChoice,
       now,
       text,
       dir: kit.dir,
-      design: (serverId, widget, chosen) =>
-        widget.body.layout !== "design" || (android && !chosen)
+      design: (serverId, widget) =>
+        widget.body.layout !== "design"
           ? null
           : resolveCustomWidgetDesign({
               design: widget.body.design,
@@ -246,20 +261,24 @@ export function CustomWidgetSync({
             }),
     });
     return { props, requests: plan.requests, used: plan.used };
-  }, [locked, shown, saved.androidChoice, agentNames, text, kit.dir, files]);
+  }, [locked, shown, saved.androidChoice, text, kit.dir, files]);
   const { props } = built;
 
   useEffect(() => {
     if (locked) return;
     const pending = new Map([...built.requests].filter(([name]) => !triedArt.current.has(name)));
     if (pending.size === 0) {
-      if (built.requests.size === 0 && serversReady && savedLoaded) keepCustomWidgetArt(kit.dir, built.used);
+      if (built.requests.size > 0 || !serversReady || !savedLoaded) return;
+      const removed = keepCustomWidgetArt(kit.dir, built.used);
+      if (removed.length === 0) return;
+      for (const name of removed) triedArt.current.delete(name);
+      setFiles(customWidgetFiles(kit.dir));
       return;
     }
     for (const name of pending.keys()) triedArt.current.add(name);
-    setDrawing(true);
+    artRunsInProgress.current += 1;
     void drawCustomWidgetArt(kit.dir, pending).finally(() => {
-      setDrawing(false);
+      artRunsInProgress.current -= 1;
       setFiles(customWidgetFiles(kit.dir));
     });
   }, [built, kit.dir, locked, serversReady, savedLoaded]);
@@ -267,9 +286,9 @@ export function CustomWidgetSync({
   const sentKey = useRef<string | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
-  const ready = savedLoaded && (serversReady || locked) && !drawing;
+  const ready = savedLoaded && (serversReady || locked);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || artRunsInProgress.current > 0) return;
     const key = JSON.stringify(props);
     if (key === sentKey.current) return;
     const send = () => {

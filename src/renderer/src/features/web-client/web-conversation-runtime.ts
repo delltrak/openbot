@@ -1,4 +1,4 @@
-import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
+import { ATTACHMENT_LIMITS, INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type { NearWalletDesktopApi } from "@openbot/contracts/ipc";
 import {
   type AgentEvent,
@@ -13,6 +13,7 @@ import {
   STORAGE_CAPABILITY,
   type TeamRealtimeEvent,
   type TestRoutineInput,
+  withoutGitHubPages,
 } from "@openbot/contracts/ipc";
 import {
   AGENT_EMAIL_SEND_CAPABILITY,
@@ -25,6 +26,7 @@ import {
   AGENT_MEMORY_SOURCE_CAPABILITY,
   AGENT_MEMORY_SOURCE_SELF_HOSTED_CAPABILITY,
 } from "@openbot/contracts/team-protocol/agent-memory-source-v1";
+import { AGENT_SKILL_LIMIT_CAPABILITY } from "@openbot/contracts/team-protocol/agent-skill-limit-v1";
 import { AGENT_TURN_RETRY_CAPABILITY } from "@openbot/contracts/team-protocol/agent-turn-retry-v1";
 import { emailEvent } from "@openbot/contracts/team-protocol/email-v1";
 import {
@@ -33,10 +35,16 @@ import {
   FEEDBACK_WITHDRAW_ROUTES,
 } from "@openbot/contracts/team-protocol/feedback-withdraw-v1";
 import { GEMINI_LIVE_VOICE_CAPABILITY } from "@openbot/contracts/team-protocol/gemini-live-voice-v1";
-import { LIVE_VOICE_CAPABILITY } from "@openbot/contracts/team-protocol/live-voice-v1";
+import {
+  LIVE_VOICE_CAPABILITY,
+  LIVE_VOICE_LANGUAGES_CAPABILITY,
+  LIVE_VOICE_MODEL_CAPABILITY,
+  LIVE_VOICE_THREADS_CAPABILITY,
+} from "@openbot/contracts/team-protocol/live-voice-v1";
 import { NEAR_WALLET_CAPABILITY } from "@openbot/contracts/team-protocol/near-wallet-v1";
 import { ROUTINE_CHECK_SCRIPTS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-check-scripts-v1";
 import { ROUTINE_END_TIMES_CAPABILITY } from "@openbot/contracts/team-protocol/routine-end-times-v1";
+import { ROUTINE_MODELS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-models-v1";
 import {
   ROUTINE_PAUSE_REASONS_CAPABILITY,
   ROUTINE_PAUSE_REASONS_ROUTES,
@@ -48,7 +56,11 @@ import {
   ROUTINE_RUN_COMMAND_ROUTES,
 } from "@openbot/contracts/team-protocol/routine-run-command-v1";
 import { ROUTINE_RUN_PLACE_ROUTES } from "@openbot/contracts/team-protocol/routine-run-place-v1";
-import { ROUTINES_ONCE_CAPABILITY, ROUTINES_ONCE_ROUTES } from "@openbot/contracts/team-protocol/routines-once-v1";
+import {
+  ROUTINES_ONCE_CAPABILITY,
+  ROUTINES_ONCE_ROUTES,
+  ROUTINES_ONCE_TIMEZONE_CAPABILITY,
+} from "@openbot/contracts/team-protocol/routines-once-v1";
 import {
   decodeSideQuestionResponse,
   SIDE_QUESTION_ROUTES,
@@ -56,12 +68,15 @@ import {
 } from "@openbot/contracts/team-protocol/side-question-v1";
 import { SIGN_IN_RELAY_CAPABILITY } from "@openbot/contracts/team-protocol/sign-in-relay-v1";
 import { SKILL_LEARNING_ROUTES } from "@openbot/contracts/team-protocol/skill-learning-v1";
+import { VAULT_V5_CAPABILITY } from "@openbot/contracts/team-protocol/vault-v5";
 import { VOICE_TRANSCRIPTION_CAPABILITY } from "@openbot/contracts/team-protocol/voice-transcription-v1";
 import { WEBHOOK_AGENT_SECRET_CAPABILITY } from "@openbot/contracts/team-protocol/webhook-agent-secret-v1";
 import { WEBHOOK_DOMAIN_CAPABILITY } from "@openbot/contracts/team-protocol/webhook-domain-v1";
 import { runTeamEffect } from "@openbot/team-client";
 import {
   deleteSharedTable,
+  getHostMcpAccess,
+  githubConnectorRequest,
   installAgentSkill,
   listAgentSkills,
   listMcpServers,
@@ -91,18 +106,21 @@ import type { SkillCatalogCalls } from "../../skills-port";
 import type { AgentEmailSendCalls, ConversationRuntime } from "../conversation/conversation-runtime";
 import { webEventRoutinesApi } from "../conversation/routine-webhooks-api";
 import type { FilesPort } from "../files/files-port";
+import type { VaultCalls } from "../vault/vault-port";
 import {
   webAgentFoldersApi,
   webAgentInstructionsApi,
   webAgentMemoriesApi,
   webAgentMemoryLimit,
+  webAgentSkillLimit,
+  webRoutineModelsCalls,
   webRoutineResultsCalls,
 } from "./web-agent-settings";
 import { createWebAttachmentMedia, type WebAttachmentMedia } from "./web-attachment-media";
 import { createWebAttachmentFiles, openWebLink } from "./web-attachments";
 import { webBrowserProfileCalls } from "./web-browser-profiles";
 import { webDictationPort } from "./web-dictation";
-import { useWebGeminiLive, useWebLiveVoice, webGeminiLivePort, webLiveVoicePort } from "./web-live-voice";
+import { useWebGeminiLive, useWebLiveVoice, webGeminiLivePort, webLiveModel, webLiveVoicePort } from "./web-live-voice";
 import { webMemorySourceApi } from "./web-memory-source";
 import { openWebMessageLink, webMessageLinks } from "./web-message-link-relay";
 import { webNearWalletApi } from "./web-near-wallet";
@@ -114,6 +132,7 @@ import {
   readWebSpreadsheetPreviewCell,
   renderWebSpreadsheetViewport,
 } from "./web-spreadsheet-preview";
+import { webVaultCalls } from "./web-vault";
 
 type HostEvents = (listener: (event: AgentEvent | TeamRealtimeEvent) => void) => () => void;
 
@@ -123,10 +142,10 @@ const SHARED_ROUTINE_READS: ReadonlySet<string> = new Set([
   ROUTINES_ONCE_ROUTES.list,
 ]);
 
-function sharedRoutineReads(request: () => TeamApiRequest, onHostEvent?: HostEvents): () => TeamApiRequest {
+function sharedRoutineReads(request: () => TeamApiRequest, onHostEvent: HostEvents): () => TeamApiRequest {
   const running = new WeakMap<TeamApiRequest, Map<string, Promise<unknown>>>();
   let generation = 0;
-  onHostEvent?.((event) => {
+  onHostEvent((event) => {
     if (event.type === "routines-changed") generation += 1;
   });
   const shared: TeamApiRequest = (method, path, decode, body, upload) => {
@@ -148,61 +167,59 @@ function sharedRoutineReads(request: () => TeamApiRequest, onHostEvent?: HostEve
 
 function webHostAdmin(
   request: () => TeamApiRequest,
-  onHostEvent?: HostEvents,
-  eventsEnabled?: () => boolean,
-  sessionSettingsEnabled?: () => boolean,
-  routineRecoveryEnabled?: () => boolean,
-  webhookTestsEnabled?: () => boolean,
-  webhookSenderSecretEnabled?: () => boolean,
-  routineRunPlaceEnabled?: () => boolean,
-  routinesOnceEnabled?: () => boolean,
-  routinePauseReasonsEnabled?: () => boolean,
-  webhookAgentSecretEnabled?: () => boolean,
-  memorySourceEnabled?: () => boolean,
-  webhookDomainEnabled?: () => boolean,
-  emailSendEnabled?: () => boolean,
-  signInReturnEnabled?: () => boolean,
-  memorySourceSelfHostedEnabled?: () => boolean,
-  routineEndTimesEnabled?: () => boolean,
+  onHostEvent: HostEvents,
+  eventsEnabled: () => boolean,
+  sessionSettingsEnabled: () => boolean,
+  routineRecoveryEnabled: () => boolean,
+  webhookTestsEnabled: () => boolean,
+  webhookSenderSecretEnabled: () => boolean,
+  routineRunPlaceEnabled: () => boolean,
+  routinesOnceEnabled: () => boolean,
+  routinePauseReasonsEnabled: () => boolean,
+  webhookAgentSecretEnabled: () => boolean,
+  memorySourceEnabled: () => boolean,
+  webhookDomainEnabled: () => boolean,
+  emailSendEnabled: () => boolean,
+  signInReturnEnabled: () => boolean,
+  memorySourceSelfHostedEnabled: () => boolean,
+  routineEndTimesEnabled: () => boolean,
+  skillLimitSupported: () => boolean,
+  routinesOnceTimezoneEnabled: () => boolean,
 ): NonNullable<ConversationRuntime["admin"]> {
   const eventRoutines = webEventRoutinesApi(
     (...args) => request()(...args),
-    () => routineRecoveryEnabled?.() === true,
-    () => webhookTestsEnabled?.() === true,
-    () => webhookSenderSecretEnabled?.() === true,
-    () => routineRunPlaceEnabled?.() === true,
-    () => routinesOnceEnabled?.() === true,
-    () => routinePauseReasonsEnabled?.() === true,
-    () => webhookAgentSecretEnabled?.() === true,
-    () => webhookDomainEnabled?.() === true,
-    () => routineEndTimesEnabled?.() === true,
+    routineRecoveryEnabled,
+    webhookTestsEnabled,
+    webhookSenderSecretEnabled,
+    routineRunPlaceEnabled,
+    routinesOnceEnabled,
+    routinePauseReasonsEnabled,
+    webhookAgentSecretEnabled,
+    webhookDomainEnabled,
+    routineEndTimesEnabled,
+    routinesOnceTimezoneEnabled,
   );
-  const memorySource = webMemorySourceApi(
-    request,
-    onHostEvent,
-    () => signInReturnEnabled?.() === true,
-    () => memorySourceSelfHostedEnabled?.() === true,
-  );
+  const memorySource = webMemorySourceApi(request, onHostEvent, signInReturnEnabled, memorySourceSelfHostedEnabled);
   const emailSend: AgentEmailSendCalls = {
     read: (agentId) => request()("POST", AGENT_EMAIL_SEND_ROUTES.settings, decodeAgentEmailSendSettings, { agentId }),
     update: ({ agentId, sendWithoutAsking }) =>
       request()("POST", AGENT_EMAIL_SEND_ROUTES.update, decodeAgentEmailSendSettings, { agentId, sendWithoutAsking }),
     subscribe: (listener) =>
-      onHostEvent?.((event) => {
+      onHostEvent((event) => {
         if (emailEvent(event)) listener();
-      }) ?? (() => {}),
+      }),
   };
   return {
     get emailSend() {
-      return emailSendEnabled?.() === true ? emailSend : undefined;
+      return emailSendEnabled() ? emailSend : undefined;
     },
     get memorySource() {
-      return memorySourceEnabled?.() === true ? memorySource : undefined;
+      return memorySourceEnabled() ? memorySource : undefined;
     },
     meetModelSettings: (input) =>
       runTeamEffect(meetModelSettings(request(), input).pipe(Effect.mapError((error) => error.cause))),
     get sessionSettings() {
-      if (sessionSettingsEnabled?.() !== true) return undefined;
+      if (!sessionSettingsEnabled()) return undefined;
       return {
         read: (agentId: string) =>
           runTeamEffect(readAgentSessionSettings(request(), agentId).pipe(Effect.mapError((error) => error.cause))),
@@ -210,17 +227,14 @@ function webHostAdmin(
           runTeamEffect(setAgentSessionSetting(request(), input).pipe(Effect.mapError((error) => error.cause))),
         reset: (input: import("@openbot/contracts/ipc").ResetAgentSessionSettingInput) =>
           runTeamEffect(resetAgentSessionSetting(request(), input).pipe(Effect.mapError((error) => error.cause))),
-        ...(onHostEvent
-          ? {
-              subscribe: (agentId: string, listener: () => void) =>
-                onHostEvent((event) => {
-                  if (event.type === "agent-session-settings-changed" && event.agentId === agentId) listener();
-                }),
-            }
-          : {}),
+        subscribe: (agentId: string, listener: () => void) =>
+          onHostEvent((event) => {
+            if (event.type === "agent-session-settings-changed" && event.agentId === agentId) listener();
+          }),
       };
     },
     skills: {
+      skillLimit: async () => webAgentSkillLimit(request(), skillLimitSupported()),
       listInstalled: (agentId) =>
         runTeamEffect(listAgentSkills(request(), agentId).pipe(Effect.mapError((error) => error.cause))),
       install: (input) =>
@@ -229,14 +243,10 @@ function webHostAdmin(
         runTeamEffect(uninstallAgentSkill(request(), input).pipe(Effect.mapError((error) => error.cause))),
       setEnabled: (input) =>
         runTeamEffect(setAgentSkillEnabled(request(), input).pipe(Effect.mapError((error) => error.cause))),
-      ...(onHostEvent
-        ? {
-            onChanged: (listener: (agentId: string) => void) =>
-              onHostEvent((event) => {
-                if (event.type === "skills-changed") listener(event.agentId);
-              }),
-          }
-        : {}),
+      onChanged: (listener) =>
+        onHostEvent((event) => {
+          if (event.type === "skills-changed") listener(event.agentId);
+        }),
     },
     sharedTables: {
       listTables: () => runTeamEffect(listSharedTables(request()).pipe(Effect.mapError((error) => error.cause))),
@@ -252,7 +262,7 @@ function webHostAdmin(
         runTeamEffect(unpublishAgentTemplate(request(), agentId).pipe(Effect.mapError((error) => error.cause))),
     },
     get eventRoutines() {
-      return eventsEnabled?.() === false ? undefined : eventRoutines;
+      return eventsEnabled() ? eventRoutines : undefined;
     },
   };
 }
@@ -265,30 +275,31 @@ interface AttachmentImportJob {
 export function createWebConversationRuntime(
   remote: WebWorkspaceRuntime,
   hostId: () => string,
-  adminRequest?: () => TeamApiRequest,
-  onHostEvent?: HostEvents,
-  eventsEnabled?: () => boolean,
-  sessionSettingsEnabled?: () => boolean,
-  signInRelayEnabled?: () => boolean,
-  routineRecoveryEnabled?: () => boolean,
-  sideQuestionEnabled?: () => boolean,
-  webhookTestsEnabled?: () => boolean,
-  browserProfilesEnabled?: () => boolean,
-  webhookSenderSecretEnabled?: () => boolean,
-  browserProxiesEnabled?: () => boolean,
-  routineRunPlaceEnabled?: () => boolean,
-  skillLearningEnabled?: () => boolean,
-  hasCapability?: (capability: string) => boolean,
-  canAdminister?: (capability: string) => boolean,
-  storageCalls?: () => FilesPort,
-  skillCatalog?: () => SkillCatalogCalls,
-  imageCopiesSupported?: () => boolean | undefined,
+  adminRequest: (() => TeamApiRequest) | undefined,
+  onHostEvent: HostEvents,
+  eventsEnabled: () => boolean,
+  sessionSettingsEnabled: () => boolean,
+  signInRelayEnabled: () => boolean,
+  routineRecoveryEnabled: () => boolean,
+  sideQuestionEnabled: () => boolean,
+  webhookTestsEnabled: () => boolean,
+  browserProfilesEnabled: () => boolean,
+  webhookSenderSecretEnabled: () => boolean,
+  browserProxiesEnabled: () => boolean,
+  routineRunPlaceEnabled: () => boolean,
+  skillLearningEnabled: () => boolean,
+  hasCapability: (capability: string) => boolean,
+  canAdminister: (capability: string) => boolean,
+  storageCalls: () => FilesPort,
+  skillCatalog: () => SkillCatalogCalls,
+  imageCopiesSupported: () => boolean | undefined,
+  onHostResync: (listener: () => void) => () => void,
 ): ConversationRuntime & { attachmentMedia: WebAttachmentMedia } {
   const routineRequest = adminRequest ? sharedRoutineReads(adminRequest, onHostEvent) : undefined;
-  const routinesOnceEnabled = () => hasCapability?.(ROUTINES_ONCE_CAPABILITY) === true;
-  const routinePauseReasonsEnabled = () => hasCapability?.(ROUTINE_PAUSE_REASONS_CAPABILITY) === true;
-  const routineCheckScriptsEnabled = () => canAdminister?.(ROUTINE_CHECK_SCRIPTS_CAPABILITY) === true;
-  const routineEndTimesEnabled = () => hasCapability?.(ROUTINE_END_TIMES_CAPABILITY) === true;
+  const routinesOnceEnabled = () => hasCapability(ROUTINES_ONCE_CAPABILITY);
+  const routinePauseReasonsEnabled = () => hasCapability(ROUTINE_PAUSE_REASONS_CAPABILITY);
+  const routineCheckScriptsEnabled = () => canAdminister(ROUTINE_CHECK_SCRIPTS_CAPABILITY);
+  const routineEndTimesEnabled = () => hasCapability(ROUTINE_END_TIMES_CAPABILITY);
   const webLiveVoice = useWebLiveVoice();
   const webGeminiLive = useWebGeminiLive();
   const listeners = new Set<(event: AttachmentImportEvent) => void>();
@@ -333,43 +344,51 @@ export function createWebConversationRuntime(
 
   const failedImports = new Map<string, { serverId: string; files: readonly File[] }>();
   let cancelGeneration = 0;
-  const announceImport = (requestId: string, serverId: string, files: readonly File[], retryable: boolean) =>
+  const announceImport = (requestId: string, serverId: string, files: readonly File[]) =>
     emit({
       type: "started",
       serverId,
       requestId,
-      files: retryable
-        ? files.map((file) => ({ name: file.name, size: file.size, preview: composerFilePreview(file) }))
-        : [],
+      files: files.map((file) => ({ name: file.name, size: file.size, preview: composerFilePreview(file) })),
     });
+  const refuseImport = (serverId: string, files: readonly File[], message: string) => {
+    const requestId = crypto.randomUUID();
+    emit({
+      type: "started",
+      serverId,
+      requestId,
+      files: files.map(({ name, size }) => ({ name, size })),
+      refused: true,
+    });
+    emit({ type: "error", serverId, requestId, message });
+  };
   async function importPick(files: readonly File[]) {
     const serverId = hostId();
+    const { t } = currentText();
     if (files.length > INPUT_LIMITS.attachments) {
-      const requestId = crypto.randomUUID();
-      announceImport(requestId, serverId, files, false);
-      await runImportFiles(requestId, serverId, files, false);
+      refuseImport(serverId, files, t("webClient.error.attachmentLimit", { limit: INPUT_LIMITS.attachments }));
       return;
     }
     const generation = cancelGeneration;
-    const imports = files.map((file) => ({ requestId: crypto.randomUUID(), files: [file] }));
-    for (const item of imports) announceImport(item.requestId, serverId, item.files, true);
+    const fits = (file: File) => file.size <= ATTACHMENT_LIMITS.fileBytes;
+    const imports = files.filter(fits).map((file) => ({ requestId: crypto.randomUUID(), files: [file] }));
+    for (const item of imports) announceImport(item.requestId, serverId, item.files);
+    for (const file of files) if (!fits(file)) refuseImport(serverId, [file], t("error.remote.fileTooLarge"));
     for (const item of imports) {
       if (generation !== cancelGeneration || hostId() !== serverId)
         emit({ type: "completed", serverId, requestId: item.requestId, attachments: [] });
-      else await runImportFiles(item.requestId, serverId, item.files, true);
+      else await runImportFiles(item.requestId, serverId, item.files);
     }
   }
-  async function runImportFiles(requestId: string, serverId: string, files: readonly File[], retryable: boolean) {
+  async function runImportFiles(requestId: string, serverId: string, files: readonly File[]) {
     failedImports.delete(requestId);
     if (importing) {
-      if (retryable) failedImports.set(requestId, { serverId, files });
+      failedImports.set(requestId, { serverId, files });
       emit({ type: "error", serverId, requestId, message: currentText().t("error.remote.attachmentBusy") });
       return;
     }
     await runImport(serverId, async (job) => {
       try {
-        if (files.length > INPUT_LIMITS.attachments)
-          throw new Error(currentText().t("webClient.error.attachmentLimit", { limit: INPUT_LIMITS.attachments }));
         const attachments = (await uploadFiles(job, files)) ?? [];
         emit({ type: "completed", serverId, requestId, attachments });
       } catch (error) {
@@ -377,7 +396,7 @@ export function createWebConversationRuntime(
           emit({ type: "completed", serverId, requestId, attachments: [] });
           return;
         }
-        if (retryable) failedImports.set(requestId, { serverId, files });
+        failedImports.set(requestId, { serverId, files });
         emit({
           type: "error",
           serverId,
@@ -391,9 +410,7 @@ export function createWebConversationRuntime(
     throw new Error(currentText().t("webClient.error.desktopOnly"));
   };
   const hostDictation = () =>
-    adminRequest && hasCapability?.(VOICE_TRANSCRIPTION_CAPABILITY) === true
-      ? webDictationPort(adminRequest)
-      : undefined;
+    adminRequest && hasCapability(VOICE_TRANSCRIPTION_CAPABILITY) ? webDictationPort(adminRequest) : undefined;
   const emit = (event: AttachmentImportEvent) => {
     for (const listener of listeners) listener(event);
   };
@@ -402,26 +419,25 @@ export function createWebConversationRuntime(
     attachmentMedia.dispose();
   });
   const messageLinks = adminRequest
-    ? webMessageLinks(adminRequest, () => signInRelayEnabled?.() === true)
+    ? webMessageLinks(adminRequest, signInRelayEnabled)
     : {
-        openMessageLink: async ({ url }: { url: string }) => {
-          await openWebMessageLink(url);
+        openMessageLink: async ({ url, showSource }: { url: string; showSource: boolean }) => {
+          await openWebMessageLink(url, showSource);
           return null;
         },
       };
   const browserProfiles = adminRequest
-    ? webBrowserProfileCalls(adminRequest, onHostEvent, () => browserProxiesEnabled?.() === true)
+    ? webBrowserProfileCalls(adminRequest, onHostEvent, browserProxiesEnabled)
     : undefined;
   const listLevels = remote.listAgentNotificationLevels;
-  const agentMemories = adminRequest
-    ? webAgentMemoriesApi(adminRequest, onHostEvent, (capability) => hasCapability?.(capability) === true)
-    : undefined;
+  const agentMemories = adminRequest ? webAgentMemoriesApi(adminRequest, onHostEvent, hasCapability) : undefined;
   const agentFolders = adminRequest ? webAgentFoldersApi(adminRequest) : undefined;
   const agentInstructions = adminRequest ? webAgentInstructionsApi(adminRequest) : undefined;
   const routineResults = adminRequest ? webRoutineResultsCalls(adminRequest) : undefined;
+  const routineModels = adminRequest ? webRoutineModelsCalls(adminRequest) : undefined;
   const agentMemoryLimit = adminRequest ? webAgentMemoryLimit(adminRequest) : undefined;
-  const administers = (capability: string) => canAdminister?.(capability) === true;
   let nearWallet: NearWalletDesktopApi | undefined;
+  let vaultCalls: VaultCalls | undefined;
   return {
     agent: {
       ...messageLinks,
@@ -468,9 +484,14 @@ export function createWebConversationRuntime(
               if (serverId !== hostId()) throw new Error(currentText().t("webClient.error.hostChanged"));
               return runTeamEffect(testMcpServer(adminRequest(), input).pipe(Effect.mapError((error) => error.cause)));
             },
+            getMcpAccess: async (serverId) => {
+              if (serverId !== hostId()) throw new Error(currentText().t("webClient.error.hostChanged"));
+              return runTeamEffect(getHostMcpAccess(adminRequest()).pipe(Effect.mapError((error) => error.cause)));
+            },
           }
         : {}),
       listWorkspaceDirectory: ({ agentId, path }) => remote.workspaceDirectory(agentId, path),
+      findWorkspacePath: ({ agentId, path }) => remote.findWorkspacePath(agentId, path),
       readSpreadsheetCell: (input) => remote.readSpreadsheetCell(input),
       editSpreadsheetCell: (input) => remote.editSpreadsheetCell(input),
       openSpreadsheetPreview: (bytes) => openWebSpreadsheetPreview(bytes),
@@ -487,8 +508,8 @@ export function createWebConversationRuntime(
       retryAttachmentImport(requestId) {
         const failed = failedImports.get(requestId);
         if (!failed) return;
-        announceImport(requestId, failed.serverId, failed.files, true);
-        void runImportFiles(requestId, failed.serverId, failed.files, true);
+        announceImport(requestId, failed.serverId, failed.files);
+        void runImportFiles(requestId, failed.serverId, failed.files);
       },
       discardAttachmentImport(requestId) {
         failedImports.delete(requestId);
@@ -523,6 +544,18 @@ export function createWebConversationRuntime(
         : unavailable,
       setMessageReaction: (input) => remote.react(input),
     },
+    githubConnector: adminRequest
+      ? {
+          hostStatus: async (serverId) => {
+            if (serverId !== hostId()) throw new Error(currentText().t("webClient.error.hostChanged"));
+            return withoutGitHubPages(
+              await runTeamEffect(
+                githubConnectorRequest(adminRequest(), "githubStatus").pipe(Effect.mapError((error) => error.cause)),
+              ),
+            );
+          },
+        }
+      : undefined,
     browser: {
       capturePreview: remote.browserPreview ?? unavailable,
       closePictureInPicture: async () => {},
@@ -537,6 +570,7 @@ export function createWebConversationRuntime(
       publishWindowModel: async () => {},
       reload: (tabId) => remote.reloadBrowserTab(tabId),
       stop: (tabId) => remote.stopBrowserTab(tabId),
+      clearSiteData: (input) => remote.clearBrowserSiteData(input),
       answerPermission: async () => {
         throw new Error(currentText().t("error.backend.browserPermissionsUnsupported"));
       },
@@ -569,22 +603,32 @@ export function createWebConversationRuntime(
       return hostDictation() !== undefined;
     },
     get liveVoice() {
-      if (!adminRequest || !onHostEvent || hasCapability?.(LIVE_VOICE_CAPABILITY) !== true || !webLiveVoice())
-        return undefined;
-      return webLiveVoicePort(adminRequest, onHostEvent);
+      if (!adminRequest || !hasCapability(LIVE_VOICE_CAPABILITY) || !webLiveVoice()) return undefined;
+      return webLiveVoicePort(
+        adminRequest,
+        () => {
+          const server = hostId();
+          return () => remote.followUpRequest?.(server, LIVE_VOICE_CAPABILITY);
+        },
+        onHostEvent,
+        () => (hasCapability(LIVE_VOICE_MODEL_CAPABILITY) ? webLiveModel() : null),
+        () => hasCapability(LIVE_VOICE_LANGUAGES_CAPABILITY),
+      );
     },
     get geminiLive() {
-      if (!adminRequest || !onHostEvent || hasCapability?.(GEMINI_LIVE_VOICE_CAPABILITY) !== true || !webGeminiLive())
-        return undefined;
+      if (!adminRequest || !hasCapability(GEMINI_LIVE_VOICE_CAPABILITY) || !webGeminiLive()) return undefined;
       return webGeminiLivePort(adminRequest, onHostEvent);
     },
+    get liveVoiceThreads() {
+      return hasCapability(LIVE_VOICE_THREADS_CAPABILITY);
+    },
     get skillCatalog() {
-      return skillCatalog?.();
+      return skillCatalog();
     },
     get askSideQuestion() {
-      if (!adminRequest || sideQuestionEnabled?.() !== true) return undefined;
+      if (!adminRequest || !sideQuestionEnabled()) return undefined;
       return async (input: AskSideQuestionInput) => {
-        if (input.taskId !== undefined && hasCapability?.(SIDE_QUESTION_THREADS_CAPABILITY) !== true)
+        if (input.taskId !== undefined && !hasCapability(SIDE_QUESTION_THREADS_CAPABILITY))
           throw new Error(currentText().t("error.team.sideQuestionUnsupported"));
         return adminRequest()("POST", SIDE_QUESTION_ROUTES.ask, decodeSideQuestionResponse, {
           agentId: input.agentId,
@@ -595,10 +639,10 @@ export function createWebConversationRuntime(
       };
     },
     get sideQuestionThreads() {
-      return hasCapability?.(SIDE_QUESTION_THREADS_CAPABILITY) === true;
+      return hasCapability(SIDE_QUESTION_THREADS_CAPABILITY);
     },
     get withdrawFeedback() {
-      if (!adminRequest || hasCapability?.(FEEDBACK_WITHDRAW_CAPABILITY) !== true) return undefined;
+      if (!adminRequest || !hasCapability(FEEDBACK_WITHDRAW_CAPABILITY)) return undefined;
       return async (input: { agentId: string; messageId: string }) =>
         adminRequest()("POST", FEEDBACK_WITHDRAW_ROUTES.withdraw, decodeFeedbackWithdrawResult, {
           agentId: input.agentId,
@@ -606,17 +650,22 @@ export function createWebConversationRuntime(
         });
     },
     get nearWallet() {
-      if (!adminRequest || !onHostEvent || !administers(NEAR_WALLET_CAPABILITY)) return undefined;
+      if (!adminRequest || !canAdminister(NEAR_WALLET_CAPABILITY)) return undefined;
       nearWallet ??= webNearWalletApi(adminRequest, onHostEvent);
       return nearWallet;
     },
+    get vaultCalls() {
+      if (!adminRequest || !canAdminister(VAULT_V5_CAPABILITY)) return undefined;
+      vaultCalls ??= webVaultCalls(adminRequest, { onHostEvent, onHostResync }, 5);
+      return vaultCalls;
+    },
     get retryTurn() {
-      if (!adminRequest || hasCapability?.(AGENT_TURN_RETRY_CAPABILITY) !== true) return undefined;
+      if (!adminRequest || !hasCapability(AGENT_TURN_RETRY_CAPABILITY)) return undefined;
       return (input: RetryTurnInput) =>
         runTeamEffect(retryAgentTurn(adminRequest(), input).pipe(Effect.mapError((error) => error.cause)));
     },
     get saveSkillSuggestion() {
-      if (!adminRequest || skillLearningEnabled?.() !== true) return undefined;
+      if (!adminRequest || !skillLearningEnabled()) return undefined;
       return async (input: SaveSkillSuggestionInput) =>
         adminRequest()("POST", SKILL_LEARNING_ROUTES.save, decodeSaveSkillSuggestionResult, {
           agentId: input.agentId,
@@ -625,16 +674,19 @@ export function createWebConversationRuntime(
     },
     agentMemories,
     get agentFolders() {
-      return administers(AGENT_FOLDERS_CAPABILITY) ? agentFolders : undefined;
+      return canAdminister(AGENT_FOLDERS_CAPABILITY) ? agentFolders : undefined;
     },
     get agentInstructions() {
-      return administers(AGENT_INSTRUCTIONS_CAPABILITY) ? agentInstructions : undefined;
+      return canAdminister(AGENT_INSTRUCTIONS_CAPABILITY) ? agentInstructions : undefined;
     },
     get routineResultCalls() {
-      return administers(ROUTINE_RESULTS_CAPABILITY) ? routineResults : undefined;
+      return canAdminister(ROUTINE_RESULTS_CAPABILITY) ? routineResults : undefined;
+    },
+    get routineModelCalls() {
+      return hasCapability(ROUTINE_MODELS_CAPABILITY) ? routineModels : undefined;
     },
     get routineRunCommand() {
-      if (!adminRequest || !administers(ROUTINE_RUN_COMMAND_CAPABILITY)) return undefined;
+      if (!adminRequest || !canAdminister(ROUTINE_RUN_COMMAND_CAPABILITY)) return undefined;
       return async (input: TestRoutineInput) =>
         adminRequest()("POST", ROUTINE_RUN_COMMAND_ROUTES.command, decodeRoutineRunCommandResponse, {
           agentId: input.agentId,
@@ -642,14 +694,14 @@ export function createWebConversationRuntime(
         });
     },
     get agentMemoryLimit() {
-      return administers(AGENT_MEMORY_LIMIT_CAPABILITY) ? agentMemoryLimit : undefined;
+      return canAdminister(AGENT_MEMORY_LIMIT_CAPABILITY) ? agentMemoryLimit : undefined;
     },
     get storageCalls() {
-      return hasCapability?.(STORAGE_CAPABILITY) === true ? storageCalls?.() : undefined;
+      return hasCapability(STORAGE_CAPABILITY) ? storageCalls() : undefined;
     },
     agentNotificationLevels: listLevels ? { list: () => listLevels(hostId()) } : undefined,
     get browserProfiles() {
-      return browserProfilesEnabled?.() === true ? browserProfiles : undefined;
+      return browserProfilesEnabled() ? browserProfiles : undefined;
     },
     previewAttachment: files.preview,
     attachmentMedia,
@@ -658,6 +710,7 @@ export function createWebConversationRuntime(
       copyUrl: (image) => attachmentMedia.copyUrl(image.id),
       fullUrl: (image) => attachmentMedia.url(image.id),
       loadFull: (image) => attachmentMedia.load(image, "generated"),
+      loadOriginal: files.original,
     },
     visualPage: files.visualPage,
     async importFiles(files) {
@@ -668,16 +721,16 @@ export function createWebConversationRuntime(
       ? {
           ...teamAgentRoutinesApi(
             (...args) => routineRequest()(...args),
-            () => routineRunPlaceEnabled?.() === true,
+            routineRunPlaceEnabled,
             routinesOnceEnabled,
             routinePauseReasonsEnabled,
             routineCheckScriptsEnabled,
             routineEndTimesEnabled,
           ),
           onEvent: (listener) =>
-            onHostEvent?.((event) => {
+            onHostEvent((event) => {
               if (event.type === "routines-changed") listener(event);
-            }) ?? (() => {}),
+            }),
         }
       : undefined,
     admin: routineRequest
@@ -692,15 +745,15 @@ export function createWebConversationRuntime(
           routineRunPlaceEnabled,
           routinesOnceEnabled,
           routinePauseReasonsEnabled,
-          () => eventsEnabled?.() === true && hasCapability?.(WEBHOOK_AGENT_SECRET_CAPABILITY) === true,
-          () =>
-            canAdminister?.(AGENT_MEMORY_SOURCE_CAPABILITY) === true &&
-            hasCapability?.(SIGN_IN_RELAY_CAPABILITY) === true,
-          () => eventsEnabled?.() === true && hasCapability?.(WEBHOOK_DOMAIN_CAPABILITY) === true,
-          () => canAdminister?.(AGENT_EMAIL_SEND_CAPABILITY) === true,
+          () => eventsEnabled() && hasCapability(WEBHOOK_AGENT_SECRET_CAPABILITY),
+          () => canAdminister(AGENT_MEMORY_SOURCE_CAPABILITY) && hasCapability(SIGN_IN_RELAY_CAPABILITY),
+          () => eventsEnabled() && hasCapability(WEBHOOK_DOMAIN_CAPABILITY),
+          () => canAdminister(AGENT_EMAIL_SEND_CAPABILITY),
           () => false,
-          () => canAdminister?.(AGENT_MEMORY_SOURCE_SELF_HOSTED_CAPABILITY) === true,
+          () => canAdminister(AGENT_MEMORY_SOURCE_SELF_HOSTED_CAPABILITY),
           routineEndTimesEnabled,
+          () => hasCapability(AGENT_SKILL_LIMIT_CAPABILITY),
+          () => hasCapability(ROUTINES_ONCE_TIMEZONE_CAPABILITY),
         )
       : undefined,
   };

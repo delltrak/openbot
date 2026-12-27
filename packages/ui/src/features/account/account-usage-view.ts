@@ -1,6 +1,8 @@
 import {
   type AccountUsage,
   type AccountUsageLimit,
+  type AccountUsageMoneyKind,
+  type AccountUsageReadFailedCause,
   type AccountUsageWindow,
   type AgentProviderId,
   agentProviderDescriptor,
@@ -9,11 +11,16 @@ import {
   isAgentProvider,
   type ProviderAccountPool,
   type ProviderAccountStatus,
+  showsAccountUsage,
 } from "@openbot/contracts/ipc";
+import type { AppTextKey } from "@openbot/i18n";
 import {
   type PlanLimitTone,
   planLimitWindowKind,
   reportedUsageWindows,
+  sharedLoginAccountId,
+  USAGE_READ_FAILED_CAUSE_TEXT,
+  usageLimitAccounts,
   usageRemainingPercent,
   usageTone,
 } from "@openbot/team-client/plan-limits";
@@ -22,16 +29,19 @@ import { currentText, type TextValue } from "../../text";
 
 type UsageText = Pick<TextValue, "t" | "format">;
 
-export type AccountUsageTone = PlanLimitTone;
-
 export interface AccountUsageWindowRow {
   label: string;
   group?: { name: string; window: string };
   remainingPercent: number;
-  tone: AccountUsageTone;
+  tone: PlanLimitTone;
   durationMins: number | null;
   resetsAt: number | null;
   resetsAtLabel: string | null;
+}
+
+export interface AccountUsageMoneyRow {
+  label: string;
+  amount: string;
 }
 
 export interface AccountUsageProviderRow {
@@ -41,12 +51,15 @@ export interface AccountUsageProviderRow {
   accountName?: string | undefined;
   pool?: "active" | "member" | "excluded" | undefined;
   remainingPercent: number | null;
-  tone: AccountUsageTone;
+  tone: PlanLimitTone;
   windows: AccountUsageWindowRow[];
   ringWindows: AccountUsageWindowRow[];
+  money: AccountUsageMoneyRow[];
   reportsUsage: boolean;
   sharedQuotaWith: AgentProviderId | null;
+  sameAccountAs: string | null;
   readFailed: boolean;
+  readFailedCause: AccountUsageReadFailedCause | null;
   verifyAccount: boolean;
 }
 
@@ -62,7 +75,12 @@ export function accountUsageProviderRows(
   providers?: readonly UsageProvider[],
   text: UsageText = currentText(),
 ): AccountUsageProviderRow[] {
-  const providerInfo = (provider: AgentProviderId) => providers?.find((candidate) => candidate.id === provider);
+  const limitAccounts = usageLimitAccounts(usage);
+  const providerInfo = (provider: AgentProviderId): UsageProvider | undefined => {
+    const info = providers?.find((candidate) => candidate.id === provider);
+    const accounts = info?.accounts ?? limitAccounts.find((row) => row.provider === provider)?.accounts;
+    return accounts ? { id: provider, state: "available", ...info, accounts } : info;
+  };
   const rows = new Map<string, AccountUsageProviderRow>();
   for (const limit of usage?.limits ?? []) {
     if (!isAgentProvider(limit.id)) continue;
@@ -84,7 +102,10 @@ export function accountUsageProviderRows(
         : [null];
     for (const accountId of ids) {
       if (!rows.has(usageRowKey(provider.id, accountId)))
-        rows.set(usageRowKey(provider.id, accountId), usageRow(provider.id, accountId, provider, null, text));
+        rows.set(
+          usageRowKey(provider.id, accountId),
+          usageRow(provider.id, accountId, providerInfo(provider.id), null, text),
+        );
     }
   }
   const accountOrder = (row: AccountUsageProviderRow) =>
@@ -109,6 +130,15 @@ export function accountUsageRowKey(row: AccountUsageProviderRow): string {
 export interface AccountUsagePaceChoice {
   shown: readonly string[];
   onChange: (key: string, shown: boolean) => void;
+}
+
+const MONEY_LABELS = {
+  balance: "account.usage.money.balance",
+  spentThisMonth: "account.usage.money.spentThisMonth",
+} as const satisfies Record<AccountUsageMoneyKind, AppTextKey>;
+
+export function accountUsageRowHasReading(row: AccountUsageProviderRow): boolean {
+  return row.windows.length > 0 || row.money.length > 0;
 }
 
 function usageRow(
@@ -192,11 +222,30 @@ function usageRow(
     tone: usageTone(remainingPercent),
     windows,
     ringWindows,
-    reportsUsage: agentProviderDescriptor(provider).reportsUsage,
+    money: (limit?.money ?? []).map((money) => ({
+      label: text.t(MONEY_LABELS[money.kind]),
+      amount: text.format.number(money.amount, { style: "currency", currency: money.currency }),
+    })),
+    reportsUsage: showsAccountUsage(provider),
     sharedQuotaWith: limit?.sharedQuotaWith ?? null,
+    sameAccountAs:
+      accountId !== null && sharedLoginAccountId(accounts) === accountId
+        ? providerAccountName(text.t, accounts, DEFAULT_PROVIDER_ACCOUNT_ID)
+        : null,
     readFailed: limit?.readFailed === true && windows.length === 0,
+    readFailedCause: (windows.length === 0 && limit?.readFailedCause) || null,
     verifyAccount: limit?.readFailedReason === "accountVerification" && windows.length === 0,
   };
+}
+
+export function accountUsageUnreadText(
+  row: Pick<AccountUsageProviderRow, "provider" | "readFailed" | "readFailedCause" | "verifyAccount">,
+  t: UsageText["t"],
+): string {
+  if (row.verifyAccount) return t("account.usage.verifyAccount");
+  if (row.readFailedCause)
+    return t(USAGE_READ_FAILED_CAUSE_TEXT[row.readFailedCause], { provider: agentProviderName(row.provider) });
+  return t(row.readFailed ? "account.usage.readFailed" : "account.usage.notReported");
 }
 
 export function usageWindowLabel(durationMins: number | null, text: UsageText = currentText()): string {
@@ -251,13 +300,15 @@ export function formatUsageResetIn(
 
 export function accountUsageRowLabel(row: AccountUsageProviderRow, text: UsageText = currentText()): string {
   const { t } = text;
+  const note = row.sameAccountAs === null ? [] : [t("account.usage.sameAccount", { name: row.sameAccountAs })];
   if (!row.reportsUsage) return t("account.usage.row.notReported", { name: row.name });
-  if (row.remainingPercent === null && row.windows.length === 0)
-    return t("account.usage.row.unavailable", { name: row.name });
-  const parts = [row.name];
+  if (row.remainingPercent === null && !accountUsageRowHasReading(row))
+    return [t("account.usage.row.unavailable", { name: row.name }), ...note].join(", ");
+  const parts = [row.name, ...note];
   for (const window of row.windows) {
     parts.push(t("account.usage.row.window", { window: window.label, percent: window.remainingPercent }));
     if (window.resetsAtLabel) parts.push(t("account.usage.row.resets", { time: window.resetsAtLabel }));
   }
+  for (const money of row.money) parts.push(t("account.usage.row.money", { ...money }));
   return parts.join(", ");
 }

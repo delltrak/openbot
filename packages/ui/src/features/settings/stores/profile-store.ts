@@ -13,7 +13,6 @@ interface ProfileStoreProps {
   onUpdateAccountAvatar: (image: AvatarImageInput | null) => Promise<void>;
   onListAccountSessions?: () => Promise<AccountSession[]>;
   onRevokeAccountSession?: (sessionId: string) => Promise<void>;
-  processAvatarFile?: (file: File) => Promise<AvatarImageInput>;
 }
 
 interface ProfileNameEdit {
@@ -237,10 +236,6 @@ export function createSettingsProfileStore(props: ProfileStoreProps, isActive: (
     }
   }
 
-  function processAvatarFile(file: File): Promise<AvatarImageInput> {
-    return (props.processAvatarFile ?? normalizeAvatarFile)(file);
-  }
-
   function clearAvatarError(): void {
     setPanels((state) => {
       state.avatar.error = null;
@@ -254,8 +249,7 @@ export function createSettingsProfileStore(props: ProfileStoreProps, isActive: (
   return {
     clearAvatarError,
     markTouchedIfDirty,
-    nameDirty,
-    processAvatarFile,
+    processAvatarFile: normalizeAvatarFile,
     refreshSessions,
     registerNameInput,
     resetName,

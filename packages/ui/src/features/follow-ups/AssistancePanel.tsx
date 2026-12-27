@@ -17,10 +17,12 @@ import {
   editedAssistance,
   type FollowUpGroup,
   followUpDateFormat,
+  followUpSnoozeText,
   formatAlertHour,
+  needsPrimaryAgent,
   offerLabel,
   primarySelection,
-  unavailableReason,
+  proposedPrimarySelection,
 } from "@openbot/team-client/follow-ups";
 import {
   ArrowUpRight,
@@ -55,13 +57,13 @@ import { useText } from "@openbot/ui/text";
 import { Dynamic } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import type { FollowUpSettingsAction } from "./FollowUpsPanel";
-import { CheckDetails, reveal } from "./PersonalFollowUpSettings";
+import { CheckDetails, reveal, ServerStatus } from "./PersonalFollowUpSettings";
 
 const reserves = Array.from({ length: 101 }, (_, value) => value);
 const startHours = alertHours.map((end) => alertHours.slice(0, end));
 const endHours = alertHours.map((start) => alertHours.slice(start + 1));
 
-function PreferenceSelect<Value extends string | number>(props: {
+export function PreferenceSelect<Value extends string | number>(props: {
   label: string;
   description?: string | undefined;
   options: Value[];
@@ -168,42 +170,33 @@ export function AssistancePanel(props: PanelProps) {
   );
 }
 
-function ServerStatus(props: { server: FollowUpGroup; multiple: boolean; retry: (id: string) => void }) {
-  const { t } = useText();
-  return (
-    <div class="follow-up-actions">
-      <Show when={props.multiple}>
-        <bdi>{props.server.name}</bdi>
-      </Show>
-      <span class="follow-up-note">
-        {t(
-          !props.server.online
-            ? unavailableReason(props.server)
-            : props.server.failed || props.server.snapshot
-              ? "error.agent.followUpsRead"
-              : "common.loading",
-        )}
-      </span>
-      <Show when={props.server.online && (props.server.failed || props.server.snapshot)}>
-        <Button variant="outline" size="sm" onClick={() => props.retry(props.server.id)}>
-          {t("common.retry")}
-        </Button>
-      </Show>
-    </div>
-  );
-}
-
 function PrimaryAgents(props: PanelProps & { multipleServers: boolean }) {
   const { t } = useText();
   const [open, setOpen] = createSignal(false);
+  let details: HTMLDetailsElement | undefined;
   createEffect(
-    () => (open() ? props.viewDetails : null),
-    (view) => {
-      return view?.("settings");
+    () => props.viewDetails,
+    (view) => view?.("settings"),
+  );
+  createEffect(
+    () => props.proposedPrimary,
+    (proposal) => {
+      if (proposal && details) details.open = true;
     },
   );
+  const chosen = createMemo(() => {
+    const loaded = props.groups.filter((group) => group.assistance && group.snapshot);
+    if (loaded.some(needsPrimaryAgent)) return t("followUps.selectAgain");
+    const names = loaded.flatMap(({ assistance, snapshot }) => {
+      const id = assistance?.settings.agentId;
+      return snapshot?.agents.find((agent) => agent.id === id)?.name ?? [];
+    });
+    if (names.length) return [...new Set(names)].join(", ");
+    return loaded.length && loaded.every((group) => !group.assistance?.settings.agentId) ? t("followUps.off") : "";
+  });
   return (
     <details
+      ref={details}
       class="follow-up-data"
       aria-label={t("followUps.primary")}
       onToggle={(event) => {
@@ -214,6 +207,7 @@ function PrimaryAgents(props: PanelProps & { multipleServers: boolean }) {
     >
       <summary data-settings-row="followUps.primary">
         <span>{t("followUps.primary")}</span>
+        <bdi class="follow-up-coverage">{chosen()}</bdi>
         <ChevronRight aria-hidden="true" />
       </summary>
       <Show when={open()}>
@@ -240,7 +234,10 @@ function PrimaryAgents(props: PanelProps & { multipleServers: boolean }) {
 
 type AccountDraft = { revision: number; accountRevision: number; value: string };
 
-function PrimaryForm(props: ServerControls & Pick<PanelProps, "selectMount"> & { multipleServers: boolean }) {
+type PrimaryFormProps = ServerControls &
+  Pick<PanelProps, "selectMount" | "proposedPrimary" | "clearProposedPrimary"> & { multipleServers: boolean };
+
+function PrimaryForm(props: PrimaryFormProps) {
   const { t, format } = useText();
   const prefix = createUniqueId();
   let limits: HTMLDivElement | undefined;
@@ -290,6 +287,22 @@ function PrimaryForm(props: ServerControls & Pick<PanelProps, "selectMount"> & {
   };
   const update = (patch: Partial<AssistanceSettings>) =>
     setDraft({ ...current(), settings: { ...settings(), ...patch } });
+  createEffect(
+    () => {
+      const proposal = props.proposedPrimary;
+      if (proposal?.serverId !== props.group.id) return null;
+      return {
+        selection: proposedPrimarySelection(props.snapshot, proposal.agentId),
+        clear: props.clearProposedPrimary,
+      };
+    },
+    (proposal) => {
+      if (!proposal) return;
+      const { selection, clear } = proposal;
+      clear();
+      if (selection) untrack(() => update(selection));
+    },
+  );
   const command = () => assistanceUpdate(props.snapshot, current());
   const [accountDraft, setAccountDraft] = createSignal<AccountDraft | null>(null);
   const accountEditing = () => !!account() && !!accountDraft();
@@ -554,7 +567,6 @@ function LimitInput(props: { account?: boolean; spent: number; value: string; on
     return format.number(value / 100, { useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
   const describedBy = () => (invalid() ? id : undefined);
-  const invalidAttribute = (): "true" | "false" => (invalid() ? "true" : "false");
   return (
     <Item class="settings-modal-row">
       <ItemContent>
@@ -577,7 +589,7 @@ function LimitInput(props: { account?: boolean; spent: number; value: string; on
           size="sm"
           inputmode="decimal"
           placeholder={t("followUps.noLimit")}
-          aria-invalid={invalidAttribute()}
+          aria-invalid={aria(invalid())}
           aria-describedby={describedBy()}
           value={dollars()}
           onValueChange={(value) => {
@@ -695,7 +707,7 @@ function Offer(props: ServerControls & { offer: AssistanceOffer; showServer?: bo
           <Show when={later()}>
             {(time) => (
               <time class="follow-up-note" datetime={time()}>
-                {t("followUps.snoozed", { time: date(time()) })}
+                {followUpSnoozeText(time(), props.preferences.timezone, t, format)}
               </time>
             )}
           </Show>

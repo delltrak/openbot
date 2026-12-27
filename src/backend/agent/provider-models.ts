@@ -1,14 +1,13 @@
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type { AgentModelOption } from "@openbot/contracts/ipc";
 import { isFreeOpencodeModel, OPENCODE_RECOMMENDED_FREE_MODELS } from "@openbot/contracts/ipc";
-import type { AgentProvider } from "./../agent-client";
 import type { ModelListResponse } from "./../protocol";
 
 export function modelDisplayName(name: string): string {
   return name.slice(0, INPUT_LIMITS.modelName);
 }
 
-function opencodeModelRank(model: AgentModelOption): number {
+export function opencodeModelRank(model: AgentModelOption): number {
   const recommended = OPENCODE_RECOMMENDED_FREE_MODELS.length;
   if (isFreeOpencodeModel(model.id, model.name)) {
     const place = OPENCODE_RECOMMENDED_FREE_MODELS.indexOf(model.id.toLowerCase());
@@ -18,11 +17,14 @@ function opencodeModelRank(model: AgentModelOption): number {
   return id.startsWith("opencode/") || id.startsWith("opencode-go/") ? recommended + 1 : recommended + 2;
 }
 
-export const PREFERRED_MODEL_ORDER: ReadonlyMap<AgentProvider, (model: AgentModelOption) => number> = new Map([
-  ["opencode", opencodeModelRank],
-]);
-
 const THINKING_VARIANT_SUFFIX = ",thinking";
+
+export function keepsReasoningEffort(
+  model: Pick<AgentModelOption, "supportedReasoningEfforts" | "reasoningEffortsPending">,
+  effort: AgentModelOption["defaultReasoningEffort"],
+): boolean {
+  return model.reasoningEffortsPending === true || model.supportedReasoningEfforts.includes(effort);
+}
 
 export function thinkingVariantsFirst(models: AgentModelOption[]): AgentModelOption[] {
   const byId = new Map(models.map((model) => [model.id, model]));
@@ -76,14 +78,14 @@ export function newestOfFamily(models: readonly AgentModelOption[], modelId: str
   const family = modelFamily(modelId);
   if (!family) return null;
   const variant = modelVariant(modelId);
-  const sameVariant = (model: AgentModelOption) => Number(modelVariant(model.id) !== variant);
+  const otherVariant = (model: AgentModelOption) => Number(modelVariant(model.id) !== variant);
   return (
     models
       .filter((model) => modelFamily(model.id) === family)
       .map((model) => ({ model, version: { ...model, name: model.name.slice(model.name.lastIndexOf("/") + 1) } }))
       .sort(
         (left, right) =>
-          compareModelVersions(left.version, right.version) || sameVariant(left.model) - sameVariant(right.model),
+          compareModelVersions(left.version, right.version) || otherVariant(left.model) - otherVariant(right.model),
       )[0]?.model ?? null
   );
 }
@@ -95,6 +97,16 @@ function modelVariant(id: string): string {
     .filter((part) => MODEL_VARIANT_PARTS.has(part))
     .sort()
     .join("-");
+}
+
+export function unlistedClaudeOpus(listed: readonly string[]): AgentModelOption[] {
+  if (listed.some((id) => id.includes("opus"))) return [];
+  return FALLBACK_MODELS.filter(
+    ({ provider, id }) =>
+      provider === "claude" &&
+      id.startsWith("claude-opus-") &&
+      listed.includes(id.replace("claude-opus-", "claude-sonnet-")),
+  );
 }
 
 export function claudeModelName(id: string): string | null {
@@ -128,28 +140,14 @@ function freeOpenCodeModel(
   };
 }
 
-const extendedEfforts: AgentModelOption["supportedReasoningEfforts"] = ["low", "medium", "high", "xhigh", "max"];
-const flashEfforts: AgentModelOption["supportedReasoningEfforts"] = ["low", "high", "max"];
-
 export const OPENCODE_FREE_MODEL_FALLBACKS: AgentModelOption[] = [
-  freeOpenCodeModel("beam-free", "Beam Free", extendedEfforts),
-  freeOpenCodeModel("big-pickle", "Big Pickle"),
-  freeOpenCodeModel("glm-5.3-flash-free", "GLM-5.3-Flash Free", flashEfforts, "low"),
-  freeOpenCodeModel("deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", flashEfforts, "low"),
-  freeOpenCodeModel("flint-40b-free", "Flint 40B Free", extendedEfforts),
-  freeOpenCodeModel("iceman-free", "Iceman Free"),
-  freeOpenCodeModel("inkling-2-small-free", "Inkling 2 Small Free", [
-    "none",
-    "minimal",
-    "low",
-    "medium",
-    "high",
-    "max",
-  ]),
-  freeOpenCodeModel("longcat-2.5-free", "LongCat 2.5 Free"),
+  freeOpenCodeModel("deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash 1214 Free", ["low", "high", "max"], "low"),
+  freeOpenCodeModel("hy4-flash-free", "Hy4.1 flash Free", ["none", "high"], "none"),
+  freeOpenCodeModel("muse-ember-1.1-free", "Muse Ember 1.1 Free", ["minimal", "low", "medium", "high", "xhigh", "max"]),
   freeOpenCodeModel("mimo-v2.6-flash-free", "MiMo-V2.6-Flash Free"),
-  freeOpenCodeModel("minimax-m3.1-flash-free", "MiniMax M3.1 Flash Free", extendedEfforts),
-  freeOpenCodeModel("nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning Free"),
+  freeOpenCodeModel("big-pickle", "Big Pickle"),
+  freeOpenCodeModel("iceman-free", "Iceman Free"),
+  freeOpenCodeModel("flint-v1.1-free", "Flint 1.1 Free"),
   freeOpenCodeModel("nemotron-3.5-super-vl-free", "Nemotron 3.5 Super VL Free", [
     "none",
     "minimal",
@@ -158,6 +156,7 @@ export const OPENCODE_FREE_MODEL_FALLBACKS: AgentModelOption[] = [
     "high",
     "xhigh",
   ]),
+  freeOpenCodeModel("nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning Free"),
 ];
 
 export const FALLBACK_MODELS: AgentModelOption[] = [
@@ -208,6 +207,22 @@ export const FALLBACK_MODELS: AgentModelOption[] = [
     description: "",
     defaultReasoningEffort: "medium",
     supportedReasoningEfforts: ["medium"],
+  },
+  {
+    provider: "claude",
+    id: "claude-opus-5-6",
+    name: "Claude Opus 5.6",
+    description: "Most capable Claude model for complex work.",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+  },
+  {
+    provider: "claude",
+    id: "claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6",
+    description: "Balanced Claude model for general agent work.",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
   },
   {
     provider: "claude",

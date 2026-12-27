@@ -13,13 +13,14 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
 import { useMemo, useState } from "react";
 import { showFailureAlert, showWarningAlert } from "@/features/analytics/failure-reports";
-import { ServerLoadFailedView } from "@/features/servers/components/server-load-failed-view";
+import { ServerQueryState } from "@/features/servers/components/server-query-state";
 import { ServerUnavailablePage } from "@/features/servers/components/server-unavailable-page";
 import { TwoStepRowCode, useCopyTwoStepCode } from "@/features/servers/components/vault-two-step-code";
 import { useServerUnavailableCause } from "@/features/servers/model/server-unavailable-cause";
 import { useServerVault } from "@/features/servers/model/use-server-vault";
 import {
   vaultAgentsSummary,
+  vaultCardDetail,
   vaultCardTitle,
   vaultContactTitle,
   vaultLoginTitle,
@@ -56,7 +57,8 @@ async function readPickedCsv(): Promise<string | null> {
 }
 
 export function ServerVaultScreen() {
-  const { t, errorMessage } = useText();
+  const text = useText();
+  const { t, errorMessage } = text;
   const { serverId } = useLocalSearchParams<{ serverId: string }>();
   const vault = useServerVault(serverId);
   const allAgents = useMobileWorkspaceSelector((workspace) => workspace.agents);
@@ -82,16 +84,11 @@ export function ServerVaultScreen() {
   if (!state)
     return (
       <SettingsContent>
-        {query.isError ? (
-          <ServerLoadFailedView
-            title={t("mobile.server.vault.loadFailed")}
-            error={query.error}
-            retrying={query.isFetching}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <SettingsNote>{t("mobile.server.vault.loading")}</SettingsNote>
-        )}
+        <ServerQueryState
+          title={t("mobile.server.vault.loadFailed")}
+          loading={t("mobile.server.vault.loading")}
+          query={query}
+        />
       </SettingsContent>
     );
   if (state.status !== "ready")
@@ -135,12 +132,12 @@ export function ServerVaultScreen() {
       showWarningAlert("settings", title, t("mobile.server.vault.importTooLarge", { host }));
       return;
     }
-    const text = csv;
+    const csvText = csv;
     let failure: unknown;
     const done = await perform(
       async () => {
         try {
-          setImportResult(await importVaultCsv(text, serverId));
+          setImportResult(await importVaultCsv(csvText, serverId));
         } catch (caught) {
           failure = caught;
           throw caught;
@@ -196,13 +193,7 @@ export function ServerVaultScreen() {
         {cards.map((card) => (
           <SettingsRow
             key={card.id}
-            supportingText={detail(
-              card,
-              t("mobile.server.vault.cardSummary", {
-                last4: card.last4,
-                date: `${String(card.expMonth).padStart(2, "0")}/${card.expYear}`,
-              }),
-            )}
+            supportingText={detail(card, vaultCardDetail(card, state.cardLimits === true, text))}
             onPress={() => open({ itemId: card.id })}
           >
             <Typography.Paragraph numberOfLines={1}>{vaultCardTitle(card, t)}</Typography.Paragraph>

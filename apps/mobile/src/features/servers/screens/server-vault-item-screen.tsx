@@ -9,12 +9,17 @@ import {
   type VaultSaveInput,
   type VaultState,
 } from "@openbot/contracts/ipc";
+import {
+  VAULT_CARD_AMOUNT_LENGTH,
+  type VaultCardLimitDraft,
+  vaultCardLimitErrors,
+} from "@openbot/contracts/vault-card-limit";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { Typography } from "heroui-native";
 import { Children, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useUniwind } from "uniwind";
-import { ServerLoadFailedView } from "@/features/servers/components/server-load-failed-view";
+import { ServerQueryState } from "@/features/servers/components/server-query-state";
 import { ServerUnavailablePage } from "@/features/servers/components/server-unavailable-page";
 import { VaultTwoStepSection } from "@/features/servers/components/vault-two-step-section";
 import { useServerUnavailableCause } from "@/features/servers/model/server-unavailable-cause";
@@ -31,13 +36,8 @@ import {
   vaultLoginTitle,
   vaultSaveInput,
 } from "@/features/servers/model/vault-items";
-import {
-  SettingsContent,
-  SettingsNote,
-  SettingsRow,
-  SettingsSection,
-} from "@/features/settings/components/settings-content";
-import { SettingsPicker } from "@/features/settings/components/settings-controls";
+import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
+import { SettingsPicker, SettingsSwitch } from "@/features/settings/components/settings-controls";
 import {
   useMobileWorkspaceActions,
   useMobileWorkspaceSelector,
@@ -72,7 +72,13 @@ function FieldRow({ children }: { children: ReactNode }) {
 }
 
 type FieldProps = Partial<Omit<SheetFormFieldProps, "label" | "value" | "onChangeText">>;
-type TextKey = Exclude<keyof VaultDraft, "fillSites" | "twoStepKey" | "agents">;
+type TextKey = Exclude<keyof VaultDraft, "fillSites" | "payWithoutAsking" | "limit" | "twoStepKey" | "agents">;
+
+const CARD_LIMIT_ERROR_TEXT = {
+  invalid: "mobile.server.vault.cardLimitInvalid",
+  underPayment: "mobile.server.vault.cardLimitInvalid",
+  overDay: "mobile.server.vault.cardLimitOverDay",
+} as const;
 
 function isKind(value: string | undefined): value is VaultItemKind {
   return KINDS.some((kind) => kind === value);
@@ -105,18 +111,11 @@ export function ServerVaultItemScreen() {
   if (!itemKind || (itemId && !saved))
     return (
       <SettingsContent>
-        {vault.query.isError ? (
-          <ServerLoadFailedView
-            title={t("mobile.server.vault.loadFailed")}
-            error={vault.query.error}
-            retrying={vault.query.isFetching}
-            onRetry={() => void vault.query.refetch()}
-          />
-        ) : (
-          <SettingsNote>
-            {vault.query.isPending ? t("mobile.server.vault.loading") : t("mobile.server.vault.gone")}
-          </SettingsNote>
-        )}
+        <ServerQueryState
+          title={t("mobile.server.vault.loadFailed")}
+          loading={vault.query.isPending ? t("mobile.server.vault.loading") : t("mobile.server.vault.gone")}
+          query={vault.query}
+        />
       </SettingsContent>
     );
   const contacts = (vault.query.data?.items ?? []).filter(
@@ -182,7 +181,9 @@ export function VaultItemForm({
   const openAgentPicker = useVaultAgentPicker((state) => state.open);
   const agentsKey = (value: string[] | null) => (value === null ? null : [...value].sort());
   const agentsChanged = JSON.stringify(agentsKey(draft.agents)) !== JSON.stringify(agentsKey(initial.agents));
-  const input = vaultSaveInput(kind, saved?.id ?? null, draft, agentScope && agentsChanged);
+  const cardLimits = kind === "card" && vault.query.data?.cardLimits === true && !request;
+  const input = vaultSaveInput(kind, saved?.id ?? null, draft, agentScope && agentsChanged, cardLimits);
+  const limitErrors = vaultCardLimitErrors(draft.limit);
   const example = vaultAddressExample(draft.country);
   const dirty =
     agentsChanged || JSON.stringify({ ...draft, agents: null }) !== JSON.stringify({ ...initial, agents: null });
@@ -240,6 +241,20 @@ export function VaultItemForm({
       {...props}
     />
   );
+  const limitField = (key: keyof VaultCardLimitDraft, label: string) => {
+    const error = limitErrors[key];
+    return (
+      <SheetFormField
+        label={label}
+        inputMode="decimal"
+        maxLength={VAULT_CARD_AMOUNT_LENGTH}
+        editable={!locked}
+        value={draft.limit[key]}
+        onChangeText={(value) => edit({ limit: { ...draft.limit, [key]: value } })}
+        {...(error ? { error: t(CARD_LIMIT_ERROR_TEXT[error]) } : {})}
+      />
+    );
+  };
   const secret = (key: "password" | "number" | "securityCode" | "key", label: string, props: FieldProps) =>
     field(key, label, {
       autoCapitalize: "none",
@@ -485,6 +500,27 @@ export function VaultItemForm({
             <Typography.Paragraph>{t("mobile.server.vault.billingContact")}</Typography.Paragraph>
           </SettingsRow>
         </SettingsSection>
+      ) : null}
+      {cardLimits ? (
+        <View className="gap-5">
+          <SettingsSection>
+            <SettingsRow disclosure={false}>
+              <SettingsSwitch
+                value={draft.payWithoutAsking}
+                disabled={locked}
+                label={t("mobile.server.vault.payWithoutAsking")}
+                dark={theme === "dark"}
+                onValueChange={(payWithoutAsking) => edit({ payWithoutAsking })}
+              />
+            </SettingsRow>
+          </SettingsSection>
+          {draft.payWithoutAsking ? (
+            <FieldRow>
+              {limitField("payment", t("mobile.server.vault.cardLimitPayment"))}
+              {limitField("day", t("mobile.server.vault.cardLimitDay"))}
+            </FieldRow>
+          ) : null}
+        </View>
       ) : null}
       {kind === "card" && draft.fillSites.length > 0 ? (
         <SettingsSection title={t("mobile.server.vault.fillSites")} footer={t("mobile.server.vault.fillSitesFooter")}>

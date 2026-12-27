@@ -14,6 +14,7 @@ import {
   AGENT_NOTIFICATION_LEVELS_CAPABILITY,
   AGENT_NOTIFICATION_LEVELS_ROUTES,
 } from "@openbot/contracts/team-protocol/agent-notification-levels-v1";
+import { CHANNEL_THREADS_CAPABILITY } from "@openbot/contracts/team-protocol/channel-threads-v1";
 import { CHANNEL_ROUTES } from "@openbot/contracts/team-protocol/channels-v1";
 import { CRM_CAPABILITY, CRM_ROUTES } from "@openbot/contracts/team-protocol/crm-v1";
 import {
@@ -48,7 +49,7 @@ import type {
   TeamApiWorkflows,
 } from "./dependencies";
 import { visibleSnapshot } from "./route-agent-hidden";
-import { queueResponse } from "./route-agent-queue";
+import { channelRequestViewFor, queueResponse } from "./route-agent-queue";
 import { isReleasedRoutine } from "./route-agent-routines";
 import { visibleConversationReads } from "./route-agents";
 import { visiblePeerChannels, visiblePeerChannelsByIds } from "./route-channels";
@@ -77,17 +78,19 @@ export interface TeamSyncSources {
   response(viewer: TeamSyncViewer, method: string, path: string, value: object): unknown;
 }
 
-export function teamSyncSharedKey(viewer: TeamSyncViewer): string {
-  return [
-    viewer.member.role ?? "",
-    String(viewer.protocol),
-    [...viewer.capabilities].sort().join(","),
-    [...viewer.hiddenAgentIds].sort().join(","),
-  ].join("\n");
+const sortedSetKeys = new WeakMap<ReadonlySet<string>, string>();
+
+function sortedSetKey(values: ReadonlySet<string>): string {
+  if (values.size === 0) return "";
+  const cached = sortedSetKeys.get(values);
+  if (cached !== undefined) return cached;
+  const key = [...values].sort().join(",");
+  sortedSetKeys.set(values, key);
+  return key;
 }
 
-export function teamSyncViewerKey(viewer: TeamSyncViewer): string {
-  return `${viewer.member.id}\n${teamSyncSharedKey(viewer)}`;
+export function teamSyncSharedKey(viewer: TeamSyncViewer): string {
+  return `${viewer.member.role ?? ""}\n${viewer.protocol}\n${sortedSetKey(viewer.capabilities)}\n${sortedSetKey(viewer.hiddenAgentIds)}`;
 }
 
 export function teamSyncViewer(viewer: TeamSyncViewer): SyncHubViewer<TeamSyncViewer> {
@@ -173,10 +176,11 @@ export function teamSyncCollections(sources: TeamSyncSources): SyncHostCollectio
   const channelRows = (viewer: TeamSyncViewer, channelIds: readonly string[] | null) => {
     const channels = sources.channels();
     if (!channels || !viewer.capabilities.has(CHANNEL_CHATS_CAPABILITY)) return null;
+    const knowsThreads = viewer.capabilities.has(CHANNEL_THREADS_CAPABILITY);
     const visible =
       channelIds === null
-        ? visiblePeerChannels(channels, viewer.member, viewer.hiddenAgentIds)
-        : visiblePeerChannelsByIds(channels, viewer.member, viewer.hiddenAgentIds, channelIds);
+        ? visiblePeerChannels(channels, viewer.member, viewer.hiddenAgentIds, knowsThreads)
+        : visiblePeerChannelsByIds(channels, viewer.member, viewer.hiddenAgentIds, channelIds, knowsThreads);
     return listRows(encodedList(encode(viewer, "GET", CHANNEL_ROUTES.list, visible), null));
   };
   const workflowRows = (viewer: TeamSyncViewer, summaries: readonly WorkflowSummary[]) =>
@@ -314,7 +318,12 @@ export function teamSyncCollections(sources: TeamSyncSources): SyncHostCollectio
       shared: true,
       read(viewer, agentId) {
         if (!visibleAgent(sources, viewer, agentId)) return null;
-        const snapshot = queueResponse(viewer.protocol, viewer.capabilities, sources.agents().listQueue(agentId));
+        const snapshot = queueResponse(
+          viewer.protocol,
+          viewer.capabilities,
+          sources.agents().listQueue(agentId),
+          channelRequestViewFor(sources.channels(), viewer.member, viewer.hiddenAgentIds),
+        );
         return snapshotRow(encode(viewer, "GET", TEAM_API_ROUTES.agent.queue(agentId), snapshot));
       },
     },

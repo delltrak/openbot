@@ -1,4 +1,4 @@
-import { AppWindow, Badge, buttonVariants, Clock3, ContextMenu, Lock } from "@openbot/ui";
+import { AppWindow, Badge, buttonVariants, Clock3, ContextMenu, Lock, Sparkles } from "@openbot/ui";
 import type { JSX } from "@solidjs/web";
 import { createSignal, Show } from "solid-js";
 import type { AgentProfile } from "../../data";
@@ -31,6 +31,8 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
   const accessLabel = () => (lockLabel() ? `. ${lockLabel()}` : "");
   const inWindow = () => props.windowAgentIds?.has(rowProps.agent.id) ?? false;
   const windowLabel = () => (inWindow() ? `. ${t("sidebar.agentMenu.inWindow")}` : "");
+  const primary = () => props.primaryAgent?.agentId === rowProps.agent.id;
+  const primaryLabel = () => (primary() ? `. ${t("followUps.primary")}` : "");
   const folderPin = () => ({ kind: "agent" as const, id: rowProps.agent.id });
   const folderPinned = () => !rowProps.waiting && !rowProps.userHidden && chatIsFolderPinned(folderPin());
   const folderPinLabel = () => (folderPinned() ? `. ${t("sidebar.pinnedInFolder")}` : "");
@@ -74,10 +76,9 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
   };
   const stateLabel = () => {
     const current = state();
-    return current?.kind === "routine" || current?.kind === "waiting" || current?.kind === "limited"
-      ? sidebarAgentStateLabel(current, t, format, sourceText)
-      : "";
+    return current ? sidebarAgentStateLabel(current, t, format, sourceText) : "";
   };
+  const spokenState = () => (stateLabel() && stateLabel() !== detail() ? `. ${stateLabel()}` : "");
   const routineLabel = () => (state()?.kind === "routine" || limit() ? stateLabel() : "");
   const row = (): JSX.Element => (
     <ContextMenu.Root modal={false} onOpenChange={setMenuOpen}>
@@ -93,7 +94,7 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
             "sidebar-agent-row-dragging": draggedChatId() === rowProps.agent.id,
           },
         ]}
-        aria-label={`${rowProps.agent.name}${title() ? `, ${title()}` : ""}${accessLabel()}${windowLabel()}${folderPinLabel()}${labelDetail()}${stateLabel() ? `. ${stateLabel()}` : ""}`}
+        aria-label={`${rowProps.agent.name}${title() ? `, ${title()}` : ""}${accessLabel()}${windowLabel()}${primaryLabel()}${folderPinLabel()}${labelDetail()}${spokenState()}`}
         title={props.compact ? undefined : routineLabel() || undefined}
         aria-pressed={props.activeAgentId === rowProps.agent.id ? "true" : "false"}
         data-cuelume-navigate=""
@@ -118,6 +119,11 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
                 <Show when={inWindow()}>
                   <span class="agent-row-access" title={t("sidebar.agentMenu.inWindow")}>
                     <AppWindow aria-hidden="true" />
+                  </span>
+                </Show>
+                <Show when={primary()}>
+                  <span class="agent-row-access" title={t("followUps.primary")}>
+                    <Sparkles aria-hidden="true" />
                   </span>
                 </Show>
                 <Show when={!rowProps.waiting && !rowProps.userHidden}>
@@ -163,9 +169,6 @@ export function SidebarAgentRow(rowProps: { agent: AgentProfile; waiting?: boole
             {detail()}
           </span>
         </span>
-        <Show when={state()}>
-          {(state) => <span class="sr-only">{sidebarAgentStateLabel(state(), t, format, sourceText)}</span>}
-        </Show>
       </ContextMenu.Trigger>
       <SidebarAgentContextMenu agent={rowProps.agent} pinned={false} userHidden={hiddenByUser()} />
     </ContextMenu.Root>

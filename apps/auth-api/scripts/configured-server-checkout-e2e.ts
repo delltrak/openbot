@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
+import { slugifyTeamServerName } from "@openbot/contracts/validation";
 import { Effect, Result, Schema } from "effect";
 import { assignDelivery, pendingDeliveries } from "../../../scripts/hosting/leaseweb-pool";
 import type { AccountAnalyticsEvent } from "../src/server/account-analytics";
@@ -14,24 +14,14 @@ import { mailAddressHasher, SUPPRESSION_SQL } from "../src/server/mail-guard";
 import { RemoteControlPlane } from "../src/server/remote-control-plane";
 import { SIGNAL_ENTRY_CRON } from "../src/server/signal-entry-failover";
 import { createWorkerHandler } from "../src/server/worker-handler";
+import { migratedDatabase } from "../test/sqlite-d1";
+import { HOSTED_TEST_OWNER, insertHostedTestOwner } from "./hosted-test-owner";
 import { sqliteD1 } from "./sqlite-d1";
+import { ticketKeys } from "./test-keys";
 
-const db = new DatabaseSync(":memory:");
-const migrations = resolve(import.meta.dirname, "../migrations");
-for (const file of readdirSync(migrations).sort()) db.exec(readFileSync(join(migrations, file), "utf8"));
-const owner = {
-  id: "owner",
-  email: "owner@example.test",
-  name: null,
-  avatarUrl: null,
-  analyticsEnabled: null,
-  chatColor: null,
-};
-db.prepare("INSERT INTO users(id, identity_key, email, created_at, updated_at) VALUES (?, ?, ?, 1, 1)").run(
-  owner.id,
-  `email:${owner.email}`,
-  owner.email,
-);
+const db = migratedDatabase();
+const owner = HOSTED_TEST_OWNER;
+insertHostedTestOwner(db);
 const database = sqliteD1(db);
 const mail = Schema.Struct({
   message: Schema.Struct({
@@ -68,17 +58,7 @@ const tickMail = (now: number, DB = database) =>
   Effect.runPromise(
     deliverCustomServerReadyEmails({ ...mailBindings, DB }, { track: (_, event) => events.push(event) }, now),
   );
-const keyPair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
-const ticketKeys = {
-  REMOTE_TICKET_PRIVATE_JWK: JSON.stringify({
-    ...(await crypto.subtle.exportKey("jwk", keyPair.privateKey)),
-    kid: "test",
-  }),
-  REMOTE_TICKET_PUBLIC_JWKS: JSON.stringify({
-    keys: [{ ...(await crypto.subtle.exportKey("jwk", keyPair.publicKey)), kid: "test" }],
-  }),
-  REMOTE_TICKET_KEY_ID: "test",
-};
+const ticketBindings = await ticketKeys("test");
 const sessions: URLSearchParams[] = [];
 const alerts: { content: string; allowed_mentions: { parse: string[]; roles?: string[] } }[] = [];
 const scheduled: Promise<void>[] = [];
@@ -97,7 +77,7 @@ const { billing, hosting } = createHostedBilling(
     BOAT_WEBHOOK_SECRET: "webhook-secret",
     HOSTED_SERVER_TEMPLATE: "tpl_1",
     HOSTED_POOL_ALERT_WEBHOOK_URL: alertUrl,
-    ...ticketKeys,
+    ...ticketBindings,
   },
   {
     removeHost: () => Effect.void,
@@ -168,7 +148,7 @@ const { billing, hosting } = createHostedBilling(
 );
 const returnTo = { target: "web", origin: "https://example.test" } as const;
 const order = {
-  name: "Checkout machine",
+  name: "우리 회사의 아주 긴 이름을 가진 디자인 팀 서버",
   plan: "custom",
   interval: "month",
   currency: "usd",
@@ -304,13 +284,17 @@ const notice = () =>
 assert.equal(notice(), undefined);
 const assignment = await Effect.runPromise(hosting.poolAssignment("leaseweb:5", token));
 assert(assignment.state === "assigned");
-const claim = await Effect.runPromise(hosting.redeemClaim(assignment.claim));
+const claim = await Effect.runPromise(hosting.redeemClaim(assignment.claim, false));
 assert.equal(claim.hostId, serverId);
+assert.equal(next.server.name, order.name);
+assert.equal(claim.name, "OpenBot 우리 회사의 아주 긴 이름을 가진 디자인 팀");
+assert(claim.name.length <= INPUT_LIMITS.serverName);
+assert(slugifyTeamServerName(claim.name).length >= INPUT_LIMITS.serverNameMin);
 const ready = Date.now();
 await tickMail(ready);
 assert.equal(messages.length, 0);
 assert.equal(notice()?.status, "pending");
-const plane = new RemoteControlPlane({ DB: database, ...ticketKeys });
+const plane = new RemoteControlPlane({ DB: database, ...ticketBindings });
 const name = "Design & <Research>";
 await Effect.runPromise(plane.registerHost(owner, { hostId: serverId, name, ownerMembershipId: "owner-membership" }));
 const tick = ready + 60_000;
@@ -387,7 +371,8 @@ assert.equal(messages.length, 0);
 await Promise.all([tickMail(tick + 60_000), tickMail(tick + 60_000)]);
 assert.equal(notice()?.status, "accepted");
 assert.equal(notice()?.attempts, 2);
-await Effect.runPromise(hosting.redeemClaim(assignment.claim));
+const currentHostClaim = await Effect.runPromise(hosting.redeemClaim(assignment.claim, true));
+assert.equal(currentHostClaim.name, order.name);
 await tickMail(tick + 180_000);
 assert.equal(messages.length, 1);
 const [message] = messages;
@@ -424,6 +409,7 @@ await writeFile(
       sessions: sessions.length,
       amount: 85500,
       host: host(),
+      name: { stored: next.server.name, olderHost: claim.name, currentHost: currentHostClaim.name },
       alerts,
       readyEmail: {
         accepted: messages.length,

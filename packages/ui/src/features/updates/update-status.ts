@@ -1,12 +1,11 @@
 import type { UpdateStatus } from "@openbot/contracts/ipc";
-import { isUpdateActivePhase, isUpdateBusyPhase } from "@openbot/contracts/ipc";
+import { isUpdateBusyPhase } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source-english";
 import { currentText, type TextValue } from "../../text";
 
 export interface UpdateStatusPresentation {
   actionLabel: string;
-  available: boolean;
   busy: boolean;
   detail: string;
   supported: boolean;
@@ -22,11 +21,17 @@ export function needsManualDownload(status: UpdateStatus): boolean {
   );
 }
 
+export function waitsForIdleInstall(status: UpdateStatus): boolean {
+  const restart = status.idleRestart;
+  return (
+    status.phase === "ready" && !status.managedByHost && restart?.target === "update" && restart.error === undefined
+  );
+}
+
 export function presentUpdateStatus(
   status: UpdateStatus,
   text: Pick<TextValue, "t" | "format"> = currentText(),
 ): UpdateStatusPresentation {
-  const available = isUpdateActivePhase(status.phase);
   const busy = isUpdateBusyPhase(status.phase);
   const managed = status.managedByHost === true;
   let actionLabel: AppTextKey = "update.action.check";
@@ -62,7 +67,6 @@ export function presentUpdateStatus(
 
   return {
     actionLabel: text.t(managed ? "update.managedByHost" : actionLabel),
-    available,
     busy,
     detail,
     supported: status.phase !== "unsupported",

@@ -5,7 +5,6 @@ import {
   WIDGET_BAR_HEIGHT,
   WIDGET_CONTENT_MARGIN,
   WIDGET_CORNER_RADIUS,
-  WIDGET_DESIGN_FAMILIES,
   WIDGET_FAMILY_SIZES,
   WIDGET_ICONS,
   WIDGET_LABEL_GAP,
@@ -23,6 +22,7 @@ import {
   type WidgetValue,
   widgetBoundValue,
 } from "@openbot/contracts/custom-widget-design";
+import { escapeHtml } from "../html-text";
 import {
   WIDGET_SYSTEM_BACKGROUND,
   type WidgetAppearance,
@@ -72,15 +72,6 @@ interface RenderContext {
   values: Readonly<Record<string, WidgetValue>>;
   pictures: WidgetPictureUrls;
   now: Date;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }
 
 function style(entries: Record<string, string | number | undefined>): string {
@@ -367,7 +358,6 @@ export function customWidgetPreviewHtml(
   const rows = FAMILY_ROWS.map(
     (row) =>
       `<div style="display:flex;gap:${PAGE_GAP}px;align-items:flex-start">${row
-        .filter((family) => WIDGET_DESIGN_FAMILIES.includes(family))
         .map((family) => familyHtml(design, family, context))
         .join("")}</div>`,
   ).join("");

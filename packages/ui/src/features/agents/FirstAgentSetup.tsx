@@ -56,8 +56,16 @@ export interface FirstAgentSuggestion {
   animationOffset: number;
 }
 
+export type FirstAgentHost = { kind: "server"; name: string } | { kind: "thisComputer" } | { kind: "thisMac" };
+
+const HOST_LABEL_KEY = {
+  thisComputer: "agent.setup.runsOnThisComputer",
+  thisMac: "agent.setup.runsOnThisMac",
+} as const satisfies Record<Exclude<FirstAgentHost["kind"], "server">, AppTextKey>;
+
 export interface FirstAgentSetupProps {
   value: FirstAgentDraft;
+  host?: FirstAgentHost | undefined;
   suggestions: FirstAgentSuggestion[];
   mode?: "first" | "additional";
   submitting?: boolean;
@@ -217,6 +225,8 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
   const [canScrollSuggestionsBack, setCanScrollSuggestionsBack] = createSignal(false);
   const [canScrollSuggestionsForward, setCanScrollSuggestionsForward] = createSignal(false);
   const [draggingSuggestions, setDraggingSuggestions] = createSignal(false);
+  const hostLabel = (host: FirstAgentHost) =>
+    host.kind === "server" ? t("agent.setup.runsOn", { name: host.name }) : t(HOST_LABEL_KEY[host.kind]);
   const canSubmit = () =>
     Boolean(props.value.name.trim()) && !instructionsTooLong(props.value.purpose) && !props.submitting;
   const displayName = () => props.value.name.trim() || t("agent.setup.nameFallback");
@@ -401,11 +411,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
   return (
     <main ref={panel} class="conversation-panel first-agent-setup-panel" aria-labelledby="first-agent-setup-title">
       <header class="window-drag first-agent-setup-header">
-        <div
-          class="first-agent-header-identity"
-          data-avatar-seed={props.value.avatarSeed}
-          data-avatar-hue={props.value.avatarHue ?? "automatic"}
-        >
+        <div class="first-agent-header-identity">
           <AgentAvatar
             seed={props.value.avatarSeed}
             hue={props.value.avatarHue}
@@ -441,11 +447,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
             {props.mode === "additional" ? t("agent.setup.titleAdditional") : t("agent.setup.titleFirst")}
           </h2>
 
-          <div
-            class="first-agent-live-avatar"
-            data-avatar-seed={props.value.avatarSeed}
-            data-avatar-hue={props.value.avatarHue ?? "automatic"}
-          >
+          <div class="first-agent-live-avatar">
             <AgentAvatar
               seed={props.value.avatarSeed}
               hue={props.value.avatarHue}
@@ -600,6 +602,7 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
               {t("agent.setup.create")}
             </Button>
           </div>
+          <Show when={props.host}>{(host) => <p class="first-agent-host">{hostLabel(host())}</p>}</Show>
         </form>
 
         <section class="first-agent-suggestions" aria-labelledby="first-agent-suggestions-title">
@@ -623,7 +626,6 @@ export function FirstAgentSetup(props: FirstAgentSetupProps) {
                       variant="ghost"
                       type="button"
                       class="first-agent-suggestion-card"
-                      data-animation-offset={suggestion.animationOffset}
                       aria-label={t("agent.setup.suggestion.label", {
                         name: t(suggestion.nameKey),
                         description: t(suggestion.descriptionKey),

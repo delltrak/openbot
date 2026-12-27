@@ -36,9 +36,12 @@ import { clearStoredQueueEdit, clearStoredThreadQueueEdit } from "../conversatio
 import { clearStoredComposerDrafts } from "../conversation/composer-draft-storage";
 import { clearStorageUsageCache } from "../files/storage-usage";
 import { keepLoadedSchedules } from "../schedule/schedule-cache";
+import { connectionBarToastOffset } from "../servers/connection-bar";
 import { deleteRemoteWorkspaceFrames } from "../servers/remote-workspace-frame";
 import { keepUsageReports } from "../usage/usage-report-cache";
 import { WindowBackdropBubbles } from "../window/backdrop-bubbles";
+import { startupWindow } from "../window/startup-window";
+import { forgetSavedWindow } from "../window/startup-window-store";
 import { keepCachedWorkflows } from "../workflows/workflow-cache";
 import { pageUsesOpenBotCloud, requestTargetsOpenBotCloud } from "./cloud-page";
 import { WebExtensionConnect } from "./WebExtensionConnect";
@@ -50,6 +53,7 @@ import { deleteSavedAgentPictures } from "./web-agent-pictures";
 import { createWebAppearancePreference } from "./web-appearance-preference";
 import { takeWebAppStart, WEB_APP_BILLING_PARAM, type WebAppStart } from "./web-billing";
 import { syncWebChatBackground } from "./web-chat-background";
+import { takeChatLink } from "./web-chat-link";
 import type { WebRuntimeFactory } from "./web-client-context";
 import { extensionReturnUrl, forgetExtensionConnect, takeExtensionConnect } from "./web-extension-connect";
 import { deleteCachedWebHosts } from "./web-host-cache";
@@ -209,6 +213,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
   const [marketplaceListing, setMarketplaceListing] = createSignal(takeMarketplaceLink());
   const [mcpInstallRequest, setMcpInstallRequest] = createSignal(takeMcpInstallLink());
   const [emailLink, setEmailLink] = createSignal(takeEmailLink());
+  const [chatLink, setChatLink] = createSignal(takeChatLink());
   const [startLink, setStartLink] = createSignal(takeStartLink());
   const extensionConnect = takeExtensionConnect();
   createEffect(
@@ -247,6 +252,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       keepUsageReports(null);
       deleteCachedWebHosts(null);
       clearStorageUsageCache();
+      forgetSavedWindow();
     }
     sessionGeneration += 1;
     flush(() =>
@@ -299,7 +305,11 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       ...(body ? { body: JSON.stringify(body) } : {}),
       ...(signal ? { signal } : {}),
     });
-    const value = await response.json();
+    const value = await response.json().catch((error: unknown) => {
+      if (!(error instanceof SyntaxError)) throw error;
+      if (response.ok) throw new Error(text.t("webClient.login.responseInvalid"));
+      return undefined;
+    });
     if (!response.ok) {
       throw new Error(
         isDynamicRecord(value) && isDynamicRecord(value.error) && isString(value.error.message)
@@ -400,6 +410,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
     marketplaceListing() ||
     mcpInstallRequest() ||
     emailLink() ||
+    chatLink() ||
     startLink() ||
     extensionConnect ||
     initialBillingReturn ||
@@ -414,7 +425,11 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       <ChatChartProvider>
         <NotificationObserver onShown={reportNotification}>
           <div class="web-app">
-            <Toaster onToastShown={reportNotification} />
+            <Toaster
+              offset={connectionBarToastOffset()}
+              mobileOffset={connectionBarToastOffset()}
+              onToastShown={reportNotification}
+            />
             <Show when={state.loaded && phoneAppShown()}>
               <WebPhoneAppScreen variant={variant} onContinue={() => setPhoneAppShown(false)} />
             </Show>
@@ -427,6 +442,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
                       <Dynamic
                         component={workspace()}
                         accountId={accountId}
+                        splashShown={loadingShown}
                         accountEmail={state.account?.email ?? ""}
                         accountName={state.account?.name ?? null}
                         accountAvatarUrl={state.account?.avatarUrl ?? null}
@@ -454,6 +470,8 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
                         onMcpInstallRequestConsumed={() => setMcpInstallRequest(null)}
                         emailLink={emailLink()}
                         onEmailLinkConsumed={() => setEmailLink(null)}
+                        chatLink={chatLink()}
+                        onChatLinkConsumed={() => setChatLink(null)}
                         start={startLink()}
                         onStartConsumed={() => setStartLink(null)}
                         billingReturn={billingReturn()}
@@ -485,6 +503,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
                 label={text.t("app.loading")}
                 title={text.t("app.loading")}
                 scene={startupLoadingScene()}
+                appWindow={startupWindow()}
                 ready={state.loaded}
                 onExited={() => {
                   setLoadingShown(false);

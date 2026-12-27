@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { sortConversationMessages } from "@openbot/contracts/conversation-order";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type {
-  AgentApproval,
   AgentApprovalPermissions,
   ConversationMessage,
   HostedSiteConversationEventAction,
@@ -14,6 +13,7 @@ import type {
 } from "@openbot/contracts/ipc";
 import { hostedSiteConversationEventItemType, hostedSiteConversationEventText } from "@openbot/contracts/ipc";
 import { isBoolean } from "@openbot/contracts/runtime-values";
+import { sourceText } from "@openbot/i18n/source";
 import { Effect, Result, Schema } from "effect";
 import type { AgentClient } from "../agent-client";
 import type { AgentStore } from "../agent-store";
@@ -29,7 +29,9 @@ import {
   hostedSiteEventMessageId,
   hostedSiteTool,
 } from "./hosted-site-events";
-import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult, siteToolString } from "./routine-tools";
+import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
+import { permissionApproval } from "./prompts";
+import { siteToolString } from "./routine-tools";
 import { checkAgentFolders, workspaceWritableRoots } from "./workspace-sandbox";
 
 export interface AgentHostedSites {
@@ -144,18 +146,14 @@ export class HostedSiteCoordinator {
       params,
       eventDetails: details.eventDetails,
     };
-    const approval: AgentApproval = {
+    const approval = permissionApproval({
       requestId: request.id,
       agentId,
       threadId: this.#conversation.publicThreadId(agentId, threadId),
       turnId,
-      kind: "permissions",
-      command: null,
-      cwd: null,
       reason: details.reason,
-      grantRoot: null,
       permissions: details.permissions,
-    };
+    });
     return { approval, mutation };
   });
 
@@ -282,7 +280,7 @@ export class HostedSiteCoordinator {
     const host = yield* siteStep(() => this.#requireHostedSites());
     const { sites } = yield* host.list();
     for (const site of sites) if (site.id === siteId) return site;
-    return yield* new HostedSiteOperationFailed({ cause: new Error("The hosted site was not found.") });
+    return yield* new HostedSiteOperationFailed({ cause: new Error(sourceText("error.site.notListedHere")) });
   });
 
   readonly #executeMutationEffect = Effect.fn("HostedSiteCoordinator.executeMutation")(function* (

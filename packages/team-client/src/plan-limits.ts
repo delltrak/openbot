@@ -1,24 +1,31 @@
 import {
   type AccountUsage,
+  type AccountUsageGroup,
   type AccountUsageLimit,
+  type AccountUsageMoney,
+  type AccountUsageReadFailedCause,
   type AccountUsageWindow,
   type AgentProviderId,
   accountUsageCoversModel,
   accountUsageHasReading,
   agentProviderDescriptor,
+  agentProviderName,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   decodeUsageCredits,
   type HostProviderAccounts,
   isAccountUsage,
   isAgentProvider,
   keepUsageCredits,
+  type ProviderAccountStatus,
   type UsageCredits,
   usageQuotaForModel,
   withUsageCredits,
 } from "@openbot/contracts/ipc";
 import { decodeRecord } from "@openbot/contracts/ipc-decoding";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
+import { MEMBER_ACCOUNT_USAGE_ROUTES } from "@openbot/contracts/team-protocol/member-account-usage-v1";
 import { USAGE_CREDITS_ROUTES } from "@openbot/contracts/team-protocol/usage-credits-v1";
+import { sourceTextValues } from "@openbot/i18n/source";
 import { Effect, Schema } from "effect";
 import { listProviderAccounts, providerAccountUsage } from "./team-admin-requests";
 import type { TeamApiRequest } from "./team-api-requests";
@@ -46,14 +53,22 @@ export interface PlanLimitListedWindow extends PlanLimitWindow {
 
 export type PlanLimitUnavailable = "readFailed" | "noReading";
 
+export const USAGE_READ_FAILED_CAUSE_TEXT = {
+  connection: "status.provider.usageNoConnection",
+  rateLimited: "status.provider.usageRateLimited",
+  refused: "status.provider.usageRefused",
+} as const satisfies Record<AccountUsageReadFailedCause, string>;
+
 export interface PlanLimitRow {
   provider: AgentProviderId;
   accountId: string | null;
   windows: readonly PlanLimitWindow[];
   listedWindows: readonly PlanLimitListedWindow[];
+  money: readonly AccountUsageMoney[];
   remainingPercent: number;
   tone: PlanLimitTone;
   unavailable: PlanLimitUnavailable | null;
+  readFailedCause: AccountUsageReadFailedCause | null;
 }
 
 export interface PlanLimits {
@@ -156,17 +171,21 @@ export function planLimitRows(usage: AccountUsage | null | undefined): PlanLimit
         }),
       );
     });
-    const unavailable = windows.length === 0 && groupWindows.length === 0 ? unavailableReading(limit) : null;
-    if (windows.length === 0 && groupWindows.length === 0 && unavailable === null) continue;
+    const money = limit.money ?? [];
+    const noReading = windows.length === 0 && groupWindows.length === 0 && money.length === 0;
+    const unavailable = noReading ? unavailableReading(limit) : null;
+    if (noReading && unavailable === null) continue;
     const remainingPercent = Math.min(100, ...windows.map((window) => window.remainingPercent));
     rows.push({
       provider: limit.id,
       accountId: limit.accountId ?? null,
       windows,
       listedWindows: groupWindows.length > 0 ? groupWindows : windows.map((window) => ({ ...window, group: null })),
+      money,
       remainingPercent,
       tone: usageTone(remainingPercent),
       unavailable,
+      readFailedCause: (unavailable && limit.readFailedCause) ?? null,
     });
   }
   return rows.sort(
@@ -185,6 +204,39 @@ export function withSignInUsage(current: AccountUsage | null | undefined, signIn
   };
 }
 
+export function sharedLoginAccountId(
+  accounts: readonly Pick<ProviderAccountStatus, "id" | "label" | "email" | "state" | "message">[] | null | undefined,
+): string | null {
+  const own = accounts?.find((account) => account.id === DEFAULT_PROVIDER_ACCOUNT_ID);
+  const name = own?.message ? sourceTextValues(own.message, "status.provider.codexAccountShared")?.account : undefined;
+  if (!own?.email || name === undefined) return null;
+  const email = own.email.toLowerCase();
+  const shared = accounts?.find(
+    (account, index) =>
+      account !== own &&
+      account.state === "connected" &&
+      account.email?.toLowerCase() === email &&
+      (account.label === name || `#${index + 1}` === name),
+  );
+  return shared?.id ?? null;
+}
+
+export function usageLimitAccounts(usage: AccountUsage | null | undefined): HostProviderAccounts["providers"] {
+  const ids = new Map<AgentProviderId, string[]>();
+  for (const limit of usage?.limits ?? []) {
+    if (!isAgentProvider(limit.id)) continue;
+    const listed = ids.get(limit.id) ?? [DEFAULT_PROVIDER_ACCOUNT_ID];
+    const accountId = limit.accountId ?? DEFAULT_PROVIDER_ACCOUNT_ID;
+    ids.set(limit.id, listed.includes(accountId) ? listed : [...listed, accountId]);
+  }
+  return [...ids]
+    .filter(([, accounts]) => accounts.length > 1)
+    .map(([provider, accounts]) => ({
+      provider,
+      accounts: accounts.map((id) => ({ id, label: null, email: null, state: "connected", message: null })),
+    }));
+}
+
 function usageLimitKey(limit: AccountUsageLimit): string {
   return JSON.stringify([limit.id, limit.accountId ?? null]);
 }
@@ -198,16 +250,28 @@ export function withUsageEvent(current: AccountUsage | null | undefined, event: 
       usageLimitKey(limit),
       keepUsageCredits(
         kept,
-        accountUsageHasReading(limit) || limit.readFailedReason || !kept
+        accountUsageHasReading(limit) || limit.readFailedReason || !kept || kept.readFailed
           ? limit
-          : { ...withoutReadFailed(limit), primary: kept.primary, secondary: kept.secondary },
+          : {
+              ...withoutReadFailed(limit),
+              primary: kept.primary,
+              secondary: kept.secondary,
+              ...(kept.tertiary ? { tertiary: kept.tertiary } : {}),
+              ...(kept.groups ? { groups: kept.groups } : {}),
+              ...(kept.modelWindows ? { modelWindows: kept.modelWindows } : {}),
+              ...(kept.money ? { money: kept.money } : {}),
+            },
       ),
     );
   }
   return { limits: [...limits.values()] };
 }
 
-function withoutReadFailed({ readFailed: _readFailed, ...limit }: AccountUsageLimit): AccountUsageLimit {
+function withoutReadFailed({
+  readFailed: _readFailed,
+  readFailedCause: _readFailedCause,
+  ...limit
+}: AccountUsageLimit): AccountUsageLimit {
   return limit;
 }
 
@@ -231,6 +295,7 @@ export const readPlanLimits = Effect.fn("TeamClient.readPlanLimits")(function* (
   request: TeamApiRequest,
   accounts: boolean,
   credits = false,
+  memberAccounts = false,
 ): Effect.fn.Return<PlanLimits, PlanLimitsRequestError> {
   const signIns = Effect.tryPromise({
     try: () => request("GET", TEAM_API_ROUTES.agents.usage, decodeAccountUsage),
@@ -238,8 +303,16 @@ export const readPlanLimits = Effect.fn("TeamClient.readPlanLimits")(function* (
   });
   const creditRows = credits ? readUsageCredits(request) : Effect.succeed([]);
   if (!accounts) {
-    const [signInUsage, rows] = yield* Effect.all([signIns, creditRows], { concurrency: "unbounded" });
-    return { usage: withUsageCredits(withSignInUsage(null, signInUsage), rows), accounts: null };
+    const memberRows = memberAccounts
+      ? Effect.tryPromise(() => request("POST", MEMBER_ACCOUNT_USAGE_ROUTES.list, decodeAccountUsage, {})).pipe(
+          Effect.orElseSucceed(() => null),
+        )
+      : Effect.succeed(null);
+    const [signInUsage, rows, members] = yield* Effect.all([signIns, creditRows, memberRows], {
+      concurrency: "unbounded",
+    });
+    const usage = withSignInUsage(members, signInUsage);
+    return { usage: withUsageCredits(usage, rows), accounts: members ? usageLimitAccounts(usage) : null };
   }
   const [signInUsage, extra, rows] = yield* Effect.all(
     [
@@ -262,6 +335,11 @@ export interface SpentUsageWindow {
   window: AccountUsageWindow;
   covers: boolean;
   onCredits: boolean;
+  group: string | null;
+}
+
+function isProviderMainGroup(provider: AgentProviderId, group: AccountUsageGroup): boolean {
+  return group.models.includes(agentProviderName(provider).toLowerCase());
 }
 
 export function spentUsageWindow(
@@ -287,6 +365,7 @@ export function spentUsageWindow(
         window,
         covers: quota !== limit || accountUsageCoversModel(provider, model),
         onCredits: limit.creditsAvailable === true,
+        group: "name" in quota && !isProviderMainGroup(provider, quota) ? quota.name : null,
       };
     }
     if (spent) return spent;
