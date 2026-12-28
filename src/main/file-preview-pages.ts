@@ -1,12 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { extname, join, relative, sep } from "node:path";
-import { isChatVisualMimeType, PAGE_FILE_LIMIT } from "@openbot/contracts/chat-visual";
-import { ATTACHMENT_LIMITS } from "@openbot/contracts/input-limits";
+import { chatVisualStandaloneUrl, isChatVisualMimeType } from "@openbot/contracts/chat-visual";
+import { ATTACHMENT_LIMITS, PAGE_FILE_LIMIT } from "@openbot/contracts/input-limits";
 import { isFilePreviewPageUrl } from "@openbot/contracts/ipc";
 import { runCauseEffect } from "../backend/effect-boundary";
 import { isPathInside } from "../backend/path-containment";
-import { attachmentDocumentHeaders, chatVisualResponse, staticChatVisualOptions } from "./chat-visual-protocol";
+import {
+  attachmentDocumentHeaders,
+  chatVisualResponse,
+  isStandaloneChatVisual,
+  staticChatVisualOptions,
+} from "./chat-visual-protocol";
 import { inlineContentDisposition } from "./content-disposition";
 import { fileResponse } from "./file-response";
 
@@ -32,6 +37,8 @@ const PAGE_ASSET_TYPES: Readonly<Record<string, string>> = {
   ".webm": "video/webm",
   ".webp": "image/webp",
 };
+
+const STANDALONE_QUERY = new URL(chatVisualStandaloneUrl("openbot-visual://preview/")).search;
 
 interface FilePreviewPage {
   bytes: Uint8Array;
@@ -63,6 +70,10 @@ function pdfResponse(bytes: Uint8Array, name = ""): Response {
 function pageAssetType(path: string): string | undefined {
   if (/[\0\\:]/u.test(path) || path.split("/").some((segment) => !segment || segment.startsWith("."))) return undefined;
   return PAGE_ASSET_TYPES[extname(path).toLowerCase()];
+}
+
+function knowsPreviewQuery(url: URL): boolean {
+  return staticChatVisualOptions(url) !== null || url.search === STANDALONE_QUERY;
 }
 
 function rendererPages(generation: number) {
@@ -102,7 +113,7 @@ export class FilePreviewPages {
   }
 
   #page(url: URL): FilePreviewPage | undefined {
-    if (url.username || url.password || (url.search && !staticChatVisualOptions(url))) return undefined;
+    if (url.username || url.password || (url.search && !knowsPreviewQuery(url))) return undefined;
 
     const lookup = new URL(url.href);
     lookup.hash = "";
@@ -119,7 +130,8 @@ export class FilePreviewPages {
         page.folder && !/<base\b[^>]*\bhref\s*=/iu.test(new TextDecoder().decode(page.bytes))
           ? `<base href="${url.protocol}//${url.host}${url.pathname}/">`
           : undefined;
-      return chatVisualResponse(page.bytes, base ? { head: base } : {}, staticChatVisualOptions(url));
+      const options = { standalone: isStandaloneChatVisual(url), ...(base ? { head: base } : {}) };
+      return chatVisualResponse(page.bytes, options, staticChatVisualOptions(url));
     }
     const asset = request.method === "GET" ? await this.#asset(url, request.headers.get("Range")) : undefined;
     return asset ?? new Response("Not found", { status: 404 });

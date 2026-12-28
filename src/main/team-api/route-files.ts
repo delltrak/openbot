@@ -2,9 +2,11 @@ import { open } from "node:fs/promises";
 import type { OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { basename } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { playableMediaKind } from "@openbot/contracts/attachment-files";
 import { ATTACHMENT_LIMITS, INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { canAdministerServer } from "@openbot/contracts/ipc";
 import { TEAM_API_ROUTES, WORKSPACE_FILE_EXACT_PATH_QUERY } from "@openbot/contracts/team-api-routes";
+import { asksForAttachmentPoster } from "@openbot/contracts/team-protocol/attachment-preview-v1";
 import { readAttachmentRange } from "@openbot/contracts/team-protocol/attachment-ranges-v1";
 import { sourceText } from "@openbot/i18n/source";
 import { Effect, Semaphore } from "effect";
@@ -89,9 +91,16 @@ export async function routeFiles(
     const attachmentId = pathIdentifier(previewMatch[1], "attachmentId");
     const attachment = await runCauseEffect(mailbox.resolveAttachment(attachmentId));
     if (!attachment) throw new HttpError(404, sourceText("error.team.attachmentNotFound"));
-    if (!attachment.mimeType.startsWith("image/")) throw new HttpError(415, "The attachment is not an image.");
+    const source = { path: attachment.path, mimeType: attachment.mimeType };
+    const poster = asksForAttachmentPoster(url.searchParams);
+    if (poster && playableMediaKind(attachment.mimeType) !== "video")
+      throw new HttpError(415, "The attachment is not a video.");
+    if (!poster && !attachment.mimeType.startsWith("image/"))
+      throw new HttpError(415, "The attachment is not an image.");
     const preview = await runCauseEffect(
-      attachmentPreviews.file(attachmentId, { path: attachment.path, mimeType: attachment.mimeType }),
+      poster
+        ? (attachmentPreviews.poster?.(attachmentId, source) ?? Effect.succeed(null))
+        : attachmentPreviews.file(attachmentId, source),
     );
     if (!preview) throw new HttpError(415, "The attachment has no preview.");
     return sendFile(response, preview.path, null, (size) => ({

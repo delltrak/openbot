@@ -179,6 +179,29 @@ export class AgentRoutineStore extends RoutineStore {
     return routineIds;
   }
 
+  pauseAfterFailures(agentId: string, routineId: string, now: Date): Routine | null {
+    const pausedAt = now.toISOString();
+    const paused = this.database.dispatch(
+      `routine:pause-after-failures:${routineId}:${pausedAt}`,
+      [
+        {
+          aggregateType: this.tables.routineAggregate,
+          aggregateId: routineId,
+          eventType: "routine.paused-after-failures",
+          payload: { agentId, pausedAt },
+        },
+      ],
+      (db, sequences) => {
+        const pause = db.prepare(
+          `UPDATE ${this.tables.routineTable} SET active = 0, updated_at = ?, last_event_sequence = ?
+           WHERE routine_id = ? AND agent_id = ? AND active = 1`,
+        );
+        return Number(pause.run(pausedAt, sequences[0] ?? 0, routineId, agentId).changes) > 0;
+      },
+    );
+    return paused ? this.get(agentId, routineId) : null;
+  }
+
   importRuns(agentId: string, routineId: string, runs: readonly ImportedRoutineRun[]): string[] {
     return this.importRunRows(routineId, agentId, runs);
   }

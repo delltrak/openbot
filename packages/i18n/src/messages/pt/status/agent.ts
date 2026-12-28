@@ -37,6 +37,29 @@ export const messages = {
   "status.agent.routineSkippedRunWaitsProvider": "Pulada: a última execução espera o provedor iniciar",
   "status.agent.routineSkippedUsageLimit": "Pulada: o limite de uso foi atingido",
   "status.agent.routineSkippedNotRunning": "Pulada: o OpenBot não estava em execução",
+  "status.agent.routineSkippedFailures":
+    "Pulada: as últimas execuções falharam, então o OpenBot executa esta rotina com menos frequência",
+  "status.agent.routinePausedNotice":
+    "O OpenBot pausou a rotina “{name}” porque suas execuções falhavam repetidamente.",
+  "status.agent.routinePausedAlert": "O OpenBot pausou uma rotina porque suas execuções falhavam repetidamente.",
+  "status.agent.routinePausedHold": "O OpenBot pausou esta rotina porque suas execuções falhavam repetidamente.",
+  "status.agent.routineSlowedHold":
+    "O OpenBot executa esta rotina com menos frequência porque as últimas execuções falharam.",
+  "status.agent.routineSlowedNext": "Próxima execução: {time}.",
+  "status.agent.routineCauseSignIn": "Você precisa entrar novamente no provedor de IA.",
+  "status.agent.routineCauseBilling": "A conta do provedor de IA não tem créditos ou não tem um plano ativo.",
+  "status.agent.routineCauseModel": "O modelo de IA não está disponível.",
+  "status.agent.routineCauseTemporary": "O provedor de IA não respondeu ou o limite de uso dele foi atingido.",
+  "status.agent.routineCauseReported": "O agente informou que não conseguiu concluir a tarefa.",
+  "status.agent.routineCauseOther": "O histórico de execuções mostra o último erro.",
+  "status.agent.routineFixSignIn": "Entre, e o OpenBot reativará a rotina.",
+  "status.agent.routineFixModel": "Escolha outro provedor ou modelo, e o OpenBot reativará a rotina.",
+  "status.agent.routineFixOpen": "Abra a rotina, corrija o problema e ative-a novamente.",
+  "status.agent.routineFixResume": "Ative a rotina novamente quando o provedor funcionar.",
+  "status.agent.routineActionSignIn": "Entrar",
+  "status.agent.routineActionModel": "Mudar modelo",
+  "status.agent.routineActionOpen": "Abrir rotina",
+  "status.agent.routineActionResume": "Ativar novamente",
   "status.agent.modelSwitchedForError": "Erro do provedor. O modelo mudou para {model}.",
   "status.agent.modelSwitchedForErrorReason": "O modelo mudou para {model} após um erro do provedor: {reason}",
   "status.agent.modelSwitchCauseOutputLimit": "A resposta do modelo passou do limite de saída três vezes.",
@@ -55,6 +78,8 @@ export const messages = {
   "status.agent.modelSwitchCauseGeminiKeyRefused": "O Gemini recusou a chave de API salva.",
   "status.agent.modelSwitchCauseGeminiVerification":
     "O Google precisa verificar sua conta antes que o Gemini possa responder.",
+  "status.agent.modelSwitchCauseGeminiLocation":
+    "O Google não permite que o Gemini funcione a partir da localização de rede do computador que executa este agente.",
   "status.agent.modelSwitchedForNoAnswer": "{previous} encerrou o turno sem resposta. O modelo mudou para {model}.",
   "status.agent.modelSwitchedForSpentBalance":
     "{previous} ficou sem créditos. Trocado para {model}. Para usá-lo de novo, adicione créditos e depois selecione-o.",
@@ -183,6 +208,8 @@ export const messages = {
   "status.agent.browserPaying": "Enviando o pagamento…",
   "status.agent.browserReviewing": "Analisando a página da web…",
   "status.agent.sharedComputerWaiting": "Aguardando {computer}. Se aparecer um pedido, permita a ação lá.",
+  "status.agent.nextStepWaiting": "Aguardando antes da próxima etapa…",
+  "status.agent.thinkingAgain": "Pensando com calma…",
   "status.agent.memoriesSearching": "Pesquisando suas memórias…",
   "status.agent.chatsSearching": "Pesquisando seus chats anteriores…",
   "status.agent.memoriesSearched": {

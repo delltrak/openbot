@@ -33,6 +33,7 @@ process.env.GEMINI_HOME = join(home, ".gemini");
 mkdirSync(home, { recursive: true });
 mkdirSync(control, { recursive: true });
 
+const { RoutineFailureStreaks } = await import("../src/backend/agent/routine-failure-streak");
 const { AgentService } = await import("../src/backend/agent-service");
 const { AgentStore } = await import("../src/backend/agent-store");
 const { runCauseEffect } = await import("../src/backend/effect-boundary");
@@ -74,6 +75,7 @@ interface Report {
   };
   changeAfterIdleStop?: ModelChange;
   changeAfterExit?: ModelChange;
+  otherModelAnswered?: { pausedRoutineActive: boolean | undefined };
   failedWake?: { send: Sent; status: string | null; error: string | null };
   afterFailure?: { send: Sent; stored: boolean };
   error?: string;
@@ -228,6 +230,34 @@ async function changeModelDuringStart(name: string, stopOpenCode: () => Promise<
   };
 }
 
+function routinePausedByRefusedKey(agentId: string): string {
+  const routine = agents.createRoutine({
+    agentId,
+    name: "Refused key routine",
+    instruction: "Say hello.",
+    active: false,
+    timezone: "UTC",
+    schedule: { kind: "daily", time: "03:00" },
+  });
+  const at = new Date().toISOString();
+  new RoutineFailureStreaks(database).save(routine.id, {
+    routineUpdatedAt: routine.updatedAt,
+    kind: "sign-in",
+    cause: "authentication",
+    count: 5,
+    countedRunAt: null,
+    firstAt: at,
+    kindCount: 5,
+    kindSince: at,
+    provider: "opencode",
+    accountId: null,
+    choice: null,
+    holdUntil: null,
+    pausedAt: at,
+  });
+  return routine.id;
+}
+
 async function endOpenCode(): Promise<void> {
   const last = (await fakeLines()).filter((line) => line.event === "ready").at(-1);
   if (!last) throw new Error("OpenCode never started.");
@@ -237,6 +267,10 @@ async function endOpenCode(): Promise<void> {
 
 try {
   await runCauseEffect(agents.initialize());
+  const routineAgent = await runCauseEffect(
+    agents.createAgentProfile({ name: "Refused key", description: "", avatarSeed: "refused-key", avatarHue: null }),
+  );
+  const pausedRoutine = routinePausedByRefusedKey(routineAgent.id);
   const agent = await runCauseEffect(
     agents.createAgent({
       name: "Idle wake",
@@ -250,6 +284,11 @@ try {
     "the first turn to end",
     async () => (await fakeLines()).some((line) => line.event === "prompt") && idle(agent.id),
   );
+  report.otherModelAnswered = {
+    pausedRoutineActive: agents.listRoutines(routineAgent.id).find(({ id }) => id === pausedRoutine)?.active,
+  };
+  if (report.otherModelAnswered.pausedRoutineActive !== false)
+    report.failures.push("An answer from one OpenCode model turned on a routine that a refused key paused.");
 
   await idleStop();
   setFlag("hold", true);

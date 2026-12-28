@@ -507,6 +507,7 @@ export const messages = {
   "mobile.server.library.fileType": "파일 형식",
   "mobile.server.library.emptyTitle": "아직 파일이 없어요",
   "mobile.server.library.emptyBody": "첨부한 파일과 에이전트가 만든 파일이 여기에 표시돼요.",
+  "mobile.server.library.leftOut": "일부 파일은 표시되지 않아요. 라이브러리에는 파일이 최대 {limit}개까지 표시돼요.",
   "mobile.server.library.noMatches": "일치하는 파일이 없어요",
   "mobile.server.library.showInChat": "채팅에서 보기",
   "mobile.server.library.share": "공유",
@@ -1629,6 +1630,8 @@ export const messages = {
   "mobile.server.planLimits.notReported": "사용량 정보 없음",
   "mobile.server.planLimits.readFailed": "사용량을 읽지 못함",
   "mobile.server.planLimits.sameAccount": "{name}과(와) 같은 계정",
+  "mobile.server.planLimits.accountsLeftOut":
+    "다른 사람도 이 채팅을 열 수 있어서 일부 계정은 여기에 표시되지 않습니다. 에이전트 목록 위의 ‘요금제 한도’에는 내가 볼 수 있는 모든 계정이 표시됩니다.",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "한도",
   "mobile.server.planLimits.window.weekly": "주간",

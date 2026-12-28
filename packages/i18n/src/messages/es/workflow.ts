@@ -545,6 +545,8 @@ export const messages = {
   "workflow.canvas.label": "Lienzo del flujo de trabajo: {name}",
   "workflow.canvas.untitled": "Flujo de trabajo sin título",
   "workflow.canvas.opening": "Abriendo flujo de trabajo…",
+  "workflow.canvas.failed.title": "No se pudo abrir este flujo de trabajo",
+  "workflow.canvas.failed.open": "Abrir {name}",
   "workflow.canvas.updating": "Actualizando…",
   "workflow.canvas.copyOf": "Copia de {name}",
   "workflow.canvas.step": "Paso",
@@ -803,7 +805,9 @@ export const messages = {
   "workflow.builder.change.linked": "Conectado",
   "workflow.page.failed": "OpenBot no pudo hacerlo. Inténtalo de nuevo.",
   "workflow.page.needsNewerApp":
-    "Este flujo de trabajo tiene pasos de una versión más reciente de OpenBot. Actualiza OpenBot para cambiarlo.",
+    "Este flujo de trabajo tiene pasos de una versión más reciente de OpenBot. Actualiza la app OpenBot en este equipo para cambiarlo.",
+  "workflow.page.needsReload":
+    "Este flujo de trabajo tiene pasos de una versión más reciente de OpenBot. Recarga esta página para cambiarlo.",
   "workflow.page.manageOnly":
     "Para cambiar este flujo de trabajo, necesitas acceso de gestión a cada uno de sus agentes.",
 } as const satisfies PartialTranslation<typeof source>;

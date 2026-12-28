@@ -301,6 +301,8 @@ export const messages = {
     "Endpoint “{provider}” memerlukan kunci API. Tambahkan kunci di Pengaturan server → Penyedia, lalu coba lagi.",
   "error.provider.customEndpointEffortRefused":
     "Endpoint “{provider}” menolak tingkat upaya penalaran model ini. Di Pengaturan server → Penyedia, edit “{provider}”. Di bagian Tingkat upaya, sisakan hanya tingkat yang diterima model ini atau pilih Tanpa penalaran. Lalu coba lagi.",
+  "error.provider.customEndpointThinkingLimit":
+    "Model ini memerlukan batas keluaran di atas {tokens} token untuk berpikir. Di Pengaturan server → Penyedia, edit “{provider}”, lalu atur Jendela konteks dan Output maksimum yang lebih besar. Atau pilih tingkat upaya lebih rendah atau model lain.",
   "error.provider.customEndpointEffortNeeded":
     "Model ini memerlukan salah satu tingkat upaya penalaran ini: {levels}. Di Pengaturan server → Penyedia, edit “{provider}”. Di bagian Tingkat upaya, pilih hanya tingkat ini. Lalu coba lagi.",
   "error.provider.customEndpointNotFound":
@@ -354,6 +356,8 @@ export const messages = {
     "Paket penyedia model hanya menerima {limit} token per menit. Pesan ini memerlukan {requested} token karena juga memuat instruksi dan alat agen. Menunggu atau mempersingkat pesan tidak akan membantu. Pilih model lain atau paket yang lebih besar di akun penyedia.",
   "error.provider.opencodeFreeLimit":
     "Model gratis OpenCode telah mencapai batas penggunaan. Semua model gratis berbagi batas ini. Untuk melanjutkan, tempelkan kunci OpenCode Go di pengaturan OpenCode atau pilih model dari penyedia lain.",
+  "error.provider.opencodeFreeLimitWithGo":
+    "Model gratis OpenCode telah mencapai batas penggunaan. Semua model gratis berbagi batas ini. Ruang kerja Anda memiliki OpenCode Go. Untuk melanjutkan, pilih model OpenCode Go atau model dari penyedia lain.",
   "error.provider.opencodeFreeLimitResetMinutes": {
     other:
       "Model gratis OpenCode telah mencapai batas penggunaan. Semua model gratis berbagi batas ini, dan batas ini tidak terkait dengan akun mana pun. Batas direset dalam sekitar {count} menit. Untuk melanjutkan sekarang, tempelkan kunci OpenCode Go di pengaturan OpenCode atau pilih model dari penyedia lain.",
@@ -372,6 +376,8 @@ export const messages = {
     "Balasan model terpotong atau tidak valid. Kirim ulang pesan Anda atau pilih model lain.\n{detail}",
   "error.provider.opencodeOutputLimit":
     "Balasan model tiga kali melebihi batas keluaran sehingga giliran terhenti. Pilih tingkat upaya lebih rendah atau model lain, lalu kirim ulang pesan Anda.",
+  "error.provider.opencodeThinkingLimit":
+    "Model ini memerlukan batas keluaran di atas {tokens} token untuk berpikir. Pilih tingkat upaya lebih rendah atau model lain, atau atur batas keluaran yang lebih besar untuk model ini di konfigurasi OpenCode Anda. Lalu coba lagi.",
   "error.provider.opencodeOutputLimitEndpoint":
     "Balasan model tiga kali melebihi batas keluaran sehingga giliran terhenti. Di Pengaturan, buka Penyedia khusus, klik Edit pada endpoint ini, lalu naikkan Output maksimum model ini. Anda juga dapat memilih tingkat upaya lebih rendah atau model lain.",
   "error.provider.opencodeOutputLimitEndpointNoLowerEffort":
@@ -507,8 +513,6 @@ export const messages = {
     "Gemini berhenti karena kesalahan. Kirim ulang pesan Anda. Jika berhenti lagi, pilih model atau penyedia lain.",
   "error.provider.antigravityConnectionLost":
     "Koneksi Gemini ke agennya terputus dan Gemini berhenti. Kirim pesan untuk melanjutkan.",
-  "error.provider.grokServiceFailure":
-    "Layanan Grok sedang sibuk atau mengalami kesalahan. Coba lagi dalam beberapa menit atau pilih model lain.",
   "error.provider.grokConnectionFailed":
     "Grok tidak dapat terhubung ke layanannya. Periksa koneksi internet, lalu kirim ulang pesan.",
   "error.provider.grokRefused":
@@ -637,6 +641,14 @@ export const messages = {
     "Codex gagal melanjutkan obrolan ini karena ada langkah yang belum lengkap di riwayat tersimpan. Pesan Anda berikutnya masuk ke sesi Codex baru dengan riwayat obrolan. Coba lagi.",
   "error.provider.codexRequestRefused":
     "{provider} menolak permintaan untuk obrolan ini tanpa memberikan alasan. Ini dapat terjadi pada obrolan panjang dengan banyak gambar. OpenBot memulai sesi {provider} baru dengan riwayat obrolan. Coba lagi.",
+  "error.provider.codexSafetyBlockedAdvice":
+    "{provider} memblokir pesan ini karena aturan keamanannya: {reason} Kirim ulang permintaan dengan kata-kata lain. Jika {provider} juga memblokir pesan berikutnya, mulai obrolan baru.",
+  "error.provider.codexSafetyBlockedThreadAdvice":
+    "{provider} memblokir pesan ini karena aturan keamanannya: {reason} Kirim ulang permintaan dengan kata-kata lain. Jika {provider} juga memblokir pesan berikutnya, gunakan obrolan utama atau utas samping baru.",
+  "error.provider.codexSafetyBlockedChannelAdvice":
+    "{provider} memblokir pesan ini karena aturan keamanannya: {reason} Kirim ulang permintaan dengan kata-kata lain. Jika {provider} juga memblokir pesan berikutnya, mulai percakapan baru di pengaturan saluran.",
+  "error.provider.codexSafetyBlockedLinkedChatAdvice":
+    "{provider} memblokir pesan ini karena aturan keamanannya: {reason} Kirim ulang permintaan dengan kata-kata lain. Jika {provider} juga memblokir pesan berikutnya, pilih penyedia lain untuk agen.",
   "error.provider.codexSafetyBlocked":
     "{provider} memblokir pesan ini karena aturan keamanannya: {reason} Agen kini tidak melihat pesan ini sehingga pesan berikutnya tidak terhambat. Kirim ulang permintaan dengan kata-kata lain.",
   "error.provider.codexSafetyBlockedKept":
@@ -757,6 +769,8 @@ export const messages = {
     "Akun {provider} untuk kunci API yang tersimpan tidak memiliki saldo. Tambahkan kredit ke akun, lalu coba lagi.",
   "error.provider.keyProviderLowCredit":
     "Kredit akun {provider} untuk kunci API yang tersimpan tidak cukup untuk mendapatkan balasan dari model ini. Tambahkan kredit ke akun atau pilih model lain, lalu coba lagi.",
+  "error.provider.modelServiceFailure":
+    "Layanan {provider} sedang sibuk atau mengalami kesalahan. Coba lagi dalam beberapa menit atau pilih model lain.",
   "error.provider.modelServiceRefused":
     "Layanan model menolak permintaan. Pilih model lain atau periksa akses Anda ke model ini di layanan tersebut.",
   "error.provider.modelServiceRefusedReason":

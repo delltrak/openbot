@@ -165,6 +165,8 @@ export const messages = {
     "另一個程式（例如助手啟動的程式）仍在使用此助手的資料夾。請關閉該程式或重新啟動執行此助手的電腦，然後再次刪除此助手。",
   "error.agent.deleteFolderNoPermission":
     "OpenBot 沒有權限刪除此助手資料夾中的部分檔案。請讓執行此助手的電腦的管理員刪除這些檔案，然後再次刪除此助手。",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot 沒有權限刪除此助手資料夾中的部分檔案。此助手未被刪除，但它的部分檔案可能已被刪除。請讓執行此助手的電腦的管理員刪除其餘檔案，然後再次刪除此助手。",
   "error.agent.deletedFolderHeld": "另一個程式仍在使用已刪除助手的資料夾。請關閉該程式，OpenBot 會自動刪除該資料夾。",
   "error.agent.deletedFolderRefused":
     "Windows 拒絕刪除已刪除助手的部分檔案。請關閉該助手啟動的程式，或重新啟動執行過它的電腦，OpenBot 會自動刪除這些檔案。如果 OpenBot 的 Agents 資料夾中仍有檔案，請讓管理員刪除它們。",
@@ -219,6 +221,8 @@ export const messages = {
   "error.agent.automationOff": "該智慧體不允許本機指令碼執行它的自動化任務。",
   "error.agent.automationPayloadTooLong": "載荷超過了 {limit} 個字元。",
   "error.agent.automationRateLimited": "過去一小時內，本機指令碼已執行該助手的自動化任務 {limit} 次。請稍後再試。",
+  "error.agent.workspaceOnlyNeedsMac":
+    "使用此供應商時，「僅限工作區」只在 macOS 上可用。請在助手設定中選擇「先詢問」或「完全訪問」。",
   "error.agent.workspaceOnlyMacOnly": "此供應商的「僅工作區」只在 macOS 上可用。請在助手設定中選擇「完全訪問」。",
   "error.agent.lowMemory":
     "該伺服器記憶體不足。你的訊息會在佇列中等待，記憶體空閒後開始。更大的方案會給伺服器更多記憶體。",
@@ -282,6 +286,8 @@ export const messages = {
   "error.agent.terminalNoAgent": "此助手的資料夾不在這台電腦上。",
   "error.agent.terminalFailed": "無法啟動終端。",
   "error.agent.retryUnavailable": "現在無法重試此輪。",
+  "error.agent.retryAfterWork": "代理在此輪中已經完成了部分工作。請先停止，然後重新發送訊息。",
+  "error.agent.retryWorksAgain": "代理已恢復工作。訊息沒有重新發送。",
   "error.agent.retryModelUnavailable": "此代理現在無法使用該模型。",
   "error.agent.memorySourceAccount": "請先為此助手登入記憶應用。",
 } as const satisfies PartialTranslation<typeof source>;

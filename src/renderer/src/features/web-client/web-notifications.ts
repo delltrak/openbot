@@ -7,6 +7,7 @@ import type {
 import type { AppFormat, AppTranslate } from "@openbot/i18n";
 import {
   type AgentNotificationChannel,
+  type AgentNotificationContent,
   notificationForAgentEvent,
   notificationForUsageLimit,
   notificationRequestKey,
@@ -113,7 +114,23 @@ export function closeWebChatNotifications(hostId: string, chat: WebNotificationC
 const requestNotifications = new Map<string, Notification>();
 const REQUEST_NOTIFICATION_LIMIT = 50;
 
+interface ShownRequestReminder {
+  keys: Set<string>;
+  notification: Notification;
+}
+
+const requestReminders = new Set<ShownRequestReminder>();
+
+function withdrawRequestReminder(key: string): void {
+  for (const shown of requestReminders) {
+    if (!shown.keys.delete(key) || shown.keys.size > 0) continue;
+    requestReminders.delete(shown);
+    shown.notification.close();
+  }
+}
+
 function withdrawRequestNotification(key: string): void {
+  withdrawRequestReminder(key);
   const notification = requestNotifications.get(key);
   if (!notification) return;
   requestNotifications.delete(key);
@@ -127,7 +144,35 @@ export function withdrawWebAgentNotification(hostId: string, event: AgentEvent):
 }
 
 export function withdrawSettledWebAgentNotifications(hostId: string, snapshot: AgentRuntimeSnapshot): void {
-  for (const key of settledRequestKeys(hostId, snapshot, requestNotifications.keys())) withdrawRequestNotification(key);
+  const reminded = [...requestReminders].flatMap((shown) => [...shown.keys]);
+  const shownKeys = new Set([...requestNotifications.keys(), ...reminded]);
+  for (const key of settledRequestKeys(hostId, snapshot, shownKeys)) withdrawRequestNotification(key);
+}
+
+export function showWebRequestReminder(options: {
+  hostId: string;
+  keys: readonly string[];
+  content: AgentNotificationContent;
+  chat: WebNotificationChat | null;
+  onOpen(): void;
+}): void {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted" || browserFocused()) return;
+  try {
+    const notification = new Notification(options.content.title, {
+      body: options.content.body,
+      tag: `request-reminder-${options.keys[0]}`,
+    });
+    for (const key of options.keys) withdrawRequestNotification(key);
+    const shown: ShownRequestReminder = { keys: new Set(options.keys), notification };
+    requestReminders.add(shown);
+    notification.addEventListener("close", () => requestReminders.delete(shown));
+    notification.addEventListener("click", () => {
+      window.focus();
+      notification.close();
+      options.onOpen();
+    });
+    if (options.chat) trackChatNotification(options.hostId, options.chat, notification);
+  } catch {}
 }
 
 export function showWebFollowUpNotification(

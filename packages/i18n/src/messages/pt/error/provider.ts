@@ -304,6 +304,8 @@ export const messages = {
     'O endpoint "{provider}" precisa de uma chave de API. Adicione a chave em Configurações do servidor → Provedores e tente novamente.',
   "error.provider.customEndpointEffortRefused":
     'O endpoint "{provider}" recusou o esforço de raciocínio deste modelo. Em Configurações do servidor → Provedores, edite "{provider}". Em Esforço, mantenha só os níveis que este modelo aceita, ou selecione Sem raciocínio. Depois tente novamente.',
+  "error.provider.customEndpointThinkingLimit":
+    'Este modelo precisa de um limite de saída acima de {tokens} tokens para raciocinar. Em Configurações do servidor → Provedores, edite "{provider}" e defina Janela de contexto e uma Saída máxima maior para este modelo. Ou escolha um esforço menor ou outro modelo.',
   "error.provider.customEndpointEffortNeeded":
     'Este modelo precisa de um destes esforços de raciocínio: {levels}. Em Configurações do servidor → Provedores, edite "{provider}". Em Esforço, selecione só estes níveis. Depois tente novamente.',
   "error.provider.customEndpointNotFound":
@@ -357,6 +359,8 @@ export const messages = {
     "O plano do provedor do modelo aceita só {limit} tokens por minuto. Esta mensagem precisa de {requested} tokens, porque também contém as instruções e as ferramentas do agente. Aguardar ou enviar uma mensagem mais curta não resolve isso. Escolha outro modelo, ou um plano maior na conta do provedor.",
   "error.provider.opencodeFreeLimit":
     "Os modelos gratuitos do OpenCode atingiram o limite de uso. Todos os modelos gratuitos compartilham esse limite. Para continuar, cole uma chave do OpenCode Go nas configurações do OpenCode ou escolha um modelo de outro provedor.",
+  "error.provider.opencodeFreeLimitWithGo":
+    "Os modelos gratuitos do OpenCode atingiram o limite de uso. Todos os modelos gratuitos compartilham esse limite. Seu espaço de trabalho tem o OpenCode Go. Para continuar, escolha um modelo do OpenCode Go ou um modelo de outro provedor.",
   "error.provider.opencodeFreeLimitResetMinutes": {
     one: "Os modelos gratuitos do OpenCode atingiram o limite de uso compartilhado. Ele não está vinculado a nenhuma conta e é redefinido em cerca de {count} minuto. Para continuar agora, cole uma chave do OpenCode Go nas configurações do OpenCode ou escolha um modelo de outro provedor.",
     other:
@@ -377,6 +381,8 @@ export const messages = {
     "A resposta do modelo foi interrompida ou não era válida. Envie sua mensagem de novo ou escolha outro modelo.\n{detail}",
   "error.provider.opencodeOutputLimit":
     "A resposta do modelo passou do limite de saída três vezes, então o turno parou. Escolha um esforço menor ou outro modelo e envie sua mensagem de novo.",
+  "error.provider.opencodeThinkingLimit":
+    "Este modelo precisa de um limite de saída acima de {tokens} tokens para raciocinar. Escolha um esforço menor ou outro modelo, ou defina um limite de saída maior para este modelo na sua configuração do OpenCode. Depois tente novamente.",
   "error.provider.opencodeOutputLimitEndpoint":
     "A resposta do modelo passou do limite de saída três vezes, então o turno parou. Em Configurações, abra Provedor personalizado, clique em Editar neste endpoint e defina uma Saída máxima maior para este modelo. Ou escolha um esforço menor ou outro modelo.",
   "error.provider.opencodeOutputLimitEndpointNoLowerEffort":
@@ -514,8 +520,6 @@ export const messages = {
     "O Gemini parou por causa de um erro. Envie sua mensagem de novo. Se ele parar de novo, escolha outro modelo ou provedor.",
   "error.provider.antigravityConnectionLost":
     "O Gemini perdeu a conexão com seu agente e parou. Envie uma mensagem para continuar.",
-  "error.provider.grokServiceFailure":
-    "O serviço do Grok está ocupado ou com um erro. Tente novamente em alguns minutos ou escolha outro modelo.",
   "error.provider.grokConnectionFailed":
     "O Grok não consegue se conectar ao serviço dele. Verifique sua conexão com a internet e envie a mensagem novamente.",
   "error.provider.grokRefused":
@@ -641,6 +645,14 @@ export const messages = {
     "O Codex não pôde continuar este chat porque uma etapa do histórico salvo está incompleta. Sua próxima mensagem vai para uma nova sessão do Codex com o histórico do chat. Tente novamente.",
   "error.provider.codexRequestRefused":
     "O {provider} recusou a solicitação deste chat e não informou a causa. Isso pode acontecer em um chat longo com muitas imagens. O OpenBot iniciou uma nova sessão do {provider} com o histórico do chat. Tente novamente.",
+  "error.provider.codexSafetyBlockedAdvice":
+    "O {provider} bloqueou esta mensagem por causa das regras de segurança dele: {reason} Envie sua solicitação de novo com outras palavras. Se o {provider} continuar bloqueando, inicie um novo chat.",
+  "error.provider.codexSafetyBlockedThreadAdvice":
+    "O {provider} bloqueou esta mensagem por causa das regras de segurança dele: {reason} Envie sua solicitação de novo com outras palavras. Se o {provider} continuar bloqueando, use o chat principal ou uma nova thread paralela.",
+  "error.provider.codexSafetyBlockedChannelAdvice":
+    "O {provider} bloqueou esta mensagem por causa das regras de segurança dele: {reason} Envie sua solicitação de novo com outras palavras. Se o {provider} continuar bloqueando, inicie uma nova conversa nas configurações do canal.",
+  "error.provider.codexSafetyBlockedLinkedChatAdvice":
+    "O {provider} bloqueou esta mensagem por causa das regras de segurança dele: {reason} Envie sua solicitação de novo com outras palavras. Se o {provider} continuar bloqueando, escolha outro provedor para o agente.",
   "error.provider.codexSafetyBlocked":
     "O {provider} bloqueou esta mensagem por causa das regras de segurança dele: {reason} O agente não vê mais esta mensagem, então ela não impede suas próximas mensagens. Envie sua solicitação de novo com outras palavras.",
   "error.provider.codexSafetyBlockedKept":
@@ -761,6 +773,8 @@ export const messages = {
     "A conta do {provider} da chave de API salva não tem saldo. Adicione crédito à conta e tente novamente.",
   "error.provider.keyProviderLowCredit":
     "A conta do {provider} da chave de API salva não tem crédito suficiente para uma resposta deste modelo. Adicione crédito à conta ou selecione outro modelo e tente novamente.",
+  "error.provider.modelServiceFailure":
+    "O serviço do {provider} está ocupado ou com um erro. Tente novamente em alguns minutos ou escolha outro modelo.",
   "error.provider.modelServiceRefused":
     "O serviço do modelo recusou a solicitação. Escolha outro modelo ou verifique seu acesso a este modelo no serviço.",
   "error.provider.modelServiceRefusedReason":

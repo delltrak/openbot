@@ -70,6 +70,10 @@ export const messages = {
   "email.filter.remove": "นำตัวกรอง {name} ออก",
   "email.filter.fromName": "จาก {name}",
   "email.filter.showAnyone": "แสดงอีเมลจากทุกคน",
+  "email.filter.anyTag": "ทุกแท็ก",
+  "email.sort.label": "เรียงตาม",
+  "email.sort.date": "วันที่",
+  "email.sort.tags": "แท็ก",
 
   "email.senders.label": "ผู้ส่งที่อีเมลไปที่ {folder}",
   "email.senders.add": "เพิ่มผู้ส่ง",
@@ -101,6 +105,8 @@ export const messages = {
   "email.thread.attachments": "ไฟล์แนบ",
   "email.attachment.save": "บันทึก {name}",
   "email.thread.truncated": "ข้อความนี้ยาวเกินกว่าจะแสดงทั้งหมดได้",
+  "email.thread.draftNotEditable":
+    "คุณแก้ไขฉบับร่างนี้ที่นี่ไม่ได้ เพราะมีการจัดรูปแบบหรือไฟล์แนบ หรือยาวเกินไป โปรดแก้ไขในแอปอีเมลที่คุณใช้เขียน",
   "email.thread.content": "เนื้อหาข้อความ",
   "email.thread.showPictures": "แสดงรูปภาพ",
   "email.thread.loading": "กำลังโหลดเธรด",

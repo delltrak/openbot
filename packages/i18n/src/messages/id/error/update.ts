@@ -24,8 +24,12 @@ export const messages = {
   "error.update.checkOffline": "Gagal menghubungi layanan pembaruan. Periksa koneksi internet Anda, lalu coba lagi.",
   "error.update.checkUnavailable":
     "Layanan pembaruan tidak merespons. OpenBot akan mencoba lagi secara otomatis dalam beberapa menit.",
+  "error.update.checkUnavailableLater":
+    "Layanan pembaruan tidak merespons. OpenBot akan mencoba lagi secara otomatis dalam waktu sekitar satu jam.",
   "error.update.checkNoRelease":
     "Tidak ditemukan pembaruan yang dipublikasikan untuk platform ini. OpenBot akan mencoba lagi secara otomatis dalam beberapa menit.",
+  "error.update.checkNoReleaseLater":
+    "Tidak ditemukan pembaruan yang dipublikasikan untuk platform ini. OpenBot akan mencoba lagi secara otomatis dalam waktu sekitar satu jam.",
   "error.update.managedByNix": "Nix menginstal pembaruan untuk salinan OpenBot ini. Perbarui dengan Nix.",
   "error.update.managedByHost":
     "Host menginstal pembaruan di Mac ini. Pembaruan tetap siap hingga host menjalankan pemeliharaan.",

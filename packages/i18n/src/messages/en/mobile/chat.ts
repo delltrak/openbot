@@ -258,6 +258,8 @@ export const messages = defineMessages("mobile.chat", {
   "mobile.chat.attachment.nameTooLong": "Choose a file with a shorter name.",
   "mobile.chat.attachment.damaged": "The attachment is damaged. Select it again.",
   "mobile.chat.attachment.tooLarge": "{name} is larger than {limit}.",
+  "mobile.chat.attachment.totalTooLarge":
+    "The files in one message can have {limit} in total on this phone. Send the other files in a new message.",
   "mobile.chat.attachment.cameraPermission": "Allow camera access in Settings to take a photo.",
   "mobile.chat.attachment.cameraUnavailable": "This device has no camera.",
   "mobile.chat.attachment.photoNotLoaded":
@@ -588,7 +590,14 @@ export const messages = defineMessages("mobile.chat", {
   "mobile.chat.outbox.waitingForFailed": "Waits for the message that was not sent",
   "mobile.chat.outbox.retryHeld": "Retry the message that was not sent",
   "mobile.chat.outbox.failed": "Not sent",
+  "mobile.chat.outbox.expired": "This message waited for more than 24 hours. Send it now?",
+  "mobile.chat.outbox.sendNow": "Send now",
   "mobile.chat.outbox.cancelSend": "Don't send",
+  "mobile.chat.outbox.cancelTitle": "Don't send this message?",
+  "mobile.chat.outbox.cancelBody":
+    "This deletes the message and its files from this phone. Messages that wait for it can then be sent.",
+  "mobile.chat.outbox.cancelUnconfirmedBody":
+    "The server may already have this message. This only removes it from this phone. Messages that wait for it can then be sent.",
   "mobile.chat.outbox.menuHint": "Shows the options for this message.",
   "mobile.chat.outbox.unconfirmed":
     "Not confirmed. Check the chat, then touch and hold the message to edit or cancel it.",
@@ -603,6 +612,7 @@ export const messages = defineMessages("mobile.chat", {
   "mobile.chat.reply.to": "Reply to: {text}",
   "mobile.chat.reply.attachment": "Attachment",
   "mobile.chat.reply.unavailable": "Message unavailable",
+  "mobile.chat.reply.showOriginal": "Show the original message",
   "mobile.chat.reply.stillWorking": "Still working on this",
   "mobile.chat.question.inputRequired": "Input required. {question}",
   "mobile.chat.activity.waitingForAnswer": "Waiting for your answer",
@@ -655,6 +665,12 @@ export const messages = defineMessages("mobile.chat", {
     one: "{provider} has sent no update for {count} minute.",
     other: "{provider} has sent no update for {count} minutes.",
   },
+  "mobile.chat.noAnswerTitle": "No answer yet",
+  "mobile.chat.noAnswerRetry":
+    "{provider} sent nothing for some minutes. Retry stops this turn and sends your message again.",
+  "mobile.chat.noAnswerWorked":
+    "{provider} sent nothing for some minutes. Retry is not possible because the agent may have already done some work. Wait, or stop it.",
+  "mobile.chat.noAnswerStop": "Stop",
   "mobile.chat.thinking.titleLive": "Thinking",
   "mobile.chat.thinking.titleDone": "Thought for {duration}",
   "mobile.chat.thinking.summary": "Thought for {duration} · {steps}",

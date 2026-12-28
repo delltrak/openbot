@@ -12,7 +12,10 @@ import {
   agentEventAgentId,
   agentEventRequestThread,
   agentNotificationLevel,
+  notificationForAgentEvent,
+  notificationForRequestReminder,
   notificationRequestKey,
+  notificationsShareChat,
   settledRequestKeys,
   teammateTurnCompleted,
 } from "@openbot/team-client/agent-notifications";
@@ -22,7 +25,9 @@ import {
   notificationRulesAllow,
   notificationRulesAllowMutableKind,
   notificationTargetForAgentEvent,
+  notificationTargetMuted,
 } from "@openbot/team-client/notification-rules";
+import type { RequestReminder } from "@openbot/team-client/request-reminders";
 import type { TextValue } from "@openbot/ui/text";
 import { createSignal, onCleanup, untrack } from "solid-js";
 import { startActionSounds } from "../../action-sounds";
@@ -36,14 +41,20 @@ import {
   showWebAgentNotification,
   showWebChannelNotifications,
   showWebFollowUpNotification,
+  showWebRequestReminder,
   watchWebTabFocus,
   withdrawSettledWebAgentNotifications,
   withdrawWebAgentNotification,
 } from "./web-notifications";
+import { createWebRequestReminders } from "./web-request-reminders";
 
 const RULES_CACHE_MS = 30_000;
 
 export function createWebNotificationRouting(options: {
+  accountId: string;
+  hostOnline: (hostId: string) => boolean;
+  hostHeld: (hostId: string) => boolean;
+  agentsOf: (hostId: string) => Promise<ClientAgentSummary[]>;
   workspace: Pick<WebWorkspace, "state" | "onHostEvent" | "onHostNotice">;
   notifications: ReturnType<typeof createWebServerNotifications>;
   t: TextValue["t"];
@@ -81,6 +92,13 @@ export function createWebNotificationRouting(options: {
   }
   const openHostAgents = () => [...workspace.state.agents, ...workspace.state.studioProjects];
   const waitingRequests = new Set<string>();
+  const reminders = createWebRequestReminders({
+    accountId: options.accountId,
+    hostOnline: options.hostOnline,
+    hostHeld: options.hostHeld,
+    deliver: (reminder) => void remind(reminder),
+  });
+  onCleanup(() => reminders.dispose());
   const savedRules = new Map<string, NotificationRules>();
   const rulesApplied = new Map<string, number>();
   const rulesReadAt = new Map<string, number>();
@@ -146,10 +164,12 @@ export function createWebNotificationRouting(options: {
   function notify(hostId: string, event: AgentEvent, agents: ClientAgentSummary[]): void {
     if (event.type === "agent-access-changed") return;
     if (event.type === "runtime-snapshot") {
+      reminders.synced(hostId, event.snapshot);
       for (const key of settledRequestKeys(hostId, event.snapshot, waitingRequests)) waitingRequests.delete(key);
       withdrawSettledWebAgentNotifications(hostId, event.snapshot);
       return;
     }
+    reminders.observe(hostId, event);
     withdrawWebAgentNotification(hostId, event);
     const requestKey = notificationRequestKey(hostId, event);
     if (event.type === "agent-input-resolved" || event.type === "browser-takeover-resolved") {
@@ -206,6 +226,51 @@ export function createWebNotificationRouting(options: {
       const allowed = rulesDecision(hostId, rules, event, agentId, hidden);
       if (allowed === null) show(hostId, event, agents, agentNotificationLevel(current.level, levels, agentId, hidden));
       else if (allowed) show(hostId, event, agents, "all");
+    });
+  }
+  async function remind(reminder: RequestReminder): Promise<void> {
+    const hostId = reminder.serverId;
+    for (const { key } of reminder.requests) waitingRequests.add(key);
+    const [levels, rules, agents] = await Promise.all([
+      levelsOf(hostId),
+      rulesOf(hostId, true),
+      options.agentsOf(hostId),
+    ]);
+    const requests = reminder.requests.filter(({ key }) => waitingRequests.delete(key));
+    const current = untrack(() => notifications.state(hostId));
+    if (current.muted) return;
+    const hiddenIds = untrack(() => options.hiddenAgentIds(hostId));
+    const allowed = requests.flatMap(({ key, request }) => {
+      if (request.type === "provider-sign-in-wait") return [];
+      const agentId = agentEventAgentId(request);
+      if (agentId === null) return [];
+      const threadId = agentEventRequestThread(request);
+      const channel = threadId === null ? null : options.channelForThread(hostId, threadId);
+      if (rules && notificationTargetMuted(rules, { agentId, channelId: channel?.id ?? null }, Date.now())) return [];
+      const hidden = hiddenIds.has(agentId);
+      const byRules = rulesDecision(hostId, rules, request, agentId, hidden);
+      if (byRules === false) return [];
+      const level = byRules ? "all" : agentNotificationLevel(current.level, levels, agentId, hidden);
+      const content = notificationForAgentEvent(request, agents, options.t, level, null, channel);
+      return content ? [{ key, content, channel }] : [];
+    });
+    const [oldest] = allowed;
+    const content = notificationForRequestReminder(
+      allowed.map((request) => request.content),
+      agents,
+      options.t,
+    );
+    if (!oldest || !content) return;
+    const channelId = content.channelId && (oldest.channel?.sideThreadId ?? content.channelId);
+    const oneChat = notificationsShareChat(allowed.map((request) => request.content));
+    const ownThreadId = agents.find((agent) => agent.id === content.agentId)?.threadId ?? null;
+    const agentChat = ownThreadId === null || ownThreadId === content.threadId ? { agentId: content.agentId } : null;
+    showWebRequestReminder({
+      hostId,
+      keys: allowed.map(({ key }) => key),
+      content,
+      chat: !oneChat ? null : channelId ? { channelId } : agentChat,
+      onOpen: () => (channelId ? options.onOpenChannel(hostId, channelId) : options.onOpen(hostId, content.agentId)),
     });
   }
   function show(hostId: string, event: AgentEvent, agents: ClientAgentSummary[], level: ServerNotificationLevel) {

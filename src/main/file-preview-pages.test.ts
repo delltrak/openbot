@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PAGE_FILE_LIMIT } from "@openbot/contracts/chat-visual";
+import { chatVisualStandaloneUrl } from "@openbot/contracts/chat-visual";
+import { PAGE_FILE_LIMIT } from "@openbot/contracts/input-limits";
 import { afterEach, describe, expect, it } from "vitest";
 import { FilePreviewPages } from "./file-preview-pages";
 
@@ -44,6 +45,19 @@ describe("workspace preview protocol", () => {
     for (const url of blocked) {
       expect((await fetchPage(url)).status, url.href).toEqual(404);
     }
+  });
+
+  it("shows an app with its own style at the standalone address, and refuses each other query", async () => {
+    const { publish, fetchPage } = previewFixture();
+    const document = publish();
+    const result = await fetchPage(new URL(chatVisualStandaloneUrl(document.href)));
+    expect(result.status).toBe(200);
+    expect(result.headers.get("content-security-policy")).toBe("sandbox allow-scripts allow-forms");
+    const page = await result.text();
+    expect(page).toContain("showPreview()");
+    expect(page).not.toContain('<style id="openbot-visual-base"');
+    for (const query of ["?standalone=2", "?standalone=1&path=/private.html", "?standalone="])
+      expect((await fetchPage(new URL(query, document))).status, query).toBe(404);
   });
 
   it("applies both the HTML size limit and the media type check before reserving space", async () => {

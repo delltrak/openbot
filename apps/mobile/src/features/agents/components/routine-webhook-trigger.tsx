@@ -93,6 +93,26 @@ function IconAction({
   );
 }
 
+function SecretAction({
+  label,
+  icon,
+  disabled,
+  onPress,
+}: {
+  label: string;
+  icon: ReactNode;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <SettingsRow disclosure={false} disabled={disabled} leading={icon} onPress={onPress}>
+      <Typography.Paragraph type="body-sm" className="text-accent">
+        {label}
+      </Typography.Paragraph>
+    </SettingsRow>
+  );
+}
+
 export function RoutineWebhookTrigger({
   header,
   url,
@@ -125,6 +145,8 @@ export function RoutineWebhookTrigger({
   const { t } = useText();
   const { copied, copy } = useCopy();
   const muted = String(useCSSVariable("--openbot-text-grouped-secondary"));
+  const accent = String(useCSSVariable("--openbot-accent"));
+  const secretBusy = disabled || rotatePending || agentSecret?.pending === true;
   const [eventsOpen, setEventsOpen] = useState(false);
   const update = (id: string, change: Partial<FilterDraft>) =>
     onFiltersChange(filters.map((item) => (item.id === id ? { ...item, ...change } : item)));
@@ -175,51 +197,14 @@ export function RoutineWebhookTrigger({
           label={t("mobile.agent.webhook.secret")}
           action={
             secret ? (
-              <IconAction
-                label={t(copied === "secret" ? "common.copied" : "mobile.agent.webhook.copySecret")}
+              <Button
+                variant="secondary"
+                size="sm"
+                accessibilityLabel={t(copied === "secret" ? "common.copied" : "mobile.agent.webhook.copySecret")}
                 onPress={() => copy("secret", secret)}
               >
-                {copyIcon("secret")}
-              </IconAction>
-            ) : onRotate || agentSecret ? (
-              <View className="flex-row">
-                {agentSecret ? (
-                  <IconAction
-                    label={t("mobile.agent.webhook.giveToAgent", { name: agentSecret.agentName })}
-                    disabled={disabled || rotatePending || agentSecret.pending}
-                    onPress={() =>
-                      showConfirmSheet(
-                        t("mobile.agent.webhook.giveTitle", { name: agentSecret.agentName }),
-                        t("mobile.agent.webhook.giveBody", { name: agentSecret.agentName }),
-                        [
-                          { text: t("common.cancel"), style: "cancel" },
-                          {
-                            text: t("mobile.agent.webhook.giveConfirm"),
-                            style: "destructive",
-                            onPress: agentSecret.give,
-                          },
-                        ],
-                      )
-                    }
-                  >
-                    <Bot size={18} color={muted} />
-                  </IconAction>
-                ) : null}
-                {onRotate ? (
-                  <IconAction
-                    label={t("mobile.agent.webhook.rotate")}
-                    disabled={disabled || rotatePending || agentSecret?.pending === true}
-                    onPress={() =>
-                      showConfirmSheet(t("mobile.agent.webhook.rotateTitle"), t("mobile.agent.webhook.rotateBody"), [
-                        { text: t("common.cancel"), style: "cancel" },
-                        { text: t("mobile.agent.webhook.rotateConfirm"), style: "destructive", onPress: onRotate },
-                      ])
-                    }
-                  >
-                    <RefreshCw size={18} color={muted} />
-                  </IconAction>
-                ) : null}
-              </View>
+                <Button.Label>{t(copied === "secret" ? "common.copied" : "common.copy")}</Button.Label>
+              </Button>
             ) : null
           }
         >
@@ -237,6 +222,36 @@ export function RoutineWebhookTrigger({
             </Typography.Paragraph>
           )}
         </ValueRow>
+      ) : null}
+      {saved && !secret && onRotate ? (
+        <SecretAction
+          label={t("mobile.agent.webhook.newSecret")}
+          icon={<RefreshCw size={18} color={accent} />}
+          disabled={secretBusy}
+          onPress={() =>
+            showConfirmSheet(t("mobile.agent.webhook.rotateTitle"), t("mobile.agent.webhook.rotateBody"), [
+              { text: t("common.cancel"), style: "cancel" },
+              { text: t("mobile.agent.webhook.rotateConfirm"), style: "destructive", onPress: onRotate },
+            ])
+          }
+        />
+      ) : null}
+      {saved && !secret && agentSecret ? (
+        <SecretAction
+          label={t("mobile.agent.webhook.giveToAgent", { name: agentSecret.agentName })}
+          icon={<Bot size={18} color={accent} />}
+          disabled={secretBusy}
+          onPress={() =>
+            showConfirmSheet(
+              t("mobile.agent.webhook.giveTitle", { name: agentSecret.agentName }),
+              t("mobile.agent.webhook.giveBody", { name: agentSecret.agentName }),
+              [
+                { text: t("common.cancel"), style: "cancel" },
+                { text: t("mobile.agent.webhook.giveConfirm"), style: "destructive", onPress: agentSecret.give },
+              ],
+            )
+          }
+        />
       ) : null}
       {secretUrl ? (
         <>

@@ -125,6 +125,13 @@ export const messages = {
   "settings.keepAwake.title": "إبقاء هذا الحاسوب في وضع التشغيل",
   "settings.keepAwake.description":
     "تعمل المهام الدورية في موعدها ما دام الحاسوب متصلًا بالكهرباء. يمكن أن تنطفئ الشاشة مع ذلك.",
+  "settings.keepAwakeOffer.title": "هل تريد إبقاء هذا الحاسوب في وضع التشغيل أثناء توصيله بالكهرباء؟",
+  "settings.keepAwakeOffer.body":
+    "لا يمكن لهاتفك وللأعضاء الوصول إلى وكلائك إلا عندما يكون هذا الحاسوب في وضع التشغيل. ما زال بإمكان الشاشة أن تنطفئ. وعند استخدام البطارية أو إغلاق الغطاء، قد يدخل الحاسوب في وضع السكون.",
+  "settings.keepAwakeOffer.accept": "إبقاؤه مشغّلًا",
+  "settings.keepAwakeOffer.decline": "لا، شكرًا",
+  "settings.keepAwakeOffer.accepted":
+    "يبقى هذا الحاسوب في وضع التشغيل أثناء توصيله بالكهرباء. يمكنك تغيير ذلك في الإعدادات > سلوك التطبيق.",
   "settings.keepAwakeOnBattery.title": "على البطارية أيضًا",
   "settings.keepAwakeOnBattery.description": "إبقاء الحاسوب في وضع التشغيل على البطارية أيضًا. تنفد البطارية أسرع.",
   "settings.restoreWorkspace.title": "استعادة آخر مساحة عمل عند التشغيل",
@@ -453,6 +460,9 @@ export const messages = {
     "عرض شعار OpenBot والتحية عند عدم وجود حالة نشطة. على شاشة ذات نتوء، حرّك المؤشر إلى النتوء لرؤيتهما.",
   "settings.notch.displays.title": "العرض على شاشات إضافية",
   "settings.notch.displays.description": "عرض Dynamic Island على الشاشات الخارجية المتصلة.",
+  "settings.notch.position.title": "الموضع",
+  "settings.notch.position.description": "اسحب الجزيرة إلى أي مكان على الشاشة.",
+  "settings.notch.position.reset": "إعادة تعيين",
   "settings.notch.haptics.title": "الاستجابة اللمسية",
   "settings.notch.haptics.description": "استخدام لوحة التتبع Force Touch لتأكيد التفاعلات مع Dynamic Island.",
   "settings.notch.servers.title": "الخوادم",
@@ -847,7 +857,7 @@ export const messages = {
   "settings.updates.actionFailed": "تعذّر تحديث OpenBot.",
   "settings.updates.autoInstall.title": "تثبيت التحديثات تلقائيًا",
   "settings.updates.autoInstall.description":
-    "يعيد OpenBot التشغيل إلى تحديث منزَّل عندما يكون الوكلاء في وضع الخمول. يُقطع اتصال أعضاء خوادمك لوقت قصير.",
+    "يعيد OpenBot التشغيل إلى تحديث منزَّل عندما تكون بعيدًا عن الكمبيوتر ويكون الوكلاء في وضع الخمول. ينتظر ما دام هناك نص غير محفوظ، ولا يطلب كلمة مرور أبدًا. يُقطع اتصال أعضاء خوادمك لوقت قصير.",
   "settings.updates.idleRestart.title": "إعادة تشغيل OpenBot",
   "settings.updates.idleRestart.relaunchDescription":
     "يعيد OpenBot التشغيل عندما لا يعمل أي وكيل. تستمر المهام الدورية في العمل حتى ذلك الحين.",
@@ -1174,7 +1184,8 @@ export const messages = {
   "settings.voice.languages.description":
     "تظهر النماذج التي تعرف هذه اللغات جيدًا أولًا، كمقترحة. ويتوقع صوت Codex المباشر أيضًا سماع هذه اللغات.",
   "settings.voice.languages.edit": "تعديل اللغات المفضلة",
-  "settings.voice.languages.dialogDescription": "يقترح OpenBot نماذج الكلام التي تعرف هذه اللغات أفضل من غيرها.",
+  "settings.voice.languages.dialogDescription":
+    "يقترح OpenBot نماذج الكلام التي تعرف هذه اللغات أفضل من غيرها. ويتوقع صوت Codex المباشر أيضًا سماع هذه اللغات.",
   "settings.voice.languages.search": "ابحث عن لغات",
   "settings.voice.languages.chosen": "لغاتك",
   "settings.voice.languages.all": "كل اللغات",

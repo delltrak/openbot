@@ -536,6 +536,8 @@ export const messages = {
   "workflow.canvas.label": "קנבס תהליך העבודה: {name}",
   "workflow.canvas.untitled": "תהליך עבודה ללא שם",
   "workflow.canvas.opening": "פותח את תהליך העבודה…",
+  "workflow.canvas.failed.title": "לא ניתן לפתוח את תהליך העבודה הזה",
+  "workflow.canvas.failed.open": "פתיחת {name}",
   "workflow.canvas.updating": "מתעדכן…",
   "workflow.canvas.copyOf": "עותק של {name}",
   "workflow.canvas.step": "שלב",
@@ -786,6 +788,9 @@ export const messages = {
   "workflow.builder.change.removed": "הוסר",
   "workflow.builder.change.linked": "חובר",
   "workflow.page.failed": "OpenBot לא הצליח לבצע את הפעולה. יש לנסות שוב.",
-  "workflow.page.needsNewerApp": "בתהליך העבודה הזה יש שלבים מ-OpenBot חדש יותר. יש לעדכן את OpenBot כדי לשנות אותו.",
+  "workflow.page.needsNewerApp":
+    "בתהליך העבודה הזה יש שלבים מ-OpenBot חדש יותר. יש לעדכן את אפליקציית OpenBot במחשב הזה כדי לשנות אותו.",
+  "workflow.page.needsReload":
+    "בתהליך העבודה הזה יש שלבים מ-OpenBot חדש יותר. יש לטעון מחדש את הדף הזה כדי לשנות אותו.",
   "workflow.page.manageOnly": "כדי לשנות את תהליך העבודה הזה, נדרשת ההרשאה ״Can manage״ בכל אחד מהסוכנים שלו.",
 } as const satisfies PartialTranslation<typeof source>;

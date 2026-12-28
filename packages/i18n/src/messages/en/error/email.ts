@@ -4,6 +4,8 @@ export const messages = defineMessages("error.email", {
   "error.email.serverTooOld": "This server does not support Email. Update OpenBot on the computer that runs it.",
   "error.email.tooLargeToSend": "This email is too large to send to this client.",
   "error.email.auth": "The mail server does not accept this user name and password.",
+  "error.email.imapOff":
+    "IMAP is off for this mailbox, so OpenBot cannot read it. Turn on IMAP in your mail provider's settings, or check that your mail plan includes it.",
   "error.email.appPassword":
     "This provider needs an app password, not your normal password. Make an app password in your account settings and use it here.",
   "error.email.appPasswordRefused":

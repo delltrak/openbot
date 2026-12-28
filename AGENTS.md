@@ -49,7 +49,16 @@ and state which default you set aside. Do not argue by citing this file.
   of an agent in the chat masks the values of its app servers (setting, header and address query
   values) only as whole tokens, not inside a word, an email address or a domain (`wholeTokenMask`).
   Logs, exports and the other send paths still mask them everywhere. Decided by the developer on
-  2026-12-16.
+  2026-12-16. A saved value of fewer than 4 characters is not masked on any path, because it hides
+  ordinary numbers and words (`MIN_SHORT_SECRET_LENGTH`). The rules for labeled passwords and key
+  formats still apply to it. Decided by the developer on 2026-12-28. The password of a Vault login is
+  masked only after OpenBot fills it, or types it in a page and saves it, until the app stops
+  (`VaultService`). The checks before an agent or a game is published still find the password of every
+  saved login (`containsSecret`, `containsPostSecret`). Vault API keys, card numbers and two-step keys
+  are masked from the start. A saved value of 4 to 7 digits, with no other characters, is masked only
+  next to a label such as `PIN` or `password` (`NUMBER_LABEL`), on all paths. The publish checks find it
+  without a label, and a filled one-time code is masked without a label. Decided by the developer on
+  2026-12-28.
 - **Keep PolyForm Noncommercial 1.0.0.** Do not add incompatible dependencies or relicense files.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md#security-sensitive-changes) when a change touches the trust
@@ -101,6 +110,19 @@ adding a module or moving ownership between workspaces.
   joined server (`src/main/remote-picture-cache.ts`,
   `src/renderer/src/features/web-client/web-agent-pictures.ts`), so the saved workspace shows the agent
   pictures while the host is offline. Sign-out, server removal and the end of access delete it.
+  It also keeps the messages that wait for an offline server or a lost connection, with their text and
+  the names and IDs of their attachments
+  (`src/renderer/src/features/conversation/stores/pending-send-storage.ts`), and the last time that each
+  joined server was online (`src/renderer/src/features/servers/server-last-online.ts`). A message is
+  deleted when it is sent, edited or removed. Sign-out, server removal and the sign-in of another account
+  delete the messages, but the desktop app keeps the messages of each saved account
+  (`src/main/saved-accounts.ts`); sign-out deletes the times. When the session of the desktop app
+  expires, the messages stay until the same account signs in again. Decided by the developer on 2026-12-24.
+  It also keeps the state of the first-morning offer (`openbot:first-morning`,
+  `src/renderer/src/features/first-morning/first-morning-store.ts`): the account, server, agent and
+  routine IDs, the times and, until the user answers, the text of the task. An offer older than 7 days and
+  a routine accepted more than 14 days ago are deleted at the next start. Sign-out and server removal
+  delete it too.
   It also keeps one drawing of the last OpenBot window for the start animation
   (`src/renderer/src/features/window/startup-window-store.ts`): positions and sizes, the server ID and
   small agent and server pictures, with no text. Sign-out and server removal delete it.
@@ -142,6 +164,11 @@ adding a module or moving ownership between workspaces.
   through in transit only, and keeps only the wallet ID, its owner and its creation time in D1. It
   also keeps the request ID of each wallet action with its owner and time for 30 days, and a
   reservation for each wallet that is being made for 5 minutes.
+  Exception: an App Studio app that the user shares by link can have live data in the Durable Objects
+  of the site router (`apps/site-router/src/live-site.ts`, `live-room.ts`): shared values, scores,
+  game rooms, and survey answers that the page encrypts for the host. The host collects the answers
+  and Cloudflare then deletes them. **Stop sharing** and the end of the link delete the live data.
+  Decided by the developer on 2026-12-28.
 - The user's SQLite database is the source of truth, not a remote cache.
 - Agents keep their workspace, thread, and identity across provider switches and restarts.
   Do not reset an agent to simplify state.

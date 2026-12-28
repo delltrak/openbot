@@ -207,6 +207,13 @@ const scrollFields = {
   timeoutMs: timeout,
 };
 const selectOptionFields = { ...hoverFields, values: z.array(z.string().max(1_000)).min(1).max(100) };
+const fillDateFields = {
+  ...hoverFields,
+  date: requiredString(32),
+  format: requiredString(64).optional(),
+  commit: z.enum(["none", "keyboard"]).optional(),
+  blur: z.enum(["none", "tab", "blur"]).optional(),
+};
 const setCheckedFields = { ...hoverFields, checked: z.boolean() };
 const waitForFields = {
   target: browserTargetSchema.optional(),
@@ -242,6 +249,7 @@ const browserStepSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("hover"), ...hoverFields }),
   z.strictObject({ action: z.literal("scroll"), ...scrollFields }),
   z.strictObject({ action: z.literal("select_option"), ...selectOptionFields }),
+  z.strictObject({ action: z.literal("fill_date"), ...fillDateFields }),
   z.strictObject({ action: z.literal("set_checked"), ...setCheckedFields }),
   z.strictObject({ action: z.literal("wait_for"), ...waitForFields }),
   z.strictObject({ action: z.literal("evaluate"), ...evaluateFields }),
@@ -286,13 +294,13 @@ export const BROWSER_TOOL_DEFINITIONS = [
   }),
   browserTool({
     name: "submit_secret",
-    description: `Fill a saved password or authenticator code with loginId from list_logins. Otherwise request secure input. Use otp for email or SMS. Select a method first and check a fresh snapshot. Never pass a secret. The user authorizes one submission to the shown origin. Use takeover for unclear methods or (without loginId) code lengths, recovery or nonnumeric codes, ${passkeysRefused ? "or " : "passkeys or "}bank approval. Use fill_card for cards.`,
+    description: `Fill a saved password or authenticator code with loginId from list_logins. Otherwise request secure input. Use otp for email or SMS. Select a method first and check a fresh snapshot. Never pass a secret. The user authorizes one submission to the shown origin. Use takeover for unclear methods or (without loginId) code lengths, recovery or symbol codes, ${passkeysRefused ? "or " : "passkeys or "}bank approval. Use fill_card for cards.`,
     shape: {
       tabId,
       method: z
         .enum(["password", "otp", "authenticator"])
         .describe(
-          "Selects the card: password for an account password; otp for a numeric email/SMS code; authenticator for a numeric authenticator-app code. Generic 2FA labels or masked inputs do not establish the method.",
+          "Selects the card: password for an account password; otp for an email/SMS code; authenticator for a numeric authenticator-app code. Generic 2FA labels or masked inputs do not establish the method.",
         ),
       targets: z
         .array(browserTargetSchema)
@@ -532,7 +540,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
   }),
   browserTool({
     name: "select_option",
-    description: `Select one or more native select options by value or label. ${ACTION_RESULT}`,
+    description: `Select options on native or ARIA selects by value or label. ${ACTION_RESULT}`,
     shape: { tabId, ...selectOptionFields, snapshot: actionSnapshot },
   }),
   browserTool({
@@ -574,7 +582,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
   browserTool({
     name: "set_environment",
     description:
-      "Set a memory-bounded viewport, color scheme, and reduced-motion emulation without changing browser identity or user agent.",
+      "Set the viewport, color scheme, and reduced motion; the user agent stays. reducedMotion false or system follows the OS.",
     shape: {
       tabId,
       preset: z.enum(["fill", "desktop", "tablet", "mobile", "custom"]).optional(),
@@ -582,7 +590,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
       height: z.number().int().min(240).max(INPUT_LIMITS.browserDimension).optional(),
       deviceScaleFactor: z.number().min(0.5).max(4).optional(),
       colorScheme: z.enum(["light", "dark", "system"]).optional(),
-      reducedMotion: z.boolean().optional(),
+      reducedMotion: z.union([z.boolean(), z.enum(["reduce", "no-preference", "system"])]).optional(),
     },
   }),
   browserTool({
@@ -614,7 +622,7 @@ export const BROWSER_TOOL_DEFINITIONS = [
   browserTool({
     name: "run_script",
     description:
-      "Run a short JavaScript program that drives one tab in one call and returns a final snapshot. Use it for a known sequence, such as typing a search, pressing Enter, and waiting for results, or a loop, such as paging. It runs in a sandbox, not in the page, with no network, files, require, or process. It can await these helpers: navigate(url), click(target, options?), type(target, text, options?), press(key, target?), hover(target), scroll(deltaY, target?), selectOption(target, values), setChecked(target, checked), waitFor(text, condition, or page function), sleep(ms), evaluate(expression or function) (runs in the page; returns JSON), snapshot(), and step({ action, ...fields }) with action as a helper in snake_case. A target is a CSS selector string, role(role, name?), text(text), or a target object; .nth(i), from 0, picks one of several matches, as in text('Delete').nth(1). A failed helper throws; try/catch works. Steps before a failure stay done. log(...values) adds to a short log. Return a JSON value. At most 200 steps and timeoutMs (default 60 s) per call.",
+      "Run a short JavaScript program that drives one tab in one call and returns a final snapshot. Use it for a known sequence or a loop, such as paging. It runs in a sandbox, not the page, with no network, files, require, or process. Await helpers: navigate(url), click(target, options?), type(target, text, options?), press(key, target?), hover(target), scroll(deltaY, target?), selectOption(target, values), fillDate(target, isoDate, format?, options?), setChecked(target, checked), waitFor(text, condition, or page function), sleep(ms), evaluate(expression or function) (in the page; returns JSON), snapshot(), declareCommits(names, settings?), enteringCommit(name), notCommitted(name), confirmCommit(kind?), saveAndReadBack({ save, read, wanted, freeText? }), and step({ action, ...fields }). A target is CSS, role(role, name?), text(text), or an object; .nth(i) picks one match. Failed helpers throw; earlier steps stay done. When possibleCommit is true, read the page back before retrying. log(...values) logs; return JSON. At most 200 steps and timeoutMs (default 60 s).",
     shape: {
       tabId,
       script: requiredString(BROWSER_SCRIPT_MAX_CHARS).describe(

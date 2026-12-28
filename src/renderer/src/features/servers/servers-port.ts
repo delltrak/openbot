@@ -9,6 +9,7 @@ export interface ServersPort {
     | "listHiddenAgents"
     | "listAgentNotificationLevels"
     | "listModels"
+    | "onScopedEvent"
   >;
   auth: Pick<OpenBotDesktopApi["auth"], "onEvent">;
   browser: Pick<OpenBotDesktopApi["browser"], "setVisible">;
@@ -42,6 +43,7 @@ export interface ServersPort {
   >;
   servers: Pick<
     OpenBotDesktopApi["servers"],
+    | "accountServerIds"
     | "getPresenceFor"
     | "join"
     | "list"

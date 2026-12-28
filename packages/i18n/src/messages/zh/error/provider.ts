@@ -256,6 +256,8 @@ export const messages = {
     "端点“{provider}”需要 API 密钥。请在“服务器设置 → 服务商”中添加密钥，然后重试。",
   "error.provider.customEndpointEffortRefused":
     "端点“{provider}”拒绝了此模型的推理强度。请在“服务器设置 → 服务商”中编辑“{provider}”。在“推理强度”中只保留此模型接受的强度，或选择“不推理”。然后重试。",
+  "error.provider.customEndpointThinkingLimit":
+    "此模型的思考需要高于 {tokens} 个 token 的输出上限。请在“服务器设置 → 服务商”中编辑“{provider}”，为此模型设置上下文窗口和更大的最大输出。也可以选择更低的强度或其他模型。",
   "error.provider.customEndpointEffortNeeded":
     "此模型需要以下推理强度之一：{levels}。请在“服务器设置 → 服务商”中编辑“{provider}”。在“推理强度”中只选择这些强度。然后重试。",
   "error.provider.customEndpointNotFound":
@@ -309,6 +311,8 @@ export const messages = {
     "模型服务商的套餐每分钟只接受 {limit} 个 token。此消息需要 {requested} 个 token，因为它还包含智能体的指令和工具。等待或缩短消息都无法解决。请改用其他模型，或在服务商账号中选择更大的套餐。",
   "error.provider.opencodeFreeLimit":
     "OpenCode 免费模型已达到使用上限。所有免费模型共用这一上限。要继续，请在 OpenCode 设置中粘贴 OpenCode Go 密钥，或选择其他提供商的模型。",
+  "error.provider.opencodeFreeLimitWithGo":
+    "OpenCode 免费模型已达到使用上限。所有免费模型共用这一上限。你的工作区已有 OpenCode Go。要继续，请选择 OpenCode Go 模型或其他提供商的模型。",
   "error.provider.opencodeFreeLimitResetMinutes": {
     one: "OpenCode 免费模型已达到使用上限。所有免费模型共用这一上限，且该上限不与任何账户绑定。约 {count} 分钟后重置。要立即继续，请在 OpenCode 设置中粘贴 OpenCode Go 密钥，或选择其他提供商的模型。",
     other:
@@ -327,6 +331,8 @@ export const messages = {
   "error.provider.opencodeIncompleteReply": "模型的回复中断了或无效。请重新发送消息，或改用其他模型。\n{detail}",
   "error.provider.opencodeOutputLimit":
     "模型的回复三次超出了输出上限，因此本轮已停止。请选择更低的强度或其他模型，然后重新发送消息。",
+  "error.provider.opencodeThinkingLimit":
+    "此模型的思考需要高于 {tokens} 个 token 的输出上限。请选择更低的强度或其他模型，或在 OpenCode 配置中为此模型设置更大的输出上限。然后重试。",
   "error.provider.opencodeOutputLimitEndpoint":
     "模型的回复三次超出了输出上限，因此本轮已停止。请在设置中打开自定义服务商，点击此端点的编辑，为该模型设置更大的最大输出。也可以选择更低的强度或其他模型。",
   "error.provider.opencodeOutputLimitEndpointNoLowerEffort":
@@ -447,7 +453,6 @@ export const messages = {
   "error.provider.antigravityTurnStopped":
     "Gemini 因出错而停止。请重新发送你的消息。如果再次停止，请选择其他模型或提供商。",
   "error.provider.antigravityConnectionLost": "Gemini 与其代理的连接已断开，已停止。请发送一条消息以继续。",
-  "error.provider.grokServiceFailure": "Grok 服务繁忙或出错。请过几分钟再试，或选择其他模型。",
   "error.provider.grokConnectionFailed": "Grok 无法连接到其服务。请检查网络连接，然后重新发送消息。",
   "error.provider.grokRefused": "Grok 模型拒绝了此请求。请修改请求，或为此智能体选择其他模型，然后重试。\n{detail}",
   "error.provider.antigravityRemoteWindowsSignIn":
@@ -565,6 +570,14 @@ export const messages = {
     "Codex 保存的历史记录中有一个步骤不完整，因此无法继续此聊天。你的下一条消息将发送到带有聊天记录的新 Codex 会话，请重试。",
   "error.provider.codexRequestRefused":
     "{provider} 拒绝了此聊天的请求，但没有给出原因。在包含大量图片的长聊天中可能出现这种情况。OpenBot 已使用聊天记录开始新的 {provider} 会话。请重试。",
+  "error.provider.codexSafetyBlockedAdvice":
+    "{provider} 因其安全规则拦截了此消息：{reason} 请换一种说法重新发送你的请求。如果 {provider} 也拦截你后续的消息，请开始新对话。",
+  "error.provider.codexSafetyBlockedThreadAdvice":
+    "{provider} 因其安全规则拦截了此消息：{reason} 请换一种说法重新发送你的请求。如果 {provider} 也拦截你后续的消息，请使用主聊天或新的侧边线程。",
+  "error.provider.codexSafetyBlockedChannelAdvice":
+    "{provider} 因其安全规则拦截了此消息：{reason} 请换一种说法重新发送你的请求。如果 {provider} 也拦截你后续的消息，请在频道设置中开始新对话。",
+  "error.provider.codexSafetyBlockedLinkedChatAdvice":
+    "{provider} 因其安全规则拦截了此消息：{reason} 请换一种说法重新发送你的请求。如果 {provider} 也拦截你后续的消息，请为该智能体选择其他服务商。",
   "error.provider.codexSafetyBlocked":
     "{provider} 因其安全规则拦截了此消息：{reason} 智能体现在看不到此消息，因此它不会阻止你后续的消息。请换一种说法重新发送你的请求。",
   "error.provider.codexSafetyBlockedKept":
@@ -678,6 +691,7 @@ export const messages = {
   "error.provider.keyProviderNoBalance": "已保存 API 密钥的 {provider} 账户没有余额。请为账户充值，然后重试。",
   "error.provider.keyProviderLowCredit":
     "已保存 API 密钥的 {provider} 账户余额不足以支付该模型的回复。请为账户充值，或选择其他模型，然后重试。",
+  "error.provider.modelServiceFailure": "{provider} 服务繁忙或出错。请过几分钟再试，或选择其他模型。",
   "error.provider.modelServiceRefused": "模型服务拒绝了该请求。请选择其他模型，或在该服务中检查你对此模型的访问权限。",
   "error.provider.modelServiceRefusedReason":
     "模型服务拒绝了该请求：{reason}。请选择其他模型，或在该服务中检查你对此模型的访问权限。",

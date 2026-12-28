@@ -83,6 +83,7 @@ interface Props {
   onMembershipChanged(): Promise<void>;
   onTeamEvent(hostId: string, event: RemoteTeamEvent): void;
   onUnavailable(hostId: string): void;
+  wasRemoved(hostId: string): boolean;
 }
 
 export const ServerConnection = memo(function ServerConnection({
@@ -100,6 +101,7 @@ export const ServerConnection = memo(function ServerConnection({
   onTeamEvent,
   onMembershipChanged,
   onUnavailable,
+  wasRemoved,
 }: Props) {
   const { refreshProfile } = useMobileSession();
   const refreshProfileRef = useRef(refreshProfile);
@@ -260,6 +262,13 @@ export const ServerConnection = memo(function ServerConnection({
     },
     [handleConnectionUpdate],
   );
+  const unmounting = useRef(false);
+  useEffect(() => {
+    unmounting.current = false;
+    return () => {
+      unmounting.current = true;
+    };
+  }, []);
   const nativeTransport = useRef<NativeTeamTransport | null>(null);
   useEffect(() => {
     if (!wantsNative) return;
@@ -279,9 +288,9 @@ export const ServerConnection = memo(function ServerConnection({
     return () => {
       nativeTransport.current = null;
       setNativeClient(null);
-      transport.close();
+      transport.close({ keepsSession: unmounting.current && !wasRemoved(hostId) });
     };
-  }, [wantsNative, nativeForeground, hostId, directory]);
+  }, [wantsNative, nativeForeground, hostId, directory, wasRemoved]);
   useEffect(() => {
     nativeTransport.current?.setActive(active);
   }, [active]);

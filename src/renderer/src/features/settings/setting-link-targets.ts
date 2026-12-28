@@ -35,6 +35,7 @@ const TARGETS: Record<Exclude<AppSettingLinkId, "island.show">, AppSettingLinkTa
   "notifications.action-sounds": { tab: "notifications", row: "settings.soundFeedback.title" },
   "voice.dictation": { tab: "voice", row: "settings.voice.dictation.section" },
   "voice.dictation-language": { tab: "voice", row: "settings.voice.language.section" },
+  "voice.preferred-languages": { tab: "voice", row: "settings.voice.languages.title" },
   "voice.read-replies": { tab: "voice", row: "settings.voice.speech.readReplies.title" },
   "voice.speech-voice": { tab: "voice", row: "settings.voice.speech.voice.title" },
   "voice.speech-speed": { tab: "voice", row: "settings.voice.speech.speed.title" },

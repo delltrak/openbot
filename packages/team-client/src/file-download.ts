@@ -33,9 +33,12 @@ function partBytes(part: Uint8Array | string): Uint8Array {
   return typeof part === "string" ? base64ToBytes(part) : part;
 }
 
-function joinedBytes(encodedParts: readonly (Uint8Array | string)[]): Uint8Array {
+function joinedBytes(encodedParts: readonly (Uint8Array | string)[]): Uint8Array<ArrayBuffer> {
   const parts = encodedParts.map(partBytes);
-  if (parts.length === 1 && parts[0]) return parts[0];
+  if (parts.length === 1 && parts[0]) {
+    const only = parts[0];
+    if (only.buffer instanceof ArrayBuffer) return new Uint8Array(only.buffer, only.byteOffset, only.byteLength);
+  }
   const joined = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let offset = 0;
   for (const part of parts) {
@@ -67,6 +70,7 @@ interface Download {
   buffered: number;
   carry: Uint8Array;
   target: DownloadTarget | undefined;
+  binary: boolean;
   saved: boolean;
   digest: string;
   complete: boolean;
@@ -75,17 +79,20 @@ interface Download {
   timer: ClientTimer;
 }
 
-type ReceivedFile =
-  | { name: string; mimeType: string; base64: string }
+export type ReceivedFile =
+  | { name: string; mimeType: string; base64: string; bytes?: Uint8Array<ArrayBuffer> | undefined }
   | { name: string; mimeType: string; base64: string; file: { ref: string; size: number } };
 
 function receivedFile(entry: Download): ReceivedFile {
-  if (!entry.target)
+  if (!entry.target) {
+    if (entry.binary)
+      return { name: entry.name, mimeType: entry.mimeType, base64: "", bytes: joinedBytes(entry.parts) };
     return {
       name: entry.name,
       mimeType: entry.mimeType,
       base64: entry.hash ? entry.base64.join("") : bytesToBase64(joinedBytes(entry.parts)),
     };
+  }
   return { name: entry.name, mimeType: entry.mimeType, base64: "", file: { ref: entry.target.ref, size: entry.size } };
 }
 
@@ -93,6 +100,7 @@ interface DownloadAllowance {
   maxBytes: number;
   mimeType: string | undefined;
   target: DownloadTarget | undefined;
+  binary: boolean;
   taken: boolean;
   requestId: string | undefined;
 }
@@ -290,16 +298,21 @@ export function createRemoteFileReceiver<E, R>(
       if (entry.hash) {
         const bytes = partBytes(chunk.part);
         entry.hash.update(bytes);
-        let pending = bytes;
-        if (entry.carry.length > 0) {
-          pending = new Uint8Array(entry.carry.length + bytes.length);
-          pending.set(entry.carry);
-          pending.set(bytes, entry.carry.length);
+        if (entry.binary) {
+          entry.parts.push(bytes);
+          entry.buffered += chunk.size;
+        } else {
+          let pending = bytes;
+          if (entry.carry.length > 0) {
+            pending = new Uint8Array(entry.carry.length + bytes.length);
+            pending.set(entry.carry);
+            pending.set(bytes, entry.carry.length);
+          }
+          const whole = pending.length - (pending.length % 3);
+          entry.base64.push(bytesToBase64(pending.subarray(0, whole)));
+          entry.buffered += whole;
+          entry.carry = pending.slice(whole);
         }
-        const whole = pending.length - (pending.length % 3);
-        entry.base64.push(bytesToBase64(pending.subarray(0, whole)));
-        entry.buffered += whole;
-        entry.carry = pending.slice(whole);
       } else {
         entry.parts.push(entry.target ? chunk.part : partBytes(chunk.part));
         entry.buffered += chunk.size;
@@ -394,6 +407,12 @@ export function createRemoteFileReceiver<E, R>(
         return true;
       }
       const native = nativeDigest();
+      const target = allowance !== undefined && allowance === onlyTarget ? allowance.target : undefined;
+      const binary =
+        target === undefined &&
+        (allowance?.binary === true ||
+          (frame.requestId !== undefined &&
+            open.some((entry) => entry.binary && !entry.target && frame.size <= entry.maxBytes)));
       downloads.set(frame.transferId, {
         name: frame.name,
         mimeType: frame.mimeType,
@@ -406,7 +425,8 @@ export function createRemoteFileReceiver<E, R>(
         base64: [],
         buffered: 0,
         carry: new Uint8Array(0),
-        target: allowance !== undefined && allowance === onlyTarget ? allowance.target : undefined,
+        target,
+        binary,
         saved: false,
         digest: frame.sha256,
         complete: false,
@@ -468,8 +488,8 @@ export function createRemoteFileReceiver<E, R>(
     return false;
   });
   return {
-    allow(maxBytes: number, mimeType?: string, target?: DownloadTarget, requestId?: string) {
-      const allowance: DownloadAllowance = { maxBytes, mimeType, target, taken: false, requestId };
+    allow(maxBytes: number, mimeType?: string, target?: DownloadTarget, requestId?: string, binary = false) {
+      const allowance: DownloadAllowance = { maxBytes, mimeType, target, binary, taken: false, requestId };
       allowances.add(allowance);
       return () => {
         allowances.delete(allowance);

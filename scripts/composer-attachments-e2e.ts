@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { rmSync, truncateSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Locator } from "playwright-core";
+import { waitFor } from "./wait-for";
 import { checkWorktreeApp } from "./worktree-app-check";
 
 function hash(bytes: number[]) {
@@ -363,14 +364,31 @@ await checkWorktreeApp("composer-attachments-e2e", { results }, async (page, out
   await caretAtEnd(longTarget);
   await pasteImages(
     longTarget,
-    Array.from({ length: 9 }, (_, index) => [...png, index]),
+    Array.from({ length: 49 }, (_, index) => [...png, index]),
   );
-  await waitCount(longTarget, 10);
+  await waitCount(longTarget, 50);
   await caretAtEnd(longTarget);
   await pasteCopy(longTarget, { "text/plain": longText });
-  await page.getByText("You can attach at most 10 files.", { exact: true }).waitFor();
+  await page.getByText("You can attach at most 50 files.", { exact: true }).waitFor();
   assert.ok((await layout(longTarget)).endsWith(longText.replace(/\r\n?/gu, "\n")));
   results.push("At the attachment limit, a long text paste shows the error and keeps the text in the message.");
   await capture("long-paste-limit");
+  const { result: limitInput } = await picker.send("Runtime.evaluate", {
+    expression: 'document.querySelector("input[data-openbot-attachment-picker]")',
+  });
+  assert(limitInput.objectId);
+  await picker.send("DOM.setFileInputFiles", { files: [pickedPath], objectId: limitInput.objectId });
+  const limitCard = page.locator(".composer-attachment[data-refused]");
+  await limitCard.waitFor();
+  const cardShown = () =>
+    limitCard.evaluate((card) => {
+      const list = card.parentElement?.getBoundingClientRect();
+      const box = card.getBoundingClientRect();
+      return list !== undefined && box.top >= list.top && box.bottom <= list.bottom;
+    });
+  await waitFor("the refused file to show in the list", cardShown);
+  await capture("refused-over-limit");
+  results.push("With 50 files in the message, the card of a refused file scrolls into view.");
+  await page.getByRole("button", { name: "Remove picked.png", exact: true }).click();
   await clearTestDraft(longTarget);
 });

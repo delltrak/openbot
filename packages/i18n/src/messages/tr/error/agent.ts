@@ -183,6 +183,8 @@ export const messages = {
     "Başka bir program, örneğin ajanın başlattığı bir program, bu ajanın klasörünü hâlâ kullanıyor. O programı kapatın veya bu ajanın çalıştığı bilgisayarı yeniden başlatın, sonra ajanı tekrar silin.",
   "error.agent.deleteFolderNoPermission":
     "OpenBot'un bu ajanın klasöründeki bazı dosyaları kaldırma izni yok. Bu ajanın çalıştığı bilgisayarın yöneticisinden bu dosyaları kaldırmasını isteyin, sonra ajanı tekrar silin.",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot'un bu ajanın klasöründeki bazı dosyaları kaldırma izni yok. Ajan silinmedi, ancak bazı dosyaları zaten silinmiş olabilir. Bu ajanın çalıştığı bilgisayarın yöneticisinden kalan dosyaları kaldırmasını isteyin, sonra ajanı tekrar silin.",
   "error.agent.deletedFolderHeld":
     "Başka bir program, silinen bir ajanın klasörünü hâlâ kullanıyor. O programı kapatın; OpenBot klasörü kendiliğinden kaldırır.",
   "error.agent.deletedFolderRefused":
@@ -246,6 +248,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "Yük {limit} karakterden uzun.",
   "error.agent.automationRateLimited":
     "Yerel betikler bu ajanın rutinlerini son bir saatte {limit} kez çalıştırdı. Daha sonra tekrar deneyin.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "Bu sağlayıcıda “Sadece çalışma alanı” yalnızca macOS'ta kullanılabilir. Ajan ayarlarında “Önce sor” veya “Tam erişim” seçeneğini belirleyin.",
   "error.agent.workspaceOnlyMacOnly":
     "Yalnızca çalışma alanı seçeneği bu sağlayıcı için yalnızca macOS'ta kullanılabilir. Ajan ayarlarında Tam erişim'i seçin.",
   "error.agent.lowMemory":
@@ -307,6 +311,8 @@ export const messages = {
   "error.agent.terminalNoAgent": "Bu ajanın klasörü bu bilgisayarda değil.",
   "error.agent.terminalFailed": "Terminal başlatılamadı.",
   "error.agent.retryUnavailable": "Bu tur şu anda yeniden denenemez.",
+  "error.agent.retryAfterWork": "Ajan bu turda zaten bazı işler yaptı. Durdurun, sonra mesajı yeniden gönderin.",
+  "error.agent.retryWorksAgain": "Ajan yeniden çalışıyor. Mesaj tekrar gönderilmedi.",
   "error.agent.retryModelUnavailable": "Bu model şu anda bu ajan için kullanılamıyor.",
   "error.agent.memorySourceAccount": "Önce bu ajan için bellek uygulamasında oturum açın.",
 } as const satisfies PartialTranslation<typeof source>;

@@ -5,7 +5,7 @@ import type { NativeStackNavigationProp } from "expo-router/native-stack";
 import { type ParamListBase, useNavigation } from "expo-router/react-navigation";
 import { useThemeColor } from "heroui-native/hooks";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, BackHandler, StyleSheet, View, type ViewInstance } from "react-native";
+import { BackHandler, StyleSheet, View, type ViewInstance } from "react-native";
 import { KeyboardAvoidingView, KeyboardController } from "react-native-keyboard-controller";
 import Animated, { useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,11 +13,15 @@ import { useCSSVariable } from "uniwind";
 import type { AgentColorValue } from "@/features/agents/components/agent-appearance-picker";
 import type { WelcomeHandOff } from "@/features/agents/components/empty-agents-scene";
 import { InstructionsLimit, instructionsTooLong } from "@/features/agents/components/instructions-limit";
-import { showProviderSetupFailure } from "@/features/agents/components/provider-setup-failure";
+import { NewAgentNotice } from "@/features/agents/components/new-agent-notice";
+import { showNoProviderReady, showProviderSetupFailure } from "@/features/agents/components/provider-setup-failure";
 import { newAvatarSeed } from "@/features/agents/model/avatar-candidates";
+import type { NewAgentModelChoice } from "@/features/agents/model/new-agent-readiness";
+import { useNewAgentReadiness } from "@/features/agents/model/use-new-agent-readiness";
 import { mobileAnalytics } from "@/features/analytics/mobile-analytics";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
 import { AgentStep } from "@/features/onboarding/components/agent-step";
+import { ComputerStep } from "@/features/onboarding/components/computer-step";
 import { ConversationStep } from "@/features/onboarding/components/conversation-step";
 import { HelloStep } from "@/features/onboarding/components/hello-step";
 import { LookStep } from "@/features/onboarding/components/look-step";
@@ -34,7 +38,14 @@ import {
 import { type FooterAction, OnboardingFooter } from "@/features/onboarding/components/onboarding-parts";
 import { ReadyStep } from "@/features/onboarding/components/ready-step";
 import { ServerStep } from "@/features/onboarding/components/server-step";
-import { CHOICE_SWATCHES, CUSTOM_AGENT_IDEAS, ONBOARDING_ROLES } from "@/features/onboarding/model/onboarding-roles";
+import { setWaitsForComputer, useComputerSetup } from "@/features/onboarding/model/computer-setup";
+import {
+  CHOICE_SWATCHES,
+  CUSTOM_AGENT_IDEAS,
+  CUSTOM_CHOICE,
+  ONBOARDING_ROLES,
+} from "@/features/onboarding/model/onboarding-roles";
+import { shareDownloadLink } from "@/features/quick-actions/model/share-app";
 import { hostedServerCalls } from "@/features/servers/api/hosted-servers";
 import { useAppDrawer } from "@/features/servers/components/app-drawer-shell";
 import {
@@ -49,7 +60,7 @@ import { refreshMobileFeatures, useMobileFeature } from "@/shared/lib/mobile-fea
 import { useSaveFailure } from "@/shared/lib/save-failure";
 import { useText } from "@/shared/lib/text";
 
-type Step = "hello" | "server" | "agent" | "look" | "name" | "role" | "task" | "ready";
+type Step = "hello" | "server" | "computer" | "agent" | "look" | "name" | "role" | "task" | "ready";
 
 const TINT_ALPHA = "14";
 const TINT_MS = 320;
@@ -67,6 +78,8 @@ function previousStep(step: Step, needsServer: boolean, custom: boolean): Step |
   switch (step) {
     case "server":
       return "hello";
+    case "computer":
+      return "server";
     case "agent":
       return needsServer ? "server" : "hello";
     case "look":
@@ -169,10 +182,16 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
   const { t, errorMessage } = useText();
   const insets = useSafeAreaInsets();
   const motion = useOnboardingMotion();
-  const { session, signOut } = useMobileSession();
+  const { session } = useMobileSession();
+  const userId = session?.user.id ?? null;
   const { servers, createAgent, activeServer, canManageProviders } = useMobileWorkspace();
+  const { readiness, check: checkReadiness } = useNewAgentReadiness(activeServer.id);
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
-  const [step, setStep] = useState<Step>("hello");
+  const [firstStep] = useState<Step>(() =>
+    userId !== null && useComputerSetup.getState().waiting.includes(userId) ? "computer" : "hello",
+  );
+  const [step, setStep] = useState<Step>(firstStep);
+  const [restored, setRestored] = useState(firstStep === "computer");
   const [direction, setDirection] = useState<1 | -1>(1);
   const [choice, setChoice] = useState(0);
   const choiceProgress = useSharedValue(0);
@@ -187,7 +206,13 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
   const [created, setCreated] = useState<{ agentId: string; withTask: boolean } | null>(null);
   const [openingChat, setOpeningChat] = useState(false);
   const creating = useRef(false);
-  const stepRef = useRef<Step>("hello");
+  const stepRef = useRef<Step>(firstStep);
+  useEffect(() => {
+    if (firstStep === "computer") mobileAnalytics.track("computer_setup_action", { action: "resumed" });
+  }, [firstStep]);
+  useEffect(() => {
+    if (userId !== null) setWaitsForComputer(userId, step === "computer");
+  }, [step, userId]);
   useEffect(() => {
     stepRef.current = step;
     mobileAnalytics.track("onboarding_step", { step, action: "viewed" });
@@ -255,7 +280,7 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
   const cloudServersOn = useMobileFeature(session?.apiUrl ?? "", "cloudServers");
   const showsPlans = devFeatureOverride("cloudServers") ?? (accountHasPlans && cloudServersOn);
   useEffect(() => {
-    if (!session || step !== "server") return;
+    if (!session || (step !== "server" && step !== "computer")) return;
     void refreshHostedServerAvailability(session.user.id, hostedServerCalls(session));
     void refreshMobileFeatures(session.apiUrl);
   }, [session, step]);
@@ -269,6 +294,7 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
         action: nextDirection === 1 ? "next" : "back",
       });
       setDirection(nextDirection);
+      setRestored(false);
       setStep(next);
     },
     [heroDrag],
@@ -300,7 +326,8 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
   );
 
   useEffect(() => {
-    if (step !== "server" || !online) return;
+    if ((step !== "server" && step !== "computer") || !online) return;
+    if (step === "computer") mobileAnalytics.track("computer_setup_action", { action: "connected" });
     void haptics.notification("success");
     go("agent", 1);
   }, [go, online, step]);
@@ -358,23 +385,25 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
     [],
   );
 
-  const connectComputer = () => {
-    Alert.alert(t("mobile.onboarding.server.computerTitle"), t("mobile.onboarding.server.computerSteps"), [
-      { text: t("common.cancel"), style: "cancel" },
-      {
-        text: t("mobile.onboarding.server.signOut"),
-        style: "destructive",
-        onPress: () => void signOut().catch(() => undefined),
-      },
-    ]);
+  const shareLink = async () => {
+    void haptics.selection();
+    const result = await shareDownloadLink();
+    mobileAnalytics.track("computer_setup_action", { action: "link_shared", result });
   };
 
-  const create = async (firstTask: string) => {
+  const create = async (firstTask: string, chosen?: NewAgentModelChoice) => {
     if (creating.current) return;
     creating.current = true;
     setPending(true);
     clear();
+    let other: NewAgentModelChoice | null = null;
     try {
+      const checked = await checkReadiness();
+      if (checked.state === "blocked" && !chosen) {
+        showNoProviderReady(activeServer.id, canManageProviders(activeServer.id), checked.freeModels);
+        return;
+      }
+      if (checked.state === "ready") other = checked.other;
       const agentId = await createAgent({
         name: trimmedName,
         description: draft.description.trim(),
@@ -382,11 +411,22 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
         avatarSeed: draft.seed,
         avatarHue: draft.hue,
         avatarColor: draft.color,
+        serverId: activeServer.id,
+        automaticRuntime: !chosen && checked.state === "other",
+        ...(chosen ?? (checked.state === "other" ? checked.other : {})),
       });
       setCreated({ agentId, withTask: firstTask.trim().length > 0 });
       go("ready", 1);
     } catch (cause) {
-      if (!showProviderSetupFailure(cause, activeServer.id, canManageProviders(activeServer.id)))
+      const retry = other;
+      if (
+        !showProviderSetupFailure(
+          cause,
+          activeServer.id,
+          canManageProviders(activeServer.id),
+          retry && !chosen ? { provider: retry.provider, create: () => void create(firstTask, retry) } : null,
+        )
+      )
         fail(cause, errorMessage(cause, t("mobile.onboarding.task.failed")));
     } finally {
       creating.current = false;
@@ -427,6 +467,8 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
         };
       case "server":
         return null;
+      case "computer":
+        return { label: t("mobile.onboarding.computer.share"), onPress: () => void shareLink() };
       case "agent":
         return custom
           ? { label: t("mobile.onboarding.agent.startFromScratch"), onPress: () => leaveTo("look", 1) }
@@ -466,13 +508,15 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
       <ServerStep
         motion={motion}
         connecting={connecting}
-        onComputer={connectComputer}
+        onComputer={() => go("computer", 1)}
         onCloud={
           showsPlans ? () => router.push({ pathname: "/hosted-server", params: { entryPoint: "onboarding" } }) : null
         }
         onInvitation={() => router.push("/add-server")}
         onBack={back}
       />
+    ) : step === "computer" ? (
+      <ComputerStep motion={motion} connecting={connecting} />
     ) : step === "agent" ? (
       <AgentStep
         motion={motion}
@@ -534,6 +578,7 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
         disabled={pending}
         action={{ label: t("mobile.onboarding.task.withoutTask"), onPress: () => void create("") }}
       >
+        <NewAgentNotice serverId={activeServer.id} readiness={readiness} />
         <SaveError failure={failure} align="center" />
       </ConversationStep>
     ) : step === "ready" && created ? (
@@ -583,7 +628,9 @@ export function OnboardingFlow({ onFinish }: { onFinish: (welcome?: WelcomeHandO
         >
           <Animated.View
             key={step}
-            entering={stepEntering(step === "ready" && motion === "full" ? "fade" : motion, direction)}
+            entering={
+              restored ? undefined : stepEntering(step === "ready" && motion === "full" ? "fade" : motion, direction)
+            }
             exiting={stepExiting(motion, direction)}
             style={
               restingHeight === null || TYPING_STEPS.has(step)

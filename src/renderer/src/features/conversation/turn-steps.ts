@@ -1,13 +1,48 @@
-import { liftedVisualItemIds, narrationKey } from "@openbot/contracts/conversation-narration";
+import { liftedVisualItemIds, mayLiftVisualItem, narrationKey } from "@openbot/contracts/conversation-narration";
 import { analyticsTokens, type ConversationTurnTrace } from "@openbot/contracts/ipc";
 import { markdownPreviewSource, markdownPreviewText } from "@openbot/contracts/markdown-preview-text";
 import type { AgentMessage, AgentStep, AgentStepsFacts, TraceSpan } from "@openbot/ui/data";
 import { silentAgentAnswer } from "@openbot/ui/features/conversation/new-message-tally";
-import { createMemo } from "solid-js";
+import { createMemo, untrack } from "solid-js";
 import type { TurnStepLines } from "./turn-step-lines";
 
 const NO_STEPS: AgentStep[] = [];
 const NO_IDS: ReadonlySet<string> = new Set();
+const PREVIEW_TEXT_CACHE_LIMIT = 500;
+const PREVIEW_TEXT_CACHE_CHARACTERS = 200_000;
+const previewTextCache = new Map<string, boolean>();
+let previewTextCacheCharacters = 0;
+
+function hasMarkdownPreviewText(text: string, streaming: boolean): boolean {
+  if (streaming) return markdownPreviewText(text).length > 0;
+  const known = previewTextCache.get(text);
+  if (known !== undefined) return known;
+  const result = markdownPreviewText(text).length > 0;
+  if (text.length <= PREVIEW_TEXT_CACHE_CHARACTERS) {
+    previewTextCache.set(text, result);
+    previewTextCacheCharacters += text.length;
+    while (
+      previewTextCache.size > PREVIEW_TEXT_CACHE_LIMIT ||
+      previewTextCacheCharacters > PREVIEW_TEXT_CACHE_CHARACTERS
+    ) {
+      const oldest = previewTextCache.keys().next().value;
+      if (oldest === undefined) break;
+      previewTextCache.delete(oldest);
+      previewTextCacheCharacters -= oldest.length;
+    }
+  }
+  return result;
+}
+
+export function mayLiftVisual(thinking: AgentMessage | undefined): boolean {
+  const items = thinking?.items;
+  if (!thinking || !items?.length) return false;
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (item !== undefined && mayLiftVisualItem(thinking.itemIds?.[index], item)) return true;
+  }
+  return false;
+}
 
 function progressBubbleIds(rows: readonly AgentMessage[]): ReadonlySet<string> {
   return new Set(rows.flatMap((row) => (row.itemType === "commentary" && row.kind !== "thinking" ? [row.id] : [])));
@@ -76,18 +111,75 @@ interface TimedStepInputs {
 export const sameList = <T>(left: readonly T[], right: readonly T[]): boolean =>
   left.length === right.length && left.every((value, index) => value === right[index]);
 
-function sameTimedStepInputs(left: TimedStepInputs, right: TimedStepInputs): boolean {
-  return (
-    left.thoughts === right.thoughts &&
-    left.answerAt === right.answerAt &&
-    sameList(left.lines, right.lines) &&
-    sameList(left.traceSteps, right.traceSteps) &&
-    sameList(left.items, right.items) &&
-    sameList(left.itemIds, right.itemIds) &&
-    sameList(left.itemCreatedAt, right.itemCreatedAt) &&
-    sameList(left.itemStreaming, right.itemStreaming) &&
-    sameList(left.answerTexts, right.answerTexts)
-  );
+function matchesTimedStepInputs(
+  known: TimedStepInputs,
+  thoughts: AgentMessage | undefined,
+  items: readonly string[],
+  itemIds: readonly (string | undefined)[] | undefined,
+  itemCreatedAt: readonly (string | undefined)[] | undefined,
+  itemStreaming: readonly (boolean | undefined)[] | undefined,
+  answer: TurnAnswer | undefined,
+  lines: TurnStepLines[string] | undefined,
+  traceSteps: ConversationTurnTrace["steps"] | undefined,
+): boolean {
+  const lineCount = lines?.length ?? 0;
+  const traceCount = traceSteps?.length ?? 0;
+  if (
+    known.thoughts !== thoughts ||
+    known.answerAt !== answer?.at ||
+    known.items.length !== items.length ||
+    known.lines.length !== lineCount * 4 ||
+    known.traceSteps.length !== traceCount * 5
+  )
+    return false;
+  const answerTexts = answer?.texts;
+  if (known.answerTexts.length !== (answerTexts?.size ?? 0)) return false;
+  for (let index = 0; index < items.length; index += 1) {
+    if (
+      known.items[index] !== items[index] ||
+      known.itemIds[index] !== itemIds?.[index] ||
+      known.itemCreatedAt[index] !== itemCreatedAt?.[index] ||
+      known.itemStreaming[index] !== itemStreaming?.[index]
+    )
+      return false;
+  }
+  if (answerTexts) {
+    let index = 0;
+    for (const text of answerTexts) {
+      if (known.answerTexts[index] !== text) return false;
+      index += 1;
+    }
+  }
+  if (lines) {
+    for (let index = 0; index < lineCount; index += 1) {
+      const line = lines[index];
+      const offset = index * 4;
+      if (
+        !line ||
+        known.lines[offset] !== line.id ||
+        known.lines[offset + 1] !== line.text ||
+        known.lines[offset + 2] !== line.error ||
+        known.lines[offset + 3] !== line.at
+      )
+        return false;
+    }
+  }
+  if (traceSteps) {
+    for (let index = 0; index < traceCount; index += 1) {
+      const step = traceSteps[index];
+      const offset = index * 5;
+      if (
+        !step ||
+        known.traceSteps[offset] !== step.id ||
+        known.traceSteps[offset + 1] !== step.kind ||
+        known.traceSteps[offset + 2] !== step.text ||
+        known.traceSteps[offset + 3] !== step.startedAt ||
+        known.traceSteps[offset + 4] !== step.error
+      )
+        return false;
+    }
+  }
+  return true;
 }
 
 function storedSpans(
@@ -318,7 +410,7 @@ export function createTurnSteps(deps: {
     const thoughtIds = new Set([...thinking.values()].flatMap((message) => message.itemIds ?? []));
     for (const id of seenAt.keys()) if (!thoughtIds.has(id)) seenAt.delete(id);
     for (const id of seenReplies.keys()) if (!turnOfReply.has(id)) seenReplies.delete(id);
-    const lines = deps.lines() ?? {};
+    const lines = untrack(() => deps.lines()) ?? {};
     for (const cache of [lists, fullLists])
       for (const turnId of cache.keys())
         if (!thinking.has(turnId) && !memory.has(turnId) && !lines[turnId] && !traces.has(turnId)) cache.delete(turnId);
@@ -342,27 +434,42 @@ export function createTurnSteps(deps: {
     const { thinking, traces } = sources();
     const thoughts = thinking.get(turnId);
     const items = thoughts?.items ?? [];
-    const answer = turnAnswerLookup.get(turnId);
+    const rawItemIds = thoughts?.itemIds;
+    const rawItemCreatedAt = thoughts?.itemCreatedAt;
+    const rawItemStreaming = thoughts?.itemStreaming;
+    const rawLines = deps.lines()?.[turnId];
+    const rawTraceSteps = traces.get(turnId)?.steps;
+    const liftable = mayLiftVisual(thoughts);
+    const answer = liftable ? turnAnswerLookup.get(turnId) : undefined;
+    const known = knownTimed.get(turnId);
+    if (
+      known &&
+      matchesTimedStepInputs(
+        known.inputs,
+        thoughts,
+        items,
+        rawItemIds,
+        rawItemCreatedAt,
+        rawItemStreaming,
+        answer,
+        rawLines,
+        rawTraceSteps,
+      )
+    ) {
+      return known.timed;
+    }
     const inputs: TimedStepInputs = {
       thoughts,
       items: [...items],
-      itemIds: items.map((_, index) => thoughts?.itemIds?.[index]),
-      itemCreatedAt: items.map((_, index) => thoughts?.itemCreatedAt?.[index]),
-      itemStreaming: items.map((_, index) => thoughts?.itemStreaming?.[index]),
+      itemIds: items.map((_, index) => rawItemIds?.[index]),
+      itemCreatedAt: items.map((_, index) => rawItemCreatedAt?.[index]),
+      itemStreaming: items.map((_, index) => rawItemStreaming?.[index]),
       answerTexts: [...(answer?.texts ?? [])],
       answerAt: answer?.at,
-      lines: (deps.lines()?.[turnId] ?? []).flatMap((line) => [line.id, line.text, line.error, line.at]),
-      traceSteps: (traces.get(turnId)?.steps ?? []).flatMap((step) => [
-        step.id,
-        step.kind,
-        step.text,
-        step.startedAt,
-        step.error,
-      ]),
+      lines: (rawLines ?? []).flatMap((line) => [line.id, line.text, line.error, line.at]),
+      traceSteps: (rawTraceSteps ?? []).flatMap((step) => [step.id, step.kind, step.text, step.startedAt, step.error]),
     };
-    const known = knownTimed.get(turnId);
-    if (known && sameTimedStepInputs(known.inputs, inputs)) return known.timed;
-    const timed = freshTimedSteps(turnId, thoughts, answer);
+    const timed = freshTimedSteps(turnId, thoughts, answer, liftable);
     knownTimed.set(turnId, { inputs, timed });
     return timed;
   }
@@ -371,13 +478,14 @@ export function createTurnSteps(deps: {
     turnId: string,
     thoughts: AgentMessage | undefined,
     answer: TurnAnswer | undefined,
+    liftable: boolean,
   ): TimedStep[] {
     const now = Date.now();
     const timed: TimedStep[] = [];
-    const lifted = thoughts ? liftedVisualIds(thoughts, answer) : new Set<string>();
+    const lifted = thoughts && liftable ? liftedVisualIds(thoughts, answer) : NO_IDS;
     for (const [index, item] of (thoughts?.items ?? []).entries()) {
       const text = markdownPreviewSource(item);
-      if (!markdownPreviewText(text)) continue;
+      if (!hasMarkdownPreviewText(text, thoughts?.itemStreaming?.[index] === true)) continue;
       const id = thoughts?.itemIds?.[index] ?? `${thoughts?.id}:${index}`;
       if (lifted.has(id)) continue;
       const written = Date.parse(thoughts?.itemCreatedAt?.[index] ?? "");

@@ -181,6 +181,8 @@ export const messages = {
     "다른 프로그램(예: 에이전트가 시작한 프로그램)이 아직 이 에이전트의 폴더를 사용하고 있어요. 그 프로그램을 닫거나 이 에이전트가 실행되는 컴퓨터를 다시 시작한 뒤에 에이전트를 다시 삭제해 주세요.",
   "error.agent.deleteFolderNoPermission":
     "OpenBot에 이 에이전트 폴더의 일부 파일을 삭제할 권한이 없어요. 이 에이전트가 실행되는 컴퓨터의 관리자에게 그 파일을 삭제해 달라고 요청한 뒤에 에이전트를 다시 삭제해 주세요.",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot에 이 에이전트 폴더의 일부 파일을 삭제할 권한이 없어요. 에이전트는 삭제되지 않았지만 일부 파일은 이미 삭제되었을 수 있어요. 이 에이전트가 실행되는 컴퓨터의 관리자에게 나머지 파일을 삭제해 달라고 요청한 뒤에 에이전트를 다시 삭제해 주세요.",
   "error.agent.deletedFolderHeld":
     "삭제한 에이전트의 폴더를 다른 프로그램이 아직 사용하고 있어요. 그 프로그램을 닫으면 OpenBot이 폴더를 자동으로 삭제해요.",
   "error.agent.deletedFolderRefused":
@@ -244,6 +246,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "페이로드가 {limit}자를 넘어요.",
   "error.agent.automationRateLimited":
     "지난 1시간 동안 로컬 스크립트가 이 에이전트의 루틴을 {limit}번 실행했어요. 나중에 다시 시도해 주세요.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "이 제공자에서는 '워크스페이스만'을 macOS에서만 사용할 수 있어요. 에이전트 설정에서 '먼저 묻기' 또는 '전체 접근'을 선택하세요.",
   "error.agent.workspaceOnlyMacOnly":
     "이 제공자의 워크스페이스 전용 모드는 macOS에서만 사용할 수 있어요. 에이전트 설정에서 전체 접근 권한을 선택하세요.",
   "error.agent.lowMemory":
@@ -316,6 +320,8 @@ export const messages = {
   "error.agent.terminalNoAgent": "이 에이전트의 폴더가 이 컴퓨터에 없습니다.",
   "error.agent.terminalFailed": "터미널을 시작할 수 없습니다.",
   "error.agent.retryUnavailable": "지금은 이 턴을 다시 시도할 수 없습니다.",
+  "error.agent.retryAfterWork": "에이전트가 이 턴에서 이미 일부 작업을 했습니다. 중지한 다음 메시지를 다시 보내세요.",
+  "error.agent.retryWorksAgain": "에이전트가 다시 작업 중입니다. 메시지를 다시 보내지 않았습니다.",
   "error.agent.retryModelUnavailable": "지금은 이 에이전트에서 이 모델을 사용할 수 없습니다.",
   "error.agent.memorySourceAccount": "먼저 이 에이전트의 메모리 앱에 로그인하세요.",
 } as const satisfies PartialTranslation<typeof source>;

@@ -16,6 +16,7 @@ import {
   type ConversationPage,
   type ConversationSnapshot,
   isConversationMessage,
+  openRequestId,
 } from "@openbot/contracts/ipc";
 import {
   TEAM_BOOTSTRAP_CAPABILITIES,
@@ -459,6 +460,11 @@ try {
 
   await step("owner on a new client presses Send with a sender address", async () => {
     const { id, spec, message } = ask(confirmSpec, "turn-1");
+    assert.deepEqual(
+      registry.openRequestTimes().map((request) => [request.id, request.chatOnly]),
+      [[openRequestId("question", "agent-1", id), true]],
+      "the list of open requests can answer a card that it does not show",
+    );
     await answer(id, asNewClient(spec, { actionId: "send", values: { from: "ops@example.com" } }), OWNER);
     const sent = client.answers.get(id);
     assert.equal(sent?.success, true);

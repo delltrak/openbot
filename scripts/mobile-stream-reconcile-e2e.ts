@@ -1,10 +1,21 @@
+import { setSystemTime } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { AgentEvent, ConversationMessage, ConversationPage } from "@openbot/contracts/ipc";
+import { pathToFileURL } from "node:url";
+import type { AgentEvent, ConversationMessage, ConversationPage, QueueDelivery } from "@openbot/contracts/ipc";
+import type { LiveVoiceEvent } from "@openbot/contracts/team-protocol/live-voice-v1";
 import { createOpenBotLogger } from "@openbot/logging";
 import { projectChatMessages } from "../apps/mobile/src/features/chat/model/chat-messages";
+import { createSpokenWords } from "../apps/mobile/src/features/chat/model/gpt-live-words";
 import { replyCatchUpStep } from "../apps/mobile/src/features/chat/model/reply-catch-up";
 import { savedChatWorks } from "../apps/mobile/src/features/chat/model/reply-reveal";
+import {
+  chatStartsAfterMessage,
+  queueStep,
+  removedFromQueue,
+  sentMessagePlace,
+  sentMessageRow,
+} from "../apps/mobile/src/features/chat/model/sent-messages";
 import { createStreamRevealPool } from "../apps/mobile/src/features/chat/model/stream-reveal-pool";
 import { runningTurnProof } from "../apps/mobile/src/features/chat/model/turn-thinking";
 import { decodeConversationPage } from "../apps/mobile/src/features/workspace/model/conversation";
@@ -24,6 +35,32 @@ const CREATED_AT = "2026-11-27T10:00:00.000Z";
 const REVEAL_STEP_MS = 32;
 const REVEAL_BURST_LIMIT_MS = 900;
 const CATCH_UP_LIMIT_MS = 450;
+
+interface SentCopy {
+  state: string;
+  queue?: string;
+  sentAt?: string;
+}
+
+interface SentCopyStoreOptions {
+  storage: null;
+  deliver(): Promise<{ messageId: string }>;
+  describeError(error: unknown): string;
+  reportFailure(): void;
+  randomId(): string;
+}
+
+interface SentCopyStore {
+  load(): Promise<void>;
+  setOnline(serverIds: ReadonlySet<string>): void;
+  subscribe(listener: () => void): () => void;
+  snapshot(): { messages: readonly SentCopy[] };
+  add(
+    target: { kind: "agent"; serverId: string; agentId: string },
+    input: { text: string; replyToMessageId: string | null; files: readonly [] },
+  ): unknown;
+  noteQueueStep(clientMessageId: string, queue: "waiting" | "left"): void;
+}
 
 const checks: E2eCheck[] = [];
 const check = makeRecord(checks);
@@ -794,6 +831,206 @@ async function oldCopyIsNotLive() {
   unsubscribe();
 }
 
+function liveCall(messages: ConversationMessage[] = [userMessage]) {
+  const store = new MobileConversationStore(createFrames().schedule);
+  let revision = 1;
+  const show = () => store.applyPage({ ...page(revision++, messages), activeTurnId: null });
+  show();
+  const listeners = new Set<(event: LiveVoiceEvent) => void>();
+  const emit = (event: LiveVoiceEvent) => {
+    for (const listener of listeners) listener(event);
+  };
+  const kept: string[] = [];
+  let stops = 0;
+  const tracker = createSpokenWords({
+    chat: { read: () => store.get(AGENT), watch: (listener) => store.subscribe(AGENT, listener) },
+    sessionId: "call-1",
+    agentName: () => "Nova",
+    listen: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    keep: (words) => kept.push(words),
+  });
+  const transcript = (role: "user" | "assistant", text: string, final: boolean) =>
+    emit({ type: "live-voice", kind: "transcript", sessionId: "call-1", role, text, final });
+  return {
+    kept,
+    tracker,
+    stops: () => stops,
+    says: (text: string, final = true) => transcript("user", text, final),
+    voiceSays: (text: string) => transcript("assistant", text, true),
+    hostEnds: () => emit({ type: "live-voice", kind: "ended", sessionId: "call-1", error: "Stopped" }),
+    showsInChat: (text: string) => {
+      messages = [...messages, { ...userMessage, id: `spoken-${revision}`, text }];
+      show();
+    },
+    loadsOlder: (text: string) => {
+      messages = [{ ...userMessage, id: `older-${revision}`, text }, ...messages];
+      show();
+    },
+    ends: (wait = true) =>
+      tracker.finish(
+        () => {
+          stops += 1;
+        },
+        wait,
+        () => {},
+      ),
+  };
+}
+
+function liveCallKeepsUnsentWords() {
+  const cutOff = liveCall();
+  cutOff.says("I think the first plan ", false);
+  cutOff.says("is better because", false);
+  cutOff.ends();
+  const waited = cutOff.kept.length === 0;
+  cutOff.hostEnds();
+  check(
+    "live voice: a call that stops in a long answer keeps the words",
+    waited && cutOff.kept.join("|") === "I think the first plan is better because" && cutOff.stops() === 0,
+    cutOff.kept,
+  );
+
+  const late = liveCall();
+  late.says("Please call", false);
+  late.ends();
+  late.says("Please call Marta at five.");
+  check(
+    "live voice: the last transcript arrives before the call stops",
+    late.kept.join("|") === "Please call Marta at five." && late.stops() === 1,
+    late.kept,
+  );
+
+  const sent = liveCall();
+  sent.says("Book a table for two.");
+  sent.tracker.requestStarted();
+  sent.ends();
+  const waitsForChat = sent.stops() === 0;
+  sent.showsInChat("Book a table for two.");
+  check(
+    "live voice: a request that shows in the chat is not kept",
+    waitsForChat && sent.kept.length === 0 && sent.stops() === 1,
+    sent.kept,
+  );
+
+  const dropped = liveCall();
+  dropped.says("Send the report to Anna.");
+  dropped.tracker.requestStarted();
+  dropped.ends(false);
+  check(
+    "live voice: a request that does not show in the chat is kept",
+    dropped.kept.join("|") === "Send the report to Anna.",
+    dropped.kept,
+  );
+
+  const partly = liveCall();
+  partly.says("Book a table. Also", false);
+  partly.tracker.requestStarted();
+  partly.showsInChat("Book a table.");
+  partly.says("Book a table. Also book the small room.");
+  partly.says("And tell Marta.");
+  partly.tracker.requestStarted();
+  partly.showsInChat("And tell Marta.");
+  partly.ends();
+  check(
+    "live voice: only the words after a sent request are kept",
+    partly.kept.join("|") === "Also book the small room.",
+    partly.kept,
+  );
+
+  const clarified = liveCall();
+  clarified.says("I need a table on Monday.");
+  clarified.voiceSays("For how many?");
+  clarified.says("Four.");
+  clarified.tracker.requestStarted();
+  clarified.showsInChat("Four.");
+  clarified.ends();
+  check(
+    "live voice: a line before a clarifying question goes to the agent with the request",
+    clarified.kept.length === 0 && clarified.stops() === 1,
+    clarified.kept,
+  );
+
+  const longLine = "The first plan costs less. ".repeat(60).trim();
+  const clipped = liveCall();
+  clipped.says(longLine);
+  clipped.voiceSays("When do you want to start?");
+  clipped.says("On Monday.");
+  clipped.tracker.requestStarted();
+  clipped.showsInChat("On Monday.");
+  clipped.ends();
+  check(
+    "live voice: a long line that the host shortens for the agent is kept",
+    clipped.kept.join("|") === longLine,
+    clipped.kept.length,
+  );
+
+  const limited = liveCall();
+  limited.says("I need a table on Monday.");
+  limited.voiceSays("Tell me more.");
+  const details = Array.from({ length: 5 }, (_, index) => `Detail ${index} ${"and one more thing ".repeat(46).trim()}`);
+  for (const detail of details) limited.says(detail);
+  limited.tracker.requestStarted();
+  limited.showsInChat(details.join("\n"));
+  limited.ends();
+  const chatty = liveCall();
+  chatty.says("I need a table on Monday.");
+  for (let index = 0; index < 20; index += 1) chatty.voiceSays("Mm-hm.");
+  chatty.says("Four.");
+  chatty.tracker.requestStarted();
+  chatty.showsInChat("Four.");
+  chatty.ends();
+  const overlapped = liveCall();
+  overlapped.says("I need a table", false);
+  for (const detail of details) overlapped.voiceSays(detail);
+  overlapped.says("I need a table on Monday.");
+  overlapped.says("Four.");
+  overlapped.tracker.requestStarted();
+  overlapped.showsInChat("Four.");
+  overlapped.ends();
+  check(
+    "live voice: a line that is over the limits of the host is kept",
+    [limited, chatty, overlapped].every(({ kept }) => kept.join("|") === "I need a table on Monday."),
+    { limited: limited.kept, chatty: chatty.kept, overlapped: overlapped.kept },
+  );
+
+  const typed = liveCall();
+  typed.says("I think the first plan is better.");
+  typed.says("Yes.");
+  typed.showsInChat("Yes.");
+  typed.ends();
+  check(
+    "live voice: a typed message does not drop the lines before it",
+    typed.kept.join("|") === "I think the first plan is better.",
+    typed.kept,
+  );
+
+  const older = liveCall();
+  older.says("Book a table for two.");
+  older.loadsOlder("Book a table for two.");
+  older.ends();
+  check(
+    "live voice: an older message with the same words does not count as sent",
+    older.kept.join("|") === "Book a table for two.",
+    older.kept,
+  );
+
+  const answered = liveCall();
+  answered.says("Can you send the report to Anna?");
+  answered.voiceSays("Sure.");
+  answered.says("I want the blue one, and I will pay on Monday.");
+  answered.voiceSays("Sure.");
+  answered.says("Okay, bye Nova.");
+  answered.ends();
+  check(
+    "live voice: lines that the voice answered stay, a goodbye is left out",
+    answered.kept.join("|") === "Can you send the report to Anna? I want the blue one, and I will pay on Monday.",
+    answered.kept,
+  );
+}
+
 function answeredRequestAtAnOlderMessage() {
   const store = new MobileConversationStore(createFrames().schedule);
   const unsubscribe = store.subscribe(AGENT, () => {});
@@ -840,11 +1077,168 @@ function answeredRequestAtAnOlderMessage() {
   unsubscribe();
 }
 
+function closedCardAtAnOlderMessage() {
+  const card = (resolution: "answered" | null): ConversationMessage => ({
+    id: "question-prompt:turn-9:card-1",
+    turnId: "turn-9",
+    author: "assistant",
+    source: "assistant",
+    text: "Website",
+    createdAt: CREATED_AT,
+    status: "completed",
+    itemType: "question_prompt",
+    questionPrompt: {
+      requestId: "card-1",
+      questions: [{ id: "website", header: "Website", question: "Website", isSecret: false, options: null }],
+      resolution: resolution ? { status: resolution, responses: {} } : null,
+    },
+  });
+  const newest: ConversationPage = {
+    ...page(10, [{ ...userMessage, id: "newest" }]),
+    pageInfo: { hasOlder: true, olderCursor: "newest" },
+  };
+  const resolutionOf = (store: MobileConversationStore) =>
+    store.get(AGENT)?.messages.find(({ id }) => id === card(null).id)?.questionPrompt?.resolution?.status ?? null;
+  for (const place of ["older page", "loaded above the newest page"] as const) {
+    const store = new MobileConversationStore(createFrames().schedule);
+    const unsubscribe = store.subscribe(AGENT, () => {});
+    store.applyPage(newest);
+    if (place === "older page") store.applyAround(page(10, [card(null)]));
+    else store.applyPage(page(10, [card(null)]), "newest");
+    store.noteClosedQuestion(AGENT, "another-card");
+    check(`closed card, ${place}: an open card is not read`, store.unsettledRowsBeforeLatest(AGENT).length === 0);
+    store.noteClosedQuestion(AGENT, "card-1");
+    for (const id of store.unsettledRowsBeforeLatest(AGENT)) store.replaceMessage(page(9, [card("answered")]), id);
+    const reads = store.unsettledRowsBeforeLatest(AGENT);
+    check(`closed card, ${place}: a read that came too late is done again`, reads.join() === card(null).id, reads);
+    for (const id of reads) store.replaceMessage(page(11, [card("answered")]), id);
+    check(`closed card, ${place}: the card shows its answer`, resolutionOf(store) === "answered", resolutionOf(store));
+    check(
+      `closed card, ${place}: an answered card is not read again`,
+      store.unsettledRowsBeforeLatest(AGENT).length === 0,
+    );
+    unsubscribe();
+  }
+}
+
+function sentDeliveryOf(status: QueueDelivery["status"], change: Partial<QueueDelivery> = {}): QueueDelivery {
+  return {
+    id: "sent-1",
+    messageId: "message-1",
+    recipientAgentId: AGENT,
+    sender: { kind: "user" },
+    text: "Check the build.",
+    attachments: [],
+    replyToMessageId: null,
+    status,
+    position: status === "queued" ? 1 : null,
+    turnId: null,
+    error: null,
+    createdAt: CREATED_AT,
+    ...change,
+  };
+}
+
+function sentMessageStaysVisible() {
+  const queueOf = (...deliveries: QueueDelivery[]) => ({ deliveries, loaded: true, changing: false });
+  const sent = { messageId: "sent-1" };
+  const waiting = { ...sent, queue: "waiting" as const };
+  for (const status of ["starting", "running", "completed", "failed", "interrupted"] as const) {
+    const queue = queueOf(sentDeliveryOf(status));
+    check(
+      `sent message: ${status} shows in the chat before the host copy arrives`,
+      sentMessagePlace(sent, queue, true) === "chat" &&
+        sentMessagePlace(waiting, queue, false) === "chat" &&
+        queueStep(waiting, queue) === "left" &&
+        !removedFromQueue(waiting, queue),
+    );
+  }
+  const steered = queueOf(sentDeliveryOf("starting", { turnId: TURN }));
+  check(
+    "sent message: the queue card has it while it waits or the agent has not accepted a steer",
+    [queueOf(sentDeliveryOf("queued")), steered].every(
+      (queue) => sentMessagePlace(sent, queue, true) === "hidden" && queueStep(sent, queue) === "waiting",
+    ),
+  );
+  check(
+    "sent message: the card shows it until the queue lists it",
+    sentMessagePlace(sent, queueOf(), true) === "pending-card" &&
+      sentMessagePlace(waiting, { deliveries: undefined, loaded: false, changing: false }, false) === "pending-card",
+  );
+  check(
+    "sent message: a message removed from the queue does not come back",
+    [queueOf(sentDeliveryOf("cancelled")), queueOf()].every(
+      (queue) => removedFromQueue(waiting, queue) && sentMessagePlace(waiting, queue, true) === "hidden",
+    ),
+  );
+  check(
+    "sent message: a delete that the host can still refuse keeps the copy",
+    !removedFromQueue(waiting, { ...queueOf(), changing: true }),
+  );
+  const delivery = sentDeliveryOf("completed");
+  const later = { ...userMessage, id: "later", createdAt: "2026-11-27T10:05:00.000Z" };
+  check(
+    "sent message: only a finished later row proves that the chat starts after it",
+    chatStartsAfterMessage([later], delivery) &&
+      !chatStartsAfterMessage([{ ...later, status: "streaming" }], delivery) &&
+      !chatStartsAfterMessage([{ ...later, turnId: undefined }], delivery) &&
+      !chatStartsAfterMessage([{ ...later, id: delivery.id }, later], delivery) &&
+      !chatStartsAfterMessage([userMessage], delivery),
+  );
+  const row = { id: "outbox:c1", kind: "message" as const, author: "user" as const, body: "Old", streaming: false };
+  const copy = { text: "Old", files: [], queue: "left" as const };
+  check(
+    "sent message: an edit in the queue shows its new text",
+    sentMessageRow(row, copy, sentDeliveryOf("running", { text: "New" })).body === "New" &&
+      sentMessageRow(row, copy, sentDeliveryOf("running", { text: "Old" })) === row,
+  );
+}
+
+async function sentCopyWaitsAfterTheQueue() {
+  const { OutboxStore }: { OutboxStore: new (options: SentCopyStoreOptions) => SentCopyStore } = await import(
+    pathToFileURL(join(ROOT, "apps/mobile/src/features/chat/model/outbox-store.ts")).href
+  );
+  const store = new OutboxStore({
+    storage: null,
+    deliver: async () => ({ messageId: "sent-1" }),
+    describeError: String,
+    reportFailure: () => undefined,
+    randomId: () => "c1",
+  });
+  const sent = new Promise<SentCopy>((ready) => {
+    store.subscribe(() => {
+      const message = store.snapshot().messages.find((item) => item.state === "sent");
+      if (message) ready(message);
+    });
+  });
+  await store.load();
+  store.setOnline(new Set(["server-1"]));
+  store.add(
+    { kind: "agent", serverId: "server-1", agentId: AGENT },
+    { text: "Check the build.", replyToMessageId: null, files: [] },
+  );
+  await sent;
+  store.noteQueueStep("c1", "waiting");
+  const leftAt = Date.now() + 10 * 60_000;
+  setSystemTime(leftAt);
+  store.noteQueueStep("c1", "left");
+  setSystemTime();
+  const left = store.snapshot().messages[0];
+  check(
+    "sent message: the wait for the host copy starts when the message leaves the queue",
+    left?.queue === "left" && Date.parse(left.sentAt ?? "") >= leftAt,
+  );
+}
+
 async function run() {
   await mkdir(OUT, { recursive: true });
   notificationCopies();
+  liveCallKeepsUnsentWords();
+  sentMessageStaysVisible();
+  await sentCopyWaitsAfterTheQueue();
   await refreshSavedHistory();
   answeredRequestAtAnOlderMessage();
+  closedCardAtAnOlderMessage();
   const failed = await failedLoads();
   await failedLoadReadsLiveAfterAJoin();
   await failedLoadKeepsDeltas();

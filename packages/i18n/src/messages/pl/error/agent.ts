@@ -185,6 +185,8 @@ export const messages = {
     "Inny program nadal używa folderu tego agenta, na przykład program uruchomiony przez agenta. Zamknij ten program lub uruchom ponownie komputer, na którym działa ten agent, a potem usuń agenta ponownie.",
   "error.agent.deleteFolderNoPermission":
     "OpenBot nie ma uprawnień do usunięcia niektórych plików w folderze tego agenta. Poproś administratora komputera, na którym działa ten agent, o ich usunięcie, a potem usuń agenta ponownie.",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot nie ma uprawnień do usunięcia niektórych plików w folderze tego agenta. Agent nie został usunięty, ale niektóre jego pliki mogły już zostać usunięte. Poproś administratora komputera, na którym działa ten agent, o usunięcie pozostałych, a potem usuń agenta ponownie.",
   "error.agent.deletedFolderHeld":
     "Inny program nadal używa folderu usuniętego agenta. Zamknij ten program, a OpenBot sam usunie folder.",
   "error.agent.deletedFolderRefused":
@@ -248,6 +250,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "Dane są dłuższe niż {limit} znaków.",
   "error.agent.automationRateLimited":
     "Lokalne skrypty uruchomiły rutyny tego agenta {limit} razy w ciągu ostatniej godziny. Spróbuj ponownie później.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "U tego dostawcy tryb „Tylko obszar roboczy” działa wyłącznie w macOS. W ustawieniach agenta wybierz „Najpierw pytaj” lub „Pełny dostęp”.",
   "error.agent.workspaceOnlyMacOnly":
     "Tryb „Tylko obszar roboczy” jest dla tego dostawcy dostępny wyłącznie w macOS. Wybierz pełny dostęp w ustawieniach agenta.",
   "error.agent.lowMemory":
@@ -310,6 +314,9 @@ export const messages = {
   "error.agent.terminalNoAgent": "Folderu tego agenta nie ma na tym komputerze.",
   "error.agent.terminalFailed": "Nie udało się uruchomić terminala.",
   "error.agent.retryUnavailable": "Tej tury nie można teraz ponowić.",
+  "error.agent.retryAfterWork":
+    "Agent wykonał już część pracy w tej turze. Zatrzymaj go, a potem wyślij wiadomość ponownie.",
+  "error.agent.retryWorksAgain": "Agent znowu pracuje. Wiadomość nie została wysłana ponownie.",
   "error.agent.retryModelUnavailable": "Ten model nie jest teraz dostępny dla tego agenta.",
   "error.agent.memorySourceAccount": "Najpierw zaloguj się do aplikacji pamięci dla tego agenta.",
 } as const satisfies PartialTranslation<typeof source>;

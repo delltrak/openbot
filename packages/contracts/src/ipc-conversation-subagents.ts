@@ -79,11 +79,7 @@ function isConversationSubagentStep(value: unknown): value is ConversationSubage
 
 export function clampConversationSubagents(subagents: readonly ConversationSubagent[]): ConversationSubagent[] | null {
   const result: ConversationSubagent[] = [];
-  const ids = new Set<string>();
-  for (const subagent of subagents) {
-    if (result.length >= CONVERSATION_SUBAGENT_LIMIT) break;
-    if (!isIdentifier(subagent.id) || ids.has(subagent.id)) continue;
-    ids.add(subagent.id);
+  for (const subagent of shownSubagents(subagents)) {
     const steps = subagent.steps.flatMap((step): ConversationSubagentStep[] => {
       const text = clampText(step.text, STEP_TEXT_LIMIT);
       return text && isIdentifier(step.id) ? [{ id: step.id, kind: step.kind, text }] : [];
@@ -102,6 +98,26 @@ export function clampConversationSubagents(subagents: readonly ConversationSubag
     });
   }
   return result.length ? result : null;
+}
+
+function shownSubagents(subagents: readonly ConversationSubagent[]): readonly ConversationSubagent[] {
+  const byId = new Map<string, ConversationSubagent>();
+  for (const subagent of subagents)
+    if (isIdentifier(subagent.id) && !byId.has(subagent.id)) byId.set(subagent.id, subagent);
+  const unique = [...byId.values()];
+  if (unique.length <= CONVERSATION_SUBAGENT_LIMIT) return unique;
+  const running = unique.filter(({ status }) => status === "running");
+  const lastEndedFirst = unique
+    .filter(({ status }) => status !== "running")
+    .reverse()
+    .sort((left, right) => endTime(right) - endTime(left));
+  const runningLimit = CONVERSATION_SUBAGENT_LIMIT - Math.min(lastEndedFirst.length, 1);
+  const shown = new Set([...running.slice(0, runningLimit), ...lastEndedFirst].slice(0, CONVERSATION_SUBAGENT_LIMIT));
+  return unique.filter((subagent) => shown.has(subagent));
+}
+
+function endTime({ endedAt }: ConversationSubagent): number {
+  return Date.parse(endedAt ?? "") || 0;
 }
 
 function clampText(value: string, limit: number, oneLine = true): string {

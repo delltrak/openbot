@@ -132,6 +132,9 @@ const CALLBACK_PATH_MCP_SERVERS: readonly McpSignInServer[] = [
 
 const LOOPBACK_ONLY_MCP_SERVERS: readonly McpSignInServer[] = [
   { resource: "https://mcp.canva.com/mcp", issuer: "https://mcp.canva.com" },
+  { resource: "https://mcp.swiggy.com/im", issuer: "https://mcp.swiggy.com/auth" },
+  { resource: "https://mcp.swiggy.com/food", issuer: "https://mcp.swiggy.com/auth" },
+  { resource: "https://mcp.swiggy.com/dineout", issuer: "https://mcp.swiggy.com/auth" },
 ];
 
 const LOCALHOST_FIRST_MCP_SERVERS: readonly McpSignInServer[] = [
@@ -174,6 +177,7 @@ export const mcpOAuthRecordSchema = z.object({
       clientSecret: z.string().min(1).optional(),
       scope: z.string().min(1).optional(),
       issuer: z.string().optional(),
+      tokenEndpointAuthMethod: z.literal("client_secret_post").optional(),
     })
     .optional(),
   client: OAuthClientInformationFullSchema.optional(),
@@ -687,6 +691,15 @@ export class McpOAuth implements McpOAuthAuthority {
                   fetchFn: this.#fetch(key, controller.signal),
                 }),
               ).pipe(
+                Effect.catch((error) =>
+                  provider.refusedAfterSecretPost(error.cause)
+                    ? mcpCall(() => provider.invalidateCredentials("all")).pipe(
+                        Effect.andThen(
+                          Effect.fail(mcpFailure(new Error(sourceText("error.backend.mcpSignInAppRefused")))),
+                        ),
+                      )
+                    : Effect.fail(error),
+                ),
                 Effect.mapError((error) =>
                   provider.appSecretMissing(error.cause)
                     ? mcpFailure(new Error(sourceText("error.backend.mcpSignInAppSecretMissing")))
@@ -997,7 +1010,12 @@ export class McpOAuth implements McpOAuthAuthority {
       if (!sameScopes(savedScope, currentScope)) this.#cancelAttempts(key);
       const signedInScope = record.replacedAppScope ?? currentScope;
       const replacedAppScope = record.tokens && !sameScopes(savedScope, signedInScope) ? signedInScope : undefined;
-      yield* this.#options.storage.write(key, { ...record, app: boundApp, replacedAppScope });
+      const tokenEndpointAuthMethod = record.app?.tokenEndpointAuthMethod;
+      yield* this.#options.storage.write(key, {
+        ...record,
+        app: { ...boundApp, ...(tokenEndpointAuthMethod ? { tokenEndpointAuthMethod } : {}) },
+        replacedAppScope,
+      });
       return false;
     }
     this.#invalidate(key);
@@ -1122,6 +1140,7 @@ class McpOAuthClientProvider implements OAuthClientProvider {
   #exchangingCode = false;
   #appRefused = false;
   #clientRefused = false;
+  #appTriesSecretPost = false;
   #registeredClient: OAuthClientInformationFull | undefined;
   #activeIssuer: string | undefined;
   #discoveryState: OAuthDiscoveryState | undefined;
@@ -1312,6 +1331,7 @@ class McpOAuthClientProvider implements OAuthClientProvider {
         ...(record.app.clientSecret ? { client_secret: record.app.clientSecret } : {}),
         redirect_uris: [signInAppRedirectUrl(this.#options.resource, this.#options.redirectUrl)],
         ...(issuer ? { issuer } : {}),
+        ...(this.#sendsAppSecretInPost(record.app) ? { token_endpoint_auth_method: "client_secret_post" } : {}),
       };
     }
     const builtIn = builtInMcpClient(this.#options.resource, this.#activeIssuer);
@@ -1644,6 +1664,8 @@ class McpOAuthClientProvider implements OAuthClientProvider {
     return runCauseEffect(
       Effect.gen({ self: this }, function* () {
         this.#recordTokens(tokens);
+        const { app } = this.#record();
+        const tokenEndpointAuthMethod = this.#appTriesSecretPost ? "client_secret_post" : undefined;
         const authorized = this.#authorizedClient;
         const replaced = authorized && this.#record().client?.client_id !== authorized.client_id;
         const client = this.#registeredClient ?? (replaced ? authorized : undefined);
@@ -1655,6 +1677,7 @@ class McpOAuthClientProvider implements OAuthClientProvider {
           signInAskedAt: undefined,
           renewalFailedAt: undefined,
           ...(this.#exchangingCode ? { neededScope: undefined, replacedAppScope: undefined } : {}),
+          ...(this.#exchangingCode && app?.clientSecret ? { app: { ...app, tokenEndpointAuthMethod } } : {}),
           ...(this.#exchangingCode && Object.hasOwn(GOOGLE_MCP_SCOPES, this.#options.resource)
             ? { googleSignInId: randomUUID() }
             : {}),
@@ -1742,6 +1765,16 @@ class McpOAuthClientProvider implements OAuthClientProvider {
     });
     return "lost";
   });
+
+  refusedAfterSecretPost(cause: unknown): boolean {
+    return (
+      this.#appTriesSecretPost &&
+      (cause instanceof InvalidClientError ||
+        cause instanceof UnauthorizedClientError ||
+        cause instanceof InvalidGrantError ||
+        cause instanceof InvalidRequestError)
+    );
+  }
 
   appSecretMissing(cause: unknown): boolean {
     const { app } = this.#record();
@@ -1890,6 +1923,10 @@ class McpOAuthClientProvider implements OAuthClientProvider {
           return;
         }
         const record = yield* mcpSync(() => this.#record());
+        if (scope !== "tokens" && this.#exchangingCode && this.#appMayTrySecretPost(record.app)) {
+          this.#appTriesSecretPost = true;
+          return;
+        }
         const keepsPreviousSignIn = Boolean(this.#options.state) && record.tokens !== undefined;
         const usedClientId = (this.#registeredClient ?? this.#authorizedClient ?? record.client)?.client_id;
         if (scope !== "tokens") {
@@ -1920,6 +1957,19 @@ class McpOAuthClientProvider implements OAuthClientProvider {
 
   #record(): McpOAuthRecord {
     return this.#options.storage.read(this.#options.key) ?? {};
+  }
+
+  #sendsAppSecretInPost(app: McpOAuthApp): boolean {
+    return this.#exchangingCode ? this.#appTriesSecretPost : app.tokenEndpointAuthMethod === "client_secret_post";
+  }
+
+  #appMayTrySecretPost(app: McpOAuthApp | undefined): boolean {
+    if (!app?.clientSecret || this.#appTriesSecretPost) return false;
+    const methods = this.#discoveryState?.authorizationServerMetadata?.token_endpoint_auth_methods_supported ?? [];
+    const sentBasic =
+      selectClientAuthMethod({ client_id: app.clientId, client_secret: app.clientSecret }, methods) ===
+      "client_secret_basic";
+    return sentBasic && (methods.length === 0 || methods.includes("client_secret_post"));
   }
 
   #credential<T extends Pick<OAuthTokens, "issuer">>(credential: T | undefined): T | undefined {
@@ -2503,7 +2553,7 @@ const readableAnswer = Effect.fnUntraced(function* (response: Response, requeste
   const page = (response.headers.get("content-type") ?? "").includes("text/html");
   if (!metadata && !page) return response;
   const body = yield* mcpCall(() => response.clone().text());
-  if (isJsonObject(body)) return response;
+  if (isJsonObject(body)) return metadata ? yield* mcpCall(() => withoutNullFields(response)) : response;
   if (metadata) return new Response(null, { status: 404, statusText: "Not Found" });
   if (body.trim() === "") return response;
   return yield* mcpFailure(new Error(sourceText("error.backend.mcpSignInAnswerUnreadable")));
@@ -2566,6 +2616,7 @@ function revocationClient(record: McpOAuthRecord, issuer: string | undefined): O
     return {
       client_id: record.app.clientId,
       ...(record.app.clientSecret ? { client_secret: record.app.clientSecret } : {}),
+      ...(record.app.tokenEndpointAuthMethod ? { token_endpoint_auth_method: record.app.tokenEndpointAuthMethod } : {}),
     };
   }
   const { client } = record;

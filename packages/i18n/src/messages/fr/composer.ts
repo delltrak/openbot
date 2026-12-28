@@ -12,6 +12,12 @@ export const messages = {
   "composer.providerWait.offline":
     "{provider} ne peut pas répondre tant que cet ordinateur n’est pas de nouveau en ligne.",
   "composer.providerWait.silent": "{provider} n’a rien envoyé depuis {duration}.",
+  "composer.providerWait.noAnswerTitle": "Pas encore de réponse",
+  "composer.providerWait.noAnswerRetry":
+    "{provider} n’a rien envoyé depuis quelques minutes. Réessayer arrête ce tour et renvoie votre message.",
+  "composer.providerWait.noAnswerWorked":
+    "{provider} n’a rien envoyé depuis quelques minutes. Impossible de réessayer, car l’agent a peut-être déjà fait une partie du travail. Attendez ou arrêtez-le.",
+  "composer.providerWait.stop": "Arrêter",
   "composer.notice.dismiss": "Fermer l’erreur",
   "composer.signIn.title": "Connexion requise",
   "composer.signIn.body": "Connectez-vous à {provider} pour envoyer des messages.",
@@ -100,6 +106,7 @@ export const messages = {
   "composer.attachment.attachAgain": "Joindre à nouveau {name}",
   "composer.placeholder.hostSetup": "Terminez la configuration du fournisseur sur votre hôte pour commencer",
   "composer.placeholder.connectHost": "Connectez-vous à votre hôte pour commencer",
+  "composer.placeholder.sendLater": "Écrivez un message. Il sera envoyé au retour de {server}",
   "composer.placeholder.hostSleeping": "Ce serveur est en veille. Appuyez sur une touche ou cliquez pour le réveiller",
   "composer.placeholder.hostWaking": "Réveil du serveur…",
   "composer.placeholder.cliSetup": "Terminez la configuration de la CLI d’agent pour commencer",

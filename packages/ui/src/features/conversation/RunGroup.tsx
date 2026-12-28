@@ -48,6 +48,7 @@ export interface RunRow {
 
 export interface RunGroupModel {
   kind: "subagents" | "routines";
+  repeated?: boolean;
   rows: readonly RunRow[];
 }
 
@@ -328,6 +329,7 @@ export function RunGroup(props: {
   const finishedRoutines = () => props.group.kind === "routines" && running() === 0;
   const shownRows = createMemo(() => (finishedRoutines() ? previewRows(rows(), limit()) : rows()));
   const hiddenCount = () => total() - shownRows().length;
+  const totalTime = () => (props.group.repeated && running() === 0 ? undefined : groupElapsed());
   const toggle = () => {
     if (expanded()) setLimit(ROUTINE_PREVIEW_ROWS);
     setChoice(!expanded());
@@ -375,7 +377,7 @@ export function RunGroup(props: {
           >
             <RunningProgress kind={props.group.kind} finished={finished()} total={total()} />
           </Show>
-          <Show when={groupElapsed()}>{(time) => <span class="subagents-elapsed">{time()}</span>}</Show>
+          <Show when={totalTime()}>{(time) => <span class="subagents-elapsed">{time()}</span>}</Show>
           <ChevronRight class="subagents-group-chevron" aria-hidden="true" />
         </Button>
       </Show>

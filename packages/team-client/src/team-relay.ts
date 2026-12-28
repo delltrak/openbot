@@ -30,7 +30,7 @@ interface RelayOptions {
   signalUrl: string;
   connectionId: string;
   grant: string;
-  accept: () => boolean;
+  accept: () => boolean | "standby";
   connected: (binding: { localFingerprint: string; remoteFingerprint: string }) => void;
   data: (channel: Channel, data: string | ArrayBuffer) => void;
   progress?: (received: number) => void;
@@ -122,6 +122,11 @@ export class TeamRelay {
     return this.#selected && !this.#closed;
   }
 
+  promote(): void {
+    if (this.#closed || !this.#session) return;
+    if (!this.#selected) this.#select();
+  }
+
   ping(): number {
     this.#write(Uint8Array.of(PING));
     return this.#records;
@@ -148,7 +153,10 @@ export class TeamRelay {
   }
 
   #select() {
-    if (!this.#session || !this.#options.accept()) return this.close();
+    if (!this.#session || this.#selected || this.#closed) return;
+    const decision = this.#options.accept();
+    if (decision === "standby") return;
+    if (!decision) return this.close();
     clientRuntime.clearTimeout(this.#deadline);
     this.#selected = true;
     this.#lastReceived = performance.now();

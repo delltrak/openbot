@@ -13,7 +13,8 @@ export const messages = {
     "Agen di server tertaut dapat menggunakan semua alat MCP di server lainnya. Tidak diperlukan kunci, undangan, atau alamat publik. Kedua server harus memiliki pembaruan ini.",
   "mobile.server.incomingMcp.linkServer": "Tautkan server",
   "mobile.server.incomingMcp.linked": "Tertaut",
-  "mobile.server.incomingMcp.waiting": "Ditautkan saat {name} online",
+  "mobile.server.incomingMcp.unchecked":
+    "Tertaut di {saved}. {name} tidak dapat diperiksa sekarang. Jika baris ini nanti menampilkan “Belum tertaut”, tautkan lagi kedua server.",
   "mobile.server.incomingMcp.partial": "Belum tertaut di {name}",
   "mobile.server.incomingMcp.linkAgain": "Tautkan lagi",
   "mobile.server.incomingMcp.asleep": "Tidur",
@@ -624,6 +625,7 @@ export const messages = {
   "mobile.server.library.fileType": "Jenis file",
   "mobile.server.library.emptyTitle": "Belum ada file",
   "mobile.server.library.emptyBody": "File yang Anda lampirkan dan yang dibuat agen muncul di sini.",
+  "mobile.server.library.leftOut": "Beberapa file tidak ditampilkan. Pustaka menampilkan hingga {limit} file.",
   "mobile.server.library.noMatches": "Tidak ada file yang cocok",
   "mobile.server.library.showInChat": "Tampilkan di obrolan",
   "mobile.server.library.share": "Bagikan",
@@ -2103,6 +2105,8 @@ export const messages = {
   "mobile.server.planLimits.notReported": "Tidak ada data penggunaan",
   "mobile.server.planLimits.readFailed": "Gagal membaca penggunaan",
   "mobile.server.planLimits.sameAccount": "Akun sama dengan {name}",
+  "mobile.server.planLimits.accountsLeftOut":
+    "Orang lain dapat membuka obrolan ini, jadi beberapa akun tidak ditampilkan di sini. “Batas paket” di atas daftar agen menampilkan semua akun yang dapat Anda lihat.",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "Batas",
   "mobile.server.planLimits.window.weekly": "Mingguan",

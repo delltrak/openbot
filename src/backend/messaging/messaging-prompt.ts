@@ -1,5 +1,5 @@
 import type { MessagingPlatform } from "@openbot/contracts/ipc";
-import { isNoUpdateAnswer } from "../agent/routine-quiet-runs";
+import { isNoUpdateAnswer, mayBecomeNoUpdateAnswer } from "../agent/routine-quiet-runs";
 import { memoryPromptLine } from "../memory-store";
 
 export interface MessagingContextMessage {
@@ -57,6 +57,11 @@ export type ExternalChatReader = "owner" | "others" | "contact-as-owner";
 export function isQuietLine(text: string): boolean {
   const line = text.trim().replace(/^[`*_"']+|[`*_"'.]+$/g, "");
   return line === QUIET_ANSWER || isNoUpdateAnswer(line);
+}
+
+export function mayBecomeQuietLine(text: string): boolean {
+  const line = text.trim().replace(/^[`*_"']+/, "");
+  return QUIET_ANSWER.startsWith(line) || mayBecomeNoUpdateAnswer(line) || isQuietLine(line);
 }
 
 const CONTEXT_MESSAGES = 30;

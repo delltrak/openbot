@@ -111,6 +111,8 @@ export const messages = {
   "mobile.browser.httpSignIn.title": "Masuk ke {site}",
   "mobile.browser.httpSignIn.description":
     "Situs ini meminta nama pengguna dan kata sandi khusus untuk situs tersebut.",
+  "mobile.browser.httpSignIn.notSecure":
+    "Situs ini meminta nama pengguna dan kata sandi khusus untuk situs tersebut melalui koneksi yang tidak aman. Masuk hanya ke perangkat di jaringan Anda sendiri.",
   "mobile.browser.httpSignIn.refused": "Situs tidak menerima nama pengguna atau kata sandi ini.",
   "mobile.browser.httpSignIn.username": "Nama pengguna",
   "mobile.browser.httpSignIn.password": "Kata sandi",

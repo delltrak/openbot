@@ -99,6 +99,7 @@ export const messages = {
   "browser.secret.submitOnce": "Wyślij jednorazowo do {origin}",
   "browser.secret.notAddedToChat": "Ta wartość nie jest dodawana do czatu.",
   "browser.secret.codeLength": "Kod {digits}-cyfrowy",
+  "browser.secret.codeCharacters": "Kod o długości {digits} znaków",
   "browser.secret.password": "Hasło",
   "browser.secret.signInPage": "Strona logowania",
   "browser.secret.openSignInPage": "Otwórz stronę logowania w przeglądarce",
@@ -210,6 +211,8 @@ export const messages = {
   "browser.signIn.failed": "OpenBot nie mógł wysłać logowania.",
   "browser.httpSignIn.title": "Zaloguj się do {site}",
   "browser.httpSignIn.description": "Ta strona prosi o własną nazwę użytkownika i hasło.",
+  "browser.httpSignIn.notSecure":
+    "Ta strona prosi o własną nazwę użytkownika i hasło przez niezabezpieczone połączenie. Loguj się tylko do urządzenia w swojej sieci.",
   "browser.httpSignIn.refused": "Strona nie przyjęła tej nazwy użytkownika lub tego hasła.",
   "browser.httpSignIn.username": "Nazwa użytkownika",
   "browser.httpSignIn.password": "Hasło",

@@ -323,6 +323,61 @@ async function main(): Promise<void> {
       });
     }
 
+    for (const horizontal of [false, true]) {
+      await check(
+        `a ${horizontal ? "horizontal" : "vertical"} bar chart with no header draws its first row`,
+        async () => {
+          const page = await browser.newPage({ viewport: { width: PHONE_CARD_WIDTH, height: CHART_HEIGHT + 40 } });
+          try {
+            await openDocument(page, document);
+            await showChart(page, {
+              source: `type: bar\nhorizontal: ${horizontal}\nQuerétaro,4.24\nCancún,3.33\nPachuca,2.89`,
+              title: "Rate by city",
+              height: CHART_HEIGHT,
+              scheme: "dark",
+            });
+            await waitForMessage(page, "shown");
+            await waitForStillChart(page);
+            const rows = await page.locator("table tbody tr").allInnerTexts();
+            assert.deepEqual(
+              rows.map((row) => row.trim().split(/\s+/u)),
+              [
+                ["Querétaro", "4.24"],
+                ["Cancún", "3.33"],
+                ["Pachuca", "2.89"],
+              ],
+            );
+            assert.equal(await page.locator("#chart svg path").count(), 3);
+          } finally {
+            await page.close();
+          }
+        },
+      );
+    }
+
+    await check("a chart shows a legend only when its series have names", async () => {
+      const page = await browser.newPage({ viewport: { width: PHONE_CARD_WIDTH, height: CHART_HEIGHT + 40 } });
+      try {
+        await openDocument(page, document);
+        for (const [header, items] of [
+          ["", 0],
+          ["day,Open,Closed\n", 2],
+        ] as const) {
+          await showChart(page, {
+            source: `type: bar\n${header}Mon,10,12\nTue,11,15`,
+            title: "Tickets",
+            height: CHART_HEIGHT,
+            scheme: "dark",
+          });
+          await waitForMessage(page, "shown");
+          await waitForStillChart(page);
+          assert.equal(await page.locator(".openbot-chart-legend-item").count(), items);
+        }
+      } finally {
+        await page.close();
+      }
+    });
+
     await check("an invalid chart posts unavailable", async () => {
       const page = await browser.newPage();
       await openDocument(page, document);

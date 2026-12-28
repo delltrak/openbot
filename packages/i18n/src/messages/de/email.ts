@@ -72,6 +72,10 @@ export const messages = {
   "email.filter.remove": "Filter {name} entfernen",
   "email.filter.fromName": "Von {name}",
   "email.filter.showAnyone": "E-Mails von allen Absendern zeigen",
+  "email.filter.anyTag": "Alle Tags",
+  "email.sort.label": "Sortieren nach",
+  "email.sort.date": "Datum",
+  "email.sort.tags": "Tags",
 
   "email.senders.label": "Absender, die nach {folder} gehen",
   "email.senders.add": "Absender hinzufügen",
@@ -103,6 +107,8 @@ export const messages = {
   "email.thread.attachments": "Anhänge",
   "email.attachment.save": "{name} speichern",
   "email.thread.truncated": "Diese Nachricht ist zu lang, um sie vollständig zu zeigen.",
+  "email.thread.draftNotEditable":
+    "Du kannst diesen Entwurf hier nicht ändern, weil er Formatierung oder Anhänge enthält oder zu lang ist. Ändere ihn in der E-Mail-App, in der du ihn geschrieben hast.",
   "email.thread.content": "Nachrichteninhalt",
   "email.thread.showPictures": "Bilder zeigen",
   "email.thread.loading": "Verlauf wird geladen",

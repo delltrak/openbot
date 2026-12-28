@@ -110,6 +110,7 @@ export type WebHostNotice = Extract<
       | "runtime-snapshot"
       | "follow-ups-changed"
       | "agent-access-changed"
+      | "routine-paused"
       | "usage-limit-reached";
   }
 >;
@@ -137,6 +138,8 @@ export interface WebHostConnections {
   demote(demoted: WebHostDemotion): boolean;
   handOver(hostId: string): WebHostHandover | null;
   holdSelected(hostId: string, held: boolean): void;
+  holds(hostId: string): boolean;
+  agentsOf(hostId: string): Promise<ClientAgentSummary[]>;
   reportSelected(hostId: string, state: WebHostState): void;
   refresh(): void;
   hostPresence(hostId: string, online: boolean): void;
@@ -585,6 +588,13 @@ export function createWebHostConnections(options: {
       if (previous !== hostId) sync();
     },
     demote: adopt,
+    holds,
+    async agentsOf(hostId) {
+      const entry = entries.get(hostId);
+      if (!entry) return [];
+      await settleAgents(entry);
+      return entry.agents;
+    },
     handOver(hostId) {
       const entry = entries.get(hostId);
       const { peer, actions, releaseLock, compatibility } = entry ?? {};

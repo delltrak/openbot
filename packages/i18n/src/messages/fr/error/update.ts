@@ -26,8 +26,12 @@ export const messages = {
     "Impossible de joindre le service de mise à jour. Vérifiez votre connexion Internet, puis réessayez.",
   "error.update.checkUnavailable":
     "Le service de mise à jour n’a pas répondu. OpenBot réessaiera de lui-même dans quelques minutes.",
+  "error.update.checkUnavailableLater":
+    "Le service de mise à jour n’a pas répondu. OpenBot réessaiera de lui-même dans environ une heure.",
   "error.update.checkNoRelease":
     "Aucune mise à jour publiée n’a été trouvée pour cette plateforme. OpenBot réessaiera de lui-même dans quelques minutes.",
+  "error.update.checkNoReleaseLater":
+    "Aucune mise à jour publiée n’a été trouvée pour cette plateforme. OpenBot réessaiera de lui-même dans environ une heure.",
   "error.update.managedByNix": "Nix installe les mises à jour de cette copie d’OpenBot. Mettez-la à jour avec Nix.",
   "error.update.managedByHost":
     "Sur ce Mac, l’hôte installe les mises à jour. La mise à jour reste prête jusqu’à la maintenance de l’hôte.",

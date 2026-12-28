@@ -105,6 +105,7 @@ const WEAR_OS_TEXT_KEYS = {
   "mobile.watch.approval.onPhone": "mobile.watch.android.approval.onPhone",
   "mobile.watch.question.onPhone": "mobile.watch.android.question.onPhone",
   "mobile.watch.question.private": "mobile.watch.android.question.private",
+  "mobile.chat.question.next": "mobile.watch.android.question.next",
   "mobile.watch.takeover.onPhone": "mobile.watch.android.takeover.onPhone",
   "mobile.watch.done.onPhone": "mobile.watch.android.done.onPhone",
   "mobile.watch.offline.title": "mobile.watch.android.offline.title",

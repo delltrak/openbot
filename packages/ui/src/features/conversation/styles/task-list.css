@@ -145,6 +145,23 @@
   transition: grid-template-rows var(--task-list-open) var(--task-list-ease);
 }
 
+.task-list-window {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.task-list-window[data-long] > .task-list-scroll {
+  max-height: calc(7 * (var(--openbot-leading-md) + 2 * var(--openbot-space-0-5)) + var(--openbot-space-3));
+}
+
+.task-list-scroll > .scroll-edges-edge {
+  display: none;
+}
+
+.task-list-scroll:has(> .scroll-edges-view:focus-visible) {
+  outline-offset: -2px;
+}
+
 .task-list-items {
   display: grid;
   overflow: hidden;

@@ -133,6 +133,7 @@ export interface WorkflowHost {
   mediaPreviewUrl(attachmentId: string): string | null | undefined;
   githubConnector: GitHubConnectorPort;
   remote(): boolean;
+  inBrowser(): boolean;
   openUrl(url: string): Promise<void>;
 }
 
@@ -443,6 +444,7 @@ export function desktopWorkflowHost(serverId: string, server: () => ServerSummar
       return local() ? githubConnectorPort() : hostGitHub;
     },
     remote: () => !local(),
+    inBrowser: () => false,
     openUrl: (url) => window.openbot.openUrl(url),
   };
 }

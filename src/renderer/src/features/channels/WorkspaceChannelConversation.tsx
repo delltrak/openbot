@@ -50,7 +50,7 @@ function useDesktopChannelEnvironment(): Omit<ChannelConversationEnvironment, "c
   const { readerMemberId } = usePresence();
   const { activeServer, hostStatus } = useServers();
   const { userPausedAgentIds } = useAgents();
-  const { approvals, pendingPrompts, usageLimits } = useTurns();
+  const { approvals, pendingPrompts, usageLimits, heldModels } = useTurns();
   const takeovers = createMemo(() => {
     const requests: BrowserTakeoverRequest[] = [];
     for (const event of Object.values(pendingPrompts()))
@@ -85,6 +85,7 @@ function useDesktopChannelEnvironment(): Omit<ChannelConversationEnvironment, "c
     prompts,
     pausedAgentIds: userPausedAgentIds,
     usageLimits,
+    heldModels,
   };
 }
 

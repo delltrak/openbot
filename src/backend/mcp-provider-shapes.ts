@@ -14,7 +14,7 @@ import {
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { Deferred, Effect, Option, Schema } from "effect";
-import { agentLaunchPath, isExecutable, isWindowsRunnable, windowsPathExtensions } from "./cli";
+import { agentLaunchPath, isExecutable, isWindowsRunnable, windowsLaunchPath, windowsPathExtensions } from "./cli";
 import { withDockerInit } from "./docker-init";
 import { causeHelpers } from "./effect-boundary";
 import { isMissingFileError } from "./file-errors";
@@ -71,6 +71,7 @@ type McpDropReason =
   | "failed_in_provider"
   | "unsupported_schema"
   | "unsupported_tool_name"
+  | "tools_left_out"
   | "schema_check_pending";
 
 export interface McpServerDrop {
@@ -82,9 +83,15 @@ export interface McpServerDrop {
 
 export type McpDropReporter = (provider: AgentProviderId, drops: readonly McpServerDrop[]) => void;
 
+export interface McpToolFilter {
+  server: string;
+  accepts: (name: string, inputSchema: unknown, tool: unknown) => boolean;
+}
+
 export interface McpHandoff<T> {
   servers: T;
   dropped: McpServerDrop[];
+  filters?: McpToolFilter[];
 }
 
 const WORKING_DIRECTORY_UNSUPPORTED = "This provider cannot start a server in a working directory.";
@@ -191,8 +198,8 @@ export const usableMcpServer = Effect.fnUntraced(function* (
     if ("error" in resolved) return { config, error: resolved.error, reason: "unusable" };
     return { config, command: "", args: [], workingDirectory: "", path: null, ...resolved };
   }
-  const configured = mcpEnvironment(config).PATH;
-  const path = appendToolRuntimes(configured ?? (yield* agentLaunchPath()), tools.binDirectories);
+  const environment = mcpEnvironment(config);
+  const path = appendToolRuntimes(environment.PATH ?? (yield* defaultMcpPath(environment)), tools.binDirectories);
   const catalog = tools.catalogCommand?.(config) ?? null;
   if (catalog !== null && catalog !== "pending")
     return {
@@ -230,6 +237,12 @@ export const usableMcpServer = Effect.fnUntraced(function* (
     authorization: null,
     proxied: false,
   };
+});
+
+const defaultMcpPath = Effect.fn("McpShape.defaultPath")(function* (environment: Record<string, string>) {
+  if (process.platform !== "win32") return yield* agentLaunchPath();
+  const setsOwnPath = Object.keys(environment).some((name) => name.toUpperCase() === "PATH");
+  return setsOwnPath ? null : yield* windowsLaunchPath();
 });
 
 function currentManagedCommand(command: string, tools: McpToolRuntimes): string | null {
@@ -467,8 +480,21 @@ export function acpMcpServerName(
   return own.includes(renamed) || isReservedMcpServerName(renamed) ? name : renamed;
 }
 
+function joinUnderscores(name: string): string {
+  return name.replace(/_{2,}/gu, "_").replace(/_+$/u, "");
+}
+
+const DEVIN_NAME_HASH_LENGTH = 8;
+
+export function devinMcpServerName(name: string): string {
+  const joined = joinUnderscores(name);
+  if (joined === name) return name;
+  const hash = createHash("sha256").update(name).digest("hex").slice(0, DEVIN_NAME_HASH_LENGTH);
+  return `${joined || "server"}_${hash}`;
+}
+
 export function grokMcpServerName(name: string): string {
-  const joined = name.replace(/_{2,}/gu, "_").replace(/_+$/u, "");
+  const joined = joinUnderscores(name);
   if (joined === "") return "server";
   return /^[A-Za-z_]/u.test(joined) ? joined : `_${joined}`;
 }
@@ -672,7 +698,7 @@ export function codexDirectMcpNamespaces(servers: Readonly<Record<string, CodexM
   return Object.hasOwn(servers, COMPUTER_USE_MCP_SERVER_NAME) ? [`mcp__${COMPUTER_USE_MCP_SERVER_NAME}`] : [];
 }
 
-export function codexDeferredMcpServers(configs: readonly McpServerConfig[]): McpServerConfig[] {
+export function searchableMcpServers(configs: readonly McpServerConfig[]): McpServerConfig[] {
   return configs.filter((config) => config.enabled && config.id !== COMPUTER_USE_MCP_SERVER_ID);
 }
 

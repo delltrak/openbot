@@ -25,8 +25,12 @@ export const messages = {
     "Il servizio di aggiornamento non è raggiungibile. Verifica la tua connessione a internet e riprova.",
   "error.update.checkUnavailable":
     "Il servizio di aggiornamento non ha dato risposta. OpenBot ritenta in automatico fra pochi minuti.",
+  "error.update.checkUnavailableLater":
+    "Il servizio di aggiornamento non ha dato risposta. OpenBot ritenta in automatico fra circa un’ora.",
   "error.update.checkNoRelease":
     "Non è stato trovato alcun aggiornamento pubblicato per questa piattaforma. OpenBot riprova da solo tra qualche minuto.",
+  "error.update.checkNoReleaseLater":
+    "Non è stato trovato alcun aggiornamento pubblicato per questa piattaforma. OpenBot riprova da solo tra circa un’ora.",
   "error.update.managedByNix": "Nix installa gli aggiornamenti di questa copia di OpenBot. Aggiornala con Nix.",
   "error.update.managedByHost":
     "Gli aggiornamenti su questo Mac sono installati dall'host. L'aggiornamento resta pronto finché non si esegue la manutenzione dell'host.",

@@ -96,6 +96,7 @@ export const messages = {
   "browser.secret.submitOnce": "{origin} に一度だけ送信します",
   "browser.secret.notAddedToChat": "この値はチャットに追加されません。",
   "browser.secret.codeLength": "{digits} 桁のコード",
+  "browser.secret.codeCharacters": "{digits} 文字のコード",
   "browser.secret.password": "パスワード",
   "browser.secret.signInPage": "サインインページ",
   "browser.secret.openSignInPage": "サインインページをブラウザーで開く",
@@ -201,6 +202,8 @@ export const messages = {
   "browser.signIn.failed": "OpenBot はサインインを送信できませんでした。",
   "browser.httpSignIn.title": "{site} にサインイン",
   "browser.httpSignIn.description": "このサイトは独自のユーザー名とパスワードを求めています。",
+  "browser.httpSignIn.notSecure":
+    "このサイトは安全でない接続で独自のユーザー名とパスワードを求めています。自分のネットワーク上の機器にだけサインインしてください。",
   "browser.httpSignIn.refused": "サイトはこのユーザー名またはパスワードを受け付けませんでした。",
   "browser.httpSignIn.username": "ユーザー名",
   "browser.httpSignIn.password": "パスワード",

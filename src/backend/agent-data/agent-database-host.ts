@@ -33,6 +33,8 @@ const SCHEMA_VERSION = 1;
 
 const MAX_OPEN_DATABASES = 8;
 
+const MAX_PREPARED_STATEMENTS = 64;
+
 const ALLOWED_VTABLE_MODULES = new Set(["fts5", "fts5vocab", "rtree", "rtreecheck"]);
 
 const MODULE_PRAGMAS = new Set(["data_version", "page_size"]);
@@ -59,6 +61,7 @@ const DENIED_FUNCTIONS = new Set(["load_extension", "readfile", "writefile", "ed
 interface OpenDatabase {
   database: DatabaseSync;
   lastUsedAt: number;
+  statements: Map<string, StatementSync>;
 }
 
 const open = new Map<string, OpenDatabase>();
@@ -133,12 +136,12 @@ function tableOwnedByAnother(table: string | null): number {
   return name === METADATA_TABLE || protectedTables.has(name) ? constants.SQLITE_DENY : constants.SQLITE_OK;
 }
 
-function openDatabase(request: AgentDatabaseStatement): DatabaseSync {
+function openDatabase(request: AgentDatabaseStatement): OpenDatabase {
   const key = `${request.mode}:${request.databasePath}`;
   const cached = open.get(key);
   if (cached) {
     cached.lastUsedAt = Date.now();
-    return cached.database;
+    return cached;
   }
   if (!request.provision && !existsSync(request.databasePath)) {
     throw new HostFailure(
@@ -168,8 +171,43 @@ function openDatabase(request: AgentDatabaseStatement): DatabaseSync {
   }
 
   evictOldest();
-  open.set(key, { database, lastUsedAt: Date.now() });
-  return database;
+  const entry: OpenDatabase = { database, lastUsedAt: Date.now(), statements: new Map() };
+  open.set(key, entry);
+  return entry;
+}
+
+function statementCacheKey(request: AgentDatabaseStatement): string {
+  if (request.mode === "read" && !request.provision) return request.sql;
+  const protectedKey =
+    request.protectedTables.length === 0
+      ? ""
+      : request.protectedTables
+          .map((table) => table.toLowerCase())
+          .sort()
+          .join("\0");
+  return `${request.provision ? "1" : "0"}\0${protectedKey}\0${request.sql}`;
+}
+
+function prepareStatement(
+  entry: OpenDatabase,
+  request: AgentDatabaseStatement,
+): { key: string; statement: StatementSync } {
+  const key = statementCacheKey(request);
+  const cached = entry.statements.get(key);
+  if (cached) {
+    entry.statements.delete(key);
+    entry.statements.set(key, cached);
+    return { key, statement: cached };
+  }
+  const statement = entry.database.prepare(request.sql);
+  if (alteredTable === null) {
+    if (entry.statements.size >= MAX_PREPARED_STATEMENTS) {
+      const oldest = entry.statements.keys().next().value;
+      if (oldest !== undefined) entry.statements.delete(oldest);
+    }
+    entry.statements.set(key, statement);
+  }
+  return { key, statement };
 }
 
 function checkSchemaVersion(database: DatabaseSync, mode: AgentDatabaseMode): void {
@@ -477,7 +515,7 @@ function databaseCall<A>(request: AgentDatabaseStatement, operation: () => A): E
 function rollBackHotJournal(request: AgentDatabaseStatement): Effect.Effect<void, HostFailure> {
   return databaseCall(request, () => {
     openDatabase({ ...request, mode: "write" })
-      .prepare("SELECT 1 FROM sqlite_master LIMIT 1")
+      .database.prepare("SELECT 1 FROM sqlite_master LIMIT 1")
       .get();
   });
 }
@@ -551,13 +589,18 @@ class AgentDatabaseHost extends Context.Service<
           }),
           () => {
             const run = Effect.gen(function* () {
-              const database = yield* databaseCall(request, () => openDatabase(request));
-              const statement = yield* databaseCall(request, () => database.prepare(request.sql));
-              return yield* databaseCall(request, () =>
-                request.mode === "read"
-                  ? readRows(statement, request.parameters, request.limits)
-                  : runStatement(statement, request.parameters),
-              );
+              const entry = yield* databaseCall(request, () => openDatabase(request));
+              const { key, statement } = yield* databaseCall(request, () => prepareStatement(entry, request));
+              return yield* databaseCall(request, () => {
+                try {
+                  return request.mode === "read"
+                    ? readRows(statement, request.parameters, request.limits)
+                    : runStatement(statement, request.parameters);
+                } catch (error) {
+                  entry.statements.delete(key);
+                  throw error;
+                }
+              });
             });
             return run.pipe(
               Effect.catchIf(lostFileAccess, (failure) => reopenAfterLostFileAccess(request, failure, run)),

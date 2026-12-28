@@ -102,6 +102,7 @@ export class TurnContext {
           this.#styleReminders.has(threadId) ? NATURAL_TURN_REMINDER : null,
           this.#compacted.has(threadId) ? compactionLanguageReminder(this.#userLanguageSamples.get(threadId)) : null,
           isDynamicRecord(params) && isString(params.openBotApiReference) ? params.openBotApiReference : null,
+          isDynamicRecord(params) && isString(params.openBotLocalTime) ? params.openBotLocalTime : null,
         ].filter((block): block is string => block !== null);
     if (memory) memory.delivered = command ? null : memory.current;
     if (!command) {

@@ -14,6 +14,7 @@ import { sourceText } from "@openbot/i18n/source";
 import { databaseRow, databaseRows } from "../database/database-rows";
 import { cachedStatement } from "../database/statement-cache";
 import type { OpenBotDatabase } from "../openbot-database";
+import { workspaceOnlyRefusedText } from "../process-confinement";
 
 export interface LaneModelHooks {
   agent(agentId: string): AgentSummary | undefined;
@@ -74,8 +75,7 @@ export class LaneModels {
   ): AgentBackupModelChoice {
     const model = withAccount(requested, agent);
     if (isSame(saved, model)) return model;
-    if (!this.#hooks.allowed(agent, model))
-      throw new this.#tables.error(sourceText("error.agent.workspaceOnlyMacOnly"));
+    if (!this.#hooks.allowed(agent, model)) throw new this.#tables.error(workspaceOnlyRefusedText(agent.provider));
     if (!this.#hooks.offered(withoutDefaultAccount(model)))
       throw new this.#tables.error(sourceText("error.agent.modelUnavailable"));
     return model;

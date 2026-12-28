@@ -365,8 +365,11 @@ All hosts do this at the same time, so a restart sent a burst to the Worker and 
   ended sessions apply to a resumed socket as to a socket with tickets. A route revoked before the
   move is not delivered.
 
-`scripts/signal-ingress-resume-e2e.ts` tests this with the real `SignalIngress` and two handoffs and a
-cold start. It writes `.openbot-build/signal-ingress-resume/report.json`.
+Before each connection, the desktop asks Electron for the proxy settings. A proxy script that does not end
+gives no answer, so the desktop waits 15 s and then connects directly. It writes a warning to the log.
+
+`scripts/signal-ingress-resume-e2e.ts` tests this with the real `SignalIngress`, two handoffs, a cold start
+and proxy settings that never answer. It writes `.openbot-build/signal-ingress-resume/report.json`.
 
 ## Metrics
 

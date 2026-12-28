@@ -48,6 +48,7 @@ function moveClock(ms: number): number {
 
 const { AgentService } = await import("../src/backend/agent-service");
 const { AgentStore } = await import("../src/backend/agent-store");
+const { deliveryPromptInput } = await import("../src/backend/agent/delivery-content");
 const { ClaudeAgentClient } = await import("../src/backend/claude-client");
 const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore, QUEUE_EDIT_HOLD_MS } = await import("../src/backend/mailbox-store");
@@ -443,6 +444,73 @@ try {
     ],
     "People go first, then the oldest work, also when an agent gave the work in a channel.",
   );
+
+  await waitFor("all work to end", idle);
+  turnLimit = 8;
+  const picturePath = (index: number) => join(root, `statement-${index}.png`);
+  for (let index = 1; index <= 51; index++) writeFileSync(picturePath(index), `picture ${index}`);
+  const drafts = async (from: number, through: number) =>
+    (
+      await runCauseEffect(
+        host.agents.prepareAttachments(
+          Array.from({ length: through - from + 1 }, (_, index) => picturePath(from + index)),
+        ),
+      )
+    ).map(({ id }) => id);
+  const sendFiles = (text: string, attachmentDraftIds: string[]) =>
+    runCauseEffect(host.agents.sendMessage({ agentId: agent.id, text, attachmentDraftIds }));
+  await send("SLOW-6 turn.");
+  await waitFor("the sixth slow turn", () => status("SLOW-6 turn.") === "running");
+  await sendFiles("Fifty files.", await drafts(1, 50));
+  await assert.rejects(drafts(1, 51), "One selection of 51 files is refused.");
+  await assert.rejects(
+    sendFiles("Too many files.", [...(await drafts(1, 50)), ...(await drafts(51, 51))]),
+    "A message with 51 files is refused.",
+  );
+  const fifty = await waitFor("the queued message with 50 files", () => byText("Fifty files."));
+  assert.equal(fifty.attachments.length, 50, "The message keeps its 50 files.");
+  const olderSave = {
+    action: "save" as const,
+    deliveryId: fifty.id,
+    editId: "edit-older",
+    text: "Fifty files, edited.",
+    keepAttachmentIds: fifty.attachments.slice(1, 10).map(({ id }) => id),
+    attachmentDraftIds: [],
+  };
+  const olderEdit = (input: Parameters<typeof host.agents.editQueuedMessage>[1]) =>
+    runCauseEffect(host.agents.editQueuedMessage(agent.id, input, undefined, 10));
+  await olderEdit({ action: "begin", deliveryId: fifty.id, editId: "edit-older" });
+  await olderEdit(olderSave);
+  const kept = () => byText("Fifty files, edited.")?.attachments.map(({ id }) => id);
+  const expected = fifty.attachments.slice(1).map(({ id }) => id);
+  assert.deepEqual(kept(), expected, "An edit from an older app removes one shown file and keeps the 40 hidden files.");
+  await olderEdit(olderSave);
+  assert.deepEqual(kept(), expected, "The same Save again changes nothing.");
+  await edit({ action: "begin", deliveryId: fifty.id, editId: "edit-current" });
+  await edit({ ...olderSave, editId: "edit-current", text: "Twelve files.", keepAttachmentIds: expected.slice(0, 12) });
+  assert.equal(byText("Twelve files.")?.attachments.length, 12, "A current app removes any file.");
+  writeFileSync(join(root, "release-6"), "");
+  await waitFor("the message with 12 pictures to complete", () => status("Twelve files.") === "completed");
+  const pictureTurn = turnTexts().find((text) => text.includes("Twelve files.")) ?? "";
+  const twelve = byText("Twelve files.");
+  const delivery = twelve && host.mailbox.getDelivery(twelve.id);
+  assert.ok(delivery, "The delivery with 12 pictures is stored.");
+  const input = deliveryPromptInput(delivery, {
+    agentNames: new Map(),
+    snapshot: { agentId: agent.id, threadId: null, activeTurnId: null, revision: 0, messages: [] },
+    routineRun: null,
+    provider: "codex",
+  });
+  const directPictures = input.filter((item) => item.type === "localImage").length;
+  const linkedPictures = input.filter((item) => item.type === "mention").length;
+  assert.deepEqual([directPictures, linkedPictures], [10, 2], "Two of the 12 pictures go to the model as paths.");
+  assert.equal(pictureTurn.match(/- statement-\d+\.png: /gu)?.length, 12, "The prompt lists the path of each picture.");
+  assert.ok(pictureTurn.includes("at most 10 pictures directly"), "The prompt says how to see the other pictures.");
+  step("50 files, an edit from an older app and 10 direct pictures", {
+    kept: expected.length,
+    directPictures,
+    linkedPictures,
+  });
 
   report.passed = true;
 } catch (error) {

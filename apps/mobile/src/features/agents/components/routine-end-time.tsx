@@ -1,4 +1,5 @@
-import type { RoutineEnded } from "@openbot/contracts/ipc";
+import type { RoutineEnded, RoutineFailureHold } from "@openbot/contracts/ipc";
+import { routineHoldText } from "@openbot/team-client/routine-failure-text";
 import { Typography } from "heroui-native";
 import { SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { localDay } from "@/shared/lib/local-day";
@@ -28,6 +29,16 @@ export function routineEndText(routine: RoutineEndState, { t, format }: Pick<Mob
     });
   if (routine.active && routine.endsAt) return t("mobile.agent.record.endsAt", { time: time(routine.endsAt) });
   return null;
+}
+
+export function routineFailureHoldText(
+  routine: { failureHold?: RoutineFailureHold },
+  { t, format }: Pick<MobileText, "t" | "format">,
+): string | null {
+  if (!routine.failureHold) return null;
+  return routineHoldText(t, routine.failureHold, (at) =>
+    Date.parse(at) > Date.now() ? format.date(Date.parse(at), END_TIME_FORMAT) : undefined,
+  );
 }
 
 function routineEndedState(routine: RoutineEndState): RoutineEnded | undefined {

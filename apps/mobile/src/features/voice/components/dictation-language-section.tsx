@@ -10,6 +10,7 @@ import {
   useDictationLanguage,
 } from "@/features/settings/model/dictation-language";
 import { SaveError } from "@/shared/components/save-error";
+import { layoutPreview } from "@/shared/lib/expo-go";
 import { haptics } from "@/shared/lib/haptics";
 import { phoneLanguages } from "@/shared/lib/phone-languages";
 import { recognitionLocales, speechRecognition } from "@/shared/lib/speech-recognition";
@@ -43,7 +44,7 @@ export function DictationLanguageSection({
       active = false;
     };
   }, []);
-  if (!speechRecognition) return null;
+  if (!speechRecognition && !layoutPreview) return null;
   const chosen = language.value === AUTOMATIC_DICTATION_LANGUAGE ? null : language.value;
   const listed = serviceLanguages ?? supported;
   const selected =

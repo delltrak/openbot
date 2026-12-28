@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "О программе",
   "mobile.app.route.support": "Помощь",
   "mobile.app.route.supportLog": "Журнал поддержки",
-  "mobile.app.route.hiddenChats": "Спрятанные чаты",
   "mobile.app.route.share": "Поделиться",
   "mobile.app.route.deletedChannels": "Удалённые каналы",
   "mobile.app.route.cropPhoto": "Сдвиг и масштаб",

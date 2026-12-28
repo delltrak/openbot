@@ -42,6 +42,7 @@ interface Report {
     wakePrompt: string;
   };
   otherTurn?: { events: Seen[]; turnsStarted: number; listedWhileOpen: boolean; answeredWhileOpen: boolean };
+  chatFiles?: { saved: Seen[]; savedLists: number; damaged: Seen[] };
   silentWake?: { events: Seen[] };
   answeredInNextTurn?: { events: Seen[]; waitsAfterTurn: boolean };
   ownReply?: { events: Seen[]; prompts: number; waitsAfterReply: boolean };
@@ -183,6 +184,29 @@ const lists = async (log: string) => (await readJsonl<LogEntry>(log)).filter((en
 
 const finalAnswers = (seen: Seen[]) =>
   seen.filter((entry) => entry.phase === "final_answer").map((entry) => entry.text);
+
+async function wakesFromChatFiles() {
+  const chats = [];
+  for (const chatFiles of ["saved", "damaged"] as const) {
+    const { client, log, thread } = await open(`chat-files-${chatFiles}`, { FAKE_CHAT_FILES: chatFiles });
+    const seen = record(client, thread);
+    await startTurn(client, thread, true);
+    await waitFor(() => completions(seen) === 1, `the turn with a ${chatFiles} chat file completes`);
+    chats.push({ chatFiles, log, thread, seen });
+  }
+  const [saved, damaged] = chats;
+  assert.ok(saved && damaged);
+  await waitFor(async () => (await lists(damaged.log)) > 1, "both chats were checked while their commands run");
+  for (const { chatFiles, thread, seen } of chats) {
+    assert.equal(completions(seen), 1, `A running command must not wake the agent (${chatFiles}).`);
+    await writeFile(join(finishDir, thread), "");
+    await waitFor(() => completions(seen) === 2, `the end of the command wakes the agent (${chatFiles})`);
+    assert.equal(finalAnswers(seen).at(-1), "The command finished.");
+  }
+  const savedLists = await lists(saved.log);
+  assert.equal(savedLists, 0, "OpenBot must read the file of one chat and not ask for the list of all chats.");
+  return { saved: saved.seen, savedLists, damaged: damaged.seen };
+}
 
 async function openHeld(name: string, ownChat = true, usageBefore = "") {
   const { client, log, thread } = await open(`held-${name}`, {
@@ -752,6 +776,8 @@ try {
   const waitsAfterWake = await waits(own.client, own.thread);
   assert.equal(waitsAfterWake, false);
   report.ownChat = { answered, waitsWhileCommandRuns, woke, waitsAfterWake, wakePrompt };
+
+  report.chatFiles = await wakesFromChatFiles();
 
   const other = await open("other-turn");
   const otherSeen = record(other.client, other.thread);

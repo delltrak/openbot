@@ -630,6 +630,7 @@ export const messages = {
   "mobile.server.library.fileType": "نوع الملف",
   "mobile.server.library.emptyTitle": "لا ملفات بعد",
   "mobile.server.library.emptyBody": "تظهر هنا الملفات التي ترفقها والملفات التي يصنعها الوكلاء.",
+  "mobile.server.library.leftOut": "بعض الملفات لا تظهر هنا. تعرض المكتبة حتى {limit} ملف.",
   "mobile.server.library.noMatches": "لا ملفات مطابقة",
   "mobile.server.library.showInChat": "إظهار في الدردشة",
   "mobile.server.library.share": "مشاركة",
@@ -2200,6 +2201,8 @@ export const messages = {
   "mobile.server.planLimits.notReported": "لا توجد قراءة للاستخدام",
   "mobile.server.planLimits.readFailed": "تعذّرت قراءة الاستخدام",
   "mobile.server.planLimits.sameAccount": "الحساب نفسه مثل {name}",
+  "mobile.server.planLimits.accountsLeftOut":
+    "يمكن لأشخاص آخرين فتح هذه الدردشة، لذلك لا تظهر بعض الحسابات هنا. تعرض «حدود الخطة» فوق قائمة الوكلاء كل الحسابات التي يمكنك رؤيتها.",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "الحد",
   "mobile.server.planLimits.window.weekly": "أسبوعي",

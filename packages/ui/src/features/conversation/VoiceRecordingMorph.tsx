@@ -2,7 +2,7 @@ import { VOICE_AUDIO_LIMITS } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import { Button, Check, LoaderCircle, Mic, X } from "@openbot/ui";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import { useText } from "../../text";
 import { prefersReducedMotion } from "../../utils";
 
@@ -69,33 +69,42 @@ export function VoiceRecordingMorph(props: {
   const { t } = useText();
   const filterId = `voice-morph-goo-${createUniqueId()}`;
   const limit = voiceLimit(() => props.elapsedSeconds);
+  const [gooActive, setGooActive] = createSignal(props.recording);
   createEffect(
     () => props.recording,
     (recording) => {
-      if (!recording) return;
-      const sendOnEnter = (event: KeyboardEvent) => {
-        if (enterSendsRecording(event)) props.onSend();
-      };
-      document.addEventListener("keydown", sendOnEnter);
-      return () => document.removeEventListener("keydown", sendOnEnter);
+      if (recording) {
+        setGooActive(true);
+        const sendOnEnter = (event: KeyboardEvent) => {
+          if (enterSendsRecording(event)) props.onSend();
+        };
+        document.addEventListener("keydown", sendOnEnter);
+        return () => document.removeEventListener("keydown", sendOnEnter);
+      }
+      if (!untrack(gooActive)) return;
+      const timer = window.setTimeout(() => setGooActive(false), 450);
+      return () => window.clearTimeout(timer);
     },
   );
+  const gooStyle = () => (gooActive() ? { filter: `url(#${filterId})` } : undefined);
   return (
     <div
       class="voice-morph"
       data-recording={props.recording ? "" : undefined}
       data-countdown={props.recording && limit.countingDown() ? "" : undefined}
     >
-      <svg class="voice-morph-filter" aria-hidden="true">
-        <filter id={filterId} color-interpolation-filters="sRGB">
-          <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur" />
-          <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" />
-        </filter>
-      </svg>
-      <span class="voice-morph-goo voice-morph-goo-bar" style={{ filter: `url(#${filterId})` }} aria-hidden="true">
+      <Show when={gooActive()}>
+        <svg class="voice-morph-filter" aria-hidden="true">
+          <filter id={filterId} color-interpolation-filters="sRGB">
+            <feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur" />
+            <feColorMatrix in="blur" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" />
+          </filter>
+        </svg>
+      </Show>
+      <span class="voice-morph-goo voice-morph-goo-bar" style={gooStyle()} aria-hidden="true">
         <span class="voice-morph-bar" />
       </span>
-      <span class="voice-morph-goo voice-morph-goo-light" style={{ filter: `url(#${filterId})` }} aria-hidden="true">
+      <span class="voice-morph-goo voice-morph-goo-light" style={gooStyle()} aria-hidden="true">
         <span class="voice-morph-send-blob" />
         <span class="voice-morph-finish-blob" />
       </span>

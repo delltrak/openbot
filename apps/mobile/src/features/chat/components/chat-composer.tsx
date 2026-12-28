@@ -120,6 +120,7 @@ const CONTROL_SIZE = 40;
 const TOOLBAR_PADDING = 8;
 const CONTROL_GAP = 4;
 const REST_TEXT_GAP = 10;
+const SUGGESTION_HINT_GAP = 8;
 const REST_CONTROL_SCALE = 0.8;
 
 const VOICE_BUTTON_SIZE = 64;
@@ -1236,6 +1237,7 @@ export const ChatComposer = memo(function ChatComposer({
                         position: "absolute",
                         left: FIELD_INSET,
                         right: trailingInset,
+                        maxWidth: rowTextWidth,
                         top: 0,
                         bottom: 0,
                         justifyContent: "center",
@@ -1265,7 +1267,14 @@ export const ChatComposer = memo(function ChatComposer({
                           <NativeText
                             numberOfLines={1}
                             className="font-sans"
-                            style={{ flexShrink: 0, marginStart: 8, color: String(muted), fontSize: 13, opacity: 0.7 }}
+                            style={{
+                              flexShrink: 0,
+                              maxWidth: rowTextWidth - SUGGESTION_HINT_GAP,
+                              marginStart: SUGGESTION_HINT_GAP,
+                              color: String(muted),
+                              fontSize: 13,
+                              opacity: 0.7,
+                            }}
                           >
                             {t("mobile.chat.composer.suggestionUse")}
                           </NativeText>

@@ -1,4 +1,3 @@
-import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { GlassView } from "expo-glass-effect";
 import { Typography } from "heroui-native";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -466,7 +465,7 @@ export function ChatAttachmentPanel({
                 }}
                 onScanPagesChange={keepScannedPages}
                 restoredPages={scannedPages.current}
-                pageRoom={INPUT_LIMITS.attachments - attachments.items.length}
+                pageRoom={attachments.limit() - attachments.items.length}
               />
             ) : null}
           </Animated.View>

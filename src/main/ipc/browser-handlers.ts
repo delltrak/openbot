@@ -16,6 +16,7 @@ import {
   BROWSER_HTTP_SIGN_IN_CAPABILITY,
   BROWSER_HTTP_SIGN_IN_ROUTES,
   decodeBrowserHttpSignInSnapshot,
+  remoteHttpSignInAnswer,
 } from "@openbot/contracts/team-protocol/browser-http-sign-in-v1";
 import {
   BROWSER_PAGE_STATE_CAPABILITY,
@@ -414,7 +415,7 @@ export function browserIpcHandlers({
             await runCauseEffect(
               remoteServers.request(serverId, BROWSER_HTTP_SIGN_IN_ROUTES.answer, decodeBrowserHttpSignInSnapshot, {
                 method: "POST",
-                body: answer,
+                body: remoteHttpSignInAnswer(answer),
               }),
             );
           },

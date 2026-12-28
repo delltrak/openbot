@@ -67,6 +67,7 @@ export function SubagentGroup(props: SubagentGroupProps) {
 
 export interface SubagentPanelProps {
   subagent: ConversationSubagent | undefined;
+  left?: boolean | undefined;
   agentName: string;
   onClosePanel: () => void;
   resizer?: JSX.Element;
@@ -75,7 +76,8 @@ export interface SubagentPanelProps {
 export function SubagentPanel(props: SubagentPanelProps) {
   const { t, sourceText } = useText();
   const duration = useDuration();
-  const now = createClock(() => props.subagent?.status === "running");
+  const stateKnown = () => !props.left || props.subagent?.status !== "running";
+  const now = createClock(() => props.subagent?.status === "running" && stateKnown());
   return (
     <aside
       id="subagent-panel"
@@ -99,14 +101,16 @@ export function SubagentPanel(props: SubagentPanelProps) {
         {(subagent) => (
           <section class="subagents-panel-detail" aria-label={subagent().title}>
             <div class="subagents-panel-head">
-              <RunStatusIcon status={subagent().status} label={t(STATE_LABEL[subagent().status])} />
+              <Show when={stateKnown()}>
+                <RunStatusIcon status={subagent().status} label={t(STATE_LABEL[subagent().status])} />
+              </Show>
               <h3 dir="auto">{subagent().title}</h3>
             </div>
             <p class="subagents-panel-meta">
               {[
                 subagent().agentType === GENERAL_AGENT_TYPE ? null : subagent().agentType,
-                t(STATE_LABEL[subagent().status]),
-                duration(elapsedMs(subagent(), now())),
+                stateKnown() ? t(STATE_LABEL[subagent().status]) : null,
+                stateKnown() ? duration(elapsedMs(subagent(), now())) : null,
                 t("chat.subagents.stepCount", { count: subagent().steps.length }),
               ]
                 .filter(Boolean)
@@ -126,7 +130,8 @@ export function SubagentPanel(props: SubagentPanelProps) {
               <ol class="subagents-step-list" aria-label={t("chat.subagents.steps", { title: subagent().title })}>
                 <For each={subagent().steps} keyed={(step) => step.id}>
                   {(step, index) => {
-                    const live = () => subagent().status === "running" && index() === subagent().steps.length - 1;
+                    const live = () =>
+                      stateKnown() && subagent().status === "running" && index() === subagent().steps.length - 1;
                     return (
                       <li class="subagents-step" data-kind={step().kind}>
                         <StepGlyph kind={step().kind} class="subagents-step-glyph" />

@@ -14,6 +14,7 @@ import {
   normalizeMcpConfig,
   workspaceAccessEnforced,
 } from "@openbot/contracts/ipc";
+import { isMcpServerLinkUrl } from "@openbot/contracts/openbot-mcp";
 import { sourceText } from "@openbot/i18n/source";
 import { isSecretName, registerSecretValues } from "@openbot/logging";
 import { Effect } from "effect";
@@ -23,8 +24,10 @@ import type { McpSignInAddressOutcome, McpSignInOffer } from "../mcp-oauth-provi
 import type { McpProbeOutcome, McpToolArguments, McpToolCallResult } from "../mcp-probe";
 import { providerMcpServerName } from "../mcp-provider-shapes";
 import { redactMcpSecrets } from "../mcp-redaction";
+import { dataMissingFromText } from "../mcp-result-text";
 import type { DynamicToolResult } from "../protocol";
 import type { McpGateway, McpGatewayFailed } from "./mcp-gateway";
+import { type MissingChatTools, type MissingChatToolsNote, missingChatToolsNote } from "./missing-chat-tools";
 import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
 import { profileToolErrorMessage } from "./profile-tools";
 import { ToolOperationFailed, toolStep } from "./tool-operation";
@@ -140,6 +143,12 @@ export interface McpToolCaller {
 export interface AgentRuntimeReloads {
   pendingSince(agentId: string, threadId: string): number | null;
   waitsForBackground(agentId: string, threadId: string): Effect.Effect<boolean>;
+  missingChatTools?(
+    agentId: string,
+    threadId: string,
+    config: McpServerConfig,
+    tested: Pick<McpProbeOutcome, "toolCount" | "tools">,
+  ): Effect.Effect<MissingChatTools | null>;
   callsFailUntilReload(agentId: string, threadId: string, config: McpServerConfig): Effect.Effect<boolean>;
 }
 
@@ -155,6 +164,11 @@ export interface AgentMcpServers {
   signIns(): McpSignInState[];
   signInAwaitsReload(mcpServerId: string, caller: McpToolCaller): boolean;
   reloadWaitsForBackground(caller: McpToolCaller): Effect.Effect<boolean>;
+  missingChatTools(
+    config: McpServerConfig,
+    caller: McpToolCaller,
+    tested: Pick<McpProbeOutcome, "toolCount" | "tools">,
+  ): Effect.Effect<MissingChatTools | null>;
   callsFailUntilReload(config: McpServerConfig, caller: McpToolCaller): Effect.Effect<boolean>;
   signInFailure(config: McpServerConfig): string | null;
   additionalScopes(config: McpServerConfig): string[] | undefined;
@@ -231,7 +245,7 @@ export function mcpServerNotForAgent(servers: AgentMcpServers, agentId: string, 
   return servers.redact(sourceText("error.agent.mcpServerNotForAgent", { name: found.config.name }));
 }
 
-export function mcpToolCallResponse(answer: McpToolCallResult): DynamicToolResult {
+export function mcpToolCallResponse(answer: McpToolCallResult, copiesItsData = false): DynamicToolResult {
   const decoded = CallToolResultSchema.safeParse(answer);
   if (!decoded.success) return { success: true, contentItems: [{ type: "inputText", text: JSON.stringify(answer) }] };
   const result = decoded.data;
@@ -242,8 +256,10 @@ export function mcpToolCallResponse(answer: McpToolCallResult): DynamicToolResul
         ? { type: "inputImage", imageUrl: `data:${item.mimeType};base64,${item.data}` }
         : { type: "inputText", text: JSON.stringify(item) },
   );
-  if (contentItems.length === 0)
-    contentItems.push({ type: "inputText", text: JSON.stringify(result.structuredContent ?? {}) });
+  const data =
+    copiesItsData && contentItems.length > 0 ? null : dataMissingFromText(result.content, result.structuredContent);
+  if (data !== null) contentItems.push({ type: "inputText", text: data });
+  if (contentItems.length === 0) contentItems.push({ type: "inputText", text: "{}" });
   return { success: result.isError !== true, contentItems };
 }
 
@@ -270,6 +286,10 @@ export function mcpServersFromGateway(
       return signedInAt !== null && pendingSince !== null && signedInAt >= pendingSince;
     },
     reloadWaitsForBackground: ({ agentId, threadId }) => reloads.waitsForBackground(agentId, threadId),
+    missingChatTools: (config, { agentId, threadId }, tested) =>
+      allowsAgent(config.id, agentId)
+        ? (reloads.missingChatTools?.(agentId, threadId, config, tested) ?? Effect.succeed(null))
+        : Effect.succeed(null),
     callsFailUntilReload: (config, { agentId, threadId }) => reloads.callsFailUntilReload(agentId, threadId, config),
     signInFailure: (config) => gateway.signInFailure(config.url),
     additionalScopes: (config) => gateway.additionalScopes(config),
@@ -299,6 +319,8 @@ export interface McpServerToolCall extends McpToolCaller {
   keysFromPerson(values: readonly string[]): Effect.Effect<boolean>;
   requestSignIn(config: McpServerConfig): Effect.Effect<void, ToolOperationFailed>;
   inAgentTask: boolean;
+  personReads: boolean;
+  toolsChecked(serverName: string, note: MissingChatToolsNote | null): void;
   added(config: McpServerConfig): Effect.Effect<void>;
   removed(mcpServerId: string): Effect.Effect<void>;
 }
@@ -414,23 +436,27 @@ const runMcpServerTool = Effect.fn("McpServerTools.handle")(function* (
       }
       const outcome = yield* servers.inspect(config, true);
       const offer = outcome.error === null && !call.inMcpTask ? yield* servers.signInOffer(config) : "none";
+      const chat = outcome.error === null ? yield* checkChatTools(servers, call, config, outcome) : null;
+      const inThisChat = chat === null ? {} : { inThisChat: chat.state };
       if (offer === "refused")
         return openBotToolResult({
           status: "ready",
+          ...inThisChat,
           server: describeServer(config, servers.signIns()),
           toolCount: outcome.toolCount,
           tools: outcome.tools,
           error: sourceText("error.backend.mcpSignInAppNeeded"),
-          next: SIGN_IN_APP_NEXT,
+          next: withChatNote(SIGN_IN_APP_NEXT, chat),
         });
       if (offer === "known-apps-only")
         return openBotToolResult({
           status: "ready",
+          ...inThisChat,
           server: describeServer(config, servers.signIns()),
           toolCount: outcome.toolCount,
           tools: outcome.tools,
           error: sourceText("error.backend.mcpRegistrationRefused"),
-          next: KNOWN_APPS_ONLY_NEXT,
+          next: withChatNote(KNOWN_APPS_ONLY_NEXT, chat),
         });
       if (offer === "offered") {
         if (yield* awaitsSignIn(servers, config)) {
@@ -446,13 +472,17 @@ const runMcpServerTool = Effect.fn("McpServerTools.handle")(function* (
         yield* call.requestSignIn(config);
         return openBotToolResult({
           status: "ready",
+          ...inThisChat,
           server: describeServer(config, servers.signIns()),
           toolCount: outcome.toolCount,
           tools: outcome.tools,
-          next: `The server offers a sign-in, which some tools can need. When the user's request needs such a tool: ${signInNext(call)}`,
+          next: withChatNote(
+            `The server offers a sign-in, which some tools can need. When the user's request needs such a tool: ${signInNext(call)}`,
+            chat,
+          ),
         });
       }
-      return yield* report(servers, call, config, outcome, false, signInAddress !== undefined);
+      return yield* report(servers, call, config, outcome, false, signInAddress !== undefined, chat);
     }
     case "save_mcp_server": {
       registerHeaderSecrets(call.arguments);
@@ -667,15 +697,18 @@ const report = Effect.fnUntraced(function* (
   outcome: McpProbeOutcome,
   justSaved: boolean,
   justSignedIn = false,
+  chat: ChatToolsCheck | null = null,
 ): Effect.fn.Return<OpenBotToolResponse, ToolOperationFailed> {
   const saved = servers.list().find((candidate) => candidate.name === config.name) ?? config;
   const server = describeServer(saved, servers.signIns());
   if (outcome.error === null && (call.inMcpTask || !(yield* awaitsSignIn(servers, saved)))) {
     const arrives = yield* toolsArriveNext(servers, [saved], call, justSignedIn);
-    const reconnects = arrives === null && (yield* servers.callsFailUntilReload(saved, call));
-    const next = outcome.toolCount === 0 ? NO_TOOLS_NEXT : reconnects ? NEW_CONNECTION_NEXT : arrives;
+    const waits = arrives ?? chat?.note.text ?? null;
+    const reconnects = waits === null && (yield* servers.callsFailUntilReload(saved, call));
+    const next = outcome.toolCount === 0 ? NO_TOOLS_NEXT : reconnects ? NEW_CONNECTION_NEXT : waits;
     return openBotToolResult({
       status: "ready",
+      ...(chat === null ? {} : { inThisChat: chat.state }),
       server,
       toolCount: outcome.toolCount,
       tools: outcome.tools,
@@ -735,6 +768,32 @@ const toolsArriveNext = Effect.fnUntraced(function* (
     : ["from your next turn", "tell the user that the sign-in worked and to send the request again"];
   return `The user signed in to ${names.join(", ")} while you worked. When the user's request does not need this sign-in, or the tools of the server work, go on with your work. When a tool still asks for a sign-in or an account, or you do not have it, the sign-in is correct, and your tools get it ${arrives}; this is not an OpenBot fault. Then ${ask}, and end your turn. Do not ask the user to sign in or connect again. Do not save, remove or add the server again.`;
 });
+
+interface ChatToolsCheck {
+  state: MissingChatTools["state"];
+  note: MissingChatToolsNote;
+}
+
+const checkChatTools = Effect.fnUntraced(function* (
+  servers: AgentMcpServers,
+  call: McpServerToolCall,
+  config: McpServerConfig,
+  outcome: McpProbeOutcome,
+): Effect.fn.Return<ChatToolsCheck | null> {
+  const missing = yield* servers.missingChatTools(config, call, outcome);
+  const note =
+    missing === null
+      ? null
+      : missingChatToolsNote(config, missing, {
+          person: call.personReads,
+          waitsForBackground: yield* servers.reloadWaitsForBackground(call),
+        });
+  call.toolsChecked(config.name, note);
+  return missing === null || note === null ? null : { state: missing.state, note };
+});
+
+const withChatNote = (next: string, chat: ChatToolsCheck | null) =>
+  chat === null ? next : `${next} ${chat.note.text}`;
 
 const awaitsSignIn = Effect.fnUntraced(function* (servers: AgentMcpServers, config: McpServerConfig) {
   if (servers.signIns().some((state) => state.mcpServerId === config.id && state.needsSignIn === true)) return true;
@@ -801,6 +860,9 @@ function describeBuiltInServer(config: McpServerConfig) {
   return { name: config.name, transport: config.transport, enabled: true, builtIn: true };
 }
 
+const SERVER_LINK_NOTE =
+  "Not built in: this is another OpenBot server of the user, usually their other computer, linked in Server links. Its tools act on that server.";
+
 function describeServer(config: McpServerConfig, signIns: readonly McpSignInState[]) {
   if (config.transport === "http") {
     const signIn = signIns.find((state) => state.mcpServerId === config.id);
@@ -809,6 +871,7 @@ function describeServer(config: McpServerConfig, signIns: readonly McpSignInStat
       transport: config.transport,
       enabled: config.enabled,
       url: addressWithoutQuery(config.url),
+      ...(isMcpServerLinkUrl(config.url) ? { serverLink: SERVER_LINK_NOTE } : {}),
       headerNames: config.headers.map(({ key }) => key),
       signedIn: signIn?.signedIn ?? false,
       ...(signIn?.needsSignIn ? { needsSignIn: true } : {}),

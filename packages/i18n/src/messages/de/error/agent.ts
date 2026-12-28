@@ -210,6 +210,8 @@ export const messages = {
     "Ein anderes Programm nutzt noch den Ordner dieses Agenten, zum Beispiel ein Programm, das der Agent gestartet hat. Schließe dieses Programm oder starte den Computer neu, auf dem dieser Agent läuft, und lösche den Agenten dann erneut.",
   "error.agent.deleteFolderNoPermission":
     "OpenBot hat keine Berechtigung, einige Dateien im Ordner dieses Agenten zu entfernen. Bitte den Administrator des Computers, auf dem dieser Agent läuft, sie zu entfernen, und lösche den Agenten dann erneut.",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot darf einige Dateien im Ordner dieses Agenten nicht entfernen. Der Agent wurde nicht gelöscht, aber einige seiner Dateien sind vielleicht schon entfernt. Bitte den Administrator des Computers, auf dem dieser Agent läuft, den Rest zu entfernen, und lösche den Agenten dann erneut.",
   "error.agent.deletedFolderHeld":
     "Ein anderes Programm verwendet noch den Ordner eines gelöschten Agenten. Schließe dieses Programm, dann entfernt OpenBot den Ordner von selbst.",
   "error.agent.deletedFolderRefused":
@@ -278,6 +280,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "Die Nutzdaten sind länger als {limit} Zeichen.",
   "error.agent.automationRateLimited":
     "Lokale Skripte haben die Routinen dieses Agenten in der letzten Stunde {limit}-mal ausgeführt. Versuche es später erneut.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "Bei diesem Anbieter gibt es „Nur Arbeitsbereich“ nur unter macOS. Wähle in den Agenteneinstellungen „Erst fragen“ oder „Voller Zugriff“.",
   "error.agent.workspaceOnlyMacOnly":
     "„Nur Arbeitsbereich“ ist für diesen Anbieter nur unter macOS verfügbar. Wähle „Voller Zugriff“ in den Agenteneinstellungen.",
   "error.agent.lowMemory":
@@ -341,6 +345,9 @@ export const messages = {
   "error.agent.terminalNoAgent": "Der Ordner dieses Agenten ist nicht auf diesem Computer.",
   "error.agent.terminalFailed": "Das Terminal konnte nicht starten.",
   "error.agent.retryUnavailable": "Dieser Durchgang kann jetzt nicht wiederholt werden.",
+  "error.agent.retryAfterWork":
+    "Der Agent hat in diesem Durchgang schon etwas erledigt. Stoppe ihn und sende die Nachricht dann erneut.",
+  "error.agent.retryWorksAgain": "Der Agent arbeitet wieder. Die Nachricht wurde nicht erneut gesendet.",
   "error.agent.retryModelUnavailable": "Dieses Modell ist für diesen Agenten gerade nicht verfügbar.",
   "error.agent.memorySourceAccount": "Melde dich zuerst für diesen Agenten bei der Gedächtnis-App an.",
 } as const satisfies PartialTranslation<typeof source>;

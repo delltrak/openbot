@@ -207,6 +207,8 @@ export const messages = {
   "error.backend.routineRunGone": "이 루틴 실행은 더 이상 없어요.",
   "error.backend.routineProviderFailures":
     "‘{name}’의 최근 세 번의 예약 실행에서 제공업체 요청이 실패했습니다. 일정은 계속 활성 상태입니다. 실행 기록과 에이전트의 모델을 확인하세요.",
+  "error.backend.routineProviderFailuresSlowed":
+    "‘{name}’의 최근 세 번의 예약 실행에서 제공업체 요청이 실패했습니다. 실행이 성공할 때까지 OpenBot이 덜 자주 실행합니다. 실행 기록과 에이전트의 모델을 확인하세요.",
   "error.backend.routineRunFailedNoReason":
     "실행이 오류로 멈췄지만 이유가 전달되지 않았습니다. 실행을 열어 에이전트가 한 일을 확인하세요.",
   "error.backend.routineRunNotStarted": "OpenBot이 에이전트 폴더를 열 수 없어 이 실행이 시작되지 않았습니다.",
@@ -319,6 +321,10 @@ export const messages = {
   "error.backend.agentWaitLimit":
     "이 에이전트에는 이미 대기가 {count}개 열려 있어요. 다른 대기를 열기 전에 openbot.close_wait로 대기 하나를 닫으세요.",
   "error.backend.agentWaitGone": "이 대기는 열려 있지 않아요. 에이전트가 닫았거나 누군가 취소했어요.",
+  "error.backend.agentWaitOtherAgent":
+    "이 대기는 열려 있지만 다른 에이전트의 것이에요. 닫으려면 agentId {agentId}로 openbot.close_wait를 다시 호출하세요.",
+  "error.backend.agentWaitUnknown":
+    "이 ID의 열린 대기가 없어요. 이미 닫혔거나 ID가 잘못됐어요. 결과에 열린 대기 목록이 있어요.",
   "error.backend.agentWaitNoRequest": "대기를 이어가려면 메시지가 필요한데, 이 턴에는 메시지가 없어요.",
   "error.backend.agentWaitOwnChatOnly":
     "대기는 자신의 채팅이나 사이드 스레드에서 열 수 있어요. 채널이나 메시징 대화에서는 대기할 수 없어요.",
@@ -359,6 +365,12 @@ export const messages = {
   "error.backend.googleSignInNeedsAccount":
     "먼저 OpenBot 계정에 로그인하세요. Google 로그인을 완료하려면 이 계정이 필요해요.",
   "error.backend.googleSignInUnavailable": "OpenBot이 Google 로그인을 완료하지 못했어요. 나중에 다시 시도하세요.",
+  "error.backend.googleSignInHostRemoved":
+    "이 OpenBot이 계정에서 삭제되어 Google 로그인을 완료할 수 없어요. 계속하려면 다시 연결하세요.",
+  "error.backend.googleSignInOtherAccount":
+    "이 OpenBot은 다른 OpenBot 계정의 것이에요. Google 앱을 연결하려면 그 계정으로 로그인하세요.",
+  "error.backend.googleSignInServerDeleted":
+    "이 컴퓨터의 로컬 서버가 삭제되어 Google 로그인을 완료할 수 없어요. 계속하려면 서버를 복원하세요.",
   "error.backend.googleMcpDailyLimit":
     "{service}이(가) 이 Google 계정의 오늘 OpenBot 한도에 도달했어요. 내일 다시 사용할 수 있어요.",
   "error.backend.googleMcpLimited": "Google이 {service} 사용을 잠시 제한했어요. 나중에 다시 시도하세요.",
@@ -432,6 +444,8 @@ export const messages = {
     "{provider}에서 도구 이름 {tool}을(를) 허용하지 않아 MCP 서버 {name}을(를) 사용할 수 없습니다. 다른 제공자는 계속 {name}을(를) 사용할 수 있습니다.",
   "error.backend.mcpServerToolSchemaUnsupported":
     "{provider}은(는) MCP 서버 {name}을(를) 사용할 수 없어요. 도구 {tool}의 입력 형식을 {provider}이(가) 지원하지 않기 때문이에요. {provider} 에이전트는 {name} 없이 작동해요. 다른 제공자의 에이전트는 계속 사용할 수 있어요.",
+  "error.backend.mcpServerToolsLeftOut":
+    "{provider}에서 MCP 서버 {name}의 다음 도구를 지원하지 않아요: {tools}. {name}의 다른 도구는 작동해요. 다른 제공자의 에이전트는 모든 도구를 사용할 수 있어요.",
   "error.backend.mcpServerToolCheckPending":
     "{name}이(가) 도구 목록을 제때 보내지 않아서 {provider} 에이전트는 이 채팅에서 MCP 서버 {name}을(를) 사용하지 않아요. OpenBot이 도구를 확인한 뒤의 채팅에서는 {name}을(를) 사용할 수 있어요.",
   "error.backend.mcpServerStartAbandoned":
@@ -457,6 +471,8 @@ export const messages = {
     "서버를 지금 사용할 수 없어 {provider}이(가) MCP 서버 {name}을(를) 시작할 수 없었어요. 몇 분 기다린 후 새 채팅을 시작해 다시 시도하세요.",
   "error.backend.mcpServerUnreachableInProvider":
     "{provider}이(가) MCP 서버 {name}에 연결할 수 없었어요. 마켓플레이스, 앱에서 {name}을(를) 열고 주소가 올바른지, 서버가 실행 중인지 확인하세요. 그런 다음 새 채팅을 시작해 다시 시도하세요.",
+  "error.backend.mcpServerNoToolListInProvider":
+    "{provider}이(가) MCP 서버 {name}에 연결했지만 사용할 수 있는 도구 목록을 받지 못했어요. 서버를 실행하는 앱이 열려 있고 준비된 최신 버전인지 확인하세요. 1분 기다린 다음 새 메시지를 보내세요.",
   "error.backend.mcpServerProgramNotFoundForProvider":
     "OpenBot이 프로그램을 찾지 못해서 {provider}이(가) MCP 서버 {name}을(를) 시작할 수 없었어요. 새 채팅을 시작해서 다시 시도해 주세요. 그래도 시작되지 않으면 마켓플레이스, 앱에서 {name}을(를) 열고 편집을 선택한 뒤 명령을 확인해 주세요.",
   "error.backend.mcpServerNameConflictForProvider":
@@ -492,6 +508,8 @@ export const messages = {
     "이 서버는 쿠키를 설정하는 브라우저 확인을 요구해요. OpenBot은 이 쿠키를 유지할 수 없어서 연결할 수 없어요. 서버 소유자에게 이 주소의 확인을 해제해 달라고 요청하거나 다른 주소를 사용하세요.",
   "error.backend.mcpServerIncompatible":
     "이 주소에서 응답은 있지만 Streamable HTTP 기반 MCP 서버가 아니에요. URL을 확인하고 서버를 실행하는 앱을 업데이트하세요.",
+  "error.backend.mcpServerNoToolList":
+    "서버가 응답했지만 OpenBot이 사용할 수 있는 도구 목록을 주지 않았어요. 서버를 실행하는 앱이 열려 있고 준비된 최신 버전인지 확인한 다음 다시 테스트하세요.",
   "error.backend.mcpServerKeyNotAccepted": "서버가 API 키를 받아들이지 않았어요. 키를 확인한 다음 다시 시도하세요.",
   "error.backend.mcpRemoteBridge":
     "{reason} 이 명령은 mcp-remote 브리지를 실행해요. 대신 Streamable HTTP를 선택하고 URL {url}을(를) 사용하면 OpenBot이 로그인해 줘요.",
@@ -619,8 +637,12 @@ export const messages = {
     "저장하지 않은 변경사항이 있어 페이지가 그대로 열려 있어요. 저장하거나, 탭을 닫아 변경사항을 버리세요.",
   "error.backend.browserLowMemory":
     "이 서버의 메모리가 부족해서 브라우저에서 탭을 더 열 수 없어요. 탭을 닫거나 다른 에이전트가 끝날 때까지 기다리세요.",
+  "error.backend.browserLowMemoryComputer":
+    "이 컴퓨터의 메모리가 부족해서 브라우저에서 탭을 더 열 수 없어요. 탭을 닫거나 다른 에이전트가 끝날 때까지 기다리세요.",
   "error.backend.browserNoMemory":
     "이 서버의 메모리가 거의 없어서 지금은 브라우저에서 탭을 열 수 없어요. 다른 에이전트가 끝난 뒤 다시 시도하세요.",
+  "error.backend.browserNoMemoryComputer":
+    "이 컴퓨터의 메모리가 거의 없어서 지금은 브라우저에서 탭을 열 수 없어요. 다른 에이전트가 끝난 뒤 다시 시도하세요.",
   "error.backend.browserProcessLimit":
     "브라우저가 이 페이지를 실행하지 못했어요. 이 서버가 프로세스 및 스레드 한도({limit}개)에 도달했기 때문일 수 있어요. 서버 소유자에게 컨테이너의 프로세스 한도 등 이 한도를 늘려 달라고 요청한 다음 OpenBot을 다시 시작하세요. {detail}",
   "error.backend.browserOpenFailed": "{url}을(를) 열 수 없어요: {reason}",
@@ -638,6 +660,7 @@ export const messages = {
   "error.backend.authDigitsRange": "인증 코드는 4~12자리여야 해요.",
   "error.backend.authExpired": "인증 요청이 만료되었어요.",
   "error.backend.authDigitsRequired": "요청된 자릿수만큼 숫자를 입력하세요.",
+  "error.backend.authCodeRequired": "전체 코드를 입력하세요.",
   "error.backend.browserViewProtected": "인증 중에는 브라우저 보기가 보호돼요.",
   "error.backend.browserPreviewPageChanged": "미리보기 중에 브라우저 페이지가 바뀌었어요. 다시 시도해 주세요.",
   "error.backend.browserInputProtected": "인증 중에는 브라우저 입력이 보호돼요.",

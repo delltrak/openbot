@@ -1,5 +1,5 @@
 import { Typography } from "heroui-native";
-import { type PropsWithChildren, type ReactNode, useEffect } from "react";
+import { type PropsWithChildren, type ReactNode, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import { GestureDetector, type PanGesture } from "react-native-gesture-handler";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -24,10 +24,12 @@ interface SwipeAction extends SwipeLabel {
 }
 
 interface SwipeMenu extends SwipeLabel {
-  actions: MenuAction[];
+  loadActions: () => MenuAction[];
   onAction: (id: string) => void;
   colorScheme: "light" | "dark";
 }
+
+const NO_ACTIONS: MenuAction[] = [];
 
 type SwipeOptions = { action: SwipeAction; menu?: SwipeMenu } | { action?: SwipeAction; menu: SwipeMenu };
 
@@ -44,6 +46,8 @@ function SwipeActions({
 }) {
   const reducedMotion = useReducedMotion();
   const { commitDistance, revealed } = swipe;
+  const [menuLoaded, setMenuLoaded] = useState(revealed);
+  if (revealed && !menuLoaded) setMenuLoaded(true);
   const circleStyle = useAnimatedStyle(() => ({
     transform: [
       {
@@ -86,7 +90,7 @@ function SwipeActions({
       {menu ? (
         <MenuView
           colorScheme={menu.colorScheme}
-          actions={menu.actions}
+          actions={menuLoaded ? menu.loadActions() : NO_ACTIONS}
           onPressAction={(event) => {
             swipe.close();
             menu.onAction(event.nativeEvent.event);
@@ -125,6 +129,8 @@ export function SwipeActionRow({
   closeLabel,
   backSwipeWidth,
   dormant = false,
+  actionsOnDemand = false,
+  onTouched,
   children,
   ...options
 }: PropsWithChildren<
@@ -135,17 +141,24 @@ export function SwipeActionRow({
     closeLabel: string;
     backSwipeWidth?: number;
     dormant?: boolean;
+    actionsOnDemand?: boolean;
+    onTouched?: () => void;
   }
 >) {
   const { action, menu } = options;
   const revealDistance = action && menu ? SWIPE_ACTION_WIDTH * 2 : SWIPE_ACTION_WIDTH;
   const swipe = useRowSwipe(openingGesture, revealDistance, action?.onCommit, action?.blocked ?? false, dragGesture);
-  const { revealed, close } = swipe;
+  const { revealed, close, touched } = swipe;
+  useEffect(() => {
+    if (touched) onTouched?.();
+  }, [touched, onTouched]);
   useEffect(() => {
     if (dormant && revealed) close();
   }, [dormant, revealed, close]);
   const renderActions = (_progress: SharedValue<number>, translation: SharedValue<number>) =>
-    dormant ? null : (
+    dormant ? null : actionsOnDemand && !touched ? (
+      <View style={{ width: revealDistance }} />
+    ) : (
       <SwipeActions {...options} swipe={swipe} translation={translation} revealDistance={revealDistance} />
     );
 

@@ -11,8 +11,10 @@ import {
   AVATAR_SEED_PATTERN,
   type AvatarHue,
   agentComputerUseEnabled,
+  isAgentProvider,
   isAvatarHue,
   isProviderAccountId,
+  isReasoningEffort,
   type UpdateAgentInput,
   workspaceAccessEnforced,
 } from "@openbot/contracts/ipc";
@@ -104,30 +106,42 @@ export const listModelsToolSchema = z
 
 const providerAccountId = z.string().refine(isProviderAccountId, "Use an account id from list_models.");
 
+const backupModelFields = {
+  provider: z.string().refine(isAgentProvider, "Use a provider from list_models."),
+  model: z.string().trim().min(1).max(INPUT_LIMITS.modelName),
+  providerAccountId: providerAccountId.optional(),
+  reasoningEffort: z.string().refine(isReasoningEffort, "Use an effort from list_models."),
+};
+const backupModelsFields = {
+  automatic: z.boolean(),
+  switchAtPercentLeft: z.number().int().min(0).max(AGENT_BACKUP_SWITCH_PERCENT_MAX),
+};
+
 const backupModelToolSchema = z
   .object({
-    provider: z.enum(AGENT_PROVIDERS),
-    model: z.string().trim().min(1).max(INPUT_LIMITS.modelName).describe("Model id from list_models."),
-    providerAccountId: providerAccountId.optional(),
-    reasoningEffort: z.enum(AGENT_REASONING_EFFORTS).describe("Omit for the agent's effort.").optional(),
+    ...backupModelFields,
+    model: backupModelFields.model.describe("Model id from list_models."),
+    reasoningEffort: backupModelFields.reasoningEffort.describe("Omit for the agent's effort.").optional(),
   })
   .strict();
 
 const backupModelsToolSchema = z
   .object({
-    automatic: z
-      .boolean()
-      .describe(
-        "true: on a usage limit or early provider error, move to the first ready model. false: ask in the chat.",
-      ),
+    automatic: backupModelsFields.automatic.describe(
+      "true: on a usage limit or early provider error, move to the first ready model. false: ask in the chat.",
+    ),
     order: z.array(backupModelToolSchema).max(AGENT_BACKUP_MODEL_LIMIT),
-    switchAtPercentLeft: z
-      .number()
-      .int()
-      .min(0)
-      .max(AGENT_BACKUP_SWITCH_PERCENT_MAX)
-      .describe("0: at limit. Omit to keep.")
-      .optional(),
+    switchAtPercentLeft: backupModelsFields.switchAtPercentLeft.describe("0: at limit. Omit to keep.").optional(),
+  })
+  .strict();
+
+const agentsBackupModelsToolSchema = z
+  .object({
+    automatic: backupModelsFields.automatic,
+    order: z
+      .array(z.object({ ...backupModelFields, reasoningEffort: backupModelFields.reasoningEffort.optional() }).strict())
+      .max(AGENT_BACKUP_MODEL_LIMIT),
+    switchAtPercentLeft: backupModelsFields.switchAtPercentLeft.optional(),
   })
   .strict();
 
@@ -191,12 +205,13 @@ export const updateAgentsToolSchema = z
       .min(1)
       .max(UPDATE_AGENTS_LIMIT)
       .refine((ids) => new Set(ids).size === ids.length, "Pass each agent id once.")
-      .describe("Stable ids from list_agents of the agents to change."),
+      .describe("Ids from list_agents."),
     provider: updateProfileFields.provider,
     model: updateProfileFields.model,
     reasoningEffort: updateProfileFields.reasoningEffort,
-    access: updateProfileFields.access,
-    computerUse: updateProfileFields.computerUse,
+    backupModels: agentsBackupModelsToolSchema.nullable().optional(),
+    access: z.enum(AGENT_ACCESS_MODES).optional(),
+    computerUse: z.boolean().optional(),
     notifications: updateProfileFields.notifications,
   })
   .strict();
@@ -293,7 +308,8 @@ export function profileAgentToolErrorMessage(tool: string, error: unknown): stri
   return profileToolErrorMessage(error, (path) => {
     const toolFields = path.length === 0 ? PROFILE_TOOL_FIELDS.get(tool) : undefined;
     if (toolFields) return `${UNSUPPORTED_PROFILE_FIELDS} ${tool} takes only: ${toolFields.join(", ")}.`;
-    if (tool !== "update_profile" || path[0] !== "backupModels") return UNSUPPORTED_PROFILE_FIELDS;
+    if ((tool !== "update_profile" && tool !== "update_agents") || path[0] !== "backupModels")
+      return UNSUPPORTED_PROFILE_FIELDS;
     const entryFields = `Each backupModels.order entry takes only: ${BACKUP_MODEL_FIELDS}.`;
     if (path.length === 1)
       return `${UNSUPPORTED_PROFILE_FIELDS} backupModels takes only: ${BACKUP_MODELS_FIELDS}. ${entryFields}`;

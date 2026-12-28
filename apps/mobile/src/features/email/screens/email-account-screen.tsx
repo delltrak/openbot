@@ -194,6 +194,7 @@ function AccountForm({ serverId, account }: { serverId: string; account: EmailAc
           onPress: () => void removeAccount(),
         },
       ],
+      { cancelable: true },
     );
   }
 

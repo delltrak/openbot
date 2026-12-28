@@ -34,6 +34,19 @@ const chromeSchema = z.object({
   native: z.string(),
   constructs: z.boolean(),
 });
+const userAgentDataSchema = z.object({
+  brands: z.array(z.object({ brand: z.string(), version: z.string() })),
+  mobile: z.boolean(),
+  platform: z.string(),
+  getter: z.string(),
+  method: z.string(),
+  fullBrands: z.array(z.object({ brand: z.string(), version: z.string() })),
+  fullVersion: z.string(),
+  architecture: z.string(),
+  bitness: z.string(),
+  platformVersion: z.string(),
+  formFactors: z.array(z.string()),
+});
 const framesSchema = z.object({ sync: z.string(), syncLoadTimes: z.string(), loaded: z.string(), openbot: z.string() });
 const pageEventSchema = z.object({
   type: z.string(),
@@ -54,6 +67,7 @@ interface ClickValues {
 const values: {
   hiddenTab?: z.infer<typeof sizeSchema>;
   chrome?: z.infer<typeof chromeSchema>;
+  userAgentData?: z.infer<typeof userAgentDataSchema>;
   frames?: z.infer<typeof framesSchema>;
   crossFrame?: string[];
   keys?: Array<Pick<z.infer<typeof pageEventSchema>, "key" | "code" | "keyCode" | "shift">>;
@@ -210,6 +224,58 @@ async function main(): Promise<void> {
       assert.equal(chrome.native, "function loadTimes() { [native code] }");
       assert.equal(chrome.constructs, false, "chrome.csi can be called with new.");
       recordCases("window-chrome-matches-chrome");
+
+      const userAgentData = await page(
+        contents,
+        `navigator.userAgentData.getHighEntropyValues([
+          "architecture", "bitness", "platformVersion", "uaFullVersion", "fullVersionList", "formFactors",
+        ]).then((full) => ({
+          brands: navigator.userAgentData.brands,
+          mobile: navigator.userAgentData.mobile,
+          platform: navigator.userAgentData.platform,
+          getter: Object.getOwnPropertyDescriptor(Navigator.prototype, "userAgentData").get.toString(),
+          method: navigator.userAgentData.getHighEntropyValues.toString(),
+          fullBrands: full.fullVersionList,
+          fullVersion: full.uaFullVersion,
+          architecture: full.architecture,
+          bitness: full.bitness,
+          platformVersion: full.platformVersion,
+          formFactors: full.formFactors,
+        }))`,
+        userAgentDataSchema,
+      );
+      values.userAgentData = userAgentData;
+      const platform = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
+      const architecture = process.arch === "arm64" ? "arm" : process.arch === "x64" ? "x86" : "";
+      assert.equal(userAgentData.mobile, false);
+      assert.equal(userAgentData.platform, platform);
+      assert.equal(
+        userAgentData.brands.some(({ brand }) => brand === "Chromium"),
+        true,
+      );
+      assert.deepEqual(
+        userAgentData.fullBrands.map(({ brand }) => brand),
+        userAgentData.brands.map(({ brand }) => brand),
+      );
+      assert.equal(userAgentData.fullVersion, process.versions.chrome);
+      assert.equal(userAgentData.architecture, architecture);
+      assert.equal(userAgentData.bitness, architecture === "" ? "" : "64");
+      assert.equal(userAgentData.formFactors[0], "Desktop");
+      assert.equal(userAgentData.getter, "function get userAgentData() { [native code] }");
+      assert.equal(userAgentData.method, "function getHighEntropyValues() { [native code] }");
+      recordCases("navigator-user-agent-data-matches-client-hints");
+
+      const insecureUrl = `http://${INSECURE_HOST}:${fixturePort}/plain`;
+      const insecureTab = await runCauseEffect(host.open(insecureUrl, THREAD_ID, "fixture-agent"));
+      const insecureContents = webContents.getAllWebContents().find((item) => item.getURL() === insecureUrl);
+      assert(insecureContents, "Missing insecure fixture contents.");
+      try {
+        assert.equal(await page(insecureContents, "isSecureContext", z.boolean()), false);
+        assert.equal(await page(insecureContents, "typeof navigator.userAgentData", z.string()), "undefined");
+      } finally {
+        await runCauseEffect(host.close(insecureTab.id));
+      }
+      recordCases("insecure-page-has-no-user-agent-data");
 
       const getter = await page(
         contents,

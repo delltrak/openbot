@@ -7,7 +7,7 @@ import {
   emailServerDraft,
   emailServerOf,
 } from "@openbot/team-client/email-server-draft";
-import { EMAIL_ERROR_KEYS } from "@openbot/user-errors/email";
+import { emailConnectErrorKey } from "@openbot/user-errors/email";
 import { useQueryClient } from "@tanstack/react-query";
 import * as Linking from "expo-linking";
 import { useLocalSearchParams } from "expo-router";
@@ -34,8 +34,6 @@ import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { useDiscardGuard } from "@/shared/lib/use-discard-guard";
 import { ChevronDown, ChevronUp } from "@/shared/ui/icons";
-
-const CONNECT_ERROR_KEYS = { ...EMAIL_ERROR_KEYS, "app-password": "error.email.appPasswordRefused" } as const;
 
 export function EmailConnectScreen() {
   const { t } = useText();
@@ -132,7 +130,7 @@ function ConnectForm({ serverId, blocked }: { serverId: string; blocked: string 
         setError(
           result.error === "duplicate"
             ? t("mobile.emailAccounts.connect.taken", { address: typed })
-            : t(CONNECT_ERROR_KEYS[result.error]),
+            : t(emailConnectErrorKey(result)),
         );
         return;
       }

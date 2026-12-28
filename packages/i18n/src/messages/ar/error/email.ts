@@ -5,6 +5,8 @@ export const messages = {
   "error.email.serverTooOld": "لا يدعم هذا الخادم البريد. حدّث OpenBot على الحاسوب الذي يشغّله.",
   "error.email.tooLargeToSend": "هذه الرسالة أكبر من أن تُرسل إلى هذا العميل.",
   "error.email.auth": "لا يقبل خادم البريد اسم المستخدم وكلمة المرور هذين.",
+  "error.email.imapOff":
+    "بروتوكول IMAP متوقف لصندوق البريد هذا، لذلك لا يستطيع OpenBot قراءته. فعّل IMAP في إعدادات مزوّد البريد، أو تحقق من أن خطة بريدك تتضمنه.",
   "error.email.appPassword":
     "يحتاج هذا المزوّد إلى كلمة مرور للتطبيق، لا إلى كلمة مرورك العادية. أنشئ كلمة مرور للتطبيق في إعدادات حسابك واستخدمها هنا.",
   "error.email.appPasswordRefused":

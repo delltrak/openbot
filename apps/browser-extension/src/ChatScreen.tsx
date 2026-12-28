@@ -282,6 +282,7 @@ function ChatView(props: ChatScreenProps & { chat: OpenChat; agent: ClientAgentS
           {(prompt) => (
             <QuestionPromptBubble
               questions={prompt().questions}
+              ignoresEarlyClicks
               onSubmit={(answers) => props.workspace.answerPrompt(prompt().requestId, answers)}
               onOpenLink={openLink}
             />

@@ -5,6 +5,8 @@ export const messages = {
   "error.email.serverTooOld": "该服务器不支持邮件，请更新运行它的电脑上的 OpenBot。",
   "error.email.tooLargeToSend": "此邮件太大，无法发送到此客户端。",
   "error.email.auth": "邮件服务器不接受此用户名和密码。",
+  "error.email.imapOff":
+    "此邮箱账户的 IMAP 已关闭，因此 OpenBot 无法读取它。请在邮件服务商的设置中开启 IMAP，或确认你的邮箱套餐包含 IMAP。",
   "error.email.appPassword":
     "此服务商需要应用专用密码，而不是你的普通密码。请在账户设置中创建应用专用密码，并在这里使用。",
   "error.email.appPasswordRefused":

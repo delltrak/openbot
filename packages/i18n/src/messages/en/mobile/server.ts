@@ -11,7 +11,8 @@ export const messages = defineMessages("mobile.server", {
     "Agents on linked servers can use all MCP tools of the other server. No key, invitation or public address is necessary. Both servers must have this update.",
   "mobile.server.incomingMcp.linkServer": "Link a server",
   "mobile.server.incomingMcp.linked": "Linked",
-  "mobile.server.incomingMcp.waiting": "Links when {name} is online",
+  "mobile.server.incomingMcp.unchecked":
+    "Linked on {saved}. {name} cannot be checked now. If this row later shows “Not linked”, link the servers again.",
   "mobile.server.incomingMcp.partial": "Not linked on {name}",
   "mobile.server.incomingMcp.linkAgain": "Link again",
   "mobile.server.incomingMcp.asleep": "Asleep",
@@ -619,6 +620,7 @@ export const messages = defineMessages("mobile.server", {
   "mobile.server.library.fileType": "File type",
   "mobile.server.library.emptyTitle": "No files yet",
   "mobile.server.library.emptyBody": "Files you attach and files agents make show here.",
+  "mobile.server.library.leftOut": "Some files are not shown. The Library shows up to {limit} files.",
   "mobile.server.library.noMatches": "No matching files",
   "mobile.server.library.showInChat": "Show in chat",
   "mobile.server.library.share": "Share",
@@ -2081,6 +2083,8 @@ export const messages = defineMessages("mobile.server", {
   "mobile.server.planLimits.notReported": "No usage reading",
   "mobile.server.planLimits.readFailed": "Could not read usage",
   "mobile.server.planLimits.sameAccount": "Same account as {name}",
+  "mobile.server.planLimits.accountsLeftOut":
+    "Other people can open this chat, so some accounts are not shown here. Plan limits above the agent list shows each account you can see.",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "Limit",
   "mobile.server.planLimits.window.weekly": "Weekly",

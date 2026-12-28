@@ -23,6 +23,7 @@ import type {
   DeleteHostedSiteInput,
   DeleteLibrarySkillsInput,
   DynamicIslandAction,
+  DynamicIslandDragPhase,
   DynamicIslandPreference,
   DynamicIslandPresentation,
   DynamicIslandPublishWake,
@@ -56,6 +57,7 @@ import type {
   SetupHistoryProvider,
   TelemetryPreference,
   UninstallSkillInput,
+  UnsavedWorkKind,
   UpdatePreferenceChange,
   VerifyEmailCodeInput,
 } from "@openbot/contracts/ipc";
@@ -90,6 +92,7 @@ import {
   isBusyMessageMode,
   isChatBackgroundColor,
   isDynamicIslandAction,
+  isDynamicIslandDragPhase,
   isDynamicIslandInteractive,
   isDynamicIslandPreference,
   isDynamicIslandPresentation,
@@ -103,6 +106,7 @@ import {
   QUIT_GUARDS,
   RENDERER_TIMING_LIMITS,
   SETUP_HISTORY_PROVIDERS,
+  UNSAVED_WORK_KINDS,
 } from "@openbot/contracts/ipc";
 import { isReferralCode } from "@openbot/contracts/referral";
 import {
@@ -294,12 +298,22 @@ export function parseIdleRestartTarget(input: unknown): IdleRestartTarget {
   return input;
 }
 
+export function parseUnsavedWork(input: unknown): UnsavedWorkKind[] {
+  if (!Array.isArray(input) || input.length > UNSAVED_WORK_KINDS.length)
+    throw new Error("A list of unsaved work is required.");
+  return input.map((kind) => {
+    if (!isOneOf(UNSAVED_WORK_KINDS, kind)) throw new Error("A kind of unsaved work is required.");
+    return kind;
+  });
+}
+
 const APP_BEHAVIOR_SWITCHES = [
   "launchAtLogin",
   "keepRunningInBackground",
   "showInDock",
   "keepAwake",
   "keepAwakeOnBattery",
+  "keepAwakeOfferAnswered",
   "useGpu",
 ] as const;
 
@@ -439,6 +453,11 @@ export function parseDynamicIslandXWayland(input: unknown): SetAgentDockXWayland
 export function parseDynamicIslandInputRegion(input: unknown): AgentDockInputRect[] {
   if (isAgentDockInputRegion(input)) return input;
   throw new Error("Dynamic Island input region is invalid.");
+}
+
+export function parseDynamicIslandDrag(input: unknown): DynamicIslandDragPhase {
+  if (isDynamicIslandDragPhase(input)) return input;
+  throw new Error("Dynamic Island drag phase is invalid.");
 }
 
 export function parseAgentDockDragPhase(input: unknown): AgentDockDragPhase {

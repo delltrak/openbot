@@ -1250,18 +1250,19 @@ export class CardValueScrub {
       this.#documentValues.set(securityCode, new RegExp(`(?<![0-9])${securityCode}(?![0-9])`, "gu"));
   }
 
-  addDocumentSecret(secret: string, shown: boolean): void {
+  addDocumentSecret(secret: string, shown: boolean, anyCase = false): void {
     this.#documentSecretShown ||= shown;
     const forms = [secret, encodeURIComponent(secret), new URLSearchParams({ v: secret }).toString().slice(2)];
     for (const value of new Set(forms)) {
-      if (!value || this.#documentValues.has(value)) continue;
+      const key = anyCase ? `any-case:${value}` : value;
+      if (!value || this.#documentValues.has(key)) continue;
       const escaped = value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
       const pattern = /^[0-9]+$/u.test(value)
         ? `(?<![0-9])${escaped}(?![0-9])`
         : value.length < 4
           ? `(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`
           : escaped;
-      this.#documentValues.set(value, new RegExp(pattern, "gu"));
+      this.#documentValues.set(key, new RegExp(pattern, anyCase ? "giu" : "gu"));
     }
   }
 

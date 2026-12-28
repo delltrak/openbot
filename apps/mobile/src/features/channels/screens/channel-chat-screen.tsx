@@ -22,6 +22,7 @@ import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-
 import type { MobileAgentActivity, MobileAgentWaitReason } from "@/features/workspace/model/agent-activity";
 import { sameAgentsApartFromMessage } from "@/features/workspace/model/directory-agents";
 import { showsOnline } from "@/features/workspace/model/server-status";
+import { questionPromptMessageId } from "@/features/workspace/model/thread-waits";
 import { useText } from "@/shared/lib/text";
 import { ChannelStoppedTaskCards } from "../components/channel-stopped-task-cards";
 import { useChannelTaskCommand } from "../components/use-channel-task-command";
@@ -153,7 +154,7 @@ function ChannelChat({
             {
               agentId,
               message: {
-                id: `question-prompt:${turnId}:${String(requestId)}`,
+                id: questionPromptMessageId(turnId, requestId),
                 kind: "question" as const,
                 turnId,
                 prompt: { requestId, questions, resolution: null },
@@ -240,7 +241,7 @@ function ChannelChat({
   const channelWaits = useChannelWaits(serverId, channelId);
   const waitSummaryLabel = useChannelWaitSummary(channelWaits);
   const statusNotes = useMemo(
-    () => (waitSummaryLabel ? [] : channelWaits.rows.map((row) => row.sentence)),
+    () => channelWaits.rows.filter((row) => !waitSummaryLabel || row.silentService).map((row) => row.sentence),
     [waitSummaryLabel, channelWaits.rows],
   );
   const statusSummary = useMemo(

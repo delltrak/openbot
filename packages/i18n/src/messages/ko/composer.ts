@@ -10,6 +10,12 @@ export const messages = {
   "composer.providerWait.offlineTitle": "인터넷에 연결되어 있지 않아요",
   "composer.providerWait.offline": "이 컴퓨터가 다시 온라인이 될 때까지 {provider}이(가) 답할 수 없어요.",
   "composer.providerWait.silent": "{provider}에서 {duration} 동안 업데이트가 없어요.",
+  "composer.providerWait.noAnswerTitle": "아직 답변이 없어요",
+  "composer.providerWait.noAnswerRetry":
+    "{provider}에서 몇 분 동안 아무것도 보내지 않았어요. 다시 시도하면 이 턴을 중지하고 메시지를 다시 보내요.",
+  "composer.providerWait.noAnswerWorked":
+    "{provider}에서 몇 분 동안 아무것도 보내지 않았어요. 에이전트가 이미 일부 작업을 했을 수 있어 다시 시도할 수 없어요. 기다리거나 중지해 주세요.",
+  "composer.providerWait.stop": "중지",
   "composer.notice.dismiss": "오류 닫기",
   "composer.signIn.title": "로그인이 필요해요",
   "composer.signIn.body": "메시지를 보내려면 {provider}에 로그인하세요.",
@@ -94,6 +100,7 @@ export const messages = {
   "composer.attachment.attachAgain": "{name} 다시 첨부",
   "composer.placeholder.hostSetup": "시작하려면 호스트에서 제공자 설정을 완료하세요",
   "composer.placeholder.connectHost": "시작하려면 호스트에 연결하세요",
+  "composer.placeholder.sendLater": "메시지를 작성하세요. {server}이(가) 돌아오면 전송돼요",
   "composer.placeholder.hostSleeping": "서버가 잠들어 있어요. 아무 키나 누르거나 클릭하면 깨워요",
   "composer.placeholder.hostWaking": "서버를 깨우는 중…",
   "composer.placeholder.cliSetup": "시작하려면 에이전트 CLI 설정을 완료하세요",

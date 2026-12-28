@@ -35,6 +35,10 @@ export function mcpFailureFixableInMarketplace(message: string): boolean {
   return !matchingSourceKeys(message.trim()).some((sourceKey) => MCP_WAIT_KEYS.has(sourceKey));
 }
 
+export function mcpToolsLeftOut(message: string): boolean {
+  return matchingSourceKeys(message.trim()).includes("error.backend.mcpServerToolsLeftOut");
+}
+
 const COMPACTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
   "error.backend.contextCompactionRefused",
   "error.backend.contextCompactionRefusedStopped",

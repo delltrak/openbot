@@ -29,6 +29,17 @@ export const messages = {
   "server.connection.loadingHint": "Mentre questo server si carica, puoi sceglierne un altro.",
   "server.connection.cachedHint":
     "I contenuti caricati e le bozze vengono conservati. Le azioni del server riprenderanno dopo la riconnessione.",
+  "server.connection.waitingMessages": {
+    one: "{count} messaggio verrà inviato quando {name} tornerà.",
+    other: "{count} messaggi verranno inviati quando {name} tornerà.",
+  },
+  "server.connection.editWaiting": "Sposta nelle bozze",
+  "server.connection.offlineReason":
+    "Il computer è probabilmente in stop o spento, oppure OpenBot è chiuso. OpenBot si ricollega automaticamente quando torna.",
+  "server.connection.offlineOwnerStep":
+    "Se è un Mac o un computer Windows, attiva “{setting}” nelle sue impostazioni di OpenBot. Controlla anche che “{publish}” sia attivo.",
+  "server.connection.offlineMemberStep": "Se resta offline, chiedi al proprietario di avviarlo.",
+  "server.connection.lastOnline": "Ultima connessione: {time}",
   "server.connection.computerOffline":
     "{name} è offline. Verifica che il suo computer sia acceso, che OpenBot sia aperto e che Pubblica questo server sia attivo in Impostazioni server > Membri.",
   "server.connection.conversationFailed": "Non è stato possibile caricare la conversazione. Riprova.",
@@ -856,6 +867,15 @@ export const messages = {
   "server.update.reason.temporarySpace": "spazio libero per i file temporanei sul server",
   "server.update.reason.initialization": "l’avvio di OpenBot",
   "server.update.reason.openQuestion": "una risposta alla domanda di un agente",
+  "server.update.reason.computerInUse": "una tua pausa dal computer",
+  "server.update.reason.unsavedWork": "testo o file non salvati",
+  "server.update.reason.openWindow": "una finestra di OpenBot aperta",
+  "server.update.reason.openTerminal": "un terminale aperto",
+  "server.update.reason.voiceCall": "una chiamata vocale o una registrazione",
+  "server.update.reason.battery": "l’alimentatore",
+  "server.update.reason.routineDue": "una routine che inizia tra poco",
+  "server.update.reason.releaseCheck": "una verifica della versione",
+  "server.update.reason.clientUse": "una persona che usa questo server",
   "server.update.reason.other": "altre attività",
   "server.restartNotice.waitingTitle": "{name} si riavvierà per installare un aggiornamento",
   "server.restartNotice.waitingVersionTitle": "{name} si riavvierà per installare OpenBot {version}",

@@ -55,7 +55,10 @@ export function browserHttpSignInPrompts(
   );
 }
 
-export type BrowserHttpSignInInput = { tabId: string } & ({ username: string; password: string } | { cancel: true });
+export type BrowserHttpSignInInput = { tabId: string } & (
+  | { username: string; password: string; origin?: string }
+  | { cancel: true }
+);
 
 export interface BrowserElementNote {
   id: string;

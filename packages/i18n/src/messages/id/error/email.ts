@@ -5,6 +5,8 @@ export const messages = {
   "error.email.serverTooOld": "Server ini tidak mendukung Email. Perbarui OpenBot di komputer yang menjalankannya.",
   "error.email.tooLargeToSend": "Email ini terlalu besar untuk dikirim ke klien ini.",
   "error.email.auth": "Server email tidak menerima nama pengguna dan kata sandi ini.",
+  "error.email.imapOff":
+    "IMAP nonaktif untuk kotak surat ini, jadi OpenBot tidak dapat membacanya. Aktifkan IMAP di pengaturan penyedia email, atau periksa apakah paket email mencakup IMAP.",
   "error.email.appPassword":
     "Penyedia ini memerlukan kata sandi aplikasi, bukan kata sandi biasa. Buat kata sandi aplikasi di pengaturan akun dan gunakan di sini.",
   "error.email.appPasswordRefused":

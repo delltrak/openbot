@@ -29,6 +29,7 @@ import {
   isAgentModelOption,
   LOCAL_SERVER_ID,
   type NotificationScope,
+  openRequestTimes,
   parseAgentAnalyticsInput,
   parseAgentVoiceChanges,
   parseAskSideQuestion,
@@ -163,6 +164,11 @@ import {
   AGENT_WAITS_ROUTES,
   decodeAgentWaitsResponse,
 } from "@openbot/contracts/team-protocol/agent-waits-v1";
+import {
+  ATTENTION_QUEUE_CAPABILITY,
+  ATTENTION_QUEUE_ROUTES,
+  decodeAttentionQueueResponse,
+} from "@openbot/contracts/team-protocol/attention-queue-v1";
 import {
   BROWSER_SECRET_VAULT_CAPABILITY,
   BROWSER_SECRET_VAULT_ROUTES,
@@ -1053,24 +1059,7 @@ export function agentIpcHandlers({
       }),
       listAgents: scopedQueryHandler({
         local: () => withoutWorkflowBuilder(service.listAgents()),
-        remote: (serverId) =>
-          runCauseEffect(
-            Effect.all(
-              [
-                remoteServers.sync.settledOrRequest(
-                  serverId,
-                  "workspace",
-                  "agents",
-                  () => remoteServers.sync.agents.values(serverId),
-                  () => remoteServers.request(serverId, TEAM_API_ROUTES.agents.all, decodeAgentSummaries),
-                ),
-                remoteServers.readAgentColors(serverId).pipe(Effect.catch(() => Effect.void)),
-                remoteServers.readChatColors(serverId).pipe(Effect.catch(() => Effect.void)),
-                remoteServers.readAgentVoices(serverId).pipe(Effect.catch(() => Effect.void)),
-              ],
-              { concurrency: "unbounded" },
-            ).pipe(Effect.map(([agents]) => remoteServers.withAgentColors(serverId, agents))),
-          ),
+        remote: (serverId) => runCauseEffect(remoteServers.listAgents(serverId)),
       }),
       listInstalledSkills: scopedHandler(parseAgentId, {
         local: (agentId) => runCauseEffect(skills.listInstalledForChatTags(agentId, { problems: true })),
@@ -1174,6 +1163,19 @@ export function agentIpcHandlers({
             threads.map(({ id }) => id),
           );
           return threads;
+        },
+      }),
+      listOpenRequestTimes: scopedQueryHandler({
+        local: () => service.openRequestTimes(),
+        remote: async (serverId) => {
+          if (!remoteServers.supportsCapability(serverId, ATTENTION_QUEUE_CAPABILITY)) return [];
+          const queue = await runCauseEffect(
+            remoteServers.request(serverId, ATTENTION_QUEUE_ROUTES.list, decodeAttentionQueueResponse, {
+              method: "POST",
+              body: {},
+            }),
+          );
+          return openRequestTimes(queue.items);
         },
       }),
       channelThreadCommand: scopedHandler(parseChannelThreadCommand, {
@@ -1417,7 +1419,13 @@ export function agentIpcHandlers({
           if (input.quickAcknowledgement !== undefined) {
             throw new Error(sourceText("error.agent.quickAcknowledgementLocalOnly"));
           }
-          if (input.fastMode !== undefined || input.ultrafast !== undefined || input.memory !== undefined) {
+          if (
+            input.fastMode !== undefined ||
+            input.ultrafast !== undefined ||
+            input.memory !== undefined ||
+            input.autoContinue !== undefined ||
+            input.compactChatsAt !== undefined
+          ) {
             throw new Error(sourceText("error.agent.settingsLocalOnly"));
           }
           if (input.busyMessageMode !== undefined) {
@@ -1457,7 +1465,7 @@ export function agentIpcHandlers({
             ).find((agent) => agent.id === agentId);
             if (!moved) throw new Error(sourceText("error.team.agentNotFound"));
             const agent = remoteServers.agentWithColor(serverId, moved);
-            return providerAccountId && providerAccountId !== DEFAULT_PROVIDER_ACCOUNT_ID
+            return !agent.pendingRuntime && providerAccountId && providerAccountId !== DEFAULT_PROVIDER_ACCOUNT_ID
               ? { ...agent, providerAccountId }
               : agent;
           }

@@ -1,10 +1,14 @@
 import type { CustomWidget } from "@openbot/contracts/custom-widgets";
 import { router } from "expo-router";
 import { Button, Typography } from "heroui-native";
+import { useAppLock } from "@/features/app-lock/model/app-lock";
+import { appLockEnabled } from "@/features/app-lock/model/app-lock-storage";
 import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
+import { RowIcon } from "@/features/settings/components/settings-row-icon";
 import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
 import { RetryLine } from "@/shared/components/states/state-views";
 import { type MobileText, useText } from "@/shared/lib/text";
+import { Lock } from "@/shared/ui/icons";
 import { CustomWidgetGrid, type CustomWidgetTile } from "../components/custom-widget-grid";
 import {
   CUSTOM_WIDGET_OWN_TEXT,
@@ -79,6 +83,7 @@ export function CustomWidgetsScreen() {
   const { t } = text;
   const groups = useCustomWidgetServers();
   const templateAgents = useTemplateAgents();
+  const appLockOn = useAppLock((state) => appLockEnabled(state.config));
   const empty = groups.every((group) => group.widgets !== null && group.widgets.length === 0);
   const shown = groups.filter((group) => group.widgets === null || group.widgets.length > 0 || group.error);
   const groupTitle = (group: CustomWidgetServer) =>
@@ -95,6 +100,13 @@ export function CustomWidgetsScreen() {
 
   return (
     <SettingsContent>
+      {appLockOn ? (
+        <SettingsSection footer={t("mobile.widget.custom.settings.appLock")}>
+          <SettingsRow leading={<RowIcon icon={Lock} />} onPress={() => router.push("/settings/app-lock")}>
+            <Typography.Paragraph>{t("mobile.appLock.title")}</Typography.Paragraph>
+          </SettingsRow>
+        </SettingsSection>
+      ) : null}
       {empty ? (
         <SettingsSection footer={t("mobile.widget.custom.settings.emptyDetail")}>
           <SettingsRow>

@@ -36,6 +36,7 @@ private const val SPEECH_LOUDNESS = 0.3
 /** Speech for this long starts a segment; silence for this long after it ends the segment. */
 private const val SPEECH_START_FRAMES = 3
 private const val SEGMENT_END_FRAMES = 7
+private const val SETTLED_FRAMES = 2
 /** A segment this long ends even while the user speaks, so one decode stays short. */
 private const val MAXIMUM_SEGMENT_SAMPLES = 25 * CAPTURE_SAMPLE_RATE
 /** Silence before speech is kept for this long, so the first word is not cut. */
@@ -147,6 +148,8 @@ internal class OfflineSpeechRecognizer(val directory: String, val model: Recogni
   fun release() = recognizer.release()
 }
 
+private class SettledText(val segment: Int, val voiced: Int, val text: String)
+
 /** The samples of the current segment, without a copy for each frame. */
 private class SampleBuffer {
   private var samples = FloatArray(16 * FRAME_SAMPLES)
@@ -237,6 +240,10 @@ internal class SpeechCapture(
   private var spoke = false
   private var framesSinceInterim = 0
   private var interimRunning = false
+  private var segmentNumber = 0
+  private var firstSegmentAfterSplit = 0
+  private var voicedFrames = 0
+  private var settled: SettledText? = null
   @Volatile private var session = 0
   @Volatile private var reading = 0
   var mode: String? = null
@@ -466,6 +473,14 @@ internal class SpeechCapture(
     quietFrames = 0
     spoke = false
     framesSinceInterim = 0
+    segmentNumber += 1
+    voicedFrames = 0
+  }
+
+  fun split() {
+    if (mode != "transcribe") return
+    reset()
+    firstSegmentAfterSplit = segmentNumber
   }
 
   private fun stopRecord() {
@@ -539,8 +554,11 @@ internal class SpeechCapture(
       return
     }
     framesSinceInterim += 1
+    if (speaking) voicedFrames += 1
     if (quietFrames >= SEGMENT_END_FRAMES || segment.size >= MAXIMUM_SEGMENT_SAMPLES) {
       commit()
+    } else if (quietFrames == SETTLED_FRAMES) {
+      settle()
     } else if (framesSinceInterim >= INTERIM_FRAMES && !interimRunning) {
       interim()
     }
@@ -550,10 +568,34 @@ internal class SpeechCapture(
   private fun commit() {
     val samples = segment.toArray()
     val own = session
+    val number = segmentNumber
+    val voiced = voicedFrames
     reset()
     recognition.execute {
+      val known = settled?.takeIf { it.segment == number && it.voiced == voiced }?.text
+      val text = known ?: decode(samples)
+      executor.execute {
+        if (own == session && number >= firstSegmentAfterSplit) {
+          send("onCaptureText", mapOf("text" to text, "final" to true, "settled" to true))
+        }
+      }
+    }
+  }
+
+  private fun settle() {
+    val samples = segment.toArray()
+    val own = session
+    val number = segmentNumber
+    val voiced = voicedFrames
+    framesSinceInterim = 0
+    recognition.execute {
       val text = decode(samples)
-      executor.execute { if (own == session) send("onCaptureText", mapOf("text" to text, "final" to true)) }
+      settled = SettledText(number, voiced, text)
+      executor.execute {
+        if (own == session && number == segmentNumber && mode == "transcribe") {
+          send("onCaptureText", mapOf("text" to text, "final" to false, "settled" to (voiced == voicedFrames)))
+        }
+      }
     }
   }
 
@@ -561,6 +603,7 @@ internal class SpeechCapture(
   private fun interim() {
     val samples = segment.toArray()
     val own = session
+    val number = segmentNumber
     framesSinceInterim = 0
     interimRunning = true
     recognition.execute {
@@ -568,7 +611,7 @@ internal class SpeechCapture(
       executor.execute {
         interimRunning = false
         // A final text of this segment can be on its way already; it is sent after this one.
-        if (own == session && mode == "transcribe") send("onCaptureText", mapOf("text" to text, "final" to false))
+        if (own == session && number == segmentNumber && mode == "transcribe") send("onCaptureText", mapOf("text" to text, "final" to false))
       }
     }
   }

@@ -390,6 +390,7 @@ interface ProcessEntry {
 
 interface Classification {
   start: string;
+  name: string;
   exe: string | null;
   marked: boolean;
   seenAt: number;
@@ -399,11 +400,15 @@ interface Classification {
 
 class AgentProcesses {
   readonly #known = new Map<number, Classification>();
+  #electronExe: string | null | undefined;
   #agentCgroup: AgentCgroup | null | undefined;
   readonly #stopping = new Map<number, { start: string; at: number; killed: boolean }>();
 
   update = Effect.fn("ServerMemory.agentProcesses")(function* (this: AgentProcesses, neededBytes: number, now: number) {
-    const electron = yield* optionalMemoryIO(() => readlink("/proc/self/exe"));
+    if (this.#electronExe === undefined) {
+      this.#electronExe = yield* optionalMemoryIO(() => readlink("/proc/self/exe"));
+    }
+    const electron = this.#electronExe;
     if (electron === null) return [];
     if (this.#agentCgroup === undefined) {
       this.#agentCgroup = yield* readAgentCgroup().pipe(Effect.catch(() => Effect.succeed(null)));
@@ -434,19 +439,24 @@ class AgentProcesses {
       entries.filter((entry) => entry.pid !== process.pid),
       (entry) =>
         Effect.gen({ self: this }, function* () {
-          const exe = yield* optionalMemoryIO(() => readlink(`/proc/${entry.pid}/exe`));
           let known = this.#known.get(entry.pid);
-          if (known?.start !== entry.start || known.exe !== exe) {
-            const environment = yield* optionalMemoryIO(() => readFile(`/proc/${entry.pid}/environ`, "latin1"));
-            known = {
-              start: entry.start,
-              exe,
-              marked: environment !== null && `\0${environment}`.includes(AGENT_PROCESS_ENTRY),
-              seenAt: now,
-              parent: false,
-              grouped: false,
-            };
-            this.#known.set(entry.pid, known);
+          if (known?.start !== entry.start || known.name !== entry.name || known.exe === null) {
+            const exe = yield* optionalMemoryIO(() => readlink(`/proc/${entry.pid}/exe`));
+            if (known?.start !== entry.start || known.exe !== exe) {
+              const environment = yield* optionalMemoryIO(() => readFile(`/proc/${entry.pid}/environ`, "latin1"));
+              known = {
+                start: entry.start,
+                name: entry.name,
+                exe,
+                marked: environment !== null && `\0${environment}`.includes(AGENT_PROCESS_ENTRY),
+                seenAt: now,
+                parent: false,
+                grouped: false,
+              };
+              this.#known.set(entry.pid, known);
+            } else {
+              known.name = entry.name;
+            }
           }
           if (children.has(entry.pid)) known.parent = true;
           return { entry, known };

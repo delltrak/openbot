@@ -11,6 +11,12 @@ export const messages = {
   "composer.providerWait.offlineTitle": "Tidak ada koneksi internet",
   "composer.providerWait.offline": "{provider} tidak dapat membalas hingga komputer ini kembali online.",
   "composer.providerWait.silent": "{provider} belum mengirim pembaruan selama {duration}.",
+  "composer.providerWait.noAnswerTitle": "Belum ada jawaban",
+  "composer.providerWait.noAnswerRetry":
+    "{provider} tidak mengirim apa pun selama beberapa menit. Coba lagi akan menghentikan giliran ini dan mengirim ulang pesan Anda.",
+  "composer.providerWait.noAnswerWorked":
+    "{provider} tidak mengirim apa pun selama beberapa menit. Tidak dapat mencoba lagi karena agen mungkin sudah mengerjakan sebagian tugas. Tunggu, atau hentikan.",
+  "composer.providerWait.stop": "Hentikan",
   "composer.notice.dismiss": "Tutup pesan kesalahan",
   "composer.signIn.title": "Perlu masuk",
   "composer.signIn.body": "Masuk ke {provider} untuk mengirim pesan.",
@@ -98,6 +104,7 @@ export const messages = {
   "composer.attachment.attachAgain": "Lampirkan lagi {name}",
   "composer.placeholder.hostSetup": "Selesaikan penyiapan penyedia di host Anda untuk memulai",
   "composer.placeholder.connectHost": "Hubungkan ke host Anda untuk memulai",
+  "composer.placeholder.sendLater": "Tulis pesan. Pesan dikirim saat {server} kembali",
   "composer.placeholder.hostSleeping": "Server ini sedang tidur. Tekan tombol atau klik untuk mengaktifkannya",
   "composer.placeholder.hostWaking": "Mengaktifkan server…",
   "composer.placeholder.cliSetup": "Selesaikan penyiapan CLI agen untuk memulai",

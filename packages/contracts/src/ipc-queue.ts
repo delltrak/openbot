@@ -127,7 +127,7 @@ export function isQueueDelivery(value: unknown): value is QueueDelivery {
     isQueueSender(value.sender) &&
     isBoundedString(value.text, INPUT_LIMITS.messageText) &&
     Array.isArray(value.attachments) &&
-    value.attachments.length <= INPUT_LIMITS.attachments &&
+    value.attachments.length <= INPUT_LIMITS.messageAttachments &&
     value.attachments.every(isAttachmentSummary) &&
     (value.replyToMessageId === null || isIdentifier(value.replyToMessageId)) &&
     isOneOf(QUEUE_DELIVERY_STATUSES, value.status) &&

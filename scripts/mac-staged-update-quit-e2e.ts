@@ -35,6 +35,7 @@ class ProbeUpdater implements UpdateAdapter {
   readonly #downloadedFile: string | undefined;
   downloads = 0;
   version = RELEASE;
+  refusal: "none" | "throws" | "reports" = "none";
 
   constructor(events: string[], downloadedFile?: string) {
     this.events = events;
@@ -72,6 +73,8 @@ class ProbeUpdater implements UpdateAdapter {
   quitAndInstall(): void {
     this.events.push("quitAndInstall");
     this.installed.resolve();
+    if (this.refusal === "throws") throw new Error("The installer did not start.");
+    if (this.refusal === "reports") this.#emitter.emit("error", new Error("The installer did not start."));
   }
 }
 
@@ -81,6 +84,7 @@ interface ScenarioResult {
   events: string[];
   preparation: UpdateInstallPreparation | null;
   recordsAtShutdown: { handover: HandoverRecord | null; install: InstallRecord | null } | null;
+  reportedAutomatic: boolean;
 }
 
 const HandoverRecord = Schema.Struct({ fromVersion: Schema.String, startedAt: Schema.Number });
@@ -106,7 +110,12 @@ async function readInstallRecord(path: string): Promise<InstallRecord | null> {
     : Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(InstallRecord))(text));
 }
 
-async function runScenario(name: string, platform: NodeJS.Platform, staged: boolean): Promise<ScenarioResult> {
+async function runScenario(
+  name: string,
+  platform: NodeJS.Platform,
+  staged: boolean,
+  silent = false,
+): Promise<ScenarioResult> {
   const events: string[] = [];
   const updater = new ProbeUpdater(events);
   const stage = Promise.withResolvers<void>();
@@ -152,7 +161,11 @@ async function runScenario(name: string, platform: NodeJS.Platform, staged: bool
   await Effect.runPromise(service.checkForUpdates());
   assert.equal(service.getStatus().phase, "ready", `${name}: the update is downloaded`);
 
-  const install = Effect.runPromise(service.installUpdate());
+  let reportedAutomatic = false;
+  service.on("status", (status: UpdateStatus) => {
+    if (status.phase === "installing") reportedAutomatic = status.installingAutomatically === true;
+  });
+  const install = Effect.runPromise(service.installUpdate({ silent }));
   if (staged) {
     await stageStarted.promise;
     assert.equal(preparation, null, `${name}: the shutdown waits for the stage`);
@@ -162,7 +175,7 @@ async function runScenario(name: string, platform: NodeJS.Platform, staged: bool
   await install;
   await Effect.runPromise(service.stop());
   await rm(recordDirectory, { recursive: true, force: true });
-  return { name, platform, events, preparation, recordsAtShutdown };
+  return { name, platform, events, preparation, recordsAtShutdown, reportedAutomatic };
 }
 
 interface MissingDownloadResult {
@@ -396,10 +409,54 @@ async function runRejectedUpdate(entry: "install" | "stage") {
   }
 }
 
+async function runFailedInstall(
+  name: string,
+  platform: "darwin" | "linux" | "win32",
+  failure: "none" | "throws" | "reports" | "shutdown",
+) {
+  const events: string[] = [];
+  const updater = new ProbeUpdater(events);
+  if (failure !== "shutdown") updater.refusal = failure;
+  const service = new UpdateService(updater, {
+    currentVersion: CURRENT,
+    enabled: true,
+    autoDownload: true,
+    platform,
+    initialCheckDelayMs: 3_600_000,
+    checkIntervalMs: 3_600_000,
+    beforeInstall: async () => {
+      events.push("beforeInstall");
+      if (failure === "shutdown") throw new Error("The shutdown did not finish.");
+    },
+    ...(platform === "darwin" ? { stageInstall: () => Effect.void } : {}),
+  });
+  service.start();
+  try {
+    await Effect.runPromise(service.checkForUpdates());
+    const beforeTheInstall = service.failedInstallRestart();
+    await Effect.runPromise(Effect.result(service.installUpdate()));
+    const afterTheInstall = service.failedInstallRestart();
+    const phase = service.getStatus().phase;
+    service.installStagedUpdate();
+    service.installStagedUpdate();
+    return {
+      name,
+      phase,
+      beforeTheInstall,
+      afterTheInstall,
+      afterTheSecondHandover: service.failedInstallRestart(),
+      installerStarts: events.filter((event) => event === "quitAndInstall").length,
+    };
+  } finally {
+    await Effect.runPromise(service.stop());
+  }
+}
+
 const results: Array<
   | ScenarioResult
   | MissingDownloadResult
   | Awaited<ReturnType<typeof runRejectedUpdate>>
+  | Awaited<ReturnType<typeof runFailedInstall>>
   | Awaited<ReturnType<typeof runRestartNowWithMissingDownload>>
   | Awaited<ReturnType<typeof runRestartNowWithoutBrowserSave>>
 > = [];
@@ -423,6 +480,13 @@ results.push(await runRejectedUpdate("install"), await runRejectedUpdate("stage"
   assert.deepEqual(result.events, ["beforeInstall staged=false", "quitAndInstall"]);
   assert.deepEqual(result.preparation, { staged: false });
   assert.deepEqual(result.recordsAtShutdown, { handover: null, install: null });
+  assert.equal(result.reportedAutomatic, false, "an install that the user starts is not reported as automatic");
+  results.push(result);
+}
+
+{
+  const result = await runScenario("an install that OpenBot starts is reported as automatic", "linux", false, true);
+  assert.equal(result.reportedAutomatic, true);
   results.push(result);
 }
 
@@ -475,6 +539,38 @@ results.push(await runRejectedUpdate("install"), await runRejectedUpdate("stage"
   assert.deepEqual(result.phases, ["ready", "available", "downloading", "ready", "installing"]);
   assert.deepEqual(result.events, ["download 1", "download 2", "staged", "beforeInstall", "quitAndInstall"]);
   assert.equal(result.downloads, 2);
+  results.push(result);
+}
+
+for (const platform of ["linux", "win32"] as const) {
+  for (const failure of ["throws", "reports"] as const) {
+    const result = await runFailedInstall(
+      `OpenBot opens again when the ${platform} installer ${failure}`,
+      platform,
+      failure,
+    );
+    assert.equal(result.phase, "error", result.name);
+    assert.equal(result.beforeTheInstall, "none", result.name);
+    assert.equal(result.afterTheInstall, "app", result.name);
+    assert.equal(result.installerStarts, 1, result.name);
+    results.push(result);
+  }
+  const result = await runFailedInstall(`OpenBot leaves the restart to the ${platform} installer`, platform, "none");
+  assert.equal(result.afterTheInstall, "none", result.name);
+  assert.equal(result.installerStarts, 1, result.name);
+  results.push(result);
+}
+
+{
+  const result = await runFailedInstall(
+    "a staged macOS update still installs when the shutdown fails",
+    "darwin",
+    "shutdown",
+  );
+  assert.equal(result.beforeTheInstall, "none");
+  assert.equal(result.afterTheInstall, "installer");
+  assert.equal(result.afterTheSecondHandover, "none");
+  assert.equal(result.installerStarts, 1, "the installer starts one time");
   results.push(result);
 }
 

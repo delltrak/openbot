@@ -11,6 +11,7 @@ import type { AgentCliInfo } from "../src/backend/cli";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import type { CustomProviderConfig } from "../src/backend/opencode-config";
 import { OPENCODE_GO_KEY_PLUGIN } from "../src/backend/opencode-go-key-plugin";
+import { OPENCODE_MEDIA_PROVIDER_PLUGIN } from "../src/backend/opencode-media-provider-plugin";
 import { NO_PROVIDER_CREDENTIALS, requireProviderDriver } from "../src/backend/provider-drivers";
 import { installFakeAgent, readJsonl, runTurn, startThread, stopClients } from "./provider-fakes/host";
 
@@ -24,7 +25,7 @@ interface LogEntry {
   envKey?: string | null;
   imageTool?: boolean | null;
   videoTool?: boolean | null;
-  plugins?: string[];
+  plugins?: (string | { package: string })[];
   sessionId?: string;
   key?: string | null;
 }
@@ -42,6 +43,7 @@ interface Report {
   inheritedEnvKey?: { envKey: string | null; configKey: string | null };
   ownGoKey?: { error: string; firstMajorError: string; pluginError: string; plugins: string[] };
   endpointPlugins?: string[];
+  mediaProviderPlugins?: Record<string, number>;
   sameGoKey?: { error: string };
   storedImageRefusal?: { error: string; shown: string | null; withoutBody: string; shownWithoutBody: string | null };
   mediaTools?: {
@@ -106,9 +108,15 @@ function seedPackedOpenCodeCatalog() {
   catalog.close();
 }
 
-function goKeyPlugins(entries: readonly LogEntry[]): string[] {
+function loadedPlugins(entries: readonly LogEntry[], id: string): string[] {
   const loaded = entries.find((entry) => entry.event === "spawn")?.plugins ?? [];
-  return loaded.filter((address) => address.endsWith(OPENCODE_GO_KEY_PLUGIN.id));
+  return loaded
+    .map((plugin) => (typeof plugin === "string" ? plugin : plugin.package))
+    .filter((address) => address.endsWith(id));
+}
+
+function goKeyPlugins(entries: readonly LogEntry[]): string[] {
+  return loadedPlugins(entries, OPENCODE_GO_KEY_PLUGIN.id);
 }
 
 function open(cli: AgentCliInfo, providerStateDirectory?: string): AgentClient {
@@ -544,6 +552,22 @@ try {
   const endpointPlugins = goKeyPlugins(await readJsonl<LogEntry>(log));
   assert.deepEqual(endpointPlugins, [], "A custom provider named opencode-go keeps its own key handling.");
   report.endpointPlugins = endpointPlugins;
+
+  const mediaProviderPlugins: Record<string, number> = {};
+  for (const version of ["2.5.0", "2.5.1"]) {
+    await rm(log, { force: true });
+    const client = open({ ...cli, version }, join(root, "provider-state"));
+    await startThread(client, { cwd: workspace });
+    await runCauseEffect(client.stop());
+    const started = await readJsonl<LogEntry>(log);
+    mediaProviderPlugins[version] = loadedPlugins(started, OPENCODE_MEDIA_PROVIDER_PLUGIN.id).length;
+  }
+  assert.deepEqual(
+    mediaProviderPlugins,
+    { "2.5.0": 1, "2.5.1": 0 },
+    "Only an OpenCode that sends the provider name as text in OpenRouter image jobs gets the plugin for it (#30042).",
+  );
+  report.mediaProviderPlugins = mediaProviderPlugins;
 
   const ninth = open(secondMajorCli);
   const { error: ownGo } = await runTurn(ninth, await startThread(ninth, { cwd: workspace }));

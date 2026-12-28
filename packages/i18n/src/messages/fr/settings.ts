@@ -131,6 +131,13 @@ export const messages = {
   "settings.keepAwake.title": "Empêcher la mise en veille",
   "settings.keepAwake.description":
     "Les routines s’exécutent à l’heure tant que l’ordinateur est branché. L’écran peut quand même s’éteindre.",
+  "settings.keepAwakeOffer.title": "Garder cet ordinateur actif lorsqu’il est branché ?",
+  "settings.keepAwakeOffer.body":
+    "Votre téléphone et les membres ne peuvent joindre vos agents que si cet ordinateur est actif. L’écran peut toujours s’éteindre. Sur batterie ou capot fermé, l’ordinateur peut toujours se mettre en veille.",
+  "settings.keepAwakeOffer.accept": "Garder actif",
+  "settings.keepAwakeOffer.decline": "Non, merci",
+  "settings.keepAwakeOffer.accepted":
+    "Cet ordinateur reste actif lorsqu’il est branché. Vous pouvez modifier ce choix dans Réglages > Comportement de l’application.",
   "settings.keepAwakeOnBattery.title": "Aussi sur batterie",
   "settings.keepAwakeOnBattery.description":
     "Garder l’ordinateur éveillé aussi sur batterie. La batterie se décharge plus vite.",
@@ -437,6 +444,9 @@ export const messages = {
     "Afficher le logo OpenBot et un message d’accueil lorsqu’aucun état n’est actif. Sur un écran avec encoche, amenez le pointeur sur l’encoche pour les voir.",
   "settings.notch.displays.title": "Afficher sur les écrans supplémentaires",
   "settings.notch.displays.description": "Afficher l’îlot dynamique sur les écrans externes connectés.",
+  "settings.notch.position.title": "Position",
+  "settings.notch.position.description": "Faites glisser l’îlot n’importe où sur l’écran.",
+  "settings.notch.position.reset": "Réinitialiser",
   "settings.notch.haptics.title": "Retour haptique",
   "settings.notch.haptics.description":
     "Utiliser le trackpad Force Touch pour confirmer les interactions avec l’îlot dynamique.",
@@ -817,7 +827,7 @@ export const messages = {
   "settings.updates.actionFailed": "Impossible de mettre à jour OpenBot.",
   "settings.updates.autoInstall.title": "Installer les mises à jour automatiquement",
   "settings.updates.autoInstall.description":
-    "OpenBot redémarre sur une mise à jour téléchargée quand les agents sont inactifs. Les membres de vos serveurs sont déconnectés brièvement.",
+    "OpenBot redémarre sur une mise à jour téléchargée quand vous n’êtes pas devant l’ordinateur et que les agents sont inactifs. Il attend tant que du texte n’est pas enregistré et ne demande jamais de mot de passe. Les membres de vos serveurs sont déconnectés brièvement.",
   "settings.updates.idleRestart.title": "Redémarrer OpenBot",
   "settings.updates.idleRestart.relaunchDescription":
     "OpenBot redémarre dès qu’aucun agent ne travaille. Les routines continuent de s’exécuter jusque-là.",
@@ -1107,7 +1117,7 @@ export const messages = {
     "Les modèles qui connaissent bien ces langues s’affichent en premier, comme suggestions. La voix en direct Codex s’attend aussi à entendre ces langues.",
   "settings.voice.languages.edit": "Modifier les langues préférées",
   "settings.voice.languages.dialogDescription":
-    "OpenBot suggère les modèles vocaux qui connaissent le mieux ces langues.",
+    "OpenBot suggère les modèles vocaux qui connaissent le mieux ces langues. La voix en direct Codex s’attend aussi à entendre ces langues.",
   "settings.voice.languages.search": "Rechercher des langues",
   "settings.voice.languages.chosen": "Vos langues",
   "settings.voice.languages.all": "Toutes les langues",

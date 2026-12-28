@@ -198,6 +198,8 @@ export const messages = {
     "別のプログラム（エージェントが起動したプログラムなど）がまだこのエージェントのフォルダを使っています。そのプログラムを閉じるか、このエージェントが動いているコンピューターを再起動してから、もう一度エージェントを削除してください。",
   "error.agent.deleteFolderNoPermission":
     "OpenBot には、このエージェントのフォルダにある一部のファイルを削除する権限がありません。このエージェントが動いているコンピューターの管理者にそれらのファイルを削除してもらってから、もう一度エージェントを削除してください。",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot には、このエージェントのフォルダにある一部のファイルを削除する権限がありません。エージェントは削除されていませんが、一部のファイルはすでに削除されている可能性があります。このエージェントが動いているコンピューターの管理者に残りのファイルを削除してもらってから、もう一度エージェントを削除してください。",
   "error.agent.deletedFolderHeld":
     "削除されたエージェントのフォルダーを、別のプログラムがまだ使用しています。そのプログラムを閉じると、OpenBot がフォルダーを自動的に削除します。",
   "error.agent.deletedFolderRefused":
@@ -264,6 +266,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "ペイロードが {limit} 文字を超えています。",
   "error.agent.automationRateLimited":
     "過去 1 時間に、ローカルスクリプトがこのエージェントのルーティンを {limit} 回実行しました。後でもう一度お試しください。",
+  "error.agent.workspaceOnlyNeedsMac":
+    "このプロバイダーで「ワークスペースのみ」を使えるのは macOS だけです。エージェントの設定で「事前に確認」または「フルアクセス」を選んでください。",
   "error.agent.workspaceOnlyMacOnly":
     "このプロバイダーの「ワークスペースのみ」は macOS でのみ利用できます。エージェントの設定で「フルアクセス」を選んでください。",
   "error.agent.lowMemory":
@@ -327,6 +331,9 @@ export const messages = {
   "error.agent.terminalNoAgent": "このエージェントのフォルダーはこのコンピューターにありません。",
   "error.agent.terminalFailed": "ターミナルを起動できませんでした。",
   "error.agent.retryUnavailable": "このターンは今は再試行できません。",
+  "error.agent.retryAfterWork":
+    "エージェントはこのターンですでに一部の作業を行いました。停止してから、メッセージをもう一度送信してください。",
+  "error.agent.retryWorksAgain": "エージェントが作業を再開しました。メッセージは再送信されていません。",
   "error.agent.retryModelUnavailable": "このモデルは今このエージェントで使用できません。",
   "error.agent.memorySourceAccount": "先にこのエージェントでメモリーアプリにサインインしてください。",
 } as const satisfies PartialTranslation<typeof source>;

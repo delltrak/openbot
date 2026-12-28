@@ -97,6 +97,7 @@ export const messages = {
   "browser.secret.submitOnce": "Eenmalig versturen naar {origin}",
   "browser.secret.notAddedToChat": "Deze waarde wordt niet aan de chat toegevoegd.",
   "browser.secret.codeLength": "Code van {digits} cijfers",
+  "browser.secret.codeCharacters": "Code van {digits} tekens",
   "browser.secret.password": "Wachtwoord",
   "browser.secret.saveToVaultOn": "Opslaan in de kluis op {server}",
   "browser.secret.saveToVaultLocal": "Opslaan in de kluis op deze computer",
@@ -213,6 +214,8 @@ export const messages = {
   "browser.signIn.failed": "OpenBot kon de login niet versturen.",
   "browser.httpSignIn.title": "Inloggen bij {site}",
   "browser.httpSignIn.description": "Deze site vraagt om een eigen gebruikersnaam en wachtwoord.",
+  "browser.httpSignIn.notSecure":
+    "Deze site vraagt via een onbeveiligde verbinding om een eigen gebruikersnaam en wachtwoord. Meld je alleen aan bij een apparaat in je eigen netwerk.",
   "browser.httpSignIn.refused": "De site heeft deze gebruikersnaam of dit wachtwoord niet geaccepteerd.",
   "browser.httpSignIn.username": "Gebruikersnaam",
   "browser.httpSignIn.password": "Wachtwoord",

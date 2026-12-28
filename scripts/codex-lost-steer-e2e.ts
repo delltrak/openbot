@@ -195,6 +195,7 @@ interface RetriedTurnCase {
   retryInput: string;
   waitingWhileRetryRuns: string[];
   steeredInChat: string[];
+  chatOrder: string[];
   requesterResults: string[];
   laterInputs: string[];
 }
@@ -735,13 +736,13 @@ try {
   await setControl({ mode: "teammate" });
   await running("the held turn", recipient.id);
   await waitFor("the running request", () => queueTexts("running").includes(requestText));
+  const retriedChat = (await runCauseEffect(agents.readConversation(recipient.id))).messages;
   report.retriedTurn = {
     noteOutcome: note.outcome,
     retryInput: startedInputs()[beforeRetry] ?? "",
     waitingWhileRetryRuns: queueTexts("queued"),
-    steeredInChat: (await runCauseEffect(agents.readConversation(recipient.id))).messages.flatMap(
-      ({ steered, text }) => (steered && text.startsWith("RETRY-") ? [text] : []),
-    ),
+    steeredInChat: retriedChat.flatMap(({ steered, text }) => (steered && text.startsWith("RETRY-") ? [text] : [])),
+    chatOrder: retriedChat.flatMap(({ text }) => ([requestText, steeredText, noteText].includes(text) ? [text] : [])),
     requesterResults: [],
     laterInputs: [],
   };
@@ -760,6 +761,11 @@ try {
     [...retriedTurn.steeredInChat].sort(),
     [noteText, steeredText],
     "retried turn: the chat lost the mark of a steered message",
+  );
+  assert.deepEqual(
+    retriedTurn.chatOrder,
+    [requestText, steeredText, noteText],
+    "retried turn: the chat shows a joined message above the request",
   );
   assert.deepEqual(retriedTurn.requesterResults, ["Teammate answered."], "retried turn: wrong result for the request");
   assert.equal(retriedTurn.laterInputs.length, 1, "retried turn: OpenBot sent a joined message again");

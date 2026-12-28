@@ -30,6 +30,17 @@ export const messages = {
   "server.connection.loadingHint": "Bu sunucu yüklenirken başka bir sunucu seçebilirsiniz.",
   "server.connection.cachedHint":
     "Yüklenen içerik ve taslaklar korunur. Sunucu işlemleri yeniden bağlandıktan sonra devam eder.",
+  "server.connection.waitingMessages": {
+    one: "{name} geri geldiğinde {count} mesaj gönderilecek.",
+    other: "{name} geri geldiğinde {count} mesaj gönderilecek.",
+  },
+  "server.connection.editWaiting": "Taslaklara taşı",
+  "server.connection.offlineReason":
+    "Bilgisayar muhtemelen uyku modunda veya kapalı ya da OpenBot o bilgisayarda kapatılmış. Geri geldiğinde OpenBot otomatik olarak yeniden bağlanır.",
+  "server.connection.offlineOwnerStep":
+    "Mac veya Windows bilgisayarsa OpenBot ayarlarında “{setting}” seçeneğini açın. “{publish}” seçeneğinin açık olduğundan da emin olun.",
+  "server.connection.offlineMemberStep": "Çevrimdışı kalırsa sahibinden bilgisayarı başlatmasını isteyin.",
+  "server.connection.lastOnline": "Son çevrimiçi: {time}",
   "server.connection.computerOffline":
     "{name} çevrimdışı. Bilgisayarının açık olduğundan, OpenBot'un açık olduğundan ve Sunucu ayarları > Üyeler bölümünde Bu sunucuyu yayımla seçeneğinin etkin olduğundan emin olun.",
   "server.connection.conversationFailed": "Konuşma yüklenemedi. Tekrar deneyin.",
@@ -852,6 +863,15 @@ export const messages = {
   "server.update.reason.temporarySpace": "sunucudaki geçici dosyalar için boş alan",
   "server.update.reason.initialization": "OpenBot'un başlaması",
   "server.update.reason.openQuestion": "bir ajanın sorusuna yanıt",
+  "server.update.reason.computerInUse": "bilgisayardan ayrılmanız",
+  "server.update.reason.unsavedWork": "kaydedilmemiş metin veya dosyalar",
+  "server.update.reason.openWindow": "açık bir OpenBot penceresi",
+  "server.update.reason.openTerminal": "açık bir terminal",
+  "server.update.reason.voiceCall": "süren bir sesli arama veya kayıt",
+  "server.update.reason.battery": "güç adaptörünün takılması",
+  "server.update.reason.routineDue": "yakında başlayacak bir rutin",
+  "server.update.reason.releaseCheck": "sürümün kontrolü",
+  "server.update.reason.clientUse": "bu sunucuyu kullanan bir kişi",
   "server.update.reason.other": "diğer işler",
   "server.restartNotice.waitingTitle": "{name}, güncellemeyi kurmak için yeniden başlıyor",
   "server.restartNotice.waitingVersionTitle": "{name}, OpenBot {version} sürümünü kurmak için yeniden başlıyor",

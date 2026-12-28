@@ -268,3 +268,14 @@ export function useTurnStepLinesOf(serverId: string, turnIds: readonly string[])
   }, [liveState, serverId, turnIds]);
   return useSyncExternalStore(subscribe, select);
 }
+
+export function useSilentTurn(serverId: string, turnId: string | null) {
+  const liveState = useMobileWorkspaceSelector(selectLiveState);
+  const subscribe = useLiveKeySubscription(liveState, "silentTurnsByServer");
+  const select = useCallback(() => {
+    const turns = liveState.get().silentTurnsByServer[serverId];
+    if (!turns) return undefined;
+    return turns.find((turn) => turn.turnId === turnId) ?? null;
+  }, [liveState, serverId, turnId]);
+  return useSyncExternalStore(subscribe, select);
+}

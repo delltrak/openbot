@@ -510,6 +510,7 @@ export const messages = {
   "mobile.server.library.fileType": "檔案型別",
   "mobile.server.library.emptyTitle": "還沒有檔案",
   "mobile.server.library.emptyBody": "你附加的檔案和助手生成的檔案會顯示在這裡。",
+  "mobile.server.library.leftOut": "部分檔案未顯示。檔案庫最多顯示 {limit} 個檔案。",
   "mobile.server.library.noMatches": "沒有匹配的檔案",
   "mobile.server.library.showInChat": "在對話中顯示",
   "mobile.server.library.share": "分享",
@@ -1571,6 +1572,8 @@ export const messages = {
   "mobile.server.planLimits.notReported": "無用量資料",
   "mobile.server.planLimits.readFailed": "無法讀取用量",
   "mobile.server.planLimits.sameAccount": "與 {name} 是同一帳戶",
+  "mobile.server.planLimits.accountsLeftOut":
+    "其他人也可以開啟此聊天，因此這裡沒有顯示部分帳戶。智慧體清單上方的「方案用量上限」會顯示你可以檢視的所有帳戶。",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "上限",
   "mobile.server.planLimits.window.weekly": "按周",

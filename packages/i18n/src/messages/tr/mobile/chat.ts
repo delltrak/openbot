@@ -231,6 +231,8 @@ export const messages = {
   "mobile.chat.attachment.nameTooLong": "Adı daha kısa bir dosya seçin.",
   "mobile.chat.attachment.damaged": "Ek hasarlı. Yeniden seçin.",
   "mobile.chat.attachment.tooLarge": "{name} {limit}'tan daha büyük.",
+  "mobile.chat.attachment.totalTooLarge":
+    "Bu telefonda bir mesajdaki dosyaların toplamı {limit} olabilir. Diğer dosyaları yeni bir mesajla gönderin.",
   "mobile.chat.attachment.cameraPermission": "Fotoğraf çekmek için Ayarlar'dan kameraya erişim izni verin.",
   "mobile.chat.attachment.cameraUnavailable": "Bu cihazda kamera yok.",
   "mobile.chat.attachment.photoNotLoaded":
@@ -565,7 +567,14 @@ export const messages = {
   "mobile.chat.outbox.waitingForFailed": "Gönderilemeyen mesajı bekliyor",
   "mobile.chat.outbox.retryHeld": "Gönderilemeyen mesajı yeniden dene",
   "mobile.chat.outbox.failed": "Gönderilmedi",
+  "mobile.chat.outbox.expired": "Bu mesaj 24 saatten uzun süre bekledi. Şimdi gönderilsin mi?",
+  "mobile.chat.outbox.sendNow": "Şimdi gönder",
   "mobile.chat.outbox.cancelSend": "Gönderme",
+  "mobile.chat.outbox.cancelTitle": "Bu mesaj gönderilmesin mi?",
+  "mobile.chat.outbox.cancelBody":
+    "Mesaj ve dosyaları bu telefondan silinir. Ardından onu bekleyen mesajlar gönderilebilir.",
+  "mobile.chat.outbox.cancelUnconfirmedBody":
+    "Sunucu bu mesajı almış olabilir. Mesaj yalnızca bu telefondan kaldırılır. Ardından onu bekleyen mesajlar gönderilebilir.",
   "mobile.chat.outbox.menuHint": "Bu mesajın seçeneklerini gösterir.",
   "mobile.chat.outbox.unconfirmed":
     "Onaylanmadı. Sohbeti kontrol edin, ardından düzenlemek veya iptal etmek için mesaja basılı tutun.",
@@ -580,6 +589,7 @@ export const messages = {
   "mobile.chat.reply.to": "Yanıtlanan: {text}",
   "mobile.chat.reply.attachment": "Eklenti",
   "mobile.chat.reply.unavailable": "Mesaja ulaşılamıyor",
+  "mobile.chat.reply.showOriginal": "Asıl mesajı göster",
   "mobile.chat.reply.stillWorking": "Hâlâ bunun üzerinde çalışıyor",
   "mobile.chat.question.inputRequired": "Girdi gerekiyor. {question}",
   "mobile.chat.activity.waitingForAnswer": "Cevabınız bekleniyor",
@@ -633,6 +643,12 @@ export const messages = {
     one: "{provider} {count} dakikadır bir şey göndermedi.",
     other: "{provider} {count} dakikadır bir şey göndermedi.",
   },
+  "mobile.chat.noAnswerTitle": "Henüz yanıt yok",
+  "mobile.chat.noAnswerRetry":
+    "{provider} birkaç dakikadır bir şey göndermedi. Tekrar denemek bu turu durdurur ve mesajınızı yeniden gönderir.",
+  "mobile.chat.noAnswerWorked":
+    "{provider} birkaç dakikadır bir şey göndermedi. Ajan işin bir kısmını yapmış olabileceği için tekrar denenemez. Bekleyin veya durdurun.",
+  "mobile.chat.noAnswerStop": "Durdur",
   "mobile.chat.thinking.titleLive": "Düşünüyor",
   "mobile.chat.thinking.titleDone": "{duration} düşündü",
   "mobile.chat.thinking.summary": "{duration} düşündü · {steps}",

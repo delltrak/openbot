@@ -14,6 +14,13 @@ export const messages = {
   "status.host.readyEmailOpen": "Acessar o OpenBot",
   "status.host.readyEmailHelp": "Precisa de ajuda? Responda a este e-mail.",
   "status.host.readyEmailFooter": "Você recebeu este e-mail porque solicitou um servidor personalizado.",
+  "status.host.computerLinkEmailSubject": "Configure o OpenBot no seu computador",
+  "status.host.computerLinkEmailIntro": "Abra este e-mail no computador. Seu celular está esperando por ele.",
+  "status.host.computerLinkEmailStepInstall": "Baixe e instale o OpenBot.",
+  "status.host.computerLinkEmailStepSignIn": "Entre com este endereço de e-mail.",
+  "status.host.computerLinkEmailStepPhone": "Volte ao celular. Ele se conecta sozinho.",
+  "status.host.computerLinkEmailDownload": "Baixar o OpenBot",
+  "status.host.computerLinkEmailFooter": "Você recebeu este e-mail porque o pediu no app OpenBot do seu celular.",
   "status.host.signalLost":
     "Outros dispositivos não conseguem acessar este OpenBot agora. Ele está se conectando novamente.",
   "status.host.stopping": "Deixando este OpenBot privado…",

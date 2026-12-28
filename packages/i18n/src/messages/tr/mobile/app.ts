@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "Uygulama hakkında",
   "mobile.app.route.support": "Destek",
   "mobile.app.route.supportLog": "Destek günlüğü",
-  "mobile.app.route.hiddenChats": "Saklanan sohbetler",
   "mobile.app.route.share": "Paylaş",
   "mobile.app.route.deletedChannels": "Silinen kanallar",
   "mobile.app.route.cropPhoto": "Taşı ve Ölçekle",

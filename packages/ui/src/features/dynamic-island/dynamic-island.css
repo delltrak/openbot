@@ -515,3 +515,22 @@
   padding-right: 0;
   padding-left: 0;
 }
+
+.dynamic-island[data-expand-direction="up"].dynamic-island-external {
+  padding-top: 0;
+  padding-bottom: var(--dynamic-island-hover-hit-top);
+}
+
+.dynamic-island[data-expand-direction="up"].dynamic-island-external > .dynamic-island-hover-zone {
+  top: auto;
+  bottom: 0;
+}
+
+.dynamic-island[data-expand-direction="up"] .dynamic-island-content {
+  transform-origin: bottom center;
+}
+
+.dynamic-island[data-dragging="true"] .dynamic-island-shell,
+.dynamic-island[data-dragging="true"] .dynamic-island-toggle {
+  cursor: grabbing;
+}

@@ -57,6 +57,7 @@ import {
   type ProviderHistoryFragment,
   type ProviderHistoryRequest,
 } from "./provider-history";
+import type { TurnSilence } from "./turn-silence";
 import { WindowsBlockedStartError } from "./windows-file-block";
 
 const { sync: customStep } = causeHelpers(ProviderClientOperationError);
@@ -291,6 +292,8 @@ export class CustomAcpAgentsClient extends EventEmitter<ClientEvents> implements
     this.#running = true;
   }
 
+  failedStartWasUnsent = (): boolean => true;
+
   markTurnsStoppedForShutdown(): void {
     for (const child of this.#sessionChildren()) child.markTurnsStoppedForShutdown?.();
   }
@@ -367,6 +370,11 @@ export class CustomAcpAgentsClient extends EventEmitter<ClientEvents> implements
     return held?.child.imageInput?.(held.sessionId) === true;
   };
 
+  readonly turnSilence = (externalThreadId: string, turnId: string): TurnSilence | null => {
+    const held = this.#sessions.get(externalThreadId);
+    return held?.child.turnSilence?.(held.sessionId, turnId) ?? null;
+  };
+
   readonly callRelayedMcpTool: NonNullable<AgentClient["callRelayedMcpTool"]> = (
     externalThreadId,
     config,
@@ -427,6 +435,25 @@ export class CustomAcpAgentsClient extends EventEmitter<ClientEvents> implements
     const release = held?.child.releaseThread?.bind(held.child);
     if (held && release) yield* release(held.sessionId, resumes).pipe(toProviderClientOperationError);
   });
+
+  readonly stopBackgroundWork = Effect.fn("CustomAcp.stopBackgroundWork")(function* (
+    this: CustomAcpAgentsClient,
+    externalThreadId: string,
+  ) {
+    const held = this.#sessions.get(externalThreadId);
+    const stopWork = held?.child.stopBackgroundWork?.bind(held.child);
+    if (held && stopWork) yield* stopWork(held.sessionId).pipe(toProviderClientOperationError);
+  });
+
+  wakesAfterBackgroundWork(externalThreadId: string): Effect.Effect<boolean, ProviderClientOperationError> {
+    const held = this.#sessions.get(externalThreadId);
+    return held?.child.wakesAfterBackgroundWork?.(held.sessionId) ?? Effect.succeed(false);
+  }
+
+  waitsOnBackgroundSubagent(externalThreadId: string): Effect.Effect<boolean, ProviderClientOperationError> {
+    const held = this.#sessions.get(externalThreadId);
+    return held?.child.waitsOnBackgroundSubagent?.(held.sessionId) ?? Effect.succeed(false);
+  }
 
   readonly deleteThread = Effect.fn("CustomAcp.deleteThread")(function* (
     this: CustomAcpAgentsClient,

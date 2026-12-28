@@ -170,6 +170,8 @@ export const messages = {
     "لا يزال برنامج آخر يستخدم مجلد هذا الوكيل، مثل برنامج بدأه الوكيل. أغلق ذلك البرنامج أو أعد تشغيل الكمبيوتر الذي يعمل عليه هذا الوكيل، ثم احذف الوكيل مرة أخرى.",
   "error.agent.deleteFolderNoPermission":
     "لا يملك OpenBot إذنًا لإزالة بعض الملفات في مجلد هذا الوكيل. اطلب من مسؤول الكمبيوتر الذي يعمل عليه هذا الوكيل إزالتها، ثم احذف الوكيل مرة أخرى.",
+  "error.agent.deleteFolderPartlyRefused":
+    "لا يملك OpenBot إذنًا لإزالة بعض الملفات في مجلد هذا الوكيل. لم يُحذف الوكيل، لكن قد تكون بعض ملفاته قد حُذفت بالفعل. اطلب من مسؤول الكمبيوتر الذي يعمل عليه هذا الوكيل إزالة الملفات المتبقية، ثم احذف الوكيل مرة أخرى.",
   "error.agent.deletedFolderHeld":
     "لا يزال برنامج آخر يستخدم مجلد وكيل محذوف. أغلق ذلك البرنامج وسيزيل OpenBot المجلد تلقائيًا.",
   "error.agent.deletedFolderRefused":
@@ -232,6 +234,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "الحمولة أطول من {limit} حرف.",
   "error.agent.automationRateLimited":
     "شغّلت السكربتات المحلية المهام الدورية لهذا الوكيل {limit} مرة في الساعة الأخيرة. أعد المحاولة لاحقًا.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "مع هذا المزوّد، لا يتوفّر خيار «مساحة العمل فقط» إلا على macOS. اختر «السؤال أولًا» أو «وصول كامل» في إعدادات الوكيل.",
   "error.agent.workspaceOnlyMacOnly":
     "خيار «مساحة العمل فقط» متاح لهذا المزوّد على macOS فقط. اختر الوصول الكامل في إعدادات الوكيل.",
   "error.agent.lowMemory":
@@ -302,6 +306,8 @@ export const messages = {
   "error.agent.terminalNoAgent": "مجلد هذا الوكيل ليس على هذا الكمبيوتر.",
   "error.agent.terminalFailed": "تعذّر تشغيل الطرفية.",
   "error.agent.retryUnavailable": "لا يمكن إعادة هذه الجولة الآن.",
+  "error.agent.retryAfterWork": "أنجز الوكيل بعض العمل في هذه الجولة بالفعل. أوقفه، ثم أرسل الرسالة مرة أخرى.",
+  "error.agent.retryWorksAgain": "عاد الوكيل إلى العمل. لم تُرسَل الرسالة مرة أخرى.",
   "error.agent.retryModelUnavailable": "هذا النموذج غير متاح لهذا الوكيل الآن.",
   "error.agent.memorySourceAccount": "سجّل الدخول أولًا إلى تطبيق الذاكرة لهذا الوكيل.",
 } as const satisfies PartialTranslation<typeof source>;

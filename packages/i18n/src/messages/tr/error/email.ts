@@ -6,6 +6,8 @@ export const messages = {
     "Bu sunucu e-postayı desteklemiyor. OpenBot'u, sunucuyu çalıştıran bilgisayarda güncelleyin.",
   "error.email.tooLargeToSend": "Bu e-posta, bu istemciye gönderilemeyecek kadar büyük.",
   "error.email.auth": "Posta sunucusu bu kullanıcı adını ve şifreyi kabul etmiyor.",
+  "error.email.imapOff":
+    "Bu posta kutusu için IMAP kapalı, bu yüzden OpenBot onu okuyamıyor. E-posta sağlayıcınızın ayarlarında IMAP'i açın veya e-posta planınızın IMAP'i içerdiğini kontrol edin.",
   "error.email.appPassword":
     "Bu sağlayıcı normal şifrenizi değil, bir uygulama şifresi istiyor. Hesap ayarlarınızda bir uygulama şifresi oluşturun ve burada kullanın.",
   "error.email.appPasswordRefused":

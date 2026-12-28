@@ -1,4 +1,5 @@
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -71,6 +72,7 @@ interface CaseResult {
 const cases: {
   fullTemporaryDrive?: CaseResult;
   silentUpdateWithFullTemporaryDrive?: CaseResult;
+  silentUpdateWithRunningHelper?: CaseResult;
   temporaryFolderOnOtherDrive?: CaseResult;
   normalUpdate?: CaseResult;
   earlierUninstallerStops?: CaseResult;
@@ -367,14 +369,66 @@ async function fullTemporaryDrive(silent = false): Promise<void> {
     };
     cases[silent ? "silentUpdateWithFullTemporaryDrive" : "fullTemporaryDrive"] = result;
     check(exitCode === 2, `The update with a full temporary drive exited with ${exitCode}, not 2.`);
-    const megabytes = Number(/drive T: to update OpenBot\. Free at least (\d+) MB/u.exec(message)?.[1]);
-    check(megabytes > fullDriveMegabytes, `The message does not name the drive and the space: ${message}`);
+    if (silent) {
+      check(message === "", `The silent update waited for a click: ${message}`);
+    } else {
+      const megabytes = Number(/drive T: to update OpenBot\. Free at least (\d+) MB/u.exec(message)?.[1]);
+      check(megabytes > fullDriveMegabytes, `The message does not name the drive and the space: ${message}`);
+    }
     check(result.registration.displayName === earlier.displayName, "The stopped update changed the registration.");
     check(result.appFilesInDefaultFolder.length === earlierFiles.length, "The stopped update removed app files.");
     check(result.earlierCopyOpened, "The stopped update did not open the earlier copy.");
   } finally {
     await detachFullDrive();
   }
+}
+
+async function silentUpdateWithRunningHelper(): Promise<void> {
+  await removeEverything();
+  check((await runInstaller(earlierInstaller, "/S")) === 0, "The earlier installer failed.");
+  const earlier = registration();
+  const stopHelper = await keepHelperRunning(join(defaultFolder, "resources", "openbot-test-helper.exe"));
+  let message = "";
+  let exitCode: number;
+  try {
+    exitCode = await runInstaller(newInstaller, "--updated /S --force-run");
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error);
+    exitCode = -1;
+  } finally {
+    await stopHelper();
+  }
+  const result = {
+    exitCode,
+    message,
+    earlierCopyOpened: waitForAndStopApp(join(defaultFolder, "OpenBot.exe")),
+    registration: registration(),
+    appFilesInDefaultFolder: presentAppFiles(defaultFolder),
+  };
+  cases.silentUpdateWithRunningHelper = result;
+  check(exitCode === 2, `The update with a running helper exited with ${exitCode}, not 2. ${message}`);
+  check(result.registration.displayName === earlier.displayName, "The stopped update changed the registration.");
+  check(result.earlierCopyOpened, "The stopped update did not open the earlier copy.");
+}
+
+async function keepHelperRunning(executable: string): Promise<() => Promise<void>> {
+  await copyFile(process.execPath, executable);
+  let stopped = false;
+  let helper: ChildProcess | null = null;
+  const start = () => {
+    if (stopped) return;
+    helper = spawn(executable, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    helper.once("error", () => setTimeout(start, 50));
+    helper.once("exit", start);
+  };
+  start();
+  return async () => {
+    stopped = true;
+    if (!helper || helper.exitCode !== null || helper.signalCode !== null) return;
+    const ended = once(helper, "exit");
+    helper.kill();
+    await ended;
+  };
 }
 
 async function temporaryFolderOnOtherDrive(): Promise<void> {
@@ -518,6 +572,7 @@ try {
   for (const step of [
     () => fullTemporaryDrive(true),
     () => fullTemporaryDrive(),
+    silentUpdateWithRunningHelper,
     temporaryFolderOnOtherDrive,
     () => normalUpdate(),
     earlierUninstallerStops,

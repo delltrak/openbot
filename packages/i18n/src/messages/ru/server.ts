@@ -31,6 +31,19 @@ export const messages = {
   "server.connection.loadingHint": "Пока этот сервер загружается, можно выбрать другой.",
   "server.connection.cachedHint":
     "Загруженное содержимое и черновики сохранены. Действия сервера возобновятся после повторного подключения.",
+  "server.connection.waitingMessages": {
+    one: "{count} сообщение отправится, когда {name} вернётся.",
+    few: "{count} сообщения отправятся, когда {name} вернётся.",
+    many: "{count} сообщений отправятся, когда {name} вернётся.",
+    other: "{count} сообщения отправятся, когда {name} вернётся.",
+  },
+  "server.connection.editWaiting": "В черновики",
+  "server.connection.offlineReason":
+    "Скорее всего, компьютер спит или выключен, либо OpenBot на нём закрыт. OpenBot снова подключится автоматически, когда он вернётся.",
+  "server.connection.offlineOwnerStep":
+    "Если это Mac или компьютер с Windows, включите «{setting}» в его настройках OpenBot. Также проверьте, что включено «{publish}».",
+  "server.connection.offlineMemberStep": "Если он остаётся офлайн, попросите владельца включить его.",
+  "server.connection.lastOnline": "Последний раз онлайн: {time}",
   "server.connection.computerOffline":
     "{name} не в сети. Убедитесь, что его компьютер включён, OpenBot открыт, а Опубликовать этот сервер включено в Настройки сервера > Участники.",
   "server.connection.conversationFailed": "Не удалось загрузить диалог. Повторите попытку.",
@@ -896,6 +909,15 @@ export const messages = {
   "server.update.reason.temporarySpace": "свободное место для временных файлов на сервере",
   "server.update.reason.initialization": "запуск самого OpenBot",
   "server.update.reason.openQuestion": "ответ на вопрос агента",
+  "server.update.reason.computerInUse": "когда вы отойдёте от компьютера",
+  "server.update.reason.unsavedWork": "несохранённый текст или файлы",
+  "server.update.reason.openWindow": "открытое окно OpenBot",
+  "server.update.reason.openTerminal": "открытый терминал",
+  "server.update.reason.voiceCall": "голосовой звонок или запись",
+  "server.update.reason.battery": "подключение к сети питания",
+  "server.update.reason.routineDue": "скорый запуск регулярной задачи",
+  "server.update.reason.releaseCheck": "проверка выпуска",
+  "server.update.reason.clientUse": "человек, который использует этот сервер",
   "server.update.reason.other": "прочие задачи",
   "server.restartNotice.waitingTitle": "{name} перезапустится для установки обновления",
   "server.restartNotice.waitingVersionTitle": "{name} перезапустится для установки OpenBot {version}",

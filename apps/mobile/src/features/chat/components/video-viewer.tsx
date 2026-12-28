@@ -60,7 +60,7 @@ import {
   shouldDismiss,
 } from "../model/image-viewer-geometry";
 import { ChatGlassButton, ChatGlassIconButton, ChatGlassLabel } from "./chat-glass-icon-button";
-import { restoreMediaPlaybackAudio } from "./media-playback-audio";
+import { restoreMediaPlaybackAudio, useMediaPhoneAudio } from "./media-playback-audio";
 import { useVideoProgress, VideoSeekBar } from "./video-seek-bar";
 import { VideoVolumeSlider } from "./video-volume-slider";
 
@@ -245,6 +245,7 @@ function VideoViewerContent({
     created.play();
   });
   const playback = usePlaybackState(player);
+  useMediaPhoneAudio(playback.playing || playback.loading || scrubbing);
   const progress = useVideoProgress(player);
   const chromeVisible = arrived && (chromeShown || screenReader);
   const fit = fitWithin(size ?? playback.size ?? UNKNOWN_SIZE, {

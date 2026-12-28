@@ -62,6 +62,16 @@ private fun withReplyGain(samples: FloatArray): FloatArray {
   return FloatArray(samples.size) { samples[it] * gain }
 }
 
+private const val AUDIBLE_SAMPLE = 0.01f
+private const val FIRST_PART_LEAD_SECONDS = 0.02
+private const val LATER_PART_LEAD_SECONDS = 0.12
+
+private fun withoutLeadingSilence(samples: FloatArray, sampleRate: Int, keepSeconds: Double): FloatArray {
+  val audible = samples.indexOfFirst { abs(it) >= AUDIBLE_SAMPLE }
+  val start = audible - (keepSeconds * sampleRate).toInt()
+  return if (audible >= 0 && start > 0) samples.copyOfRange(start, samples.size) else samples
+}
+
 private class SpeechModelException : CodedException("ERR_SPEECH_MODEL", "The speech model could not load.", null)
 
 private class CapturePermissionException : CodedException("ERR_CAPTURE_PERMISSION", "Microphone access is off.", null)
@@ -101,6 +111,7 @@ class SpeechModule : Module() {
   private val synthesis = Executors.newSingleThreadExecutor()
   private val parts = LinkedBlockingQueue<SpeechPart>()
   private val generation = AtomicInteger(0)
+  private var spokenGeneration = -1
   private var tts: OfflineTts? = null
   private var loadedDirectory: String? = null
   private var ttsThreads = 1
@@ -324,6 +335,10 @@ class SpeechModule : Module() {
       captureExecutor.execute { capture.finish() }
     }
 
+    Function("splitCapture") {
+      captureExecutor.execute { capture.split() }
+    }
+
     /** Closes the microphone and drops the speech that was not sent. */
     Function("cancelCapture") {
       captureExecutor.execute { capture.cancel() }
@@ -403,7 +418,10 @@ class SpeechModule : Module() {
           sendEvent("onSpeechError", mapOf("id" to id, "code" to "inference-failed"))
           return@execute
         }
-        if (own == generation.get()) parts.put(SpeechPart(id, withReplyGain(audio.samples), audio.sampleRate, own))
+        val keepSeconds = if (spokenGeneration == own) LATER_PART_LEAD_SECONDS else FIRST_PART_LEAD_SECONDS
+        spokenGeneration = own
+        val samples = withoutLeadingSilence(withReplyGain(audio.samples), audio.sampleRate, keepSeconds)
+        if (own == generation.get()) parts.put(SpeechPart(id, samples, audio.sampleRate, own))
       }
     }
 

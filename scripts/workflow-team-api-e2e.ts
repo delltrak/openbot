@@ -36,7 +36,6 @@ import {
 import { AGENT_ACCESS_CODECS, AGENT_ACCESS_ROUTES } from "@openbot/contracts/team-protocol/agent-access-v1";
 import {
   decodeTeamProtocolSupportExpanded,
-  TEAM_CURRENT_CAPABILITIES,
   teamCapabilitiesForProtocol,
 } from "@openbot/contracts/team-protocol/current";
 import { LIBRARY_FOLDERS_ROUTES } from "@openbot/contracts/team-protocol/library-folders-v1";
@@ -2684,8 +2683,11 @@ try {
         assert.ok(found, `No codec for ${route}.`);
         return found;
       };
-      const raw = async (route: string, body: unknown, capabilities: readonly string[] = TEAM_CURRENT_CAPABILITIES) =>
-        call("POST", route, { token: member, body, protocol: TEAM_PROTOCOL_V10, capabilities });
+      const raw = async (
+        route: string,
+        body: unknown,
+        capabilities: readonly string[] = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10),
+      ) => call("POST", route, { token: member, body, protocol: TEAM_PROTOCOL_V10, capabilities });
       const read = async (route: string, body: unknown) => {
         codec(route).request(body);
         const response = await raw(route, body);
@@ -2770,7 +2772,9 @@ try {
         const old = await raw(
           WORKFLOWS_MEDIA_CATALOG_V2_ROUTES.catalog,
           {},
-          TEAM_CURRENT_CAPABILITIES.filter((capability) => capability !== WORKFLOWS_MEDIA_CATALOG_V2_CAPABILITY),
+          teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10).filter(
+            (capability) => capability !== WORKFLOWS_MEDIA_CATALOG_V2_CAPABILITY,
+          ),
         );
         refusal(old, 400, "error.workflow.serverTooOld");
         return {
@@ -2802,8 +2806,10 @@ try {
         assert.ok(found, `No codec for ${route}.`);
         return found;
       };
-      const raw = async (route: string, capabilities: readonly string[] = TEAM_CURRENT_CAPABILITIES) =>
-        call("POST", route, { token: member, body: {}, protocol: TEAM_PROTOCOL_V10, capabilities });
+      const raw = async (
+        route: string,
+        capabilities: readonly string[] = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10),
+      ) => call("POST", route, { token: member, body: {}, protocol: TEAM_PROTOCOL_V10, capabilities });
       const read = async (route: string) => {
         codec(route).request({});
         const response = await raw(route);
@@ -2827,7 +2833,9 @@ try {
         assert.deepEqual(signedOut, { openbot: null });
         const old = await raw(
           WORKFLOWS_CREDIT_MEDIA_ROUTES.catalog,
-          TEAM_CURRENT_CAPABILITIES.filter((capability) => capability !== WORKFLOWS_CREDIT_MEDIA_CAPABILITY),
+          teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10).filter(
+            (capability) => capability !== WORKFLOWS_CREDIT_MEDIA_CAPABILITY,
+          ),
         );
         refusal(old, 400, "error.workflow.serverTooOld");
         return { catalog, credits, catalogV2, catalogV1, signedOut, old: old.status };
@@ -2851,8 +2859,10 @@ try {
       const route = WORKFLOWS_CREDIT_MEDIA_UNAVAILABLE_ROUTES.list;
       const codec = WORKFLOWS_CREDIT_MEDIA_UNAVAILABLE_CODECS.get(route);
       assert.ok(codec, `No codec for ${route}.`);
-      const raw = async (path: string, capabilities: readonly string[] = TEAM_CURRENT_CAPABILITIES) =>
-        call("POST", path, { token: member, body: {}, protocol: TEAM_PROTOCOL_V10, capabilities });
+      const raw = async (
+        path: string,
+        capabilities: readonly string[] = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10),
+      ) => call("POST", path, { token: member, body: {}, protocol: TEAM_PROTOCOL_V10, capabilities });
       creditModels = [CREDIT_MODEL];
       creditUnavailable = [CREDIT_UNAVAILABLE];
       try {
@@ -2870,7 +2880,7 @@ try {
         assert.deepEqual(codec.response(empty.status, empty.body), { models: [] });
         const old = await raw(
           route,
-          TEAM_CURRENT_CAPABILITIES.filter(
+          teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10).filter(
             (capability) => capability !== WORKFLOWS_CREDIT_MEDIA_UNAVAILABLE_CAPABILITY,
           ),
         );

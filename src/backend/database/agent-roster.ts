@@ -33,7 +33,7 @@ export class AgentRoster {
 
   listAgents(): AgentSummary[] {
     return databaseRows(
-      this.#core.connection.prepare("SELECT agent_json FROM projection_agents ORDER BY sort_order, agent_id").all(),
+      this.#core.statement("SELECT agent_json FROM projection_agents ORDER BY sort_order, agent_id").all(),
     ).map((row) => JSON.parse(requiredStringColumn(row, "agent_json")));
   }
 

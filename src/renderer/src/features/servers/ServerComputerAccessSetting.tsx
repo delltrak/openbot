@@ -188,6 +188,7 @@ export function ServerComputerAccessSetting(
                     disabled={props.disabled}
                     aria-labelledby="server-settings-computer-name-label"
                     aria-describedby="server-settings-computer-name-description"
+                    data-own-save="done"
                     onBlur={(event) => rename(current(), event.currentTarget)}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" || event.isComposing) return;

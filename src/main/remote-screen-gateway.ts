@@ -92,6 +92,7 @@ interface RemoteScreenGatewayOptions {
   sessionDisconnected?: (() => boolean) | undefined;
   screenLocked?: (() => boolean) | undefined;
   wakeScreen?: (() => void) | undefined;
+  holdDisplayAwake?: ((ended: () => void) => () => void) | undefined;
   getIceServers: () => Effect.Effect<IceServer[], RemoteWorkflowError>;
   createRuntime?: RemoteScreenGatewayCreateRuntime;
   audit?: (event: RemoteScreenAuditEvent) => void;
@@ -182,6 +183,7 @@ export class RemoteScreenGateway {
   #runtimeStopping: Fiber.Fiber<void, RemoteWorkflowError> | null = null;
   #setupCheck: Fiber.Fiber<RemoteDesktopSetupStatus, RemoteWorkflowError> | null = null;
   #startingSessions = 0;
+  #releaseDisplayHold: (() => void) | null = null;
   #testSessionId: string | null = null;
   #selectedDisplayId: string | null = null;
   #displaySwitching = false;
@@ -500,6 +502,7 @@ export class RemoteScreenGateway {
         () =>
           Effect.gen({ self: this }, function* () {
             this.#startingSessions -= 1;
+            this.#endIdleDisplayHold();
             if (this.#sessions.size === 0 && !this.#setupCheck && this.#startingSessions === 0)
               yield* this.#stopRuntime();
           }),
@@ -512,10 +515,30 @@ export class RemoteScreenGateway {
     this: RemoteScreenGateway,
   ) {
     const { screenLocked, wakeScreen } = this.#options;
-    if (!screenLocked?.()) return false;
+    if (!screenLocked?.()) {
+      wakeScreen?.();
+      return false;
+    }
     if (!wakeScreen) return true;
     return yield* macScreenStaysLocked({ locked: screenLocked, wake: wakeScreen });
   }).bind(this);
+
+  #holdDisplayAwake(): void {
+    const hold = this.#options.holdDisplayAwake;
+    if (this.#releaseDisplayHold || !hold) return;
+    let release: (() => void) | null = null;
+    release = hold(() => {
+      if (release !== null && this.#releaseDisplayHold === release) this.#releaseDisplayHold = null;
+    });
+    this.#releaseDisplayHold = release;
+  }
+
+  #endIdleDisplayHold(): void {
+    if (this.#sessions.size > 0 || this.#startingSessions > 0) return;
+    const release = this.#releaseDisplayHold;
+    this.#releaseDisplayHold = null;
+    release?.();
+  }
 
   readonly #createSession = Effect.fn("RemoteScreenGateway.createSession")(function* (
     this: RemoteScreenGateway,
@@ -544,6 +567,7 @@ export class RemoteScreenGateway {
         cause: new RemoteScreenError(503, "host_unavailable", sourceText("error.remote.windowsSessionDisconnected")),
       });
     }
+    if (this.#options.platform === "darwin") this.#holdDisplayAwake();
     if (this.#options.platform === "darwin" && (yield* this.#macScreenStaysLocked())) {
       return yield* new RemoteWorkflowError({
         cause: new RemoteScreenError(503, "host_unavailable", sourceText("error.remote.macScreenLocked")),
@@ -928,6 +952,7 @@ export class RemoteScreenGateway {
       session.stream?.close();
       session.leftStream?.close();
       this.#audit(session, "ended", reason);
+      this.#endIdleDisplayHold();
       if (this.#sessions.size === 0 && !this.#setupCheck && this.#startingSessions === 0) yield* this.#stopRuntime();
     },
     (operation) => this.#provide(operation),

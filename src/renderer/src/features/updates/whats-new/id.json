@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.96.9",
+    "date": "2026-12-27",
+    "notices": ["Perbarui server yang Anda ikuti ke versi 0.96.9 untuk menggunakan perbaikan server."],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "OpenBot mulai lebih cepat dan tetap lebih lancar saat agen menulis. OpenBot juga memakai lebih sedikit CPU di obrolan dan kanal yang panjang.",
+          "Agen dapat menyelesaikan permintaan yang membutuhkan beberapa pelaksanaan alur kerja. Sebelumnya, agen berhenti setelah pelaksanaan pertama dan menunggu pesan baru."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Agen dengan Kendali Komputer dapat mengambil tangkapan layar lagi. Di beberapa Mac, versi 0.96.8 menolak setiap tangkapan layar.",
+          "Aplikasi tersambung lagi ke server yang Anda ikuti dengan sendirinya saat koneksi terputus ketika proses masuk. Sebelumnya, Anda harus mengklik “Coba lagi”.",
+          "Balasan yang sangat panjang tidak lagi membekukan jendela.",
+          "File obrolan tetap tersedia setelah Anda mengeditnya di aplikasi lain, seperti Excel. Jika file sudah menampilkan “File ini sudah tidak tersedia”, lampirkan lagi.",
+          "Rutinitas menampilkan “Gagal” beserta alasannya saat agennya tidak dapat menjalankan tugas. Sebelumnya, rutinitas bisa menampilkan “Berhasil”.",
+          "Pesan Telegram tidak lagi hilang setelah OpenBot dimulai, saat Discord atau pemicu GitHub juga tersambung."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.8",
     "date": "2026-12-27",
     "notices": ["Perbarui server yang Anda ikuti ke versi 0.96.8 untuk menggunakan perbaikan server."],

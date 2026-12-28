@@ -1,4 +1,10 @@
-import type { AgentApproval, AgentEvent, AgentRuntimePrompt, AgentRuntimeSnapshot } from "@openbot/contracts/ipc";
+import type {
+  AgentApproval,
+  AgentEvent,
+  AgentRuntimePrompt,
+  AgentRuntimeSilentTurn,
+  AgentRuntimeSnapshot,
+} from "@openbot/contracts/ipc";
 import {
   isSamePromptRequest,
   keepWholeApprovals,
@@ -183,4 +189,8 @@ export function reconcileAttentionApprovals(
     keepWholeApprovals(current, snapshot.pendingApprovals),
     snapshot.attentionComplete,
   );
+}
+
+export function silentTurnsById(turns: readonly AgentRuntimeSilentTurn[]): Record<string, AgentRuntimeSilentTurn> {
+  return Object.fromEntries(turns.map((turn) => [turn.turnId, turn]));
 }

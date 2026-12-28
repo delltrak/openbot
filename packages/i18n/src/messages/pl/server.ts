@@ -30,6 +30,19 @@ export const messages = {
   "server.connection.loadingHint": "Możesz wybrać inny serwer, gdy ten się wczytuje.",
   "server.connection.cachedHint":
     "Wczytana zawartość i wersje robocze są zachowane. Działania serwera wznowią się po ponownym połączeniu.",
+  "server.connection.waitingMessages": {
+    one: "{count} wiadomość zostanie wysłana, gdy {name} wróci.",
+    few: "{count} wiadomości zostaną wysłane, gdy {name} wróci.",
+    many: "{count} wiadomości zostanie wysłanych, gdy {name} wróci.",
+    other: "{count} wiadomości zostanie wysłane, gdy {name} wróci.",
+  },
+  "server.connection.editWaiting": "Przenieś do szkiców",
+  "server.connection.offlineReason":
+    "Komputer jest prawdopodobnie uśpiony lub wyłączony albo OpenBot jest na nim zamknięty. OpenBot połączy się ponownie automatycznie, gdy komputer wróci.",
+  "server.connection.offlineOwnerStep":
+    "Jeśli to Mac lub komputer z Windows, włącz „{setting}” w jego ustawieniach OpenBot. Sprawdź też, czy opcja „{publish}” jest włączona.",
+  "server.connection.offlineMemberStep": "Jeśli nadal jest offline, poproś właściciela o jego uruchomienie.",
+  "server.connection.lastOnline": "Ostatnio online: {time}",
   "server.connection.computerOffline":
     "{name} jest offline. Sprawdź, czy jego komputer jest włączony, OpenBot jest otwarty, a opcja Opublikuj ten serwer jest włączona w Ustawienia serwera > Członkowie.",
   "server.connection.conversationFailed": "Nie udało się wczytać rozmowy. Spróbuj ponownie.",
@@ -904,6 +917,15 @@ export const messages = {
   "server.update.reason.temporarySpace": "wolne miejsce na pliki tymczasowe na serwerze",
   "server.update.reason.initialization": "uruchomienie OpenBot",
   "server.update.reason.openQuestion": "odpowiedź na pytanie agenta",
+  "server.update.reason.computerInUse": "twoje odejście od komputera",
+  "server.update.reason.unsavedWork": "niezapisany tekst lub pliki",
+  "server.update.reason.openWindow": "otwarte okno OpenBot",
+  "server.update.reason.openTerminal": "otwarty terminal",
+  "server.update.reason.voiceCall": "rozmowę głosową lub nagrywanie",
+  "server.update.reason.battery": "podłączenie zasilacza",
+  "server.update.reason.routineDue": "rutynę, która wkrótce się zacznie",
+  "server.update.reason.releaseCheck": "sprawdzenie wydania",
+  "server.update.reason.clientUse": "osobę, która korzysta z tego serwera",
   "server.update.reason.other": "inną pracę",
   "server.restartNotice.waitingTitle": "{name} uruchomi się ponownie, aby zainstalować aktualizację",
   "server.restartNotice.waitingVersionTitle": "{name} uruchomi się ponownie, aby zainstalować OpenBot {version}",

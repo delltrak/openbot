@@ -1,5 +1,5 @@
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
-import type { AppVariant, CentralAuthIssue, CentralAuthState } from "@openbot/contracts/ipc";
+import type { AppVariant, CentralAuthIssue, CentralAuthState, SavedAccount } from "@openbot/contracts/ipc";
 import { referralCodeFromInput } from "@openbot/contracts/referral";
 import { normalizeEmailAddress, normalizeOneTimeCode } from "@openbot/contracts/validation";
 import type { TranslatedLocale } from "@openbot/i18n";
@@ -22,6 +22,7 @@ import { createEffect, createMemo, createSignal, For, flush, onCleanup, Show, un
 import { useText } from "../../text";
 import { motionDuration } from "../../utils";
 import { AccountBrand } from "./AccountBrand";
+import { SavedAccountButtons } from "./AccountMenu";
 import { HumanCheckFrame } from "./HumanCheckFrame";
 import { InviteCorner } from "./InviteCorner";
 import { OtpInput, type OtpInputStatus } from "./OtpInput";
@@ -45,10 +46,22 @@ interface AccountLoginProps {
   inviteField?: boolean;
   initialInviteCode?: string | undefined;
   revealed?: boolean;
+  initialEmail?: string | undefined;
+  savedAccounts?: readonly SavedAccount[] | undefined;
+  onUseSavedAccount?: ((accountId: string) => Promise<void>) | undefined;
   scene?: () => JSX.Element;
 }
 
-type PendingAction = "retry" | "send" | "check" | "verify" | "resend" | "reset" | "company" | "humanCheck";
+type PendingAction =
+  | "retry"
+  | "send"
+  | "check"
+  | "verify"
+  | "resend"
+  | "reset"
+  | "company"
+  | "humanCheck"
+  | "savedAccount";
 
 const FIELD_ISSUES = new Set([
   "invalid_email",
@@ -71,7 +84,7 @@ const LONG_WAIT_DAY_THRESHOLD_SECONDS = 2 * DAY_SECONDS;
 export function AccountLogin(props: AccountLoginProps) {
   const { t, sourceText } = useText();
   const transition = createSignInTransition(() => props.state);
-  const [email, setEmail] = createSignal("");
+  const [email, setEmail] = createSignal(untrack(() => props.initialEmail ?? ""));
   const [code, setCode] = createSignal("");
   const [inviteCode, setInviteCode] = createSignal(
     untrack(() => (props.initialInviteCode ? referralCodeFromInput(props.initialInviteCode) : null)),
@@ -470,6 +483,21 @@ export function AccountLogin(props: AccountLoginProps) {
     }
   }
 
+  async function useSavedAccount(accountId: string): Promise<void> {
+    if (pendingAction() || !props.onUseSavedAccount) return;
+    setPendingAction("savedAccount");
+    setEmail(props.savedAccounts?.find((account) => account.id === accountId)?.email ?? "");
+    setIssueVisible(false);
+    setLocalError(null);
+    try {
+      await props.onUseSavedAccount(accountId);
+    } catch (error) {
+      showActionError(error, t("account.switch.failed"), false);
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
   async function resetEmail(): Promise<void> {
     if (pendingAction()) return;
     setPendingAction("reset");
@@ -757,6 +785,13 @@ export function AccountLogin(props: AccountLoginProps) {
                 </div>
               </div>
             </Show>
+          </Show>
+          <Show when={emailFormShown() && props.onUseSavedAccount && props.savedAccounts?.length}>
+            <SavedAccountButtons
+              accounts={props.savedAccounts ?? []}
+              disabled={pendingAction() !== null}
+              onUse={(accountId) => void useSavedAccount(accountId)}
+            />
           </Show>
         </section>
 

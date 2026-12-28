@@ -503,6 +503,7 @@ function AuthenticatedStack() {
           }}
         />
         <Stack.Screen name="chat/[agentId]" options={chatPage} />
+        <Stack.Screen name="chat-link" options={largeTitlePage} />
         <Stack.Screen name="side-question/[agentId]" options={chatPage} />
         <Stack.Screen name="task/[taskId]" options={chatPage} />
         <Stack.Screen

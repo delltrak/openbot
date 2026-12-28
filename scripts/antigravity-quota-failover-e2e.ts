@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_PROVIDERS, type AgentEvent, MODEL_SWITCH_ITEM_TYPES } from "@openbot/contracts/ipc";
+import { isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { THREAD_TITLE_MARKER } from "../src/backend/agent/thread-title";
 import { readJsonLines } from "./complete-lines";
@@ -44,7 +45,7 @@ if (process.argv[2] === "--version") {
 }
 const log = (entry) => fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify(entry) + NL);
 const write = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + NL);
-const MODELS = ["gemini-quota-a", "gemini-quota-b", "gemini-quota-c", "gemini-quota-d", "gemini-quota-e", "gemini-spent", "gemini-rate", "gemini-rate-b", "gemini-net", "gemini-gone", "gemini-gone-b", "gemini-gone-c", "gemini-gone-d", "gemini-license", "gemini-license-long", "gemini-credits-a", "gemini-credits-b", "gemini-lost", "gemini-lost-b", "gemini-lost-c", "gemini-reset", "gemini-locked-a", "gemini-locked-b", "gemini-parallel", "gemini-asker", "gemini-reply-a", "gemini-reply-b", "gemini-reply-c", "gemini-reply-q", "gemini-open-a", "gemini-open-b", "gemini-open-c", "gemini-open-d", "gemini-open-e", "gemini-open-f", "gemini-open-g", "gemini-open-h", "gemini-forbidden", "gemini-forbidden-page", "gemini-flash", "gemini-quota-held", "gemini-rate-held", "gemini-rate-act"];
+const MODELS = ["gemini-quota-a", "gemini-quota-b", "gemini-quota-c", "gemini-quota-d", "gemini-quota-e", "gemini-quota-pool", "gemini-quota-reason", "gemini-quota-reason-b", "gemini-spent", "gemini-rate", "gemini-rate-b", "gemini-net", "gemini-gone", "gemini-gone-b", "gemini-gone-c", "gemini-gone-d", "gemini-license", "gemini-license-long", "gemini-credits-a", "gemini-credits-b", "gemini-lost", "gemini-lost-b", "gemini-lost-c", "gemini-reset", "gemini-locked-a", "gemini-locked-b", "gemini-parallel", "gemini-asker", "gemini-reply-a", "gemini-reply-b", "gemini-reply-c", "gemini-reply-q", "gemini-open-a", "gemini-open-b", "gemini-open-c", "gemini-open-d", "gemini-open-e", "gemini-open-f", "gemini-open-g", "gemini-open-h", "gemini-forbidden", "gemini-forbidden-page", "gemini-location-a", "gemini-location-b", "gemini-location-c", "gemini-location-d", "gemini-location-e", "gemini-location-f", "gemini-location-g", "gemini-location-h", "gemini-location-i", "gemini-flash", "gemini-quota-held", "gemini-rate-held", "gemini-rate-act"];
 const servers = new Map();
 const models = { availableModels: MODELS.map((modelId) => ({ modelId, name: modelId })) };
 const current = new Map();
@@ -89,7 +90,14 @@ function handle(message) {
     const locked = model.startsWith("gemini-locked-") && text.includes("LOCK-NOW");
     const open = model.startsWith("gemini-open-") && text.includes("OPEN-NOW");
     const forbidden = model.startsWith("gemini-forbidden") && text.includes("FORBIDDEN-NOW");
-    log({ model, quota: quota || credits || reset || locked || open, rate: rate || net || gone || license || licenseLong || lost || forbidden, text });
+    const location = model.startsWith("gemini-location-") && /LOCATION-NOW|PING-NOW gemini-location-/.test(text);
+    log({ model, quota: quota || credits || reset || locked || open, rate: rate || net || gone || license || licenseLong || lost || forbidden || location, text });
+    if (location) {
+      if (text.includes("ACT-FIRST"))
+        update(params.sessionId, { sessionUpdate: "tool_call", toolCallId: "read-" + Date.now(), title: "Read notes.txt", kind: "read", status: "completed", rawInput: { path: "notes.txt" } });
+      update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: NL + "\u26A0 FAILED_PRECONDITION (code 400): User location is not supported for the API use." } });
+      return write({ id: message.id, result: { stopReason: "end_turn" } });
+    }
     if (licenseLong)
       return write({ id: message.id, error: { code: -32603, message: "Internal error: " + JSON.stringify({ request: "x".repeat(260), error: { code: 403, message: "You do not have a valid license of this product.", status: "PERMISSION_DENIED" } }) } });
     if (lost || reset) {
@@ -168,7 +176,12 @@ function handle(message) {
     if (quota) {
       if (text.includes("ACT-FIRST") && model !== "gemini-spent")
         update(params.sessionId, { sessionUpdate: "tool_call", toolCallId: "read-" + Date.now(), title: "Read notes.txt", kind: "read", status: "completed", rawInput: { path: "notes.txt" } });
-      update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: NL + "\u26A0 Usage Limit Reached" + NL + NL + "You have reached your current quota for this period. Your limit will reset in 6 days, 22 hours." } });
+      const notice = model === "gemini-quota-pool"
+        ? "\u26A0 RESOURCE_EXHAUSTED (code 429): Quota pool exhausted. Contact your administrator to enable overages."
+        : model.startsWith("gemini-quota-reason")
+          ? "\u26A0 Agent execution error: agent executor error: Error 429, Message: You have no more requests for this model., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:QUOTA_EXHAUSTED]]"
+          : "\u26A0 Usage Limit Reached" + NL + NL + "You have reached your current quota for this period. Your limit will reset in 6 days, 22 hours.";
+      update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: NL + notice } });
       return write({ id: message.id, result: { stopReason: "end_turn" } });
     }
     update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } });
@@ -386,6 +399,8 @@ try {
   for (const [name, model, automatic] of [
     ["quota after work, switch without asking", "gemini-quota-b", true],
     ["quota after work, ask before switching", "gemini-quota-c", false],
+    ["exhausted quota pool after work, switch without asking", "gemini-quota-pool", true],
+    ["429 with an exhausted quota after work, ask before switching", "gemini-quota-reason", false],
   ] as const) {
     const after = await runCase(name, model, automatic, "ACT-FIRST QUOTA-NOW");
     assert.deepEqual(
@@ -514,6 +529,72 @@ try {
       error.includes(plain),
       `${name}: the error says that the Gemini service did not complete the request: ${error}`,
     );
+  }
+
+  for (const [name, model, text, order] of [
+    ["location refused before work", "gemini-location-a", "LOCATION-NOW", [BACKUP]],
+    ["location refused after work", "gemini-location-b", "ACT-FIRST LOCATION-NOW", [BACKUP]],
+    ["location refused, first backup refused too", "gemini-location-c", "LOCATION-NOW", ["gemini-location-d", BACKUP]],
+  ] as const) {
+    const refused = await runCase(name, model, true, text, order);
+    const continues = text.includes("ACT-FIRST");
+    assert.deepEqual(
+      refused.prompts.map((prompt) => [prompt.model, prompt.continuation]),
+      [model, ...order].map((expected, index) => [expected, continues && index > 0]),
+      `${name}: each model gets the message one time, and the last backup answers.`,
+    );
+    const agentId = store.list().find((candidate) => candidate.name === name)?.id;
+    assert.ok(agentId, `${name}: the agent exists`);
+    const notes = (await runCauseEffect(agents.readConversation(agentId))).messages
+      .filter((message) => message.itemType === MODEL_SWITCH_ITEM_TYPES["provider-error"])
+      .map((message) => message.text);
+    assert.deepEqual(
+      notes,
+      order.map((backup) =>
+        sourceText("status.agent.modelSwitchedForErrorReason", {
+          model: agents.listModels().find((option) => option.id === backup)?.name ?? backup,
+          reason: sourceText("status.agent.modelSwitchCauseGeminiLocation"),
+        }),
+      ),
+      `${name}: each note says that the location is the reason.`,
+    );
+    refused.passed = true;
+  }
+
+  {
+    const name = "location refused, all backups refused";
+    const order = ["gemini-location-f"];
+    const agent = await createIdleAgent({
+      name,
+      model: "gemini-location-e",
+      description: "Checks the text of a refused location.",
+      order,
+    });
+    const before = prompts().length;
+    const receipt = await runCauseEffect(agents.sendMessage({ agentId: agent.id, text: "LOCATION-NOW" }));
+    const deliveryId = receipt.deliveries[0]?.id;
+    assert.ok(deliveryId, `${name}: the message has a delivery`);
+    const status = await waitFor(`${name}: the message to end`, () => endedStatus(deliveryId));
+    await waitFor(`${name}: the queue to settle`, () => idle(agent.id));
+    const error = mailbox.getDelivery(deliveryId)?.delivery.error ?? "";
+    const sent = prompts().slice(before);
+    const plain = sourceText("error.provider.antigravityLocationUnsupported", { detail: "" }).trim();
+    const passed = status === "failed" && sent.length === 2 && error.includes(plain);
+    report.cases.push({
+      name,
+      status,
+      model: store.list().find((candidate) => candidate.id === agent.id)?.model,
+      prompts: sent.map(promptReport),
+      errors: 0,
+      passed,
+    });
+    assert.equal(status, "failed", `${name}: the message fails`);
+    assert.deepEqual(
+      sent.map((prompt) => prompt.model),
+      ["gemini-location-e", ...order],
+      `${name}: each model gets the message one time`,
+    );
+    assert.ok(error.includes(plain), `${name}: the error says that the location is the reason: ${error}`);
   }
 
   {
@@ -675,16 +756,18 @@ try {
   const heldBackup = await runCase("quota on a backup model", "gemini-quota-held", true, "QUOTA-NOW");
   heldBackup.passed = true;
 
-  {
-    const name = "rate limit while the backup model is held";
+  for (const [name, model, text] of [
+    ["rate limit while the backup model is held", "gemini-rate-held", "RATE-NOW"],
+    ["exhausted quota while the backup model is held", "gemini-quota-reason-b", "QUOTA-NOW"],
+  ] as const) {
     const agent = await createIdleAgent({
       name,
-      model: "gemini-rate-held",
-      description: "Checks a rate limit while the backup is held.",
+      model,
+      description: "Checks a limit while the backup is held.",
       order: ["gemini-quota-held"],
     });
     const since = events.length;
-    const receipt = await runCauseEffect(agents.sendMessage({ agentId: agent.id, text: "RATE-NOW" }));
+    const receipt = await runCauseEffect(agents.sendMessage({ agentId: agent.id, text }));
     const deliveryId = receipt.deliveries[0]?.id;
     assert.ok(deliveryId, `${name}: the message has a delivery`);
     await waitFor(
@@ -704,7 +787,7 @@ try {
     };
     report.cases.push(result);
     assert.notEqual(run.status, "cancelled", `${name}: a routine that skips at a usage limit still runs`);
-    assert.equal(result.errors, 0, `${name}: no usage limit notice shows for a rate limit`);
+    assert.equal(result.errors, 0, `${name}: no usage limit notice shows while the message waits`);
     await runCauseEffect(agents.cancelQueuedMessage(agent.id, deliveryId));
     result.passed = true;
   }
@@ -978,8 +1061,13 @@ try {
     description: "Asks a teammate.",
     label: "asker",
   });
-  const askTeammate = async (name: string, model: string) => {
-    const teammate = await createIdleAgent({ name, model, description: "Answers a teammate.", order: [BACKUP] });
+  const askTeammate = async (name: string, model: string, hasBackup = true) => {
+    const teammate = await createIdleAgent({
+      name,
+      model,
+      description: "Answers a teammate.",
+      ...(hasBackup ? { order: [BACKUP] } : {}),
+    });
     const before = prompts().length;
     await runCauseEffect(agents.sendMessage({ agentId: asker.id, text: `ASK-TEAMMATE ${teammate.id} ${model}` }));
     const request = await waitFor(`${name}: the request`, () =>
@@ -1016,6 +1104,77 @@ try {
     report.cases.push(result);
     return { teammate, result, replies };
   };
+
+  {
+    const name = "location refused for a teammate, no backup";
+    const { result, replies } = await askTeammate(name, "gemini-location-g", false);
+    result.passed = result.status === "failed" && replies.length === 1 && !replies[0]?.includes("can be temporary");
+    assert.equal(result.status, "failed", `${name}: the request fails`);
+    assert.equal(replies.length, 1, `${name}: the asker gets one note`);
+    assert.ok(
+      !replies[0]?.includes("can be temporary"),
+      `${name}: the note does not tell the asker to send it again: ${replies[0]}`,
+    );
+  }
+
+  {
+    const name = "location refused for a scheduled routine, no backup";
+    const agent = await createIdleAgent({ name, model: "gemini-location-i", description: "Runs a routine." });
+    const routine = agents.createRoutine({
+      agentId: agent.id,
+      name: "City check",
+      instruction: "LOCATION-NOW Name one city.",
+      active: true,
+      timezone: "UTC",
+      schedule: { kind: "daily", time: "09:00" },
+    });
+    database.connection
+      .prepare("UPDATE projection_routine_triggers SET next_run_at = ? WHERE routine_id = ?")
+      .run(new Date(Date.now() - 1_000).toISOString(), routine.id);
+    agents.armRoutines();
+    const streak = await waitFor(`${name}: the failed run`, () => {
+      const saved = database.commandResult(`routine:failure-streak:${routine.id}`);
+      return isDynamicRecord(saved) ? saved : null;
+    });
+    report.cases.push({
+      name,
+      status: String(streak.kind),
+      model: "gemini-location-i",
+      prompts: [],
+      errors: 0,
+      passed: streak.kind === "other",
+    });
+    assert.equal(streak.kind, "other", `${name}: the routine does not handle the refusal as a temporary failure`);
+  }
+
+  {
+    const name = "location refused for a channel lead, no backup";
+    const lead = await createIdleAgent({ name, model: "gemini-location-h", description: "Leads a channel." });
+    const leadChannelId = randomUUID();
+    const step = () => ({ channelId: leadChannelId, operationId: randomUUID() });
+    const author = { id: "local", name: "Alex" };
+    const members = [{ agentId: lead.id }, { agentId: asker.id }];
+    const draft = { name: "Location", title: "", instructions: "Answer.", leadAgentId: lead.id, members };
+    await runCauseEffect(agents.channels.command({ ...step(), type: "save", draft }, author));
+    const target = { recipientAgentId: null, replyToMessageId: null, attachmentDraftIds: [] };
+    await runCauseEffect(
+      agents.channels.command({ ...step(), type: "send", text: "LOCATION-NOW Prepare the notes.", ...target }, author),
+    );
+    const task = await waitFor(`${name}: the routing to end`, () =>
+      agents.channels.store.tasks(leadChannelId).find((item) => ["completed", "failed", "paused"].includes(item.state)),
+    );
+    const plain = sourceText("error.provider.antigravityLocationUnsupported", { detail: "" }).trim();
+    const saysWhy = task.error?.includes(plain) === true;
+    report.cases.push({
+      name,
+      status: task.state,
+      model: store.list().find((candidate) => candidate.id === lead.id)?.model,
+      prompts: [],
+      errors: 0,
+      passed: saysWhy,
+    });
+    assert.ok(saysWhy, `${name}: the channel says that the location is the reason: ${task.error}`);
+  }
 
   for (const [name, model] of [
     ["teammate replied, then a network error, tool call shown", "gemini-reply-a"],

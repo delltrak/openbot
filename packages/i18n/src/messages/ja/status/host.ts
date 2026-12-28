@@ -14,6 +14,15 @@ export const messages = {
   "status.host.readyEmailOpen": "OpenBot を開く",
   "status.host.readyEmailHelp": "お困りの場合は、このメールにご返信ください。",
   "status.host.readyEmailFooter": "このメールは、カスタムサーバーをご注文いただいた方にお送りしています。",
+  "status.host.computerLinkEmailSubject": "コンピューターで OpenBot を設定しましょう",
+  "status.host.computerLinkEmailIntro":
+    "このメールをコンピューターで開いてください。スマートフォンが接続を待っています。",
+  "status.host.computerLinkEmailStepInstall": "OpenBot をダウンロードしてインストールします。",
+  "status.host.computerLinkEmailStepSignIn": "このメールアドレスでサインインします。",
+  "status.host.computerLinkEmailStepPhone": "スマートフォンに戻ります。自動で接続します。",
+  "status.host.computerLinkEmailDownload": "OpenBot をダウンロード",
+  "status.host.computerLinkEmailFooter":
+    "このメールは、スマートフォンの OpenBot アプリでリクエストした方にお送りしています。",
   "status.host.signalLost": "現在、ほかのデバイスからこの OpenBot に接続できません。再接続しています。",
   "status.host.stopping": "この OpenBot を非公開にしています…",
   "status.host.private": "この OpenBot は非公開です。",

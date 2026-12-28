@@ -5,6 +5,7 @@ import { useThemeColor } from "heroui-native/hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { queryKeys } from "@/features/workspace/model/query-keys";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { Pause, Play, RotateCw, Share } from "@/shared/ui/icons";
@@ -13,10 +14,10 @@ import { useAudioWaveform, WAVEFORM_BARS } from "../model/audio-waveforms";
 import { playbackTime } from "../model/playback-time";
 import type { AttachmentTint } from "./chat-attachment";
 import { shareMediaFile } from "./chat-video.native";
-import { restoreMediaPlaybackAudio } from "./media-playback-audio";
+import { restoreMediaPlaybackAudio, useMediaPhoneAudio } from "./media-playback-audio";
 import { useHistoryShown } from "./use-history-shown";
 import { useListSettled } from "./use-list-settled";
-import { mediaFileErrorText, useMediaFile } from "./use-media-file";
+import { mediaFileErrorText, requestFile, useMediaFile } from "./use-media-file";
 
 const TIME_STEP = 0.1;
 const TABULAR = { fontVariant: ["tabular-nums" as const] };
@@ -133,6 +134,7 @@ function AudioCard({
   const position = Math.min(scrub ?? playback.time, duration || 0);
   const shownPlaying = playback.playing || resumeAfterScrub;
   const started = shownPlaying || position > 0;
+  useMediaPhoneAudio(shownPlaying);
 
   function toggle() {
     if (!player) return;
@@ -198,7 +200,7 @@ function AudioCard({
             accessibilityLabel={t("mobile.chat.audio.retry")}
             onPress={() => {
               void haptics.selection();
-              void query.refetch();
+              void requestFile(queryKeys.chatMediaFile(serverId, attachment.id), query.refetch);
             }}
           >
             <RotateCw size={20} color={String(muted)} />

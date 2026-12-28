@@ -9,6 +9,7 @@ import {
   type DetectedChallenge,
   describeChallenge,
   httpSignInChallenge,
+  insecureHttpSignInChallenge,
   TURNSTILE_SELF_PASS_MS,
 } from "./browser-challenge";
 import { BrowserInputHold, type BrowserOperationError, browserFailure, browserSync } from "./browser-effects";
@@ -303,8 +304,8 @@ export const readTabSnapshot = Effect.fn("BrowserTab.readTabSnapshot")(function*
     if (!detected) tab.triedCheckOrigin = undefined;
     tab.untriedCheckOrigin = challenge?.status === "needs-user" && tab.triedCheckOrigin !== origin ? origin : undefined;
     if (challenge) result.snapshot.challenge = challenge;
-    else if (tab.httpSignIn) {
-      result.snapshot.challenge = httpSignInChallenge();
+    else if (tab.httpSignIn || tab.insecureHttpSignIn) {
+      result.snapshot.challenge = tab.httpSignIn ? httpSignInChallenge() : insecureHttpSignInChallenge();
       delete result.snapshot.emptyPageNote;
     }
   }

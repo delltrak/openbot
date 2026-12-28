@@ -96,11 +96,12 @@ export interface OpenBotMcpOptions {
   removeServer?: AgentService["removeMcpServer"];
   listServers?: () => McpServerConfig[];
   hostId?: () => string | null;
-  checkLink?: (own: string, peer: string) => Effect.Effect<McpLinkIssue | null>;
+  checkLink?: (own: string, peer: string) => Effect.Effect<McpLinkCheck>;
   linkConnect?: (hostId: string, joinExpiringSession: boolean) => Effect.Effect<void, unknown>;
   linkRequest?: (hostId: string, body: string, joinExpiringSession: boolean) => Effect.Effect<McpLinkResponse, unknown>;
 }
 
+export type McpLinkCheck = McpLinkIssue | "registration-refused" | null;
 export type McpLinkResponse = { status: number; body: string };
 
 export interface McpActionContext {

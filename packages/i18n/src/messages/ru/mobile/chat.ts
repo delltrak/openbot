@@ -301,6 +301,8 @@ export const messages = {
   "mobile.chat.attachment.nameTooLong": "Выберите файл, у которого имя короче.",
   "mobile.chat.attachment.damaged": "Вложение повреждено. Выберите его снова.",
   "mobile.chat.attachment.tooLarge": "{name} больше {limit}.",
+  "mobile.chat.attachment.totalTooLarge":
+    "На этом телефоне файлы одного сообщения могут занимать всего {limit}. Отправьте остальные в новом сообщении.",
   "mobile.chat.attachment.cameraPermission": "Чтобы сделать снимок, разрешите доступ к камере в настройках.",
   "mobile.chat.attachment.cameraUnavailable": "На этом устройстве нет камеры.",
   "mobile.chat.attachment.photoNotLoaded":
@@ -683,7 +685,14 @@ export const messages = {
   "mobile.chat.outbox.waitingForFailed": "Ожидает неотправленное сообщение",
   "mobile.chat.outbox.retryHeld": "Повторить отправку неотправленного сообщения",
   "mobile.chat.outbox.failed": "Не отправлено",
+  "mobile.chat.outbox.expired": "Это сообщение ждало больше 24 часов. Отправить сейчас?",
+  "mobile.chat.outbox.sendNow": "Отправить",
   "mobile.chat.outbox.cancelSend": "Не отправлять",
+  "mobile.chat.outbox.cancelTitle": "Не отправлять это сообщение?",
+  "mobile.chat.outbox.cancelBody":
+    "Сообщение и его файлы будут удалены с этого телефона. После этого можно будет отправить сообщения, которые его ждут.",
+  "mobile.chat.outbox.cancelUnconfirmedBody":
+    "Возможно, это сообщение уже есть на сервере. Оно будет удалено только с этого телефона. После этого можно будет отправить сообщения, которые его ждут.",
   "mobile.chat.outbox.menuHint": "Показывает действия для этого сообщения.",
   "mobile.chat.outbox.unconfirmed":
     "Не подтверждено. Проверьте чат, затем нажмите и удерживайте сообщение, чтобы изменить или отменить его.",
@@ -698,6 +707,7 @@ export const messages = {
   "mobile.chat.reply.to": "В ответ на: {text}",
   "mobile.chat.reply.attachment": "Вложение",
   "mobile.chat.reply.unavailable": "Недоступное сообщение",
+  "mobile.chat.reply.showOriginal": "Показать исходное сообщение",
   "mobile.chat.reply.stillWorking": "Ещё работает над этим",
   "mobile.chat.question.inputRequired": "Нужен ввод. {question}",
   "mobile.chat.activity.waitingForAnswer": "Ждёт вашего ответа",
@@ -753,6 +763,12 @@ export const messages = {
     many: "Время без обновлений от {provider}: {count} минут.",
     other: "Время без обновлений от {provider}: {count} минуты.",
   },
+  "mobile.chat.noAnswerTitle": "Ответа пока нет",
+  "mobile.chat.noAnswerRetry":
+    "{provider} ничего не присылает уже несколько минут. Повтор остановит этот ход и отправит ваше сообщение ещё раз.",
+  "mobile.chat.noAnswerWorked":
+    "{provider} ничего не присылает уже несколько минут. Повтор невозможен: агент мог уже выполнить часть работы. Подождите или остановите его.",
+  "mobile.chat.noAnswerStop": "Остановить",
   "mobile.chat.thinking.titleLive": "Думает",
   "mobile.chat.thinking.titleDone": "Размышления: {duration}",
   "mobile.chat.thinking.summary": "Размышления: {duration} · {steps}",

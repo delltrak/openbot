@@ -90,6 +90,10 @@ export class MailboxSync {
     if (turnId !== null && turnId !== deliveryId)
       for (const note of snapshot.messages)
         if (note.turnId === deliveryId && modelSwitchReason(note) !== null) note.turnId = turnId;
+    const { shownAt } = context;
+    if (shownAt !== undefined && shownAt > message.createdAt) message.createdAt = shownAt;
+    if (shownAt === undefined && returnsToQueue(message, context.delivery.status))
+      message.createdAt = context.delivery.createdAt;
     message.delivery = {
       id: context.delivery.id,
       status: context.delivery.status,
@@ -132,8 +136,9 @@ export class MailboxSync {
     for (const message of snapshot.messages) if (!read.has(message.id)) this.#refreshOpenRequest(message);
     const reactions = this.#mailbox.reactionsFor(snapshot.agentId);
     for (const message of snapshot.messages) {
-      message.reactions = reactions.get(message.id) ?? [];
-      message.reaction = message.reactions.find((reaction) => reaction.actor.kind === "user")?.emoji ?? null;
+      const next = reactions.get(message.id) ?? EMPTY_REACTIONS;
+      if (!sameReactions(message.reactions, next)) message.reactions = [...next];
+      message.reaction = next.find((reaction) => reaction.actor.kind === "user")?.emoji ?? null;
     }
     sortConversationMessages(snapshot.messages);
   }
@@ -368,8 +373,14 @@ export class MailboxSync {
 
 function keepPlacedTime(placed: ConversationMessage, mailboxMessage: ConversationMessage): ConversationMessage {
   const movesBack = Date.parse(mailboxMessage.createdAt) < Date.parse(placed.createdAt);
-  const returnedToQueue = placed.steered === true && mailboxMessage.steered !== true;
+  const returnedToQueue =
+    (placed.steered === true && mailboxMessage.steered !== true) ||
+    (mailboxMessage.turnId === undefined && returnsToQueue(placed, mailboxMessage.delivery?.status));
   return movesBack && !returnedToQueue ? { ...mailboxMessage, createdAt: placed.createdAt } : mailboxMessage;
+}
+
+function returnsToQueue(placed: ConversationMessage, status: string | undefined): boolean {
+  return status === "queued" && placed.delivery !== undefined && placed.delivery.status !== "queued";
 }
 
 interface SyncedMessageFields {
@@ -397,12 +408,30 @@ function syncChanged(before: readonly SyncedMessageFields[], snapshot: Conversat
       previous.message === message &&
       previous.exchange === message.exchange &&
       previous.reaction === message.reaction &&
-      JSON.stringify(previous.reactions) === JSON.stringify(message.reactions)
+      sameReactions(previous.reactions, message.reactions)
     )
       return false;
     const { message: previousMessage, ...previousFields } = previous;
     return JSON.stringify({ ...previousMessage, ...previousFields }) !== JSON.stringify(message);
   });
+}
+
+const EMPTY_REACTIONS: readonly NonNullable<ConversationMessage["reactions"]>[number][] = [];
+
+function sameReactions(
+  left: ConversationMessage["reactions"],
+  right: readonly NonNullable<ConversationMessage["reactions"]>[number][] | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index];
+    const b = right[index];
+    if (!a || !b || a.emoji !== b.emoji || a.actor.kind !== b.actor.kind) return false;
+    if (a.actor.kind === "agent" && b.actor.kind === "agent" && a.actor.agentId !== b.actor.agentId) return false;
+  }
+  return true;
 }
 
 function sameReconciledThreadKey(left: ReconciledThreadKey, right: ReconciledThreadKey): boolean {

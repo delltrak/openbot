@@ -27,8 +27,12 @@ export const messages = {
     "Kan de updateservice niet bereiken. Controleer je internetverbinding en probeer het opnieuw.",
   "error.update.checkUnavailable":
     "De updateservice reageerde niet. OpenBot probeert het over een paar minuten zelf opnieuw.",
+  "error.update.checkUnavailableLater":
+    "De updateservice reageerde niet. OpenBot probeert het over ongeveer een uur zelf opnieuw.",
   "error.update.checkNoRelease":
     "Er is geen gepubliceerde update gevonden voor dit platform. OpenBot probeert het over een paar minuten zelf opnieuw.",
+  "error.update.checkNoReleaseLater":
+    "Er is geen gepubliceerde update gevonden voor dit platform. OpenBot probeert het over ongeveer een uur zelf opnieuw.",
   "error.update.managedByNix": "Nix installeert updates voor deze kopie van OpenBot. Werk hem bij met Nix.",
   "error.update.managedByHost":
     "Updates op deze Mac worden door de host geïnstalleerd. De update blijft klaarstaan tot het onderhoud van de host draait.",

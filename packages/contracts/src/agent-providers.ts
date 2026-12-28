@@ -317,7 +317,7 @@ const AGENT_PROVIDER_DESCRIPTOR_TABLE = {
     homeSkills: "native",
     workspaceInstructionFiles: ["AGENTS.md", "CLAUDE.md"],
     workspaceEnforcement: "confined-process",
-    steer: "deferred",
+    steer: "reported",
     concurrentTurns: true,
     reportsUsage: false,
     approvalsInFullAccess: true,

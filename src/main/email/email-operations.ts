@@ -56,6 +56,7 @@ import type { EmailArrival } from "./email-watcher";
 export class EmailError extends Schema.TaggedError<EmailError>()("EmailError", {
   code: Schema.Literals(EMAIL_ERROR_CODES),
   message: Schema.String,
+  reason: Schema.optionalKey(Schema.String),
 }) {}
 
 export interface EmailOperations {

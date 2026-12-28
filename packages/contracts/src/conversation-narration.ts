@@ -108,6 +108,11 @@ function visualBlocks(text: string): string[] {
   return blocks;
 }
 
+export function mayLiftVisualItem(id: string | undefined, text: string): boolean {
+  if (id !== undefined && CLAUDE_ENDED_REPLY_ITEM_ID.test(id)) return true;
+  return text.includes("```");
+}
+
 export function liftsVisualBlock(item: NarrationItem, shown: ReadonlySet<string>): boolean {
   if (item.streaming) return false;
   if (CLAUDE_ENDED_REPLY_ITEM_ID.test(item.id)) return true;

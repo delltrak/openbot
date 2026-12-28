@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "เกี่ยวกับ",
   "mobile.app.route.support": "ฝ่ายสนับสนุน",
   "mobile.app.route.supportLog": "บันทึกสำหรับฝ่ายสนับสนุน",
-  "mobile.app.route.hiddenChats": "แชทที่ซ่อน",
   "mobile.app.route.share": "แชร์",
   "mobile.app.route.deletedChannels": "ช่องที่ลบแล้ว",
   "mobile.app.route.cropPhoto": "ย้ายและปรับขนาด",

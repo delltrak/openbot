@@ -1,4 +1,9 @@
-import { AGENT_PROVIDERS, agentProviderName, PICKER_PROVIDERS } from "@openbot/contracts/agent-providers";
+import {
+  AGENT_PROVIDERS,
+  agentProviderName,
+  PICKER_PROVIDERS,
+  PROMPT_SUGGESTION_PROVIDERS,
+} from "@openbot/contracts/agent-providers";
 import {
   AGENT_PERMISSION_LEVELS,
   type AgentPermissionLevel,
@@ -158,6 +163,13 @@ const SETTING_LINKS: Record<SettingLinkId, SettingLinkEntry & { steps?: string }
     about: "The language that dictation listens for.",
     words: "speech language recognition",
   },
+  "voice.preferred-languages": {
+    title: "Preferred languages",
+    place: `On a computer: ${APP} > Voice > Preferred languages > Edit. On the phone app: Settings > Voice > Preferred languages.`,
+    about:
+      "The languages that the user speaks. Codex (GPT) live voice expects these languages, so a short greeting is less often heard as a wrong one. It is not a full language lock, and Gemini live voice and the web client do not use it. Automatic means that no language is chosen.",
+    words: "live voice conversation call wrong language english only speak greeting recognition",
+  },
   "voice.read-replies": {
     title: "Read replies aloud",
     place: `On a computer: ${APP} > Voice. The phone app has no switch that reads replies aloud automatically: there, the user touches and holds one reply, then taps Read aloud.`,
@@ -276,7 +288,7 @@ const SETTING_LINKS: Record<SettingLinkId, SettingLinkEntry & { steps?: string }
     title: "What are credits?",
     place: "OpenBot > Credits (the credits button in the narrow bar on the left, or Help > What are credits?)",
     about:
-      "A short explainer of OpenBot credits: they pay for pictures, videos and voices that agents make, chats do not use them, each media model has its own price, and packs of credits can be bought.",
+      "A short explainer of OpenBot credits: they pay for pictures, videos and voices that agents make, chats do not use them, each media model has its own price, and packs of credits can be bought. Google app calls of agents also use the server's credits after the free calls of each month; the explainer does not show this, the Google apps server place does.",
     words: "credits credit tokens token price prices cost costs pay balance buy pack packs media picture video free",
   },
   "agent.model": {
@@ -384,6 +396,20 @@ const SETTING_LINKS: Record<SettingLinkId, SettingLinkEntry & { steps?: string }
     place: `${AGENT} > Advanced`,
     about: "Before a long task, the agent shows its plan.",
     words: "plan card confirm before start",
+  },
+  "agent.auto-continue": {
+    title: "Continue unfinished work",
+    place: `${AGENT} > Advanced`,
+    about:
+      "After a reply, OpenBot checks if the request is done and can start the agent again. When off, the agent stops after its reply. It still continues after a lost connection.",
+    words: "finish check second reply automatic continuation stop extra turns disable off",
+  },
+  "agent.compaction-size": {
+    title: "Compact chats at",
+    place: `${AGENT} > Advanced`,
+    about:
+      'The size at which the older turns of this agent\'s chats are summed up. A lower size uses fewer tokens. "Same as provider" uses the size in Server settings > Providers. Only for Claude, ChatGPT, OpenCode, Antigravity, Pi, Inception, DeepSeek and OpenRouter.',
+    words: "context size token limit compaction threshold window usage cost long chat automatic",
   },
   "agent.builtin-memory": {
     title: "OpenBot memory",
@@ -548,6 +574,14 @@ const UPDATES_SECTION: NameKeys = {
   computer: "server.settings.updatesTitle",
   phone: "mobile.server.settings.updates",
 };
+const BROWSER_PROFILES_SECTION: NameKeys = {
+  computer: "browser.profiles.title",
+  phone: "mobile.server.route.browserProfiles",
+};
+const GOOGLE_APPS_SECTION: NameKeys = {
+  computer: "settings.googleApps.title",
+  phone: "mobile.server.route.googleApps",
+};
 
 interface ServerPlaceEntry extends SettingLinkEntry {
   section?: NameKeys;
@@ -593,6 +627,32 @@ const REMOTE_DESKTOP_TOOLS = ["sunshine", "moonlight", "vnc", "rdp"];
 const REMOTE_DESKTOP_ACTIONS = ["control", "screen"];
 const UPDATE_WORDS = ["update", "updating", "upgrade", "version", "latest", "newest", "outdated"];
 const UPDATED_ON_SERVER_WORDS = ["openbot", "model", "models"];
+const PROXY_WORDS = ["proxy", "proxies", "socks", "socks5", "residential"];
+const BROWSER_NETWORK_WORDS = ["network", "vpn", "ip", "country", "region"];
+const GOOGLE_APP_WORDS = ["google", "gmail", "calendar", "drive"];
+const CREDIT_WORDS = ["credit", "credits"];
+const GOOGLE_APP_USE_WORDS = [
+  ...CREDIT_WORDS,
+  ...["call", "calls", "limit", "limits", "quota", "usage", "cost", "price", "stopped"],
+];
+const OTHER_SUGGESTION_WORDS = ["skill", "skills", "learning", "memory", "proactivity", "proactive"];
+const TYPING_HELP_WORDS = ["autocomplete", "autocompletion", "ghost"];
+
+function asksAboutGoogleAppUse(query: readonly string[]): boolean {
+  return (
+    (query.includes("google") && query.some((term) => ["app", "apps"].includes(term))) ||
+    (query.some((term) => GOOGLE_APP_WORDS.includes(term)) &&
+      query.some((term) => GOOGLE_APP_USE_WORDS.includes(term))) ||
+    (query.includes("server") && query.some((term) => CREDIT_WORDS.includes(term)))
+  );
+}
+
+function asksAboutNextMessage(query: readonly string[]): boolean {
+  if (query.some((term) => TYPING_HELP_WORDS.includes(term))) return true;
+  return (
+    query.some((term) => term.startsWith("suggest")) && !query.some((term) => OTHER_SUGGESTION_WORDS.includes(term))
+  );
+}
 
 const SERVER_PLACES: readonly ServerPlaceEntry[] = [
   {
@@ -670,6 +730,16 @@ const SERVER_PLACES: readonly ServerPlaceEntry[] = [
     foundWithoutServerWord: ["vault", "api", "key", "keys", "token", "secret", "credential", "password"],
   },
   {
+    title: "Google apps",
+    section: GOOGLE_APPS_SECTION,
+    place: `On a computer: ${SERVER_SETTINGS} > Google apps. On the phone app: the server's Server settings > Google apps.`,
+    about:
+      "Only the owner or an admin, and only on a server with OpenBot 0.88.0 or newer; a member asks the owner. The calls that agents make to Gmail, Google Calendar and Google Drive this month. Each server gets free calls each month; after them, calls use the server's OpenBot credits. When the server has no credits or reaches its monthly credit limit, these calls stop. Here the owner or admin changes the monthly credit limit, and on a computer also buys credits.",
+    words: ["buy balance", ...GOOGLE_APP_WORDS, ...GOOGLE_APP_USE_WORDS].join(" "),
+    matchesQuery: asksAboutGoogleAppUse,
+    shownBesideOthers: true,
+  },
+  {
     title: "MCP access",
     section: MCP_SECTION,
     place: `On a computer: ${SERVER_SETTINGS} > MCP access. On the phone app: Server settings > MCP access. For an external app, select New connection. For another OpenBot server, look for Server links (Linked servers on the phone).`,
@@ -705,6 +775,15 @@ const SERVER_PLACES: readonly ServerPlaceEntry[] = [
       "Only the owner or an admin. On: Claude agents load the CLAUDE.md, skills, agents, hooks and plugins from ~/.claude on that server. Off, the default: each turn sends a shorter prompt. Workspace files load either way. A member asks the owner.",
     words: "claude code claude.md home user own personal setup config hooks plugins skills load",
     foundWithoutServerWord: ["claude"],
+  },
+  {
+    title: "Suggest the next message",
+    section: PROVIDERS_SECTION,
+    place: `On a computer (also in a browser at openbot.run/app): ${SERVER_SETTINGS} > Providers > the provider, such as Claude or ChatGPT > Suggestions > Suggest the next message. On the phone app: Server settings > Providers > the provider > Suggest the next message.`,
+    about: `Only the owner or an admin; a member asks the owner. On, the default: after an agent replies in its main chat, the empty message field can show a suggested next message in gray. Tab puts it in the field on a computer, and a space on the phone. A suggestion does not show after each reply. Each suggestion uses one more short model request. It is one switch for the whole server: the user changes it once, on the page of any of these providers, and it applies to all of them: ${PROMPT_SUGGESTION_PROVIDERS.map(agentProviderName).join(", ")}.`,
+    words: ["suggest reply prompt composer gray grey text tab", ...TYPING_HELP_WORDS].join(" "),
+    matchesQuery: asksAboutNextMessage,
+    shownBesideOthers: true,
   },
   {
     title: "Email",
@@ -769,6 +848,18 @@ const SERVER_PLACES: readonly ServerPlaceEntry[] = [
     matchesQuery: (query) =>
       query.some((term) => hits(term, UPDATE_WORDS)) &&
       query.some((term) => hits(term, SERVER_TERMS) || UPDATED_ON_SERVER_WORDS.includes(term)),
+    shownBesideOthers: true,
+  },
+  {
+    title: "Browser proxy",
+    section: BROWSER_PROFILES_SECTION,
+    place: `On a computer (also in a browser at openbot.run/app): ${SERVER_SETTINGS} > Browser profiles. Type a Profile name and select Add. Then, in the menu of that profile: Proxy > New proxy…, and type the address, such as http://127.0.0.1:8080 or socks5://user:password@host:1080. On the phone app: the server's Server settings > Browser profiles > Add profile, then open the profile > Proxy. Last, select that profile in the agent's settings > Advanced > Browser profile, or move the agent with set_browser_profile when the user asks.`,
+    about:
+      "Only the owner or an admin; a member asks them. The OpenBot browser opens the pages of that profile through the proxy, also when the proxy of the computer is off. The Shared profile and Only this agent cannot have a proxy of their own: they use the proxy settings of the computer that runs OpenBot. HTTPS_PROXY in the variables of a provider applies only to that provider and the commands of its agents, not to the browser. A new profile has no sign-ins, so the user signs in to sites again. 127.0.0.1 is the computer that runs OpenBot.",
+    words: ["browser profile", ...PROXY_WORDS, ...BROWSER_NETWORK_WORDS].join(" "),
+    matchesQuery: (query) =>
+      query.some((term) => PROXY_WORDS.includes(term)) ||
+      (query.includes("browser") && query.some((term) => BROWSER_NETWORK_WORDS.includes(term))),
     shownBesideOthers: true,
   },
   {
@@ -867,9 +958,9 @@ const PHONE_PLACES: readonly FilteredPlaceEntry[] = [
   {
     title: "Shortcuts",
     place:
-      "Only on the iPhone app with iOS 26 or later: Settings > Shortcuts, then tap the agent picture at the top (or None) to choose the agent that the shortcuts use. On an older iOS and on Android, the phone app has no Shortcuts row.",
+      "Only on the iPhone app with iOS 26 or later, in the personal settings, not in Server settings: open the server menu (Open servers) and tap the user's name at the bottom to open Settings, then Widgets and shortcuts > Shortcuts. When Settings has no Widgets and shortcuts row, Shortcuts is directly in Settings. Then tap the agent picture at the top (or None) to choose the agent that the shortcuts use. On an older iOS and on Android, the phone app has no Shortcuts row.",
     about:
-      "The OpenBot actions of the Apple Shortcuts app, Siri and the Action Button: Send Message sends a message without opening the app, Talk to Agent starts a voice conversation, and Open Agent opens the chat. They use the agent chosen in Settings > Shortcuts, and so does the Ask your agent widget. iPhone can show these names in the language of the phone.",
+      "The OpenBot actions of the Apple Shortcuts app, Siri and the Action Button: Send Message sends a message without opening the app, Talk to Agent starts a voice conversation, and Open Agent opens the chat. They use the agent chosen in the Shortcuts row, and so does the Ask your agent widget. iPhone can show these names in the language of the phone.",
     words: "shortcut shortcuts siri",
   },
   {

@@ -101,7 +101,7 @@ export interface HostStateSession {
   signal_home: string | null;
 }
 
-export interface HostStateListing {
+interface HostStateListing {
   key_handovers: string;
   owner_licenses: string;
   custom_member_limit: number | null;

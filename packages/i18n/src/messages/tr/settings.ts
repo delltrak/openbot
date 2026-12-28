@@ -128,6 +128,13 @@ export const messages = {
   "settings.keepAwake.title": "Bilgisayarı uyanık tut",
   "settings.keepAwake.description":
     "Bilgisayar prize takılıyken rutinler zamanında çalışır. Ekran yine de kapanabilir.",
+  "settings.keepAwakeOffer.title": "Bu bilgisayar prize takılıyken uyanık tutulsun mu?",
+  "settings.keepAwakeOffer.body":
+    "Telefonunuz ve üyeler ajanlarınıza yalnızca bu bilgisayar uyanıkken ulaşabilir. Ekran yine kapanabilir. Pil gücündeyken veya kapak kapalıyken bilgisayar yine uyku moduna geçebilir.",
+  "settings.keepAwakeOffer.accept": "Uyanık tut",
+  "settings.keepAwakeOffer.decline": "Hayır, teşekkürler",
+  "settings.keepAwakeOffer.accepted":
+    "Bu bilgisayar prize takılıyken uyanık kalır. Bunu Ayarlar > Uygulamanın çalışma biçimi bölümünden değiştirebilirsiniz.",
   "settings.keepAwakeOnBattery.title": "Pildeyken de",
   "settings.keepAwakeOnBattery.description": "Bilgisayarı pildeyken de uyanık tut. Pil daha hızlı biter.",
   "settings.restoreWorkspace.title": "Açılışta son çalışma alanını geri yükle",
@@ -403,6 +410,9 @@ export const messages = {
     "Etkin durum yokken OpenBot logosunu ve karşılamayı göster. Çentikli bir ekranda bunları görmek için işaretçiyi çentiğe getirin.",
   "settings.notch.displays.title": "Diğer ekranlarda da göster",
   "settings.notch.displays.description": "Bağlı harici ekranlarda Dynamic Island'ı gösterin.",
+  "settings.notch.position.title": "Konum",
+  "settings.notch.position.description": "Adayı ekranda istediğiniz yere sürükleyin.",
+  "settings.notch.position.reset": "Sıfırla",
   "settings.notch.haptics.title": "Titreşimli geri bildirim",
   "settings.notch.haptics.description":
     "Dynamic Island ile yapılan işlemleri Force Touch izleme dörtgeniyle onaylayın.",
@@ -772,7 +782,7 @@ export const messages = {
   "settings.updates.actionFailed": "OpenBot güncellenirken bir sorun çıktı.",
   "settings.updates.autoInstall.title": "Güncellemeleri otomatik kur",
   "settings.updates.autoInstall.description":
-    "Ajanlar boştayken OpenBot, indirilmiş bir güncellemeyle yeniden başlar. Sunucularınızın üyelerinin bağlantısı kısa süre kesilir.",
+    "Siz bilgisayar başında değilken ve ajanlar boştayken OpenBot, indirilmiş bir güncellemeyle yeniden başlar. Kaydedilmemiş metin varken bekler ve hiçbir zaman parola istemez. Sunucularınızın üyelerinin bağlantısı kısa süre kesilir.",
   "settings.updates.idleRestart.title": "OpenBot'u yeniden başlat",
   "settings.updates.idleRestart.relaunchDescription":
     "Hiçbir ajan çalışmadığında OpenBot yeniden başlar. O zamana kadar rutinler çalışmaya devam eder.",
@@ -1063,7 +1073,8 @@ export const messages = {
   "settings.voice.languages.description":
     "Bu dilleri iyi bilen modeller, önerilen olarak en üstte gösterilir. Codex canlı ses de bu dilleri duymayı bekler.",
   "settings.voice.languages.edit": "Tercih edilen dilleri düzenle",
-  "settings.voice.languages.dialogDescription": "OpenBot bu dilleri en iyi bilen konuşma modellerini önerir.",
+  "settings.voice.languages.dialogDescription":
+    "OpenBot bu dilleri en iyi bilen konuşma modellerini önerir. Codex canlı ses de bu dilleri duymayı bekler.",
   "settings.voice.languages.search": "Dil ara",
   "settings.voice.languages.chosen": "Dilleriniz",
   "settings.voice.languages.all": "Tüm diller",

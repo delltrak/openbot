@@ -22,5 +22,5 @@ export function useRemoteChatContent(serverId: string | undefined): boolean {
     gcTime: Number.POSITIVE_INFINITY,
     queryFn: () => loadRemoteChatContent(id),
   });
-  return predates || (served && query.data?.enabled === true);
+  return predates || query.data?.enabled === true;
 }

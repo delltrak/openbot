@@ -62,6 +62,7 @@ import { EMAIL_ERROR_KEYS } from "@openbot/user-errors/email";
 import { Effect, Predicate, Result } from "effect";
 import { z } from "zod";
 import { richerHtmlText, withoutLeadingMimeHeaders } from "../mail-text";
+import type { AgentAppLinks } from "./app-links";
 import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
 
 export interface AgentEmailFailure {
@@ -373,12 +374,7 @@ export interface EmailToolContext {
   requestedByAdministrator: () => boolean;
 }
 
-export interface AgentEmailLinks {
-  serverId: string;
-  webOrigin: string;
-}
-
-function threadLink(email: AgentEmail, target: AgentEmailLinks, handle: Handle) {
+function threadLink(email: AgentEmail, target: AgentAppLinks, handle: Handle) {
   const ref = handle.refs.at(-1);
   if (!ref) return Effect.succeed(null);
   return email.messageLink({ accountId: handle.accountId, ref }).pipe(
@@ -396,7 +392,7 @@ export class AgentEmailTools {
 
   constructor(
     readonly email: () => AgentEmail | null,
-    readonly links: () => AgentEmailLinks | null = () => null,
+    readonly links: () => AgentAppLinks | null = () => null,
   ) {}
 
   readonly handle = Effect.fn("AgentEmailTools.handle")(function* (

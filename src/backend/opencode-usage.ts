@@ -50,10 +50,12 @@ export function readOpenCodeDatabase<A>(databasePath: string, read: (database: D
 }
 
 const AuthFileKey = Schema.Struct({ type: Schema.Literal("api"), key: Schema.String });
+const decodeAuthFileKey = Schema.decodeUnknownOption(AuthFileKey);
 const AuthFile = Schema.Struct({
   "opencode-go": Schema.optionalKey(Schema.Unknown),
   opencode: Schema.optionalKey(Schema.Unknown),
 });
+const decodeAuthFile = Schema.decodeUnknownOption(Schema.fromJsonString(AuthFile));
 const StoredMetadata = Schema.optionalKey(
   Schema.NullOr(
     Schema.Struct({ server: Schema.optionalKey(Schema.Unknown), orgID: Schema.optionalKey(Schema.Unknown) }),
@@ -67,6 +69,7 @@ const StoredSignIn = Schema.Struct({
   metadata: StoredMetadata,
 });
 const StoredCredential = Schema.Union([StoredKey, StoredSignIn]);
+const decodeStoredCredential = Schema.decodeUnknownOption(Schema.fromJsonString(StoredCredential));
 type StoredCredential = typeof StoredCredential.Type;
 
 interface GoUsageCredential {
@@ -106,7 +109,7 @@ const readOwnCredentials = Effect.fn("OpenCode.readOwnCredentials")(function* ()
       try: () => readFile(join(dataDirectory, "auth.json"), "utf8"),
       catch: (cause) => new OpenCodeUsageFailed({ cause }),
     }).pipe(Effect.orElseSucceed(() => "")));
-  const authFile = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.fromJsonString(AuthFile))(authText));
+  const authFile = Option.getOrUndefined(decodeAuthFile(authText));
   const goKey = (authFileApiKey(authFile, "opencode-go")?.key ?? env.OPENCODE_API_KEY)?.trim();
   const consoleFile = authFileApiKey(authFile, "opencode");
   const consoleFileKey = consoleFile?.servedByConsole ? consoleFile.key.trim() : undefined;
@@ -124,8 +127,11 @@ const readOwnCredentials = Effect.fn("OpenCode.readOwnCredentials")(function* ()
   ]);
 });
 
-const AuthFileEntries = Schema.Record(Schema.String, Schema.Unknown);
+const AuthFileEntries = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeAuthFileEntriesOption = Schema.decodeUnknownOption(AuthFileEntries);
+const decodeAuthFileEntriesSync = Schema.decodeUnknownSync(AuthFileEntries);
 const AuthFileEntry = Schema.Struct({ type: Schema.String });
+const decodeAuthFileEntry = Schema.decodeUnknownOption(AuthFileEntry);
 
 const readAuthFileProviders = Effect.fn("OpenCode.readAuthFileProviders")(function* (env: NodeJS.ProcessEnv) {
   const authText =
@@ -134,10 +140,10 @@ const readAuthFileProviders = Effect.fn("OpenCode.readAuthFileProviders")(functi
       try: () => readFileSync(join(openCodeDataDirectory(env), "auth.json"), "utf8"),
       catch: (cause) => new OpenCodeUsageFailed({ cause }),
     }).pipe(Effect.orElseSucceed(() => "")));
-  const entries = Schema.decodeUnknownOption(Schema.fromJsonString(AuthFileEntries))(authText);
+  const entries = decodeAuthFileEntriesOption(authText);
   if (Option.isNone(entries)) return [];
   return Object.entries(entries.value)
-    .filter(([, entry]) => Option.isSome(Schema.decodeUnknownOption(AuthFileEntry)(entry)))
+    .filter(([, entry]) => Option.isSome(decodeAuthFileEntry(entry)))
     .map(([provider]) => provider);
 });
 
@@ -195,10 +201,10 @@ function fileVersion(path: string): string {
 
 function authFileSignIns(path: string): string[] {
   if (!existsSync(path)) return [];
-  const entries = Schema.decodeUnknownSync(Schema.fromJsonString(AuthFileEntries))(readFileSync(path, "utf8"));
+  const entries = decodeAuthFileEntriesSync(readFileSync(path, "utf8"));
   return Object.entries(entries)
     .flatMap(([provider, entry]) =>
-      Option.match(Schema.decodeUnknownOption(AuthFileEntry)(entry), {
+      Option.match(decodeAuthFileEntry(entry), {
         onNone: () => [],
         onSome: ({ type }) => [`${provider}:${type}`],
       }),
@@ -264,6 +270,7 @@ const MEDIA_PROVIDERS_WITHOUT_CATALOG: OpenCodeMediaProviders = {
 };
 
 const CatalogMeta = Schema.fromJsonString(Schema.Struct({ digest: Schema.String }));
+const decodeCatalogMeta = Schema.decodeUnknownOption(CatalogMeta);
 const CatalogBody = Schema.Union([Schema.Array(Schema.Unknown), Schema.Record(Schema.String, Schema.Unknown)]);
 const StoredCatalog = Schema.fromJsonString(
   Schema.Struct({
@@ -272,6 +279,7 @@ const StoredCatalog = Schema.fromJsonString(
     base: Schema.optionalKey(Schema.String),
   }),
 );
+const decodeStoredCatalog = Schema.decodeUnknownOption(StoredCatalog);
 const decodeCatalogBody = Schema.decodeUnknownOption(Schema.Union([CatalogBody, Schema.fromJsonString(CatalogBody)]));
 const decodeKeyedProvider = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -325,12 +333,12 @@ function unpackedCatalog(base: string): string | null {
 
 function readCatalogMediaProviders(database: DatabaseSync, databasePath: string): OpenCodeMediaProviders {
   const newest = newestCatalogMeta(database);
-  const meta = Schema.decodeUnknownOption(CatalogMeta)(newest?.value);
+  const meta = decodeCatalogMeta(newest?.value);
   if (!newest || Option.isNone(meta)) return MEDIA_PROVIDERS_WITHOUT_CATALOG;
   const source = `${databasePath}\n${newest.key}\n${meta.value.digest}`;
   if (catalogCache?.source === source) return catalogCache.media;
   const row = database.prepare("SELECT value FROM kv WHERE key = ?").get(newest.key);
-  const catalog = Schema.decodeUnknownOption(StoredCatalog)(row?.value);
+  const catalog = decodeStoredCatalog(row?.value);
   const body = Option.flatMap(catalog, ({ base, body }) =>
     decodeCatalogBody(base === undefined ? body : unpackedCatalog(base)),
   );
@@ -372,6 +380,7 @@ const RefusedTurn = Schema.Struct({
     response: Schema.optional(Schema.Unknown),
   }),
 });
+const decodeRefusedTurn = Schema.decodeUnknownOption(Schema.fromJsonString(RefusedTurn));
 
 export const readOpenCodeRefusal = Effect.fn("OpenCode.readRefusal")(function* (
   sessionId: string,
@@ -388,7 +397,7 @@ export const readOpenCodeRefusal = Effect.fn("OpenCode.readRefusal")(function* (
       ),
     catch: (cause) => new OpenCodeUsageFailed({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
-  const refused = Schema.decodeUnknownOption(Schema.fromJsonString(RefusedTurn))(row?.data);
+  const refused = decodeRefusedTurn(row?.data);
   if (Option.isNone(refused)) return null;
   const { type, status, message, response } = refused.value.error;
   return {
@@ -411,6 +420,7 @@ function tokenSum({ input, output, reasoning, cache }: typeof StoredTokens.Type)
 }
 
 const TruncatedReply = Schema.Struct({ finish: Schema.Literal("length"), tokens: StoredTokens });
+const decodeTruncatedReply = Schema.decodeUnknownOption(Schema.fromJsonString(TruncatedReply));
 
 export const readOpenCodeTruncatedReplyTokens = Effect.fn("OpenCode.readTruncatedReplyTokens")(function* (
   sessionId: string,
@@ -429,7 +439,7 @@ export const readOpenCodeTruncatedReplyTokens = Effect.fn("OpenCode.readTruncate
       ),
     catch: (cause) => new OpenCodeUsageFailed({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
-  const reply = Schema.decodeUnknownOption(Schema.fromJsonString(TruncatedReply))(row?.data);
+  const reply = decodeTruncatedReply(row?.data);
   if (Option.isNone(reply)) return null;
   return tokenSum(reply.value.tokens);
 });
@@ -536,7 +546,7 @@ function authFileApiKey(
   integration: "opencode" | "opencode-go",
 ): AuthFileApiKey | undefined {
   const entry = file?.[integration];
-  const decoded = Schema.decodeUnknownOption(AuthFileKey)(entry);
+  const decoded = decodeAuthFileKey(entry);
   if (Option.isNone(decoded)) return undefined;
   return {
     key: decoded.value.key,
@@ -560,7 +570,7 @@ function newestStoredCredential(databasePath: string, integration: string) {
       )
       .get(integration),
   );
-  return Schema.decodeUnknownOption(Schema.fromJsonString(StoredCredential))(row?.value);
+  return decodeStoredCredential(row?.value);
 }
 
 function signInExpired(expires: number, now: number): boolean {
@@ -649,6 +659,7 @@ export const checkOpenCodeGoKey = Effect.fn("OpenCode.checkGoKey")(function* (ke
 });
 
 const UsageWindow = Schema.Struct({ percent: Schema.Finite, resetsAt: Schema.NullOr(Schema.String) });
+const decodeUsageWindow = Schema.decodeUnknownOption(UsageWindow);
 
 function openCodeGoRateLimits(value: unknown): AccountRateLimitsReadResult {
   const usage = getRecord(value, "usage");
@@ -670,7 +681,7 @@ function usageWindow(
   windowDurationMins: number,
 ): (AccountRateLimitWindowResult & { usedPercent: number }) | null {
   if (!window) return null;
-  const decoded = Schema.decodeUnknownOption(UsageWindow)({
+  const decoded = decodeUsageWindow({
     percent: window.percent,
     resetsAt: getString(window, "resetsAt"),
   });

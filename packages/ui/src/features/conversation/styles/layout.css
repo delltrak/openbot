@@ -12,7 +12,7 @@
   --conversation-column-width: clamp(1440px, 65vw, 1920px);
 }
 
-.conversation-panel > .conversation-scroll > :is(.virtual-chat-list, .conversation-live) {
+.conversation-panel > .conversation-scroll > :is(.virtual-chat-list, .conversation-live, .agent-thread-body) {
   max-width: var(--conversation-column-width);
   margin-inline: auto;
 }

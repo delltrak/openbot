@@ -72,6 +72,10 @@ export const messages = {
   "email.filter.remove": "移除 {name} 篩選",
   "email.filter.fromName": "來自 {name}",
   "email.filter.showAnyone": "顯示所有人的郵件",
+  "email.filter.anyTag": "任何標籤",
+  "email.sort.label": "排序方式",
+  "email.sort.date": "日期",
+  "email.sort.tags": "標籤",
 
   "email.senders.label": "郵件歸入 {folder} 的發件人",
   "email.senders.add": "添加發件人",
@@ -103,6 +107,7 @@ export const messages = {
   "email.thread.attachments": "附件",
   "email.attachment.save": "儲存 {name}",
   "email.thread.truncated": "此郵件太長，無法完整顯示。",
+  "email.thread.draftNotEditable": "此草稿包含格式或附件，或者太長，因此無法在此處更改。請在撰寫它的郵件應用中更改。",
   "email.thread.content": "郵件內容",
   "email.thread.showPictures": "顯示圖片",
   "email.thread.loading": "正在載入會話",

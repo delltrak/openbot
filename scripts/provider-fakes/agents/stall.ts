@@ -43,7 +43,8 @@ const loadSession = process.env.FAKE_NO_LOAD !== "1";
 const silentNew = process.env.FAKE_SILENT_NEW === "1";
 const sessionCapabilities = process.env.FAKE_RESUME === "1" ? { sessionCapabilities: { resume: {} } } : {};
 const resumeDelayMs = Number(process.env.FAKE_RESUME_DELAY_MS ?? 0);
-const listAnswer = process.env.FAKE_LIST ?? "answer";
+const NO_SESSION_ID = "00000000-0000-0000-0000-000000000000";
+const checkAnswer = process.env.FAKE_CHECK ?? "answer";
 const holdRestore = process.env.FAKE_HOLD_RESTORE;
 const resumed = new Set<string>();
 const held = new Map<string, HeldPrompt>();
@@ -123,19 +124,23 @@ function setup(sessionId: string) {
 
 function restore(request: AcpRequest, peer: AcpPeer): void {
   const sessionId = request.params.sessionId ?? "";
+  if (sessionId === NO_SESSION_ID) {
+    answerCheck(request, peer);
+    return;
+  }
   logEntry({ event: request.method, sessionId });
   if (holdRestore && existsSync(holdRestore)) return;
   if (request.method === "session/resume") resumed.add(sessionId);
   setTimeout(() => peer.reply(request, setup(sessionId)), request.method === "session/resume" ? resumeDelayMs : 0);
 }
 
-function listSessions(request: AcpRequest, peer: AcpPeer): void {
-  logEntry({ event: "session/list" });
-  if (listAnswer === "answer") peer.reply(request, {});
-  if (listAnswer === "busy") setInterval(() => peer.notify("_fake/working", {}), 100);
+function answerCheck(request: AcpRequest, peer: AcpPeer): void {
+  logEntry({ event: "check" });
+  if (checkAnswer === "answer") peer.fail(request, { code: -32603, message: "Failed to read session" });
+  if (checkAnswer === "busy") setInterval(() => peer.notify("_fake/working", {}), 100);
 }
 
-if (listAnswer === "noisy") setInterval(() => process.stderr.write("working\n"), 100);
+if (checkAnswer === "noisy") setInterval(() => process.stderr.write("working\n"), 100);
 
 serveFakeAcpAgent(
   {
@@ -157,7 +162,7 @@ serveFakeAcpAgent(
     },
     "session/load": restore,
     "session/resume": restore,
-    "session/list": listSessions,
+    "session/list": (request, peer) => peer.reply(request, {}),
     "session/set_config_option": (request, peer) =>
       peer.reply(request, { configOptions: setup(request.params.sessionId ?? "").configOptions }),
     "session/prompt": (request, peer) => {

@@ -40,6 +40,7 @@ import {
   CHANNEL_TASK_WAITS_CAPABILITY,
   CHANNEL_TASK_WAITS_V2_CAPABILITY,
   CHANNEL_TASK_WAITS_V3_CAPABILITY,
+  CHANNEL_TASK_WAITS_V4_CAPABILITY,
 } from "@openbot/contracts/team-protocol/current";
 import { SETTING_LINK_MARKERS_CAPABILITY } from "@openbot/contracts/team-protocol/setting-link-markers-v1";
 import { sourceText } from "@openbot/i18n/source";
@@ -210,6 +211,7 @@ function channelTasksAndWaits(
         capabilities.has(CHANNEL_TASK_WAITS_V2_CAPABILITY),
         taskStarts,
         capabilities.has(CHANNEL_TASK_WAITS_V3_CAPABILITY),
+        capabilities.has(CHANNEL_TASK_WAITS_V4_CAPABILITY),
       )
     : [];
   const unshownHeldStarts = hostWaits.flatMap((wait) =>
@@ -425,9 +427,11 @@ function visibleWaits(
   blockers: boolean,
   agentWorking: boolean,
   queueHolds: boolean,
+  silentServices: boolean,
 ): ChannelTaskWait[] {
   return waits.flatMap((wait): ChannelTaskWait[] => {
     if (hiddenAgentIds.has(wait.agentId)) return [];
+    if (wait.reason === "service-silent") return silentServices ? [wait] : [];
     if (wait.reason === "agent-working") return agentWorking ? [wait] : [];
     if (wait.reason === "queue-held") {
       if (queueHolds) return [wait];

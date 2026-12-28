@@ -16,22 +16,24 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { supportLog } from "@/features/support/model/support-log";
+import { queryKeys } from "@/features/workspace/model/query-keys";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { inShareSheetTurn } from "@/shared/lib/share-sheet-turn";
 import { type MobileText, useText } from "@/shared/lib/text";
 import { Play, VideoOff } from "@/shared/ui/icons";
 import { attachmentFrame, FILL, FRAME_RADIUS, MAX_FRAME_WIDTH } from "../model/attachment-frame";
+import { photoLibraryUri } from "../model/photo-library-uri";
 import { playbackTime } from "../model/playback-time";
 import { shareTypeOptions } from "../model/share-file-type";
 import {
-  knownImageDimensions,
   PhotosAccessDenied,
   rememberImageDimensions,
   showFileFailure,
+  useKnownImageDimensions,
 } from "./attachment-preview";
 import { useListSettled } from "./use-list-settled";
-import { mediaFileErrorText, useMediaDownloadedBytes, useMediaFile } from "./use-media-file";
+import { mediaFileErrorText, requestFile, useMediaDownloadedBytes, useMediaFile } from "./use-media-file";
 import { VideoDownloadRing } from "./video-download-ring";
 import { VideoViewer } from "./video-viewer";
 
@@ -209,6 +211,7 @@ export function VideoFileViewer({
 }) {
   const text = useText();
   const { t } = text;
+  const cachedDimensions = useKnownImageDimensions(attachment.id);
   const [busy, setBusy] = useState(false);
 
   async function share() {
@@ -224,7 +227,7 @@ export function VideoFileViewer({
         const MediaLibrary = await import("expo-media-library").catch(() => null);
         if (!MediaLibrary) throw new Error(t("mobile.chat.attachment.photosNeedUpdate"));
         if (!(await MediaLibrary.requestPermissionsAsync(true, ["video"])).granted) throw new PhotosAccessDenied();
-        await MediaLibrary.Asset.create(uri);
+        await MediaLibrary.Asset.create(photoLibraryUri(uri));
       },
       t("mobile.chat.video.saveFailed"),
       text,
@@ -237,7 +240,7 @@ export function VideoFileViewer({
     <VideoViewer
       uri={uri}
       name={attachment.name}
-      size={poster?.thumbnail ?? knownImageDimensions(attachment.id)}
+      size={poster?.thumbnail ?? cachedDimensions}
       poster={poster?.thumbnail ?? null}
       origin={origin}
       originRadius={originRadius}
@@ -281,7 +284,8 @@ export function ChatVideoAttachment({
     if (posterWidth && posterHeight)
       rememberImageDimensions(attachment.id, { width: posterWidth, height: posterHeight });
   }, [attachment.id, posterWidth, posterHeight]);
-  const frame = attachmentFrame(poster?.thumbnail ?? knownImageDimensions(attachment.id), maxWidth, unknownRatio);
+  const cachedDimensions = useKnownImageDimensions(attachment.id);
+  const frame = attachmentFrame(poster?.thumbnail ?? cachedDimensions, maxWidth, unknownRatio);
   const failed = Boolean(query.error);
   const reducedMotion = useReducedMotion();
   const live = useMediaDownloadedBytes(serverId, attachment.id);
@@ -405,7 +409,11 @@ export function ChatVideoAttachment({
         </Pressable>
       </Animated.View>
       {failed ? (
-        <Button variant="ghost" size="sm" onPress={() => void query.refetch()}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onPress={() => void requestFile(queryKeys.chatMediaFile(serverId, attachment.id), query.refetch)}
+        >
           <Button.Label>{t("mobile.chat.video.retry")}</Button.Label>
         </Button>
       ) : null}

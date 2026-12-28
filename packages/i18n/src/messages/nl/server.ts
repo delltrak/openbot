@@ -30,6 +30,17 @@ export const messages = {
   "server.connection.loadingHint": "Je kunt een andere server kiezen terwijl deze laadt.",
   "server.connection.cachedHint":
     "Geladen inhoud en concepten blijven bewaard. Serveracties gaan verder zodra de verbinding terug is.",
+  "server.connection.waitingMessages": {
+    one: "{count} bericht wordt verstuurd als {name} terug is.",
+    other: "{count} berichten worden verstuurd als {name} terug is.",
+  },
+  "server.connection.editWaiting": "Naar concepten",
+  "server.connection.offlineReason":
+    "De computer slaapt waarschijnlijk of staat uit, of OpenBot is daar gesloten. OpenBot maakt automatisch weer verbinding als hij terug is.",
+  "server.connection.offlineOwnerStep":
+    "Is het een Mac of Windows-computer? Zet dan ‘{setting}’ aan in de OpenBot-instellingen daarvan. Controleer ook of ‘{publish}’ aanstaat.",
+  "server.connection.offlineMemberStep": "Blijft hij offline? Vraag de eigenaar om hem te starten.",
+  "server.connection.lastOnline": "Laatst online: {time}",
   "server.connection.computerOffline":
     "{name} is offline. Controleer of de computer aan staat, OpenBot open is en Publiceer deze server aan staat in Serverinstellingen > Leden.",
   "server.connection.conversationFailed": "Het gesprek kon niet laden. Probeer het opnieuw.",
@@ -891,6 +902,15 @@ export const messages = {
   "server.update.reason.temporarySpace": "vrije ruimte voor tijdelijke bestanden op de server",
   "server.update.reason.initialization": "het starten van OpenBot",
   "server.update.reason.openQuestion": "een antwoord op de vraag van een agent",
+  "server.update.reason.computerInUse": "een pauze van jou achter de computer",
+  "server.update.reason.unsavedWork": "niet-opgeslagen tekst of bestanden",
+  "server.update.reason.openWindow": "een open OpenBot-venster",
+  "server.update.reason.openTerminal": "een open terminal",
+  "server.update.reason.voiceCall": "een spraakoproep of opname",
+  "server.update.reason.battery": "de voedingsadapter",
+  "server.update.reason.routineDue": "een routine die zo begint",
+  "server.update.reason.releaseCheck": "een controle van de release",
+  "server.update.reason.clientUse": "iemand die deze server gebruikt",
   "server.update.reason.other": "ander werk",
   "server.restartNotice.waitingTitle": "{name} herstart om een update te installeren",
   "server.restartNotice.waitingVersionTitle": "{name} herstart om OpenBot {version} te installeren",

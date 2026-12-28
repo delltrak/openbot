@@ -570,6 +570,7 @@ export function webWorkflowHost(options: WebWorkflowHostOptions): WorkflowHost {
     },
     githubConnector: options.githubConnector,
     remote: () => true,
+    inBrowser: () => true,
     openUrl: openWebLink,
   };
 }

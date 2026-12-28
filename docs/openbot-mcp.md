@@ -104,7 +104,18 @@ When one account owns two or more servers, the owner or an admin of those server
   apps do. Both servers must have this update, and the server must be published to the account.
 - Admin access alone is not sufficient: one account must own both servers. OpenBot checks this before it
   saves a link. The panel shows which saved links fail the check. You can always turn them off.
-- A sleeping hosted server links when it is online again. Open the panel again to finish the link.
+- When a server was removed from the account, it cannot link until you publish it again. The panel names that
+  server. On its computer, open **Server settings → Members** and turn on **Publish this server**.
+- When the app cannot read one of the servers, the row says which server has the link and which server
+  cannot be checked now. The link can still work: the app and the link use different connections. In the
+  desktop and phone apps, the row changes when the app can read that server again. The web client can
+  read only the server that is open, so it shows this text for each saved link. It cannot change the
+  other server: use the desktop or phone app to link or unlink both.
+- With 3 or 4 servers, the panel shows a row for each pair. A pair has no row while the app can read
+  neither of its two servers.
+- When a server is offline while you turn on the switch, only the other server saves the link. When it is
+  online again and the row shows **Not linked**, turn on the switch again.
+- In `list_mcp_servers`, the field `serverLink` tells agents that an entry is a linked server.
 - Turn off the switch to unlink. Calls stop at once on each server that is online.
 - When a tool call fails, the error says if the call did not run or if its answer did not arrive. In the
   second case, check the result before you repeat the call, and use the same `requestId`.

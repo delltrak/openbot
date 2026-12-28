@@ -867,6 +867,49 @@ try {
     assert.equal(taskOf(own)?.model?.model, SMALL);
   });
 
+  await check(
+    "off macOS, a refused Workspace only names the levels that the agent has, and changes nothing",
+    async () => {
+      const { id } = await runCauseEffect(
+        service.createAgentProfile({ name: "Guard", description: "Stays idle.", avatarSeed: "guard", avatarHue: null }),
+      );
+      const routineId = service.createRoutine({
+        agentId: id,
+        name: "GUARD",
+        instruction: "Check for changes.",
+        active: true,
+        timezone: "UTC",
+        schedule: { kind: "daily", time: "03:00" },
+      }).id;
+      const guard = () => store.list().find((candidate) => candidate.id === id);
+      const blocked = { provider: "opencode", model: "opencode/big-pickle", reasoningEffort: "medium" } as const;
+      const codexHigh = { provider: "codex", model: BIG, reasoningEffort: "high" } as const;
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      assert.ok(platform);
+      Object.defineProperty(process, "platform", { ...platform, value: "linux" });
+      try {
+        for (const { current, choice } of [
+          { current: opusMedium, choice: "Choose Full access in" },
+          { current: codexHigh, choice: "Choose Ask first or Full access in" },
+        ]) {
+          const refusal = (error: Error) => error.message.includes(choice);
+          await runCauseEffect(service.updateAgent({ agentId: id, ...current, access: "workspace" }));
+          await assert.rejects(runCauseEffect(service.updateAgent({ agentId: id, provider: "opencode" })), refusal);
+          assert.throws(() => service.setRoutineModel({ agentId: id, routineId, model: blocked }), refusal);
+          assert.deepEqual([guard()?.provider, guard()?.access], [current.provider, "workspace"]);
+          assert.deepEqual(service.listRoutineModels({ agentId: id }), []);
+          await runCauseEffect(service.updateAgent({ agentId: id, access: "full" }));
+          await runCauseEffect(store.updateAgent({ agentId: id, pendingRuntime: blocked }));
+          await assert.rejects(runCauseEffect(service.updateAgent({ agentId: id, access: "workspace" })), refusal);
+          assert.equal(guard()?.access, "full");
+          await runCauseEffect(store.updateAgent({ agentId: id, pendingRuntime: null }));
+        }
+      } finally {
+        Object.defineProperty(process, "platform", platform);
+      }
+    },
+  );
+
   await check("the models stay after a restart, and a routine's model goes with its routine", async () => {
     await runCauseEffect(service.stop());
     database.close();

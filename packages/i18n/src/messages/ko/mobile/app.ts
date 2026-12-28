@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "정보",
   "mobile.app.route.support": "지원",
   "mobile.app.route.supportLog": "지원 로그",
-  "mobile.app.route.hiddenChats": "숨긴 채팅",
   "mobile.app.route.share": "공유",
   "mobile.app.route.deletedChannels": "삭제된 채널",
   "mobile.app.route.cropPhoto": "이동 및 확대/축소",

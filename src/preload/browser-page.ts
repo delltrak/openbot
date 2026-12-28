@@ -9,7 +9,12 @@ interface OpenFilePickerOptions {
 
 type PasskeyAnswer<Options> = (target: typeof globalThis, options: Options | undefined) => Promise<never> | null;
 
-function matchChromePageValues(hostArch: string, promptRefusedMarker: string): void {
+function matchChromePageValues(
+  hostArch: string,
+  chromeVersion: string,
+  systemVersion: string,
+  promptRefusedMarker: string,
+): void {
   const nativesRequest = "matchChromePageValues:natives";
   const onWindows = navigator.userAgent.includes("Windows");
   const onMac = navigator.userAgent.includes("Macintosh");
@@ -44,6 +49,95 @@ function matchChromePageValues(hostArch: string, promptRefusedMarker: string): v
     return shared ?? new WeakMap<object, string>();
   };
   const natives = sharedNatives();
+
+  const browserBrands = (full: boolean): { brand: string; version: string }[] => {
+    const majorVersion = Number.parseInt(chromeVersion, 10);
+    const greaseCharacters = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"] as const;
+    const greaseVersions = ["8", "99", "24"] as const;
+    const greaseVersion = greaseVersions[majorVersion % greaseVersions.length] ?? "8";
+    const greaseCharacter = greaseCharacters[majorVersion % greaseCharacters.length] ?? " ";
+    const nextGreaseCharacter = greaseCharacters[(majorVersion + 1) % greaseCharacters.length] ?? "(";
+    const grease = {
+      brand: `Not${greaseCharacter}A${nextGreaseCharacter}Brand`,
+      version: full ? `${greaseVersion}.0.0.0` : greaseVersion,
+    };
+    const chromium = { brand: "Chromium", version: full ? chromeVersion : `${majorVersion}` };
+    return majorVersion % 2 === 0 ? [grease, chromium] : [chromium, grease];
+  };
+
+  const installUserAgentData = (target: typeof globalThis): void => {
+    const prototype = target.Navigator.prototype;
+    if ("userAgentData" in prototype) return;
+    if (!target.isSecureContext) return;
+    const platform = onMac ? "macOS" : onWindows ? "Windows" : "Linux";
+    const numbers = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/u.exec(systemVersion);
+    const platformVersion =
+      onLinux || onWindows || !numbers ? "" : `${numbers[1]}.${numbers[2] ?? 0}.${numbers[3] ?? 0}`;
+    const highEntropy = {
+      architecture: hostArch === "arm64" ? "arm" : hostArch === "x64" ? "x86" : "",
+      bitness: hostArch === "arm64" || hostArch === "x64" ? "64" : "",
+      model: "",
+      platformVersion,
+      uaFullVersion: chromeVersion,
+      fullVersionList: browserBrands(true),
+      wow64: false,
+      formFactors: ["Desktop"],
+    };
+    type UserAgentDataValues = {
+      brands: { brand: string; version: string }[];
+      mobile: boolean;
+      platform: string;
+      architecture?: string;
+      bitness?: string;
+      model?: string;
+      platformVersion?: string;
+      uaFullVersion?: string;
+      fullVersionList?: { brand: string; version: string }[];
+      wow64?: boolean;
+      formFactors?: string[];
+    };
+    const lowEntropy = (): UserAgentDataValues => ({ brands: browserBrands(false), mobile: false, platform });
+    const getHighEntropyValues = nativeProxy(
+      target,
+      (hints: string[] = []) => {
+        const values = lowEntropy();
+        for (const hint of hints) {
+          if (hint === "architecture") values.architecture = highEntropy.architecture;
+          if (hint === "bitness") values.bitness = highEntropy.bitness;
+          if (hint === "model") values.model = highEntropy.model;
+          if (hint === "platformVersion") values.platformVersion = highEntropy.platformVersion;
+          if (hint === "uaFullVersion") values.uaFullVersion = highEntropy.uaFullVersion;
+          if (hint === "fullVersionList") values.fullVersionList = highEntropy.fullVersionList;
+          if (hint === "wow64") values.wow64 = highEntropy.wow64;
+          if (hint === "formFactors") values.formFactors = highEntropy.formFactors;
+        }
+        return target.Promise.resolve(values);
+      },
+      (method, self: unknown, args: [string[]?]) => method.apply(self, args),
+    );
+    const toJSON = nativeProxy(target, lowEntropy, (method, self: unknown) => method.call(self));
+    natives.set(getHighEntropyValues, "getHighEntropyValues");
+    natives.set(toJSON, "toJSON");
+    const userAgentDataPrototype = {};
+    Object.defineProperties(userAgentDataPrototype, {
+      getHighEntropyValues: { value: getHighEntropyValues, configurable: true },
+      toJSON: { value: toJSON, configurable: true },
+      [Symbol.toStringTag]: { value: "NavigatorUAData" },
+    });
+    const userAgentData = Object.create(userAgentDataPrototype);
+    Object.defineProperties(userAgentData, {
+      brands: { value: browserBrands(false), enumerable: true },
+      mobile: { value: false, enumerable: true },
+      platform: { value: platform, enumerable: true },
+    });
+    const getter = nativeProxy(
+      target,
+      () => userAgentData,
+      (method, self: unknown) => method.call(self),
+    );
+    natives.set(getter, "get userAgentData");
+    Object.defineProperty(prototype, "userAgentData", { configurable: true, enumerable: true, get: getter });
+  };
 
   const removeTrapFrame = (error: unknown): void => {
     try {
@@ -468,6 +562,7 @@ function matchChromePageValues(hostArch: string, promptRefusedMarker: string): v
   };
 
   const install = (target: typeof globalThis): void => {
+    installUserAgentData(target);
     const existing = "chrome" in target && typeof target.chrome === "object" ? target.chrome : null;
     if (existing && "loadTimes" in existing && typeof existing.loadTimes === "function") return;
 
@@ -544,4 +639,12 @@ function matchChromePageValues(hostArch: string, promptRefusedMarker: string): v
   install(globalThis);
 }
 
-contextBridge.executeInMainWorld({ func: matchChromePageValues, args: [process.arch, PAGE_PROMPT_REFUSED_MARKER] });
+contextBridge.executeInMainWorld({
+  func: matchChromePageValues,
+  args: [
+    process.arch,
+    process.versions?.chrome ?? "0.0.0.0",
+    typeof process.getSystemVersion === "function" ? process.getSystemVersion() : "",
+    PAGE_PROMPT_REFUSED_MARKER,
+  ],
+});

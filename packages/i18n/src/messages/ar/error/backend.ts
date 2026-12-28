@@ -198,6 +198,8 @@ export const messages = {
   "error.backend.routineRunGone": "تشغيل المهمة الدورية هذا لم يعد موجودًا.",
   "error.backend.routineProviderFailures":
     "فشلت طلبات المزوّد في آخر ثلاث عمليات تشغيل مجدولة للروتين «{name}». لا يزال الجدول نشطًا. تحقق من سجل التشغيل ونموذج الوكيل.",
+  "error.backend.routineProviderFailuresSlowed":
+    "فشلت طلبات المزوّد في آخر ثلاث عمليات تشغيل مجدولة للروتين «{name}». يشغّلها OpenBot بوتيرة أقل حتى ينجح أحد عمليات التشغيل. تحقق من سجل التشغيل ونموذج الوكيل.",
   "error.backend.routineRunFailedNoReason":
     "توقف التشغيل بسبب خطأ، لكن لم يصل معه أي سبب. افتح التشغيل لترى ما فعله الوكيل.",
   "error.backend.routineRunNotStarted": "تعذّر على OpenBot فتح مجلد الوكيل، لذلك لم يبدأ هذا التشغيل.",
@@ -308,6 +310,10 @@ export const messages = {
   "error.backend.agentWaitLimit":
     "لدى هذا الوكيل بالفعل {count} انتظارات مفتوحة. أغلق انتظارًا باستخدام openbot.close_wait قبل فتح انتظار آخر.",
   "error.backend.agentWaitGone": "هذا الانتظار غير مفتوح. أغلقه الوكيل، أو ألغاه شخص ما.",
+  "error.backend.agentWaitOtherAgent":
+    "هذا الانتظار مفتوح، لكنه يخص وكيلًا آخر. لإغلاقه، استدعِ openbot.close_wait مرة أخرى مع agentId {agentId}.",
+  "error.backend.agentWaitUnknown":
+    "لا يوجد انتظار مفتوح بهذا المعرّف. أُغلق الانتظار بالفعل، أو أن المعرّف غير صحيح. تعرض النتيجة الانتظارات المفتوحة.",
   "error.backend.agentWaitNoRequest": "يحتاج الانتظار إلى رسالة للمتابعة. لا توجد رسالة في هذا الدور.",
   "error.backend.agentWaitOwnChatOnly":
     "افتح انتظارًا في دردشتك أو في سلسلة جانبية. لا يمكن لمحادثة قناة أو مراسلة أن تنتظر.",
@@ -346,6 +352,12 @@ export const messages = {
   "error.backend.googleSignInNeedsAccount":
     "سجّل الدخول إلى حساب OpenBot أولًا. يحتاج OpenBot إليه لإكمال تسجيل الدخول إلى Google.",
   "error.backend.googleSignInUnavailable": "تعذّر على OpenBot إكمال تسجيل الدخول إلى Google. حاول مرة أخرى لاحقًا.",
+  "error.backend.googleSignInHostRemoved":
+    "أُزيل OpenBot هذا من حسابك، لذا لا يمكنه إكمال تسجيل الدخول إلى Google. أعد توصيله للمتابعة.",
+  "error.backend.googleSignInOtherAccount":
+    "ينتمي OpenBot هذا إلى حساب OpenBot آخر. سجّل الدخول بذلك الحساب لتوصيل تطبيقات Google.",
+  "error.backend.googleSignInServerDeleted":
+    "حُذف الخادم المحلي على هذا الكمبيوتر، لذا لا يمكنه إكمال تسجيل الدخول إلى Google. استعد الخادم للمتابعة.",
   "error.backend.googleMcpDailyLimit": "بلغ {service} الحد اليومي في OpenBot لحساب Google هذا. سيعمل مرة أخرى غدًا.",
   "error.backend.googleMcpLimited": "حدّت Google من استخدام {service} مؤقتًا. حاول مرة أخرى لاحقًا.",
   "error.backend.googleAppsLimitReached":
@@ -418,6 +430,8 @@ export const messages = {
     "لا يمكن لـ {provider} استخدام خادم MCP ‏{name} لأنه لا يقبل اسم الأداة {tool}. لا يزال بإمكان المزوّدين الآخرين استخدام {name}.",
   "error.backend.mcpServerToolSchemaUnsupported":
     "لا يمكن لـ {provider} استخدام خادم MCP {name}، لأن أداته {tool} لها تنسيق إدخال لا يدعمه {provider}. يعمل وكلاء {provider} بدون {name}. ولا يزال بإمكان الوكلاء مع مزوّدين آخرين استخدامه.",
+  "error.backend.mcpServerToolsLeftOut":
+    "لا يقبل {provider} هذه الأدوات من خادم MCP {name}: {tools}. تعمل الأدوات الأخرى في {name}. ويمكن للوكلاء مع مزوّدين آخرين استخدام جميع أدواته.",
   "error.backend.mcpServerToolCheckPending":
     "لا يستخدم وكلاء {provider} خادم MCP {name} في هذه الدردشة، لأن {name} لم يرسل قائمة أدواته في الوقت المحدد. يمكن لدردشة لاحقة استخدام {name} بعد أن يتحقق OpenBot من أدواته.",
   "error.backend.mcpServerStartAbandoned":
@@ -443,6 +457,8 @@ export const messages = {
     "تعذّر على {provider} تشغيل خادم MCP {name}، لأن الخادم غير متاح الآن. انتظر بضع دقائق، ثم ابدأ محادثة جديدة للمحاولة مرة أخرى.",
   "error.backend.mcpServerUnreachableInProvider":
     "تعذّر على {provider} الوصول إلى خادم MCP {name}. افتح {name} في المتجر، التطبيقات، وتأكد من أن عنوانه صحيح وأن الخادم يعمل. ثم ابدأ محادثة جديدة للمحاولة مرة أخرى.",
+  "error.backend.mcpServerNoToolListInProvider":
+    "وصل {provider} إلى خادم MCP {name}، لكنه لم يحصل على قائمة أدوات يمكنه استخدامها. تأكد من أن التطبيق الذي يشغّل الخادم مفتوح وجاهز ومحدّث. انتظر دقيقة، ثم أرسل رسالة جديدة.",
   "error.backend.mcpServerProgramNotFoundForProvider":
     "تعذّر على {provider} تشغيل خادم MCP {name}، لأن OpenBot لم يجد برنامجه. ابدأ دردشة جديدة للمحاولة مرة أخرى. إذا لم يبدأ بعد ذلك، افتح {name} في المتجر، التطبيقات، واختر تعديل، ثم تحقّق من أمره.",
   "error.backend.mcpServerNameConflictForProvider":
@@ -478,6 +494,8 @@ export const messages = {
     "يطلب هذا الخادم فحص متصفح يضع ملف تعريف ارتباط (cookie). لا يمكن لـ OpenBot الاحتفاظ بهذا الملف، لذلك لا يمكنه الاتصال. اطلب من مالك الخادم إزالة هذا الفحص لهذا العنوان، أو استخدم عنوانًا آخر.",
   "error.backend.mcpServerIncompatible":
     "أجاب شيء ما على هذا العنوان، لكن ليس كخادم MCP عبر Streamable HTTP. تحقق من URL، وحدّث التطبيق الذي يشغّل الخادم.",
+  "error.backend.mcpServerNoToolList":
+    "أجاب الخادم، لكنه لم يقدّم قائمة أدوات يمكن لـ OpenBot استخدامها. تأكد من أن التطبيق الذي يشغّل الخادم مفتوح وجاهز ومحدّث، ثم أعد الاختبار.",
   "error.backend.mcpServerKeyNotAccepted": "لم يقبل الخادم مفتاح API. تحقق من المفتاح، ثم حاول مرة أخرى.",
   "error.backend.mcpRemoteBridge":
     "{reason} يشغّل هذا الأمر جسر mcp-remote. اختر Streamable HTTP مع URL {url} بدلًا من ذلك، وسيسجّل OpenBot دخولك.",
@@ -604,8 +622,12 @@ export const messages = {
     "بقيت هذه الصفحة مفتوحة لأن فيها تغييرات غير محفوظة. احفظها، أو أغلق علامة التبويب لتجاهلها.",
   "error.backend.browserLowMemory":
     "ذاكرة هذا الخادم منخفضة، لذا لا يمكن للمتصفح فتح علامة تبويب أخرى. أغلق علامة تبويب، أو انتظر حتى ينتهي الوكلاء الآخرون.",
+  "error.backend.browserLowMemoryComputer":
+    "ذاكرة هذا الحاسوب منخفضة، لذا لا يمكن للمتصفح فتح علامة تبويب أخرى. أغلق علامة تبويب، أو انتظر حتى ينتهي الوكلاء الآخرون.",
   "error.backend.browserNoMemory":
     "ذاكرة هذا الخادم شبه ممتلئة، لذا لا يمكن للمتصفح فتح علامة تبويب الآن. انتظر حتى ينتهي الوكلاء الآخرون، ثم حاول مرة أخرى.",
+  "error.backend.browserNoMemoryComputer":
+    "ذاكرة هذا الحاسوب شبه ممتلئة، لذا لا يمكن للمتصفح فتح علامة تبويب الآن. انتظر حتى ينتهي الوكلاء الآخرون، ثم حاول مرة أخرى.",
   "error.backend.browserProcessLimit":
     "تعذّر على المتصفح تشغيل هذه الصفحة، والسبب على الأرجح أن هذا الخادم بلغ حده الأقصى البالغ {limit} من العمليات وسلاسل التنفيذ. اطلب من مالك الخادم رفع هذا الحد، مثل حد العمليات في الحاوية الخاصة به، ثم أعد تشغيل OpenBot. {detail}",
   "error.backend.browserOpenFailed": "تعذّر فتح {url}: {reason}",
@@ -623,6 +645,7 @@ export const messages = {
   "error.backend.authDigitsRange": "تتطلب رموز المصادقة من 4 إلى 12 رقمًا.",
   "error.backend.authExpired": "انتهت صلاحية طلب المصادقة.",
   "error.backend.authDigitsRequired": "أدخل العدد المطلوب من الأرقام.",
+  "error.backend.authCodeRequired": "أدخل الرمز كاملًا.",
   "error.backend.browserViewProtected": "عرض المتصفح محمي أثناء المصادقة.",
   "error.backend.browserPreviewPageChanged": "تغيّرت صفحة المتصفح أثناء المعاينة. حاول مرة أخرى.",
   "error.backend.browserInputProtected": "إدخال المتصفح محمي أثناء المصادقة.",

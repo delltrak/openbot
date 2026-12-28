@@ -3,7 +3,6 @@ import { stat } from "node:fs/promises";
 import type {
   BrowserActionHistoryEntry,
   BrowserDiagnosticEntry,
-  BrowserEnvironment,
   BrowserFocus,
   BrowserJsonValue,
   BrowserLocation,
@@ -18,7 +17,7 @@ import {
 } from "@openbot/contracts/team-protocol/browser-view-v1";
 import { sourceText } from "@openbot/i18n/source";
 import { redactText } from "@openbot/logging";
-import { Deferred, Effect, Exit, Fiber, Option, Result, Scope, Semaphore } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Result, Schedule, Scope, Semaphore } from "effect";
 import { type NativeImage, nativeImage, type WebContents } from "electron";
 import { type CaptchaArea, findCaptchaArea, sameCaptchaArea } from "./browser-captcha-area";
 import {
@@ -102,6 +101,13 @@ import {
   stringValue,
 } from "./browser-cdp-values";
 import { type DetectedChallenge, detectChallenge } from "./browser-challenge";
+import {
+  type ChoiceOption,
+  formatIsoDate,
+  rankChoices,
+  rankDatePartChoices,
+  readBackMatches,
+} from "./browser-choice-match";
 import { CODE_FIELD_WORDS_SCRIPT } from "./browser-code-field-words";
 import {
   BrowserInputHold,
@@ -110,6 +116,7 @@ import {
   browserFailure,
   browserSync,
   keptValueFailure,
+  SUBMIT_BUTTON_NOT_READY,
   secureInputFailure,
 } from "./browser-effects";
 import {
@@ -147,6 +154,7 @@ import {
   waitForSettle,
 } from "./browser-settle";
 import { elementBody } from "./browser-snapshot-delivery";
+import type { BrowserTabEnvironment } from "./browser-state";
 import { CLICK_READ_TIMEOUT_MS, readClickTarget } from "./browser-user-click";
 import { BROWSER_VALUE_TOO_LARGE } from "./model-text-limit";
 import type { VaultCardSecret } from "./vault-items";
@@ -154,6 +162,17 @@ import type { VaultCardSecret } from "./vault-items";
 export const SNAPSHOT_NAVIGATED_MESSAGE = "Page navigated during the browser snapshot. Take a fresh snapshot.";
 
 const ACTION_TIMEOUT_MS = 10_000;
+export const SECURE_ENTRY_TIMEOUT_MS = 10_000;
+export const SUBMIT_BUTTON_WAIT_MS = 7_000;
+const SUBMIT_BUTTON_MIN_WAIT_MS = 2_000;
+const SUBMIT_CLICK_RESERVE_MS = 1_000;
+
+function submitButtonWaitMs(entryElapsedMs: number, entersCode: boolean): number {
+  if (entersCode) return SUBMIT_BUTTON_MIN_WAIT_MS;
+  const remaining = SECURE_ENTRY_TIMEOUT_MS - SUBMIT_CLICK_RESERVE_MS - entryElapsedMs;
+  return Math.max(SUBMIT_BUTTON_MIN_WAIT_MS, Math.min(SUBMIT_BUTTON_WAIT_MS, remaining));
+}
+
 const UNSAVED_CHANGES_ADVICE =
   "Do not repeat it. Save the changes on the page, or open the address in a new tab. close_tab closes the page with no question and loses text that was not saved: if the user typed it, ask the user first.";
 export const LEAVE_REFUSED_NOTE = `The page warns about unsaved changes, so it stayed open: the link, download or form that this action started did not open. ${UNSAVED_CHANGES_ADVICE}`;
@@ -201,6 +220,9 @@ const CHOOSER_ARM_WAIT_MS = 250;
 const CHOOSER_CLOSED_ERROR = "The page no longer waits for files.";
 const DROP_FRAME_WAIT_MS = 1_500;
 const SCALE_PROBE_SIZE = 100;
+const UNDRAWN_VIEW_ERROR = "UnknownVizError";
+const UNDRAWN_VIEW_RETRY_MS = 50;
+const UNDRAWN_VIEW_WAIT_MS = 3_000;
 const NEXT_FRAME_SCRIPT =
   "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 0))))";
 const NEXT_FRAME_WAIT_MS = 500;
@@ -282,7 +304,7 @@ interface PersonFileChooser {
 export interface SnapshotContext {
   tabId: string;
   revision: number;
-  environment: BrowserEnvironment;
+  environment: BrowserTabEnvironment;
   diagnostics: BrowserDiagnosticEntry[];
   actions: BrowserActionHistoryEntry[];
   deadline: number;
@@ -656,6 +678,17 @@ function opensFileChooser(input: BrowserViewportInput): boolean {
   return input.type === "pointer" && (input.action === "down" || input.action === "up");
 }
 
+const retryUndrawnView = <A>(capture: Effect.Effect<A, BrowserOperationError>) =>
+  Effect.suspend(() => {
+    const drawnBy = Date.now() + UNDRAWN_VIEW_WAIT_MS;
+    return capture.pipe(
+      Effect.retry({
+        schedule: Schedule.spaced(UNDRAWN_VIEW_RETRY_MS),
+        while: ({ cause }) => cause instanceof Error && cause.message === UNDRAWN_VIEW_ERROR && Date.now() < drawnBy,
+      }),
+    );
+  });
+
 export class BrowserCdpEngine {
   readonly #contents: WebContents;
   #viewButton: "left" | "middle" | "right" | null = null;
@@ -664,7 +697,7 @@ export class BrowserCdpEngine {
   #targets = new Map<string, TargetRecord>();
   #lastSnapshot: BrowserSnapshot | null = null;
   #referenceFloor = 0;
-  #environment: BrowserEnvironment | null = null;
+  #environment: BrowserTabEnvironment | null = null;
   #location: BrowserLocation | null = null;
   #locationApplied = false;
   readonly #viewViewports: Array<{ width: number; height: number }> = [];
@@ -673,6 +706,8 @@ export class BrowserCdpEngine {
   readonly #screencastViews = new Set<ScreencastView>();
   readonly #screencastChange = Semaphore.makeUnsafe(1);
   #screencastLimits: ScreencastLimits | undefined;
+  #nextScreencastAckAt = 0;
+  readonly #screencastAckTimers = new Set<ReturnType<typeof setTimeout>>();
   #sentScale = 1;
   #sentScaleDrawn = true;
   #navigationGeneration = 0;
@@ -704,10 +739,15 @@ export class BrowserCdpEngine {
       enter: (
         values: readonly string[],
         vault: boolean,
+        entersCode: boolean,
         onValuesTyped: () => void,
       ) => Effect.Effect<void, BrowserOperationError>;
-      clear: (secrets: readonly string[], keepPassword: boolean) => Effect.Effect<boolean, BrowserOperationError>;
-      hide: (secret: string, shown: boolean) => void;
+      clear: (
+        secrets: readonly string[],
+        keepPassword: boolean,
+        anyCase: boolean,
+      ) => Effect.Effect<boolean, BrowserOperationError>;
+      hide: (secret: string, shown: boolean, anyCase: boolean) => void;
       fieldsGone: () => Effect.Effect<boolean, BrowserOperationError>;
       kinds: Array<{ password: boolean; oneTimeCode: boolean }>;
       newPassword: boolean;
@@ -921,8 +961,9 @@ export class BrowserCdpEngine {
         node.sessionId,
         node.contextId,
       );
-    const enter = (values: readonly string[], vault: boolean, onValuesTyped: () => void) =>
-      this.#leaseEffect((send) =>
+    const enter = (values: readonly string[], vault: boolean, entersCode: boolean, onValuesTyped: () => void) => {
+      const startedAt = Date.now();
+      return this.#leaseEffect((send) =>
         Effect.gen({ self: this }, function* () {
           if (generation !== this.#documentGeneration)
             return yield* browserFailure(new Error("Authentication page changed."));
@@ -1042,7 +1083,7 @@ export class BrowserCdpEngine {
             yield* this.#callOnNode(
               send,
               button.backendNodeId,
-              `function(origin, expected) {
+              `function(origin, expected, waitMs) {
                 return new Promise((resolve, reject) => {
                   const finish = (error) => { observer.disconnect(); clearTimeout(timer); error ? reject(new Error(error)) : resolve(); };
                   const check = () => {
@@ -1050,13 +1091,13 @@ export class BrowserCdpEngine {
                     if (!this.disabled && this.getAttribute('aria-disabled') !== 'true') finish();
                   };
                   const observer = new MutationObserver(check);
-                  const timer = setTimeout(() => finish('Authentication submit button is not ready.'), 2000);
+                  const timer = setTimeout(() => finish(${JSON.stringify(SUBMIT_BUTTON_NOT_READY)}), waitMs);
                   observer.observe(this, { attributes: true });
                   observer.observe(this.getRootNode(), { childList: true, subtree: true });
                   check();
                 });
               }`,
-              [nodes.origin, nodes.fingerprints.at(-1)],
+              [nodes.origin, nodes.fingerprints.at(-1), submitButtonWaitMs(Date.now() - startedAt, entersCode)],
               button.sessionId,
               button.contextId,
             );
@@ -1093,11 +1134,12 @@ export class BrowserCdpEngine {
           );
         }),
       );
+    };
     const keptPasswordNodes = () => [
       ...nodes.inputs.filter((_, index) => nodes.typedPasswords[index] && !nodes.kinds[index]?.oneTimeCode),
       ...(nodes.companion ? [nodes.companion] : []),
     ];
-    const clear = (secrets: readonly string[], keepPassword: boolean) =>
+    const clear = (secrets: readonly string[], keepPassword: boolean, anyCase: boolean) =>
       this.#leaseEffect((send) =>
         Effect.gen({ self: this }, function* () {
           const kept = keepPassword ? keptPasswordNodes() : [];
@@ -1124,7 +1166,7 @@ export class BrowserCdpEngine {
                 {
                   executionContextId,
                   functionDeclaration: SECRET_SCAN_FUNCTION,
-                  arguments: [{ value: secret }, { value: index === 0 && kept.length > 0 }],
+                  arguments: [{ value: secret }, { value: index === 0 && kept.length > 0 }, { value: anyCase }],
                   returnByValue: true,
                 },
                 sessionId,
@@ -1134,7 +1176,8 @@ export class BrowserCdpEngine {
           return true;
         }),
       ).pipe(Effect.catch(() => Effect.succeed(false)));
-    const hide = (secret: string, shown: boolean) => this.#cardScrub.addDocumentSecret(secret, shown);
+    const hide = (secret: string, shown: boolean, anyCase: boolean) =>
+      this.#cardScrub.addDocumentSecret(secret, shown, anyCase);
     const fieldsGone = () =>
       this.#leaseEffect((send) =>
         Effect.gen({ self: this }, function* () {
@@ -1757,7 +1800,7 @@ export class BrowserCdpEngine {
           );
           if (yield* pickerValueEntered(outcome)) return yield* submit;
         }
-        const useEndKey = yield* this.#callOnNode(
+        const entry = yield* this.#callOnNode(
           send,
           resolved.backendNodeId,
           `function(mode) {
@@ -1773,29 +1816,25 @@ export class BrowserCdpEngine {
             const tag = this.localName;
             const selectable = tag === 'textarea' ||
               (tag === 'input' && ['text', 'search', 'tel', 'url', 'password'].includes(this.type));
-            if (!selectable) return true;
+            if (!selectable) return 'end key';
             const end = String(this.value).length; this.setSelectionRange(end, end);
           } else if (this.isContentEditable) {
             const selection = this.ownerDocument.getSelection(); const range = this.ownerDocument.createRange();
             range.selectNodeContents(this); range.collapse(false); selection.removeAllRanges(); selection.addRange(range);
           }
-          return false;
+          return 'value' in this ? 'field' : 'rich text';
         }`,
           [mode],
           resolved.sessionId,
         );
-        if (useEndKey === true) {
+        const useEndKey = entry === "end key";
+        if (useEndKey) {
           yield* checkFocus("error.backend.browserTypingFocusMoved");
           yield* dispatchShortcut(send, "End", resolved.sessionId);
         }
         yield* checkFocus("error.backend.browserTypingFocusMoved");
         yield* browserSync(() => assertBeforeDeadline(deadline));
-        const keyChecks = this.#typedKeyChecks(
-          send,
-          resolved.backendNodeId,
-          useEndKey === true ? 2 : 1,
-          resolved.sessionId,
-        );
+        const keyChecks = this.#typedKeyChecks(send, resolved.backendNodeId, useEndKey ? 2 : 1, resolved.sessionId);
         const multiline = /[\n\r]/.test(text);
         const pasted =
           multiline &&
@@ -1808,6 +1847,7 @@ export class BrowserCdpEngine {
         if (!pasted)
           yield* dispatchText(send, text, resolved.sessionId, {
             ...keyChecks,
+            richText: entry === "rich text",
             beforeNext: (typed, total) =>
               browserSync(() => assertTypingProgressBeforeDeadline(deadline, typed, total)).pipe(
                 Effect.andThen(checkFocus("error.backend.browserTypingFocusMovedWhileTyping")),
@@ -2165,6 +2205,7 @@ export class BrowserCdpEngine {
     deadline?: number,
     onDispatch?: ActionDispatch,
     keepPageLoading?: () => void,
+    datePart?: { readonly iso: string; readonly format: string },
   ): Effect.fn.Return<void, BrowserOperationError> {
     let reachedRequested = false;
     let reload:
@@ -2177,76 +2218,140 @@ export class BrowserCdpEngine {
     yield* this.#leaseEffect((send) =>
       Effect.gen({ self: this }, function* () {
         const resolved = yield* this.#resolveElementEffect(send, target, deadline);
-        const plan = yield* this.#callOnNode(
+        const inspected = yield* this.#callOnNode(
           send,
           resolved.backendNodeId,
-          `function(values) {
-          if (this.localName !== 'select') throw new Error('Target is not a select element.');
-          if (!this.multiple && values.length > 1) throw new Error('A single-select accepts only one requested value.');
-          const desiredIndices = [];
-          const enabledIndices = [];
-          for (let index = 0; index < this.options.length; index++) {
-            const option = this.options[index];
-            const disabled = option.disabled || option.parentElement?.disabled === true;
-            if (!disabled) enabledIndices.push(index);
+          `function() {
+          const popup = this.getAttribute('aria-haspopup');
+          const role = this.getAttribute('role');
+          if (this.localName === 'select') {
+            const box = this.getBoundingClientRect();
+            return {
+              kind: 'select',
+              multiple: this.multiple,
+              listBox: this.size > 1,
+              selectedIndex: this.selectedIndex,
+              options: Array.from(this.options, (option, index) => ({
+                index,
+                label: option.label || option.text || '',
+                text: option.text || '',
+                value: option.value || '',
+                disabled: option.disabled || option.parentElement?.disabled === true,
+              })),
+              id: this.id,
+              name: this.name,
+              topFrame: this.ownerDocument.defaultView === window.top,
+              center: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
+            };
           }
-          for (const value of values) {
-            const valueMatches = Array.from(this.options, (option, index) => option.value === value ? index : -1)
-              .filter(index => index >= 0);
-            const textMatches = valueMatches.length > 0 ? [] :
-              Array.from(this.options, (option, index) => option.label === value || option.text === value ? index : -1)
-                .filter(index => index >= 0);
-            const matches = valueMatches.length > 0 ? valueMatches : textMatches;
-            if (matches.length === 0) throw new Error('One or more requested options do not exist.');
-            if (matches.length > 1) throw new Error('A requested option is ambiguous. Use a unique option value.');
-            const option = this.options[matches[0]];
-            if (option.disabled || option.parentElement?.disabled === true) {
-              throw new Error('A requested option is disabled.');
-            }
-            desiredIndices.push(matches[0]);
+          if (role === 'combobox' || popup === 'listbox' || popup === 'menu' || popup === 'true') {
+            const editable =
+              (this.localName === 'input' && /^(|text|search|email|url|tel|number)$/i.test(this.type || '') && !this.readOnly && !this.disabled) ||
+              (this.localName === 'textarea' && !this.readOnly && !this.disabled);
+            return {
+              kind: 'combobox',
+              expanded: this.getAttribute('aria-expanded') === 'true',
+              editable,
+            };
           }
-          const uniqueDesiredIndices = [...new Set(desiredIndices)];
-          const desiredIndex = uniqueDesiredIndices[0];
-          const desiredLabel = desiredIndex === undefined ? '' : this.options[desiredIndex].label || this.options[desiredIndex].text;
-          const desiredInitial = Array.from(desiredLabel)[0]?.toLocaleLowerCase() || '';
-          const typeaheadCycleIndices = desiredInitial === '' ? [] : enabledIndices.filter(index =>
-            (this.options[index].label || this.options[index].text).toLocaleLowerCase().startsWith(desiredInitial));
-          const box = this.getBoundingClientRect();
-          return {
-            multiple: this.multiple,
-            listBox: this.size > 1,
-            desiredIndices: this.multiple ? uniqueDesiredIndices : uniqueDesiredIndices.slice(0, 1),
-            desiredLabel,
-            selectedIndex: this.selectedIndex,
-            typeaheadCycleIndices,
-            enabledIndices,
-            labels: Array.from(this.options, option => option.label || option.text),
-            values: Array.from(this.options, option => option.value),
-            id: this.id,
-            name: this.name,
-            topFrame: this.ownerDocument.defaultView === window.top,
-            center: { x: box.left + box.width / 2, y: box.top + box.height / 2 },
-          };
+          throw new Error('Target is not a select element.');
         }`,
-          [values],
+          [],
           resolved.sessionId,
         );
-        if (!isDynamicRecord(plan) || !isBoolean(plan.multiple)) {
+        if (!isDynamicRecord(inspected) || !isString(inspected.kind)) {
           return yield* browserFailure(new Error("Select target returned an invalid option plan."));
         }
-        const desiredIndices = Array.isArray(plan.desiredIndices) ? plan.desiredIndices.filter(isNumber) : [];
-        if (plan.multiple) desiredIndices.sort((left, right) => left - right);
-        const enabledIndices = Array.isArray(plan.enabledIndices) ? plan.enabledIndices.filter(isNumber) : [];
+        if (inspected.kind === "combobox") {
+          if (!datePart && values.length > 1) {
+            return yield* browserFailure(new Error("A single-select accepts only one requested value."));
+          }
+          yield* this.#selectAriaComboboxEffect(
+            send,
+            resolved.backendNodeId,
+            resolved.sessionId,
+            values,
+            inspected.expanded === true,
+            inspected.editable === true,
+            deadline,
+            onDispatch,
+            datePart,
+          );
+          return;
+        }
+        if (!isBoolean(inspected.multiple) || !Array.isArray(inspected.options)) {
+          return yield* browserFailure(new Error("Select target returned an invalid option plan."));
+        }
+        if (!inspected.multiple && !datePart && values.length > 1) {
+          return yield* browserFailure(new Error("A single-select accepts only one requested value."));
+        }
+        const options: ChoiceOption[] = [];
+        const enabledIndices: number[] = [];
+        for (const raw of inspected.options) {
+          if (!isDynamicRecord(raw) || !isNumber(raw.index) || !isString(raw.label) || !isString(raw.value)) continue;
+          const disabled = raw.disabled === true;
+          options.push({
+            index: raw.index,
+            label: raw.label,
+            ...(isString(raw.text) ? { text: raw.text } : {}),
+            value: raw.value,
+            disabled,
+          });
+          if (!disabled) enabledIndices.push(raw.index);
+        }
+        const matchedIndices: number[] = [];
+        const matches = datePart
+          ? [rankDatePartChoices(options, datePart.iso, datePart.format)]
+          : values.map((value) => rankChoices(options, [value]));
+        for (const picked of matches) {
+          if (picked.status === "missing") {
+            return yield* browserFailure(new Error("One or more requested options do not exist."));
+          }
+          if (picked.status === "ambiguous") {
+            return yield* browserFailure(new Error("A requested option is ambiguous. Use a unique option value."));
+          }
+          if (picked.status === "disabled") {
+            return yield* browserFailure(new Error("A requested option is disabled."));
+          }
+          matchedIndices.push(picked.option.index);
+        }
+        const uniqueDesiredIndices = [...new Set(matchedIndices)];
+        const desiredIndices = inspected.multiple
+          ? uniqueDesiredIndices.sort((left, right) => left - right)
+          : uniqueDesiredIndices.slice(0, 1);
         const [firstDesiredIndex] = desiredIndices;
         if (firstDesiredIndex === undefined || desiredIndices.some((index) => !enabledIndices.includes(index))) {
           return yield* browserFailure(new Error("Select target returned an invalid option plan."));
         }
+        const desiredLabel = options[firstDesiredIndex]?.label ?? "";
+        const desiredInitial = Array.from(desiredLabel)[0]?.toLocaleLowerCase() ?? "";
+        const typeaheadCycleIndices =
+          desiredInitial === ""
+            ? []
+            : enabledIndices.filter((index) =>
+                (options[index]?.label ?? "").toLocaleLowerCase().startsWith(desiredInitial),
+              );
+        const plan = {
+          multiple: inspected.multiple,
+          listBox: inspected.listBox === true,
+          desiredIndices,
+          desiredLabel,
+          selectedIndex: inspected.selectedIndex,
+          typeaheadCycleIndices,
+          enabledIndices,
+          labels: options.map((option) => option.label),
+          values: options.map((option) => option.value),
+          id: inspected.id,
+          name: inspected.name,
+          topFrame: inspected.topFrame,
+          center: inspected.center,
+        };
         yield* browserSync(() => assertBeforeDeadline(deadline));
         onDispatch?.();
         const documentGeneration = this.#documentGeneration;
         const frameDocumentGeneration = this.#frameDocumentGeneration;
-        const optionValues = Array.isArray(plan.values) ? plan.values.filter(isString) : [];
-        const labels = Array.isArray(plan.labels) ? plan.labels.filter(isString) : [];
+        const optionValues = options.map((option) => option.value);
+        const labels = options.map((option) => option.label);
         const requestedOptions = desiredIndices.map((index) => requestedOption(index, optionValues, labels));
         const inTopFrame = plan.topFrame === true && resolved.sessionId === undefined;
         let selectNodeId = resolved.backendNodeId;
@@ -2422,6 +2527,415 @@ export class BrowserCdpEngine {
         Effect.tapError(() => Effect.sync(() => (reload?.navigated() ? keepPageLoading?.() : undefined))),
       ),
     );
+  });
+
+  readonly #selectAriaComboboxEffect = Effect.fn("BrowserCdp.selectAriaCombobox")(function* (
+    this: BrowserCdpEngine,
+    send: SendCommand,
+    backendNodeId: number,
+    sessionId: string | undefined,
+    values: string[],
+    expanded: boolean,
+    editable: boolean,
+    deadline?: number,
+    onDispatch?: ActionDispatch,
+    datePart?: { readonly iso: string; readonly format: string },
+  ): Effect.fn.Return<void, BrowserOperationError> {
+    const matchOptions = (options: readonly ChoiceOption[]) =>
+      datePart ? rankDatePartChoices(options, datePart.iso, datePart.format) : rankChoices(options, values);
+
+    const readListbox = (expected?: { readonly index: number; readonly label: string; readonly value: string }) =>
+      this.#callOnNode(
+        send,
+        backendNodeId,
+        `function(expected, hasOwnSession) {
+          const root = this.getRootNode();
+          const isVisible = (el) => {
+            if (!el || !el.isConnected || el.hidden) return false;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            const box = el.getBoundingClientRect();
+            return box.width > 0 && box.height > 0;
+          };
+          const readOption = (node) => ({
+            label: (node.getAttribute('aria-label') || node.innerText || node.textContent || '').trim(),
+            value: node.getAttribute('data-value') ?? node.getAttribute('value') ?? '',
+            disabled: node.getAttribute('aria-disabled') === 'true' || node.hasAttribute('disabled'),
+          });
+          const findListbox = () => {
+            const byId = (id) => (typeof root?.getElementById === 'function' ? root.getElementById(id) : null) ?? document.getElementById(id);
+            const ids = [this.getAttribute('aria-controls'), this.getAttribute('aria-owns')]
+              .filter(Boolean)
+              .flatMap((v) => v.split(/\\s+/).filter(Boolean));
+            for (const id of ids) {
+              const owned = byId(id);
+              if (!owned || !isVisible(owned)) continue;
+              if (owned.getAttribute('role') === 'listbox') return owned;
+              const inner = owned.querySelector('[role="listbox"]');
+              if (inner && isVisible(inner)) return inner;
+              return owned;
+            }
+            if (ids.length === 0) {
+              const scope = typeof root?.querySelectorAll === 'function' ? root : document;
+              const visible = Array.from(scope.querySelectorAll('[role="listbox"]')).filter(isVisible);
+              if (visible.length === 1) return visible[0];
+            }
+            return null;
+          };
+          const listbox = findListbox();
+          if (!listbox) return { open: false, options: [] };
+          const nodes = Array.from(listbox.querySelectorAll('[role="option"], [role="menuitem"]')).filter(isVisible);
+          if (expected) {
+            const matchesExpected = (node) => {
+              const info = readOption(node);
+              return info.label === expected.label && info.value === expected.value && !info.disabled;
+            };
+            let target = nodes[expected.index];
+            if (!target || !matchesExpected(target)) {
+              const matching = nodes.filter(matchesExpected);
+              if (matching.length !== 1) return { open: true, options: [], reason: 'changed' };
+              target = matching[0];
+            }
+            const hitPoint = (block) => {
+              target.scrollIntoView({ block, inline: 'nearest' });
+              const box = target.getBoundingClientRect();
+              const cx = box.left + box.width / 2;
+              const cy = box.top + box.height / 2;
+              const hit =
+                (typeof root?.elementFromPoint === 'function' ? root.elementFromPoint(cx, cy) : null) ??
+                target.ownerDocument.elementFromPoint(cx, cy);
+              const ok = hit !== null && (hit === target || target.contains(hit));
+              return { ok, cx, cy };
+            };
+            let hit = hitPoint('nearest');
+            if (!hit.ok) hit = hitPoint('center');
+            if (!hit.ok) return { open: true, options: [], reason: 'occluded' };
+            let offsetX = 0;
+            let offsetY = 0;
+            if (!hasOwnSession) {
+              let win = target.ownerDocument.defaultView;
+              while (win && win !== window.top) {
+                const frame = win.frameElement;
+                if (!frame) break;
+                const frameBox = frame.getBoundingClientRect();
+                offsetX += frameBox.left;
+                offsetY += frameBox.top;
+                win = win.parent;
+              }
+            }
+            return {
+              open: true,
+              options: [],
+              role: target.getAttribute('role') || '',
+              listboxId: listbox.id || '',
+              point: { x: offsetX + hit.cx, y: offsetY + hit.cy },
+            };
+          }
+          return {
+            open: true,
+            options: nodes.map((node, index) => ({ index, ...readOption(node) })),
+          };
+        }`,
+        [expected ?? null, sessionId !== undefined],
+        sessionId,
+      );
+
+    const readSelectionState = (expected: {
+      readonly label: string;
+      readonly value: string;
+      readonly listboxId: string;
+    }) =>
+      this.#callOnNode(
+        send,
+        backendNodeId,
+        `function(expected) {
+          const root = this.getRootNode();
+          const isVisible = (el) => {
+            if (!el || !el.isConnected || el.hidden) return false;
+            const style = getComputedStyle(el);
+            if (style.display === 'none' || style.visibility === 'hidden') return false;
+            const box = el.getBoundingClientRect();
+            return box.width > 0 && box.height > 0;
+          };
+          const byId = (id) => (typeof root?.getElementById === 'function' ? root.getElementById(id) : null) ?? document.getElementById(id);
+          const ids = [this.getAttribute('aria-controls'), this.getAttribute('aria-owns'), expected.listboxId]
+            .filter(Boolean)
+            .flatMap((v) => v.split(/\\s+/).filter(Boolean));
+          const visibleFallback =
+            ids.length > 0
+              ? []
+              : Array.from(
+                  (typeof root?.querySelectorAll === 'function' ? root : document).querySelectorAll('[role="listbox"]'),
+                ).filter(isVisible);
+          const containers =
+            ids.length > 0 ? ids.map(byId).filter(Boolean) : visibleFallback.length === 1 ? visibleFallback : [];
+          let open = false;
+          let selectedInList = false;
+          let wrongSelected = false;
+          for (const owned of containers) {
+            if (isVisible(owned)) open = true;
+            for (const node of owned.querySelectorAll('[role="option"], [role="menuitem"]')) {
+              const label = (node.getAttribute('aria-label') || node.innerText || node.textContent || '').trim();
+              const value = node.getAttribute('data-value') ?? node.getAttribute('value') ?? '';
+              const chosen = node.getAttribute('aria-selected') === 'true' || node.getAttribute('aria-checked') === 'true';
+              if (!chosen) continue;
+              if (label === expected.label && value === expected.value) selectedInList = true;
+              else wrongSelected = true;
+            }
+          }
+          const inputValue = typeof this.value === 'string' ? this.value.trim() : null;
+          const texts = [
+            inputValue ?? '',
+            this.getAttribute('aria-label') || '',
+            this.innerText || '',
+            this.textContent || '',
+          ].map((item) => item.trim()).filter(Boolean);
+          return { open, selectedInList, wrongSelected, inputEmpty: inputValue === '', texts };
+        }`,
+        [expected],
+        sessionId,
+      );
+
+    const parseOptions = (raw: unknown): { open: boolean; options: ChoiceOption[] } => {
+      const rec = recordValue(raw);
+      const list = Array.isArray(rec?.options) ? rec.options : [];
+      const options: ChoiceOption[] = [];
+      for (const item of list) {
+        if (!isDynamicRecord(item) || !isNumber(item.index) || !isString(item.label) || !isString(item.value)) continue;
+        options.push({ index: item.index, label: item.label, value: item.value, disabled: item.disabled === true });
+      }
+      return { open: rec?.open === true, options };
+    };
+
+    if (!expanded) {
+      const point = yield* this.#elementPointEffect(send, backendNodeId, true, sessionId);
+      yield* browserSync(() => assertBeforeDeadline(deadline));
+      const prior = this.#pointer;
+      const from = prior && prior.sessionId === point.sessionId ? prior.point : undefined;
+      yield* dispatchMouseClick(send, { x: point.x, y: point.y }, "left", 1, 0, point.sessionId, from);
+      this.#pointer = { point: { x: point.x, y: point.y }, sessionId: point.sessionId };
+    }
+
+    let state = parseOptions(yield* readListbox());
+    let picked = matchOptions(state.options);
+
+    if (editable && picked.status === "missing") {
+      const filterText = datePart ? formatIsoDate(datePart.iso, datePart.format) : (values[0] ?? "");
+      yield* send("DOM.focus", { backendNodeId }, sessionId);
+      yield* this.#callOnNode(
+        send,
+        backendNodeId,
+        "function() { if (typeof this.select === 'function') this.select(); }",
+        [],
+        sessionId,
+      );
+      yield* dispatchShortcut(send, "Backspace", sessionId);
+      yield* dispatchText(send, filterText, sessionId);
+      const waitUntil = Math.min(deadline ?? Date.now() + 2_000, Date.now() + 1_500);
+      while (Date.now() < waitUntil) {
+        yield* Effect.sleep(50);
+        state = parseOptions(yield* readListbox());
+        picked = matchOptions(state.options);
+        if (picked.status !== "missing") break;
+      }
+    } else if (!state.open || (state.options.length === 0 && picked.status === "missing")) {
+      const waitUntil = Math.min(deadline ?? Date.now() + 1_000, Date.now() + 500);
+      while (Date.now() < waitUntil) {
+        yield* Effect.sleep(50);
+        state = parseOptions(yield* readListbox());
+        picked = matchOptions(state.options);
+        if (picked.status !== "missing") break;
+      }
+    }
+
+    if (picked.status === "missing") {
+      return yield* browserFailure(new Error("One or more requested options do not exist."));
+    }
+    if (picked.status === "ambiguous") {
+      return yield* browserFailure(new Error("A requested option is ambiguous. Use a unique option value."));
+    }
+    if (picked.status === "disabled") {
+      return yield* browserFailure(new Error("A requested option is disabled."));
+    }
+
+    const located = recordValue(
+      yield* readListbox({ index: picked.option.index, label: picked.option.label, value: picked.option.value }),
+    );
+    if (located?.reason === "occluded") {
+      return yield* browserFailure(new Error("Matched combobox option is covered by another element."));
+    }
+    const point = recordValue(located?.point);
+    const x = numberValue(point?.x);
+    const y = numberValue(point?.y);
+    if (x === undefined || y === undefined) {
+      return yield* browserFailure(new Error("Matched combobox option changed or disappeared before click."));
+    }
+    yield* browserSync(() => assertBeforeDeadline(deadline));
+    onDispatch?.();
+    const prior = this.#pointer;
+    const from = prior && prior.sessionId === sessionId ? prior.point : undefined;
+    yield* dispatchMouseClick(send, { x, y }, "left", 1, 0, sessionId, from);
+    this.#pointer = { point: { x, y }, sessionId };
+
+    if (located?.role === "menuitem") return;
+    const clickedListboxId = isString(located?.listboxId) ? located.listboxId : "";
+    const verifySelection = (raw: unknown): boolean => {
+      const rec = recordValue(raw);
+      const texts = Array.isArray(rec?.texts) ? rec.texts.filter(isString) : [];
+      const matchedText = texts.some(
+        (text) =>
+          (picked.option.label !== "" && readBackMatches(text, picked.option.label)) ||
+          (picked.option.value !== "" && readBackMatches(text, picked.option.value)),
+      );
+      if (rec?.selectedInList === true || (!editable && matchedText)) return true;
+      if (rec?.wrongSelected === true) return false;
+      return matchedText || rec?.open !== true || (editable && rec?.inputEmpty === true);
+    };
+    const verifyUntil = Math.min(deadline ?? Date.now() + 400, Date.now() + 300);
+    let confirmed = verifySelection(
+      yield* readSelectionState({
+        label: picked.option.label,
+        value: picked.option.value,
+        listboxId: clickedListboxId,
+      }),
+    );
+    while (!confirmed && Date.now() < verifyUntil) {
+      yield* Effect.sleep(50);
+      confirmed = verifySelection(
+        yield* readSelectionState({
+          label: picked.option.label,
+          value: picked.option.value,
+          listboxId: clickedListboxId,
+        }),
+      );
+    }
+    if (!confirmed) {
+      return yield* browserFailure(new Error("Combobox option selection could not be verified after click."));
+    }
+  });
+
+  readonly fillDate = Effect.fn("BrowserCdp.fillDate")(function* (
+    this: BrowserCdpEngine,
+    target: BrowserTarget,
+    isoDate: string,
+    format?: string,
+    options: { commit?: "none" | "keyboard"; blur?: "none" | "tab" | "blur" } = {},
+    deadline?: number,
+    onDispatch?: ActionDispatch,
+    keepPageLoading?: () => void,
+  ): Effect.fn.Return<void, BrowserOperationError> {
+    const effectiveFormat = format ?? "YYYY-MM-DD";
+    const formatted = yield* browserSync(() => formatIsoDate(isoDate, effectiveFormat));
+    const fixedWidthNumeric = /^(?:YYYY|MM|DD)(?:[^A-Za-z0-9]*(?:YYYY|MM|DD))*$/u.test(effectiveFormat);
+    const shape = yield* this.#leaseEffect((send) =>
+      Effect.gen({ self: this }, function* () {
+        const resolved = yield* this.#resolveElementEffect(send, target, deadline);
+        const result = yield* this.#callOnNode(
+          send,
+          resolved.backendNodeId,
+          `function() {
+            const role = this.getAttribute('role');
+            const popup = this.getAttribute('aria-haspopup');
+            if (this.localName === 'select') return 'select';
+            if (role === 'combobox' || popup === 'listbox' || popup === 'menu' || popup === 'true') return 'combobox';
+            if (this.localName === 'input' && this.type === 'date') return 'date';
+            if (
+              (this.localName === 'input' && /^(|text|search|tel|number)$/i.test(this.type || '') && !this.readOnly && !this.disabled) ||
+              (this.localName === 'textarea' && !this.readOnly && !this.disabled)
+            ) return 'text';
+            return 'other';
+          }`,
+          [],
+          resolved.sessionId,
+        );
+        return isString(result) ? result : "other";
+      }),
+    );
+
+    if (shape === "date") {
+      yield* this.type(target, isoDate.trim(), { mode: "replace", submit: false }, deadline, onDispatch);
+    } else if (shape === "select" || shape === "combobox") {
+      const partFormat = format ?? "YYYY";
+      const primary = yield* browserSync(() => formatIsoDate(isoDate, partFormat));
+      yield* this.selectOption(target, [primary], deadline, onDispatch, keepPageLoading, {
+        iso: isoDate,
+        format: partFormat,
+      });
+    } else if (shape === "text") {
+      yield* this.type(target, formatted, { mode: "replace", submit: false }, deadline, onDispatch);
+      const matched = yield* this.#leaseEffect((send) =>
+        Effect.gen({ self: this }, function* () {
+          const resolved = yield* this.#resolveElementEffect(send, target, deadline);
+          const readVal = () =>
+            this.#callOnNode(
+              send,
+              resolved.backendNodeId,
+              "function() { return String(this.value ?? ''); }",
+              [],
+              resolved.sessionId,
+            );
+          const same = (actual: string) => {
+            if (actual.trim() === formatted || readBackMatches(actual, formatted)) return true;
+            if (!/[A-Za-z]/u.test(formatted)) {
+              const expectedParts = formatted.match(/\d+/gu) ?? [];
+              const actualParts = actual.match(/\d+/gu) ?? [];
+              if (
+                expectedParts.length > 0 &&
+                actualParts.length === expectedParts.length &&
+                expectedParts.every((part, index) => Number(part) === Number(actualParts[index]))
+              ) {
+                return true;
+              }
+            }
+            return (
+              fixedWidthNumeric &&
+              /^\d+$/u.test(actual.trim()) &&
+              formatted.replace(/\D/gu, "").length >= 4 &&
+              actual.trim() === formatted.replace(/\D/gu, "")
+            );
+          };
+          const first = yield* readVal();
+          if (isString(first) && same(first)) return true;
+          yield* send("DOM.focus", { backendNodeId: resolved.backendNodeId }, resolved.sessionId);
+          yield* this.#callOnNode(
+            send,
+            resolved.backendNodeId,
+            "function() { if (typeof this.select === 'function') this.select(); }",
+            [],
+            resolved.sessionId,
+          );
+          yield* dispatchShortcut(send, "Backspace", resolved.sessionId);
+          yield* dispatchKeyedText(send, formatted.replace(/\D/gu, "") || formatted, resolved.sessionId);
+          const second = yield* readVal();
+          return isString(second) && same(second);
+        }),
+      );
+      if (!matched) {
+        return yield* browserFailure(new Error("Date value was not accepted by the field."));
+      }
+    } else {
+      return yield* browserFailure(new Error("Target is not a supported date control."));
+    }
+
+    if (options.commit === "keyboard") {
+      yield* this.press("Enter", undefined, deadline);
+    }
+    if (options.blur === "tab") {
+      yield* this.press("Tab", undefined, deadline);
+    } else if (options.blur === "blur") {
+      yield* this.#leaseEffect((send) =>
+        Effect.gen({ self: this }, function* () {
+          const resolved = yield* this.#resolveElementEffect(send, target, deadline);
+          yield* this.#callOnNode(
+            send,
+            resolved.backendNodeId,
+            "function() { if (typeof this.blur === 'function') this.blur(); }",
+            [],
+            resolved.sessionId,
+          );
+        }),
+      );
+    }
   });
 
   readonly setChecked = Effect.fn("BrowserCdp.setChecked")(function* (
@@ -3383,7 +3897,7 @@ export class BrowserCdpEngine {
 
   readonly setEnvironment = Effect.fn("BrowserCdp.setEnvironment")(function* (
     this: BrowserCdpEngine,
-    environment: BrowserEnvironment,
+    environment: BrowserTabEnvironment,
   ): Effect.fn.Return<void, BrowserOperationError> {
     const previousEnvironment = this.#environment;
     const previousRetainDebugger = this.#retainDebugger;
@@ -3422,10 +3936,12 @@ export class BrowserCdpEngine {
     cssPixels = false,
   ): Effect.fn.Return<NativeImage, BrowserOperationError> {
     return yield* this.#leaseEffect((send) =>
-      Effect.gen({ self: this }, function* () {
-        const clip = target ? yield* this.#elementClipEffect(send, target, deadline) : undefined;
-        return yield* this.#captureEffect(send, clip, cssPixels);
-      }),
+      retryUndrawnView(
+        Effect.gen({ self: this }, function* () {
+          const clip = target ? yield* this.#elementClipEffect(send, target, deadline) : undefined;
+          return yield* this.#captureEffect(send, clip, cssPixels);
+        }),
+      ),
     );
   });
 
@@ -3434,19 +3950,21 @@ export class BrowserCdpEngine {
     secrets: readonly string[],
   ): Effect.fn.Return<{ image: NativeImage; area: CaptchaArea } | null, BrowserOperationError> {
     return yield* this.#leaseEffect((send) =>
-      Effect.gen({ self: this }, function* () {
-        const area = yield* findCaptchaArea(send, secrets);
-        if (!area) return null;
-        const zoom = this.#contents.getZoomFactor();
-        const clip = {
-          x: Math.ceil(area.x * zoom),
-          y: Math.ceil(area.y * zoom),
-          width: Math.floor(area.width * zoom),
-          height: Math.floor(area.height * zoom),
-        };
-        const image = yield* this.#captureEffect(send, clip, true);
-        return sameCaptchaArea(area, yield* findCaptchaArea(send, secrets)) ? { image, area } : null;
-      }),
+      retryUndrawnView(
+        Effect.gen({ self: this }, function* () {
+          const area = yield* findCaptchaArea(send, secrets);
+          if (!area) return null;
+          const zoom = this.#contents.getZoomFactor();
+          const clip = {
+            x: Math.ceil(area.x * zoom),
+            y: Math.ceil(area.y * zoom),
+            width: Math.floor(area.width * zoom),
+            height: Math.floor(area.height * zoom),
+          };
+          const image = yield* this.#captureEffect(send, clip, true);
+          return sameCaptchaArea(area, yield* findCaptchaArea(send, secrets)) ? { image, area } : null;
+        }),
+      ),
     );
   });
 
@@ -3556,9 +4074,24 @@ export class BrowserCdpEngine {
     const metadata = recordValue(params.metadata);
     const data = stringValue(params.data);
     const frameSessionId = numberValue(params.sessionId);
-    void this.#contents.debugger
-      .sendCommand("Page.screencastFrameAck", { sessionId: frameSessionId }, sessionId || undefined)
-      .catch(() => undefined);
+    const ack = () => {
+      if (this.#contents.isDestroyed() || this.#screencastViews.size === 0) return;
+      void this.#contents.debugger
+        .sendCommand("Page.screencastFrameAck", { sessionId: frameSessionId }, sessionId || undefined)
+        .catch(() => undefined);
+    };
+    const now = Date.now();
+    const delay = Math.max(0, this.#nextScreencastAckAt - now);
+    this.#nextScreencastAckAt = now + delay + 33;
+    if (delay === 0) {
+      ack();
+    } else {
+      const timer = setTimeout(() => {
+        this.#screencastAckTimers.delete(timer);
+        ack();
+      }, delay);
+      this.#screencastAckTimers.add(timer);
+    }
     if (!data) return;
     const picture = {
       data,
@@ -3568,6 +4101,12 @@ export class BrowserCdpEngine {
     for (const view of [...this.#screencastViews]) view.show(picture);
   };
 
+  #clearScreencastAcks(): void {
+    for (const timer of this.#screencastAckTimers) clearTimeout(timer);
+    this.#screencastAckTimers.clear();
+    this.#nextScreencastAckAt = 0;
+  }
+
   #addScreencastView(view: ScreencastView): void {
     if (this.#screencastViews.size === 0) this.#contents.debugger.on("message", this.#showScreencastFrame);
     this.#screencastViews.add(view);
@@ -3575,7 +4114,10 @@ export class BrowserCdpEngine {
 
   #removeScreencastView(view: ScreencastView): void {
     this.#screencastViews.delete(view);
-    if (this.#screencastViews.size === 0) this.#contents.debugger.off("message", this.#showScreencastFrame);
+    if (this.#screencastViews.size === 0) {
+      this.#contents.debugger.off("message", this.#showScreencastFrame);
+      this.#clearScreencastAcks();
+    }
   }
 
   readonly #restartScreencast = Effect.fn("BrowserCdp.restartScreencast")(function* (
@@ -3583,6 +4125,7 @@ export class BrowserCdpEngine {
     send: SendCommand,
   ): Effect.fn.Return<void, BrowserOperationError> {
     this.#screencastLimits = undefined;
+    this.#clearScreencastAcks();
     yield* send("Page.stopScreencast");
     const limits = limitsForEveryView(this.#screencastViews);
     if (!limits) return;
@@ -5337,7 +5880,7 @@ export class BrowserCdpEngine {
   readonly #applyEnvironmentEffect = Effect.fn("BrowserCdp.applyEnvironment")(function* (
     this: BrowserCdpEngine,
     send: SendCommand,
-    environment: BrowserEnvironment,
+    environment: BrowserTabEnvironment,
   ): Effect.fn.Return<void, BrowserOperationError> {
     const scale = this.#panelScale(environment);
     if (scale !== this.#sentScale) {
@@ -5361,7 +5904,9 @@ export class BrowserCdpEngine {
     if (environment.colorScheme !== "system") {
       features.push({ name: "prefers-color-scheme", value: environment.colorScheme });
     }
-    if (environment.reducedMotion) features.push({ name: "prefers-reduced-motion", value: "reduce" });
+    if (environment.reducedMotion !== "system") {
+      features.push({ name: "prefers-reduced-motion", value: environment.reducedMotion });
+    }
     yield* send("Emulation.setEmulatedMedia", { features });
   });
 
@@ -5410,18 +5955,18 @@ export class BrowserCdpEngine {
     return environment ? this.#panelScale(environment) : 1;
   }
 
-  #panelScale({ viewport }: BrowserEnvironment): number {
+  #panelScale({ viewport }: Pick<BrowserTabEnvironment, "viewport">): number {
     const panel = this.#userPanel;
     if (!panel || this.#liveViews > 0 || viewport.mode === "fill") return 1;
     return Math.min(1, panel.width / viewport.width, panel.height / viewport.height);
   }
 
-  #appliedEnvironment(environment: BrowserEnvironment | null): BrowserEnvironment | null {
+  #appliedEnvironment(environment: BrowserTabEnvironment | null): BrowserTabEnvironment | null {
     const viewport = this.#viewViewports.at(-1);
     if (!viewport || environment?.viewport.mode === "custom") return environment;
     return {
       colorScheme: environment?.colorScheme ?? "system",
-      reducedMotion: environment?.reducedMotion ?? false,
+      reducedMotion: environment?.reducedMotion ?? "system",
       viewport: { mode: "custom", width: viewport.width, height: viewport.height, deviceScaleFactor: 0, preset: null },
     };
   }
@@ -5438,7 +5983,7 @@ function assertTypingProgressBeforeDeadline(deadline: number | undefined, sent: 
   );
 }
 
-function readViewport(metrics: CdpResult, environment: BrowserEnvironment): BrowserEnvironment["viewport"] {
+function readViewport(metrics: CdpResult, environment: BrowserTabEnvironment): BrowserTabEnvironment["viewport"] {
   const viewport = recordValue(metrics.cssLayoutViewport);
   return {
     ...environment.viewport,
@@ -5728,8 +6273,9 @@ const waitForDomQuietAcrossTargets = Effect.fn("Browser.waitForDomQuietAcrossTar
   }
 });
 
-const SECRET_SCAN_FUNCTION = `function(secret, maskedPasswordValues) {
-  const found = (value) => typeof value === 'string' && value.includes(secret);
+const SECRET_SCAN_FUNCTION = `function(secret, maskedPasswordValues, anyCase) {
+  const form = (value) => anyCase ? value.toLowerCase() : value;
+  const found = (value) => typeof value === 'string' && form(value).includes(form(secret));
   if (found(document.title) || found(location.href)) return true;
   const walk = (root) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);

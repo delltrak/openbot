@@ -27,6 +27,7 @@ export const messages = {
     "Masuk ke akun {name} Anda. OpenBot mendapatkan akses ke alat yang tersedia untuk akun tersebut tanpa menerima kata sandi Anda.",
   "mcp.signIn.waiting": "Menunggu browser…",
   "mcp.signIn.continue": "Lanjutkan ke {name}",
+  "mcp.signIn.connectAgain": "Hubungkan kembali",
   "mcp.signIn.pageDescription": "Halaman ini terbuka di browser di {host}. Masuk di sini.",
   "mcp.signIn.copyHint": "Jika halaman tidak dimuat, salin tautan dan buka di browser lain.",
   "mcp.signIn.copyLink": "Salin tautan",

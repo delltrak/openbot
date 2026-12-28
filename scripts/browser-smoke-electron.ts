@@ -37,6 +37,7 @@ import { answerSiteData, runSiteDataRestartScenario, runSiteDataScenario } from 
 import { waitForPresentedFrame } from "./browser-smoke-frames";
 import { SECRET_PARTS, SKIP_TASK_SCENARIOS_FLAG, type TaskScenario } from "./browser-smoke-tasks";
 import { parseBrowserToolText } from "./browser-snapshot-text";
+import { runUndrawnCaptureScenario } from "./browser-undrawn-capture";
 import { writeJsonReport } from "./electron-fixture";
 
 let cachedPageVersion = 1;
@@ -143,6 +144,22 @@ const server = createServer((request, response) => {
     response.end(
       `<input aria-label="Search" autofocus><a href="/focus-navigation?next">Next page</a><a href="/focus-navigation?tab" target="_blank">New tab</a>`,
     );
+    return;
+  }
+  if (url.pathname === "/full-width-page") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(`<style>body{margin:0;overflow:hidden}canvas{display:block}</style><canvas></canvas><script>
+      const canvas = document.querySelector("canvas");
+      const draw = () => {
+        canvas.width = innerWidth;
+        canvas.height = innerHeight;
+        const context = canvas.getContext("2d");
+        context.fillStyle = "#f00";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      };
+      addEventListener("resize", draw);
+      draw();
+      </script>`);
     return;
   }
   if (url.pathname === "/popup-parent") {
@@ -796,6 +813,7 @@ const SCENARIOS = [
   "late-draw",
   "upload-quota",
   "site-data",
+  "undrawn-capture",
   "tab-sound",
   "styled-radio",
   "screenshot-format",
@@ -932,6 +950,8 @@ async function main(): Promise<void> {
         } else if (scenario === "site-data") {
           await runSiteDataScenario(browser, origin);
           await runSiteDataRestartScenario(origin, temporaryRoot);
+        } else if (scenario === "undrawn-capture") {
+          await runUndrawnCaptureScenario(browser, origin);
         } else if (scenario === "tab-sound") {
           await runTabSoundScenario(browser, origin, window);
         } else if (scenario === "no-scripts") {
@@ -982,6 +1002,7 @@ async function main(): Promise<void> {
     await runUnlessTask("late-draw", () => runLateDrawScenario(browser, origin));
     await runUnlessTask("screenshot-format", () => runScreenshotFormatScenario(browser, origin, temporaryRoot));
     await runUnlessTask("site-data", () => runSiteDataScenario(browser, origin));
+    await runUnlessTask("undrawn-capture", () => runUndrawnCaptureScenario(browser, origin));
     const documentChangedTabs: string[] = [];
     const retainedDocumentChanges: Array<{ tabId: string; documentIds: ReadonlySet<string> }> = [];
     browser.onDocumentChanged((tabId, documentIds) => {
@@ -1615,6 +1636,21 @@ async function main(): Promise<void> {
       throw new Error(`V2 ${selectAllKey} did not select the field text: ${toolError(selectAll)} (${selectAllRange})`);
     }
     await v2Contents.executeJavaScript(
+      "(() => { const field = Object.assign(document.createElement('input'), { ariaLabel: 'Key field' }); field.dataset.keys = ''; field.onkeydown = event => { if (event.key !== 'Shift') field.dataset.keys += [event.key, event.code, event.keyCode].join(' ') + '|'; }; document.body.appendChild(field); field.focus(); return true; })()",
+      true,
+    );
+    for (const key of ["2", "Digit2", "a", "KeyA", "/", "Slash", "Shift+Digit2"]) {
+      const pressed = await callBrowserTool(browser, "press", { tabId: v2Tab.id, key });
+      if (!pressed.success) throw new Error(`V2 press ${key} failed: ${toolError(pressed)}`);
+    }
+    const pressedKeys = await v2Contents.executeJavaScript(
+      "(() => { const field = document.querySelector('[aria-label=\"Key field\"]'); const result = field.dataset.keys + field.value; field.remove(); return result; })()",
+      true,
+    );
+    if (pressedKeys !== "2 Digit2 50|2 Digit2 50|a KeyA 65|a KeyA 65|/ Slash 191|/ Slash 191|@ Digit2 50|22aa//@") {
+      throw new Error(`V2 press did not send the key, code and number of a US keyboard: ${pressedKeys}`);
+    }
+    await v2Contents.executeJavaScript(
       "document.body.appendChild(Object.assign(document.createElement('button'), { ariaLabel: 'Expired click', onclick: () => { document.querySelector('output').textContent = 'expired-click-ran'; } })); document.querySelector('output').textContent = 'expired-click-idle'; true",
       true,
     );
@@ -1933,6 +1969,12 @@ async function main(): Promise<void> {
         errorsBeforeEnvironment,
       "the environment diagnostic error",
     );
+    const readMotion = () =>
+      v2Contents.executeJavaScript(
+        "[matchMedia('(prefers-reduced-motion: reduce)').matches, matchMedia('(prefers-reduced-motion: no-preference)').matches].join(':')",
+        true,
+      );
+    const baselineMotion = await readMotion();
     const environment = await callBrowserTool(browser, "set_environment", {
       tabId: v2Tab.id,
       preset: "mobile",
@@ -1958,6 +2000,20 @@ async function main(): Promise<void> {
       persistentEnvironment.reduced !== true
     ) {
       throw new Error("V2 environment emulation did not persist between CDP operations.");
+    }
+    const motionOverride = await callBrowserTool(browser, "set_environment", {
+      tabId: v2Tab.id,
+      reducedMotion: "no-preference",
+    });
+    if (!motionOverride.success || (await readMotion()) !== "false:true") {
+      throw new Error(`V2 environment did not emulate no motion preference: ${toolError(motionOverride)}`);
+    }
+    if (browser.listTabs().find((candidate) => candidate.id === v2Tab.id)?.environment?.reducedMotion !== false) {
+      throw new Error("V2 tab list changed the released boolean reducedMotion value.");
+    }
+    const motionReset = await callBrowserTool(browser, "set_environment", { tabId: v2Tab.id, reducedMotion: "system" });
+    if (!motionReset.success || (await readMotion()) !== baselineMotion) {
+      throw new Error(`V2 environment did not return motion to the system setting: ${toolError(motionReset)}`);
     }
     if (!Array.isArray(environmentSnapshot.diagnostics) || environmentSnapshot.diagnostics.length === 0) {
       throw new Error("V2 snapshot omitted diagnostics.");
@@ -3067,6 +3123,7 @@ function typingAtFocusPage(frame: string | null, port: number | undefined): stri
     <div id="suggesting" contenteditable></div>
     <div id="suggestingSheet" class="offscreen" contenteditable></div>
     <div id="late" contenteditable></div>
+    <div id="keyed" contenteditable></div>
     <script>
       const words = ${JSON.stringify(suggestedWords)};
       let composed = false;
@@ -3088,7 +3145,7 @@ function typingAtFocusPage(frame: string | null, port: number | undefined): stri
       const apply = () => { applied = late.innerText; };
       late.addEventListener('input', (event) => { if (!event.isComposing) apply(); });
       late.addEventListener('compositionend', () => setTimeout(apply, 20));
-      const read = (field) => field === late ? applied : 'value' in field ? field.value : field.innerText;
+      const read = (field) => field === late ? applied : field === keyed ? model : 'value' in field ? field.value : field.innerText;
       let sent = [];
       let field;
       window.addEventListener('keydown', (event) => {
@@ -3097,6 +3154,7 @@ function typingAtFocusPage(frame: string | null, port: number | undefined): stri
         sent.push(read(field));
         if ('value' in field) field.value = ''; else field.textContent = '';
         applied = '';
+        model = '';
       }, true);
       document.querySelector('#editor').addEventListener('paste', (event) => {
         event.preventDefault();
@@ -3106,7 +3164,16 @@ function typingAtFocusPage(frame: string | null, port: number | undefined): stri
           event.currentTarget.append(paragraph);
         }
       });
+      const keyed = document.querySelector('#keyed');
+      let model = '';
+      keyed.addEventListener('keypress', (event) => {
+        if (event.key === 'Enter') return;
+        event.preventDefault();
+        model += event.key;
+        keyed.textContent = model;
+      });
       window.prepare = (id, text, caret) => {
+        model = '';
         sent = [];
         composed = false;
         enterWhileComposing = false;
@@ -3138,6 +3205,7 @@ const typingAtFocusTrials: ReadonlyArray<{
   before?: string;
   caret?: number;
   text: string;
+  mode?: "replace" | "append";
   submit?: boolean;
   composed?: boolean;
   sent: string[];
@@ -3223,6 +3291,30 @@ const typingAtFocusTrials: ReadonlyArray<{
     sent: [],
     left: "日本語 한국어 résumé n.º 1ª ❤️ 1️⃣ 👨‍👩‍👧",
   },
+  ...(["replace", "append"] as const).flatMap((mode) =>
+    [
+      "각 서비스에 로그인해 주세요.",
+      "各サービスにログインしてください。 OK",
+      "각 서비스에 로그인해 주세요. ".repeat(10).trim(),
+    ].map((text) => ({
+      name: `${mode} ${text.length} characters in an editor that reads keys`,
+      field: "keyed",
+      text,
+      mode,
+      submit: true,
+      sent: [text],
+      left: "",
+    })),
+  ),
+  {
+    name: "targeted Thai in an editable keeps its text",
+    field: "editable",
+    text: "สวัสดี ok ครับ",
+    mode: "replace",
+    submit: true,
+    sent: ["สวัสดี ok ครับ"],
+    left: "",
+  },
   { name: "Thai in a textarea keeps keys", field: "textarea", text: "ติดขัด ok", sent: [], left: "ติดขัด ok" },
   { name: "Thai in a terminal keeps keys", field: "terminal", text: "ติดขัด\nok\n", sent: ["ติดขัด", "ok"], left: "" },
 ];
@@ -3244,6 +3336,7 @@ async function runTypingAtFocusScenario(browser: BrowserHost, origin: string): P
         const result = await callBrowserTool(browser, "type", {
           tabId: tab.id,
           text: trial.text,
+          ...(trial.mode ? { target: { kind: "css", selector: `#${trial.field}` }, mode: trial.mode } : {}),
           submit: trial.submit ?? false,
         });
         const observed = typingAtFocusObservation.parse(await page.executeJavaScript("window.observe()", true));
@@ -5917,6 +6010,40 @@ async function runScreenshotFormatScenario(browser: BrowserHost, origin: string,
     pngBytes: saved.bytes.length,
   });
   process.stdout.write("BrowserHost: photo pages gave JPEG images; text and saved screenshots stayed PNG.\n");
+  await checkFullWidthPage(browser, origin);
+}
+
+async function checkFullWidthPage(browser: BrowserHost, origin: string): Promise<void> {
+  const { tab, contents } = await openTabWithContents(browser, `${origin}/full-width-page`);
+  try {
+    const sizes: { viewport: number; page: number; rightEdge: number[] }[] = [];
+    for (const size of [{ preset: "fill" }, { preset: "custom", width: 402, height: 874, deviceScaleFactor: 1 }]) {
+      const environment = await callBrowserTool(browser, "set_environment", { tabId: tab.id, ...size });
+      if (!environment.success) throw new Error(`Full-width page size failed: ${toolError(environment)}`);
+      await waitForPresentedFrame(contents);
+      const [viewport = 0, page = 0] = z
+        .array(z.number())
+        .parse(
+          await contents.executeJavaScript("[innerWidth, document.documentElement.getBoundingClientRect().width]"),
+        );
+      const shot = await callBrowserTool(browser, "screenshot", { tabId: tab.id });
+      const picture = shot.contentItems.find((item) => item.type === "inputImage");
+      if (!shot.success || !picture) throw new Error(`No full-width screenshot: ${toolError(shot)}`);
+      const image = nativeImage.createFromDataURL(picture.imageUrl);
+      const { width, height } = image.getSize();
+      const offset = (Math.floor(height / 2) * width + width - 3) * 4;
+      sizes.push({ viewport, page, rightEdge: [...image.toBitmap().subarray(offset, offset + 3)] });
+    }
+    await writeJsonReport(".openbot-build/browser-full-width-page.json", { sizes });
+    for (const { viewport, page, rightEdge } of sizes) {
+      assert.equal(page, viewport, "A page that does not scroll lost width to a scrollbar.");
+      assert.deepEqual(rightEdge, [0, 0, 255], "The screenshot lost the right edge of a full-width page.");
+    }
+    assert.equal(sizes.at(-1)?.viewport, 402);
+  } finally {
+    await runCauseEffect(browser.close(tab.id));
+  }
+  process.stdout.write("BrowserHost: a page that does not scroll used the full width.\n");
 }
 
 async function runStyledRadioScenario(browser: BrowserHost, origin: string): Promise<void> {

@@ -210,6 +210,7 @@ export function stoppedChannelTasks(page: ChannelPage): ChannelTask[] {
 }
 
 export function channelWaitMessageId(page: ChannelPage, wait: ChannelTaskWait): string | null {
+  if (wait.reason === "service-silent") return null;
   const messageId = page.tasks.find((task) => task.id === wait.taskId)?.requestMessageId;
   return messageId && page.messages.some((entry) => entry.id === messageId) ? messageId : null;
 }

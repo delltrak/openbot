@@ -1,4 +1,5 @@
 import { agentTemplateIdFromWebAppSearch, WEB_APP_AGENT_TEMPLATE_PARAM } from "@openbot/contracts/agent-template-links";
+import { WEB_APP_BILLING_PARAM, WEB_APP_BILLING_PAYMENT } from "@openbot/contracts/billing";
 import { type EmailLink, emailLinkFromWebAppSearch, withoutEmailLinkParams } from "@openbot/contracts/email-links";
 import { decodeFollowUpPreferences } from "@openbot/contracts/follow-up-preferences";
 import { inviteUrlFromWebAppSearch, WEB_APP_INVITE_FIELDS } from "@openbot/contracts/invite-links";
@@ -34,10 +35,14 @@ import { syncTextStyle } from "../../text-style-preference";
 import { ChatChartProvider } from "../conversation/chat-chart";
 import { clearStoredQueueEdit, clearStoredThreadQueueEdit } from "../conversation/composer-draft";
 import { clearStoredComposerDrafts } from "../conversation/composer-draft-storage";
+import { clearSavedSends } from "../conversation/stores/pending-send-storage";
 import { clearStorageUsageCache } from "../files/storage-usage";
+import { forgetFirstRun } from "../first-morning/first-morning-store";
+import { forgetUnsavedAppData } from "../game-studio/studio-app-data";
 import { keepLoadedSchedules } from "../schedule/schedule-cache";
 import { connectionBarToastOffset } from "../servers/connection-bar";
 import { deleteRemoteWorkspaceFrames } from "../servers/remote-workspace-frame";
+import { clearServerLastOnline } from "../servers/server-last-online";
 import { keepUsageReports } from "../usage/usage-report-cache";
 import { WindowBackdropBubbles } from "../window/backdrop-bubbles";
 import { startupWindow } from "../window/startup-window";
@@ -51,7 +56,7 @@ import type { WebWorkspace } from "./WebWorkspace";
 import { startWebAccountLive } from "./web-account-live";
 import { deleteSavedAgentPictures } from "./web-agent-pictures";
 import { createWebAppearancePreference } from "./web-appearance-preference";
-import { takeWebAppStart, WEB_APP_BILLING_PARAM, type WebAppStart } from "./web-billing";
+import { takeWebAppStart, type WebAppStart } from "./web-billing";
 import { syncWebChatBackground } from "./web-chat-background";
 import { takeChatLink } from "./web-chat-link";
 import type { WebRuntimeFactory } from "./web-client-context";
@@ -59,6 +64,7 @@ import { extensionReturnUrl, forgetExtensionConnect, takeExtensionConnect } from
 import { deleteCachedWebHosts } from "./web-host-cache";
 import { takeHostingReturn } from "./web-hosted-servers";
 import { createWebLanguagePreference } from "./web-language-preference";
+import { deleteWebRequestReminders } from "./web-request-reminders";
 
 export { loadSavedLanguage } from "./web-language-preference";
 
@@ -158,14 +164,19 @@ function takeEmailLink(): EmailLink | null {
 
 type BillingReturn = DesktopAnalyticsProperties<"billing_return_viewed">;
 
-function takeBillingReturn(): BillingReturn | null {
+interface BillingLink {
+  event: BillingReturn | null;
+}
+
+function takeBillingLink(): BillingLink | null {
   const url = new URL(window.location.href);
   const kind = url.searchParams.get(WEB_APP_BILLING_PARAM);
   if (kind === null) return null;
   const outcome = url.searchParams.get("cancelled") === "1" ? "cancelled" : "completed";
   for (const name of [WEB_APP_BILLING_PARAM, "cancelled"]) url.searchParams.delete(name);
   window.history.replaceState(window.history.state, "", url);
-  return kind === "license" || kind === "portal" ? { outcome, kind } : { outcome };
+  if (kind === WEB_APP_BILLING_PAYMENT) return { event: null };
+  return { event: kind === "license" || kind === "portal" ? { outcome, kind } : { outcome } };
 }
 
 function takeStartLink(): WebAppStart | null {
@@ -224,12 +235,12 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       window.location.assign(extensionReturnUrl(extensionConnect, { error: "login_required" }));
     },
   );
-  const initialBillingReturn = takeBillingReturn();
+  const initialBillingLink = takeBillingLink();
   const initialHostingReturn = takeHostingReturn();
-  const [billingReturn, setBillingReturn] = createSignal(initialBillingReturn !== null);
+  const [billingReturn, setBillingReturn] = createSignal(initialBillingLink !== null);
   const [hostingReturn, setHostingReturn] = createSignal(initialHostingReturn);
   let billingReturnEvent: BillingReturn | null =
-    initialBillingReturn ??
+    initialBillingLink?.event ??
     (initialHostingReturn ? { outcome: initialHostingReturn.paid ? "completed" : "cancelled", kind: "plan" } : null);
   const [workspace, setWorkspace] = createSignal<typeof WebWorkspace>();
   async function showAccount(account: CentralAuthUser) {
@@ -251,6 +262,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
       keepLoadedSchedules(null);
       keepUsageReports(null);
       deleteCachedWebHosts(null);
+      deleteWebRequestReminders();
       clearStorageUsageCache();
       forgetSavedWindow();
     }
@@ -262,6 +274,10 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
     );
     if (ended) {
       clearStoredComposerDrafts();
+      clearSavedSends();
+      forgetUnsavedAppData();
+      clearServerLastOnline();
+      forgetFirstRun();
       clearStoredQueueEdit();
       clearStoredThreadQueueEdit();
     }
@@ -413,7 +429,7 @@ function WebAppContent(props: { createRuntime?: WebRuntimeFactory }) {
     chatLink() ||
     startLink() ||
     extensionConnect ||
-    initialBillingReturn ||
+    initialBillingLink ||
     initialHostingReturn
   );
   const [phoneAppShown, setPhoneAppShown] = createSignal(!addressHadLink && phoneAppScreenWanted());

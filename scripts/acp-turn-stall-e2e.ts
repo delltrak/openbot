@@ -112,8 +112,8 @@ interface Report {
   stream?: { deltaBeforeCompletion: boolean; reply: string };
   antigravity?: { stalled: boolean; stopStatus: string | null };
   antigravitySilent?: { status: string | null; error: string | null; elapsedMs: number };
-  antigravityBusyList?: { endedBeforeStop: boolean; lists: number; stopStatus: string | null };
-  antigravityHungList?: { mode: string; status: string | null; error: string | null; elapsedMs: number }[];
+  antigravityBusyCheck?: { endedBeforeStop: boolean; checks: number; stopStatus: string | null };
+  antigravityHungCheck?: { mode: string; status: string | null; error: string | null; elapsedMs: number }[];
   slowResume?: { status: string | null; reply: string; resumes: number };
   antigravityOpenStep?: {
     longStepStatus: string | null;
@@ -330,7 +330,7 @@ async function savedChatOpens(method: "resume" | "load"): Promise<SavedChatOpens
   for (const [provider, executable] of Object.entries(executables))
     await installFakeAgent(executable, "stall", {
       FAKE_LOG: provider === "cline" ? log : join(folder, "opencode.jsonl"),
-      FAKE_LIST: "noisy",
+      FAKE_CHECK: "noisy",
       FAKE_HOLD_RESTORE: hold,
       ...(method === "resume" ? { FAKE_RESUME: "1" } : {}),
     });
@@ -1070,71 +1070,71 @@ try {
   assert.equal(silentTurn.value.status, "failed", "A silent Antigravity prompt ends at its silent limit.");
   assert.ok(silentTurn.elapsedMs >= STALL_MS * 2, "The silent prompt is not ended before its silent limit.");
 
-  const busyListLog = join(root, "antigravity-busy-list.jsonl");
-  const busyList = await open(
+  const busyCheckLog = join(root, "antigravity-busy-check.jsonl");
+  const busyCheck = await open(
     "antigravity",
     ANTIGRAVITY_ACP_FLAVOR,
-    busyListLog,
-    { FAKE_LIST: "busy" },
+    busyCheckLog,
+    { FAKE_CHECK: "busy" },
     undefined,
     undefined,
     STALL_MS,
     ["acp"],
     STALL_MS,
   );
-  const busyListThread = await startThread(busyList, { cwd: workspace });
-  const busyListKept = new Promise<void>((settle) => {
-    busyList.on("diagnostic", (message: string) => {
+  const busyCheckThread = await startThread(busyCheck, { cwd: workspace });
+  const busyCheckKept = new Promise<void>((settle) => {
+    busyCheck.on("diagnostic", (message: string) => {
       if (message.includes("keeping its process")) settle();
     });
   });
-  let busyListEnded = false;
-  const busyListTurn = runTurn(busyList, busyListThread, { text: "hang", timeoutMs: STALL_MS * 20 }).finally(() => {
-    busyListEnded = true;
+  let busyCheckEnded = false;
+  const busyCheckTurn = runTurn(busyCheck, busyCheckThread, { text: "hang", timeoutMs: STALL_MS * 20 }).finally(() => {
+    busyCheckEnded = true;
   });
-  await busyListKept;
-  const busyListEndedBeforeStop = busyListEnded;
-  await runCauseEffect(busyList.request("turn/interrupt", { threadId: busyListThread }, (value) => value));
-  const busyListStop = await busyListTurn;
-  report.antigravityBusyList = {
-    endedBeforeStop: busyListEndedBeforeStop,
-    lists: (await readJsonl<LogEntry>(busyListLog)).filter((entry) => entry.event === "session/list").length,
-    stopStatus: busyListStop.status,
+  await busyCheckKept;
+  const busyCheckEndedBeforeStop = busyCheckEnded;
+  await runCauseEffect(busyCheck.request("turn/interrupt", { threadId: busyCheckThread }, (value) => value));
+  const busyCheckStop = await busyCheckTurn;
+  report.antigravityBusyCheck = {
+    endedBeforeStop: busyCheckEndedBeforeStop,
+    checks: (await readJsonl<LogEntry>(busyCheckLog)).filter((entry) => entry.event === "check").length,
+    stopStatus: busyCheckStop.status,
   };
-  assert.ok(report.antigravityBusyList.lists >= 1, "OpenBot checks the silent Antigravity session.");
-  assert.equal(busyListEndedBeforeStop, false, "A session process that still writes output is kept.");
-  assert.equal(busyListStop.status, "interrupted", "A stop still ends the turn of the busy session.");
+  assert.ok(report.antigravityBusyCheck.checks >= 1, "OpenBot checks the silent Antigravity session.");
+  assert.equal(busyCheckEndedBeforeStop, false, "A session process that still writes output is kept.");
+  assert.equal(busyCheckStop.status, "interrupted", "A stop still ends the turn of the busy session.");
 
-  report.antigravityHungList = [];
+  report.antigravityHungCheck = [];
   for (const mode of ["hang", "noisy"] as const) {
-    const hungList = await open(
+    const hungCheck = await open(
       "antigravity",
       ANTIGRAVITY_ACP_FLAVOR,
-      join(root, `antigravity-${mode}-list.jsonl`),
-      { FAKE_LIST: mode },
+      join(root, `antigravity-${mode}-check.jsonl`),
+      { FAKE_CHECK: mode },
       undefined,
       undefined,
       STALL_MS,
       ["acp"],
       STALL_MS,
     );
-    const hungListThread = await startThread(hungList, { cwd: workspace });
-    const hungListTurn = await timed(() =>
-      runTurn(hungList, hungListThread, { text: "hang", timeoutMs: STALL_MS * 20 }),
+    const hungCheckThread = await startThread(hungCheck, { cwd: workspace });
+    const hungCheckTurn = await timed(() =>
+      runTurn(hungCheck, hungCheckThread, { text: "hang", timeoutMs: STALL_MS * 20 }),
     );
-    report.antigravityHungList.push({
+    report.antigravityHungCheck.push({
       mode,
-      status: hungListTurn.value.status,
-      error: hungListTurn.value.error,
-      elapsedMs: hungListTurn.elapsedMs,
+      status: hungCheckTurn.value.status,
+      error: hungCheckTurn.value.error,
+      elapsedMs: hungCheckTurn.elapsedMs,
     });
     assert.equal(
-      hungListTurn.value.status,
+      hungCheckTurn.value.status,
       "failed",
       `A session process that does not answer and sends no ACP message is ended (${mode}).`,
     );
     assert.equal(
-      hungListTurn.value.error,
+      hungCheckTurn.value.error,
       sourceText("error.provider.acpUnresponsive", { provider: "Gemini" }),
       "The failure says that Gemini did not answer.",
     );

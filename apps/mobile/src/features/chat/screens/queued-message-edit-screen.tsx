@@ -261,7 +261,12 @@ function QueuedEditAttachments({
 }) {
   const { t } = useText();
   const muted = useThemeColor("muted");
-  const attachments = useChatAttachments(queue.attachments, queue.changeAttachments, queue.attachmentSupport);
+  const attachments = useChatAttachments(
+    queue.attachments,
+    queue.changeAttachments,
+    queue.attachmentSupport,
+    queue.attachmentLimit,
+  );
   const busy = queue.busy || attachments.preparing || Boolean(queue.edit?.pendingSave);
   useEffect(() => {
     onPreparingChange(attachments.preparing);
@@ -332,7 +337,7 @@ function KeptAttachmentRow({
 }) {
   const { t } = useText();
   const image = showsAsImage(attachment);
-  const file = useAttachmentFile(serverId, attachment, image);
+  const file = useAttachmentFile(serverId, attachment, image, false, true);
   return (
     <SettingsRow
       leading={<AttachmentThumbnail name={attachment.name} uri={image ? file.uri : null} />}

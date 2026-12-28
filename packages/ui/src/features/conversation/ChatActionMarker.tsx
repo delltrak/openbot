@@ -1,7 +1,8 @@
 import type { AgentProviderId } from "@openbot/contracts/agent-providers";
 import { GOOGLE_APP_NAMES } from "@openbot/contracts/google-apps-usage";
-import type { QueueDeliveryStatus, WithdrawFeedbackStatus } from "@openbot/contracts/ipc";
+import type { QueueDeliveryStatus, RoutineFixAction, WithdrawFeedbackStatus } from "@openbot/contracts/ipc";
 import type { AppFormat, AppTextKey, AppTranslate } from "@openbot/i18n";
+import { routineFixLabel } from "@openbot/team-client/routine-failure-text";
 import {
   Button,
   CalendarClock,
@@ -71,6 +72,14 @@ interface ChatActionMarkerProps {
   onOpenInstructions?: ((agentId: string) => void) | undefined;
   onSignInProvider?: ((provider: AgentProviderId) => void) | undefined;
   onKeepWorking?: (() => void) | undefined;
+  routineFix?: ((marker: RoutinePausedMarkerModel) => RoutineFix | undefined) | undefined;
+}
+
+export type RoutinePausedMarkerModel = Extract<ChatActionMarkerModel, { kind: "routine-paused" }>;
+
+export interface RoutineFix {
+  action: RoutineFixAction;
+  run: () => void;
 }
 
 export type ChangeMarkerActions = Pick<
@@ -91,6 +100,13 @@ const STATUS_LABELS = {
   cancelled: "chat.marker.status.cancelled",
   unavailable: "chat.marker.status.unavailable",
 } as const satisfies Record<ChatActionMarkerStatus, AppTextKey>;
+
+const ROUTINE_FIX_ICONS = {
+  "sign-in": LogIn,
+  "change-model": CalendarClock,
+  open: CalendarClock,
+  resume: Play,
+} as const satisfies Record<RoutineFixAction, typeof Play>;
 
 type SingleChatActionMarkerModel = Exclude<
   ChatActionMarkerModel,
@@ -231,6 +247,7 @@ function OtherChatActionMarker(props: ChatActionMarkerProps) {
                     onOpenInstructions={props.onOpenInstructions}
                     onSignInProvider={props.onSignInProvider}
                     onKeepWorking={props.onKeepWorking}
+                    routineFix={props.routineFix}
                   />
                 )}
               </Show>
@@ -696,6 +713,17 @@ function SingleChatActionMarker(
               />
             )}
           </Show>
+          <Show when={props.marker.kind === "routine-paused" && props.routineFix?.(props.marker)}>
+            {(fix) => (
+              <ActionTarget
+                available
+                actionLabel={routineFixLabel(t, fix().action)}
+                name={routineFixLabel(t, fix().action)}
+                icon={ROUTINE_FIX_ICONS[fix().action]}
+                onOpen={() => fix().run()}
+              />
+            )}
+          </Show>
           <Show when={props.marker.kind === "plan-continuation" && props.marker.stopped && props.onKeepWorking}>
             {(keepWorking) => (
               <ActionTarget
@@ -1104,7 +1132,8 @@ function markerLabel(
     marker.kind === "plan-continuation" ||
     marker.kind === "no-answer" ||
     marker.kind === "instructions-change" ||
-    marker.kind === "sign-in-failure"
+    marker.kind === "sign-in-failure" ||
+    marker.kind === "routine-paused"
   )
     return sourceText(marker.text);
   if (marker.kind === "context-reset") return t("chat.marker.contextReset");
@@ -1223,7 +1252,8 @@ function markerAccessibleLabel(
     marker.kind === "plan-continuation" ||
     marker.kind === "no-answer" ||
     marker.kind === "instructions-change" ||
-    marker.kind === "sign-in-failure"
+    marker.kind === "sign-in-failure" ||
+    marker.kind === "routine-paused"
   )
     return label;
   if (marker.kind === "skill-lifecycle") {

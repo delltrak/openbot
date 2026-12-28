@@ -581,6 +581,8 @@ export const messages = {
   "workflow.canvas.label": "Холст рабочего процесса: {name}",
   "workflow.canvas.untitled": "Рабочий процесс без названия",
   "workflow.canvas.opening": "Открытие рабочего процесса…",
+  "workflow.canvas.failed.title": "Не удалось открыть этот рабочий процесс",
+  "workflow.canvas.failed.open": "Открыть {name}",
   "workflow.canvas.updating": "Обновление…",
   "workflow.canvas.copyOf": "{name} (копия)",
   "workflow.canvas.step": "Шаг",
@@ -852,6 +854,8 @@ export const messages = {
   "workflow.builder.change.linked": "Соединено",
   "workflow.page.failed": "OpenBot не смог это сделать. Повторите попытку.",
   "workflow.page.needsNewerApp":
-    "В этом рабочем процессе есть шаги из более новой версии OpenBot. Обновите OpenBot, чтобы изменить его.",
+    "В этом рабочем процессе есть шаги из более новой версии OpenBot. Обновите приложение OpenBot на этом компьютере, чтобы изменить его.",
+  "workflow.page.needsReload":
+    "В этом рабочем процессе есть шаги из более новой версии OpenBot. Перезагрузите эту страницу, чтобы изменить его.",
   "workflow.page.manageOnly": "Чтобы изменить этот рабочий процесс, нужен доступ на управление каждым из его агентов.",
 } as const satisfies PartialTranslation<typeof source>;

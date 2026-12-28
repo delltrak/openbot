@@ -22,8 +22,12 @@ export const messages = {
   "error.update.checkStalled": "업데이트 확인이 응답하지 않아요. 다시 시도해 주세요.",
   "error.update.checkOffline": "업데이트 서비스에 연결할 수 없어요. 인터넷 연결을 확인한 후 다시 시도해 주세요.",
   "error.update.checkUnavailable": "업데이트 서비스가 응답하지 않아요. OpenBot이 몇 분 후에 자동으로 다시 시도해요.",
+  "error.update.checkUnavailableLater":
+    "업데이트 서비스가 응답하지 않아요. OpenBot이 약 한 시간 후에 자동으로 다시 시도해요.",
   "error.update.checkNoRelease":
     "이 플랫폼용으로 게시된 업데이트가 없어요. OpenBot이 몇 분 후에 자동으로 다시 시도해요.",
+  "error.update.checkNoReleaseLater":
+    "이 플랫폼용으로 게시된 업데이트가 없어요. OpenBot이 약 한 시간 후에 자동으로 다시 시도해요.",
   "error.update.managedByNix": "이 OpenBot은 Nix로 업데이트를 설치해요. Nix로 업데이트해 주세요.",
   "error.update.managedByHost":
     "이 Mac의 업데이트는 호스트가 설치해요. 호스트의 유지 관리가 실행될 때까지 업데이트는 준비된 상태로 남아요.",

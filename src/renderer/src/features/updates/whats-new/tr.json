@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.96.9",
+    "date": "2026-12-27",
+    "notices": ["Sunucu düzeltmelerini kullanmak için katıldığınız sunucuyu 0.96.9 sürümüne güncelleyin."],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "OpenBot daha hızlı açılır ve ajanlar yazarken daha akıcı kalır. Uzun sohbetlerde ve kanallarda da daha az CPU kullanır.",
+          "Bir ajan, birden çok iş akışı çalıştırması gereken bir isteği tamamlayabilir. Önceden ajan ilk çalıştırmadan sonra duruyor ve yeni bir mesaj bekliyordu."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Bilgisayar Kullanımı olan ajanlar yeniden ekran görüntüsü alabilir. Bazı Mac’lerde 0.96.8 sürümü her ekran görüntüsünü reddediyordu.",
+          "Giriş sırasında bağlantı koptuğunda OpenBot, katıldığınız sunucuya kendiliğinden yeniden bağlanır. Önceden “Tekrar dene” düğmesine tıklamanız gerekiyordu.",
+          "Çok uzun bir yanıt artık pencereyi dondurmaz.",
+          "Bir sohbet dosyası, Excel gibi başka bir uygulamada düzenledikten sonra da kullanılabilir kalır. Bir dosya zaten “Bu dosyaya artık ulaşılamıyor” gösteriyorsa onu yeniden ekleyin.",
+          "Bir rutin, ajanı görevi yapamadığında nedenini de belirterek “Başarısız” gösterir. Önceden “Tamamlandı” gösterebiliyordu.",
+          "OpenBot başladıktan sonra, Discord veya GitHub tetikleyicisi de bağlıysa Telegram mesajları artık kaybolmaz."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.8",
     "date": "2026-12-27",
     "notices": ["Sunucu düzeltmelerini kullanmak için katıldığınız sunucuyu 0.96.8 sürümüne güncelleyin."],

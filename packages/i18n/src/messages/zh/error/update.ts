@@ -20,7 +20,9 @@ export const messages = {
   "error.update.checkStalled": "更新检查没有响应。请重试。",
   "error.update.checkOffline": "无法连接更新服务。请检查你的网络连接，然后重试。",
   "error.update.checkUnavailable": "更新服务没有响应。OpenBot 会在几分钟后自动重试。",
+  "error.update.checkUnavailableLater": "更新服务没有响应。OpenBot 会在大约一小时后自动重试。",
   "error.update.checkNoRelease": "没有找到适用于此平台的已发布更新。OpenBot 会在几分钟后自动重试。",
+  "error.update.checkNoReleaseLater": "没有找到适用于此平台的已发布更新。OpenBot 会在大约一小时后自动重试。",
   "error.update.managedByNix": "此 OpenBot 副本的更新由 Nix 安装。请使用 Nix 更新它。",
   "error.update.managedByHost": "这台 Mac 上的更新由主机安装。更新会保持就绪，直到主机进行维护。",
   "error.update.siblingSession":

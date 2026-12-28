@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "Tentang",
   "mobile.app.route.support": "Dukungan",
   "mobile.app.route.supportLog": "Log dukungan",
-  "mobile.app.route.hiddenChats": "Obrolan tersembunyi",
   "mobile.app.route.share": "Bagikan",
   "mobile.app.route.deletedChannels": "Saluran yang dihapus",
   "mobile.app.route.cropPhoto": "Geser dan atur ukuran",

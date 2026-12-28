@@ -1,7 +1,12 @@
 import { mock } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger } from "@openbot/logging";
+import {
+  ConnectionUnavailableError,
+  ConnectionWaits,
+} from "../apps/mobile/src/features/workspace/model/connection-waits";
 import type { NetworkChange } from "../apps/mobile/src/shared/lib/network-change";
 import {
   createRemoteConnectionRecovery,
@@ -330,8 +335,62 @@ async function networkScenarios() {
   return results;
 }
 
+async function createAfterReturn(scenario: {
+  phaseInBackground?: RemoteRecoveryStatus["phase"];
+  removedInBackground?: boolean;
+  onlineAfterReturn?: boolean;
+}) {
+  const waits = new ConnectionWaits();
+  const returned = Promise.withResolvers<void>();
+  waits.setPhase("server", "connecting");
+  const outcome = waits
+    .whenReadyInApp("server", {
+      untilActive: () => returned.promise,
+      checkServer: () => {
+        if (scenario.removedInBackground) throw new ConnectionUnavailableError("removed");
+      },
+    })
+    .then(
+      () => "ready",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+  waits.dropAll(new ConnectionUnavailableError(sourceText("error.remote.appInBackground")));
+  await new Promise((done) => setTimeout(done, 20));
+  if (scenario.phaseInBackground) waits.setPhase("server", scenario.phaseInBackground);
+  if (scenario.phaseInBackground === "online") waits.settle("server", null);
+  if (scenario.removedInBackground) waits.drop("server", new ConnectionUnavailableError("removed"));
+  returned.resolve();
+  const first = await Promise.race([outcome, new Promise<string>((done) => setTimeout(done, 200, "waiting"))]);
+  if (!scenario.onlineAfterReturn) return [first];
+  waits.setPhase("server", "online");
+  waits.settle("server", null);
+  return [first, await outcome];
+}
+
+async function createAgentReturns() {
+  return {
+    stillOffline: await createAfterReturn({ onlineAfterReturn: true }),
+    onlineInBackground: await createAfterReturn({ phaseInBackground: "online" }),
+    removedInBackground: await createAfterReturn({ removedInBackground: true }),
+    suspendedInBackground: await createAfterReturn({ phaseInBackground: "suspended" }),
+  };
+}
+
 async function run() {
   await mkdir(OUT, { recursive: true });
+
+  const returns = await createAgentReturns();
+  check(
+    "agent creation goes on after a return to the app",
+    JSON.stringify(returns) ===
+      JSON.stringify({
+        stillOffline: ["waiting", "ready"],
+        onlineInBackground: ["ready"],
+        removedInBackground: ["removed"],
+        suspendedInBackground: [sourceText("error.remote.selectedServerOffline")],
+      }),
+    returns,
+  );
 
   const failures = REMOTE_RETRY_DELAYS_MS.length;
   const recovery = await recoveryAfterDrops(failures);

@@ -214,6 +214,12 @@ released clients, so do not change it.
   waits until the cooldown ends. A throttle maps to `server`, so the account does not show a sign-in
   error. The text match does not apply to a failure with the response code `AUTHENTICATIONFAILED`:
   wrong credentials stay a sign-in error.
+- When the server refuses an IMAP sign-in because IMAP is off for the mailbox (`IMAP_OFF_PATTERN` in
+  `email-errors.ts`), the code stays `auth` or `app-password`, and `EmailAccountResult` adds the optional
+  `reason` `imap-off`. The screens then say that IMAP is off. A client ignores a reason that it does not
+  know. A reply that also names the credentials, such as "invalid credentials or IMAP is disabled" from
+  Yandex, gets no reason. A new `EmailErrorCode` is not possible here: released clients refuse a result
+  with an unknown code.
 - Errors map to `EmailErrorCode`. The message is a catalog key. Server text never reaches the user
   or the log.
 - A send (`SmtpPool.send`, `sendFailure` in `email-errors.ts`) maps a 5xx SMTP reply to the part that
@@ -368,6 +374,13 @@ Drafts stay in the IMAP Drafts folder of the account. OpenBot keeps no copy in S
   headers of the old one when `replyTo` is `null` or the original message is gone. It returns the new
   ref. When the old draft is gone, or its delete fails, the save still succeeds. A `replaces` ref
   outside the Drafts folder returns `missing`.
+- OpenBot saves drafts as text only. So a draft with formatting cannot be changed in OpenBot: the
+  Drafts place shows it with a note, and the reply box of its thread starts empty. Gmail adds an HTML
+  part to each draft, so `isFormattedEmailHtml` (`packages/contracts`) looks for tags and attributes
+  that the text does not keep, such as a table, a link, a picture or a `style`. An older client can
+  still save over such a draft. The host then APPENDs the text copy and does not delete the original.
+  When the host leaves out the HTML of a draft, because it is too large to read or to send to a joined
+  client, it sets `truncated`, so the draft cannot be changed.
 - `email:delete-draft` deletes a draft. A send with `draft` deletes that draft after the server
   accepts the mail.
 - The composer and the reply box save 1.5 s after the last change, and at once when they close or the
@@ -473,6 +486,10 @@ their client sees.
   junk, trash, starred and drafts, up to 60 folders. A search is `SEARCH HEADER Message-ID`; the
   host keeps only an exact match, then also loads the messages of the same thread in that folder. A folder that the server refuses is skipped; a timeout stops the search. A
   moved message is found in its new folder.
+- Gmail shows a draft in Drafts and also in all mail. When the host finds the message in all mail or
+  starred, it also searches Drafts, and gives that copy in the optional field `draft`. A client with
+  drafts opens `draft` first, because only a copy in Drafts opens in the draft editor. `thread` stays
+  the copy in all mail: a phone app from before this field shows a thread in Drafts as an empty page.
 - The client goes to the folder of the thread, loads the list and opens the thread. When the thread
   is older than the first page, the client adds it to the list.
 - The desktop gets an `openbot://email/...` link from the OS (`deep-link-router.ts`, the
@@ -481,8 +498,8 @@ their client sees.
   global server ID maps to the `local` server.
 - The web client reads the link from the address at start, removes it from the address, and opens
   it after sign-in.
-- For an email link in a chat, the phone shows a sheet to open the email on a computer,
-  with a button that opens the web link.
+- The phone opens the thread, or the draft in the compose sheet. When it cannot open the email, it
+  shows a button that opens the web link.
 
 ## Cc, Bcc and attachments
 
@@ -910,6 +927,10 @@ The answers go through `redactMcpForAgent`, and the subject and text of a sent m
 - `scripts/email-move-e2e.ts` moves mail on a local IMAP server: old message numbers, a server that
   ignores a move or does not confirm it, mail that arrived after the folder was opened, and the undo
   of an archive from All Mail. It writes `.openbot-build/email-move-e2e/report.json`.
+- `scripts/email-draft-formatting-e2e.ts` saves drafts on a local IMAP server: a draft with
+  formatting stays in Drafts after a save, and a draft with plain HTML or text only is replaced. It
+  also checks which drafts the desktop and the phone let the user change. It writes
+  `.openbot-build/email-draft-formatting-e2e/report.json`.
 - `scripts/email-live-smoke.ts` drives the service against a real mailbox
   (`EMAIL_SMOKE_ADDRESS`, `EMAIL_SMOKE_PASSWORD`) and writes
   `.openbot-build/email-live-smoke/report.json`. Its step `first-sync-progress` records the

@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "אודות",
   "mobile.app.route.support": "תמיכה",
   "mobile.app.route.supportLog": "יומן תמיכה",
-  "mobile.app.route.hiddenChats": "צ'אטים מוסתרים",
   "mobile.app.route.share": "שיתוף",
   "mobile.app.route.deletedChannels": "ערוצים שנמחקו",
   "mobile.app.route.cropPhoto": "הזזה ושינוי גודל",

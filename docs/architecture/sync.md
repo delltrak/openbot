@@ -77,7 +77,8 @@ row is the one from before the batch, also when the batch deletes it.
 that are not in the log window, for example the target of a quoted reply. The host sends them
 before the rows. The client keeps them in a side map (`SyncLog.references()`), not in `rows()`.
 A later row or delete with the same key changes or removes the entry, also when the row is older
-than the window. A reset, `sync-unavailable` or a failure clears the map.
+than the window. The client also puts each changed row that is older than the window in this map,
+because a reply in the same batch can refer to it. A reset, `sync-unavailable` or a failure clears the map.
 
 `SYNC_LIMITS` sets the bounds: 1,000 entries and 192 KiB in each chunk, 50,000 keys in a
 collection, 200 rows in a log window or page, 128 characters in a key, 1,024 characters in a log
@@ -682,7 +683,8 @@ frames in memory to a real `TeamWebRtcHostPeer`, with the end-to-end authenticat
 counts the sync `event-control` and `event` frames and the host HTTP calls. It checks the first
 channel sync, a live change, a drop and a reconnect that gets only the diff, a lost sync event frame
 that causes `event-reset` and a resubscribe, and the `agent-messages.v1` log before and after a
-reconnect. It does not run ICE, DTLS or Signal. The report is
+reconnect. It also breaks the link at each sign-in frame of the client, and checks that the client
+connects again with no Retry. It does not run ICE, DTLS or Signal. The report is
 `.openbot-build/remote-server-sync-webrtc-e2e/report.json`.
 
 `bun scripts/web-multi-host-sync-e2e.ts` runs the real web runtime and host pool against scripted

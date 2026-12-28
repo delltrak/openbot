@@ -225,6 +225,8 @@ export const messages = {
   "mobile.chat.attachment.nameTooLong": "Kies een bestand met een kortere naam.",
   "mobile.chat.attachment.damaged": "De bijlage is beschadigd. Selecteer de bijlage opnieuw.",
   "mobile.chat.attachment.tooLarge": "{name} is groter dan {limit}.",
+  "mobile.chat.attachment.totalTooLarge":
+    "Op deze telefoon mogen de bestanden in één bericht samen {limit} zijn. Stuur de andere bestanden in een nieuw bericht.",
   "mobile.chat.attachment.cameraPermission": "Sta cameratoegang toe in Instellingen om een foto te maken.",
   "mobile.chat.attachment.cameraUnavailable": "Dit apparaat heeft geen camera.",
   "mobile.chat.attachment.photoNotLoaded":
@@ -532,7 +534,14 @@ export const messages = {
   "mobile.chat.outbox.waitingForFailed": "Wacht op het niet-verstuurde bericht",
   "mobile.chat.outbox.retryHeld": "Het niet-verstuurde bericht opnieuw proberen",
   "mobile.chat.outbox.failed": "Niet verstuurd",
+  "mobile.chat.outbox.expired": "Dit bericht heeft meer dan 24 uur gewacht. Nu versturen?",
+  "mobile.chat.outbox.sendNow": "Nu versturen",
   "mobile.chat.outbox.cancelSend": "Niet versturen",
+  "mobile.chat.outbox.cancelTitle": "Dit bericht niet versturen?",
+  "mobile.chat.outbox.cancelBody":
+    "Het bericht en de bestanden worden van deze telefoon verwijderd. Berichten die erop wachten, kunnen daarna worden verstuurd.",
+  "mobile.chat.outbox.cancelUnconfirmedBody":
+    "De server heeft dit bericht misschien al. Het wordt alleen van deze telefoon verwijderd. Berichten die erop wachten, kunnen daarna worden verstuurd.",
   "mobile.chat.outbox.menuHint": "Toont de opties voor dit bericht.",
   "mobile.chat.outbox.unconfirmed":
     "Niet bevestigd. Controleer de chat en houd daarna het bericht ingedrukt om het te bewerken of te annuleren.",
@@ -548,6 +557,7 @@ export const messages = {
   "mobile.chat.reply.to": "Antwoord op: {text}",
   "mobile.chat.reply.attachment": "Bijlage",
   "mobile.chat.reply.unavailable": "Bericht niet beschikbaar",
+  "mobile.chat.reply.showOriginal": "Oorspronkelijk bericht tonen",
   "mobile.chat.reply.stillWorking": "Werkt hier nog aan",
   "mobile.chat.question.inputRequired": "Invoer nodig. {question}",
   "mobile.chat.activity.waitingForAnswer": "Wacht op je antwoord",
@@ -601,6 +611,12 @@ export const messages = {
     one: "{provider} heeft al {count} minuut geen update gestuurd.",
     other: "{provider} heeft al {count} minuten geen update gestuurd.",
   },
+  "mobile.chat.noAnswerTitle": "Nog geen antwoord",
+  "mobile.chat.noAnswerRetry":
+    "{provider} heeft al enkele minuten niets gestuurd. Opnieuw proberen stopt deze beurt en stuurt je bericht nog een keer.",
+  "mobile.chat.noAnswerWorked":
+    "{provider} heeft al enkele minuten niets gestuurd. Opnieuw proberen kan niet, omdat de agent misschien al iets heeft gedaan. Wacht, of stop de agent.",
+  "mobile.chat.noAnswerStop": "Stoppen",
   "mobile.chat.thinking.titleLive": "Nadenken",
   "mobile.chat.thinking.titleDone": "{duration} nagedacht",
   "mobile.chat.thinking.summary": "{duration} nagedacht · {steps}",

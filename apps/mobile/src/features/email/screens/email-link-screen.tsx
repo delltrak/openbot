@@ -8,7 +8,7 @@ import { showFailureAlert } from "@/features/analytics/failure-reports";
 import { EmailStatusNote } from "@/features/email/components/email-status-note";
 import { useEmailAccess } from "@/features/email/hooks/use-email-access";
 import { useEmailMailbox, useMailboxState } from "@/features/email/hooks/use-email-mailbox";
-import { replaceWithThreadPage } from "@/features/email/model/email-routes";
+import { replaceWithDraft, replaceWithThreadPage } from "@/features/email/model/email-routes";
 import { forgetIncomingLink, readIncomingLink } from "@/features/links/model/incoming-links";
 import { useMobileWorkspace } from "@/features/workspace/context/mobile-workspace-context";
 import { useText } from "@/shared/lib/text";
@@ -84,7 +84,7 @@ function LinkedEmail({ link, url }: { link: EmailLink; url: string }) {
 }
 
 function LinkedThreadOpener({ link, onFailed }: { link: EmailLink; onFailed: () => void }) {
-  const { mailbox, host, overviewQuery } = useEmailMailbox(link.serverId);
+  const { mailbox, access, host, overviewQuery } = useEmailMailbox(link.serverId);
   const ready = useMailboxState(mailbox, (state) => state.overview !== null) && host !== null;
   const unreadable = overviewQuery.isError && !ready;
   const started = useRef(false);
@@ -104,13 +104,14 @@ function LinkedThreadOpener({ link, onFailed }: { link: EmailLink; onFailed: () 
     if (!ready || started.current) return;
     started.current = true;
     void mailbox
-      .openLink(link.accountId, link.messageId)
+      .openLink(link.accountId, link.messageId, access.drafts)
       .catch(() => null)
-      .then((key) => {
+      .then((target) => {
         if (!mounted.current) return;
-        if (key) replaceWithThreadPage(link.serverId, link.accountId, key);
+        if (target?.kind === "draft") replaceWithDraft(link.serverId, target.item);
+        else if (target) replaceWithThreadPage(link.serverId, link.accountId, target.key);
         else fail.current();
       });
-  }, [ready, mailbox, link]);
+  }, [ready, mailbox, link, access.drafts]);
   return null;
 }

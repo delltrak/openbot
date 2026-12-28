@@ -16,6 +16,7 @@ import { END_X } from "@/shared/lib/text-direction";
 export const SWIPE_ACTION_WIDTH = 88;
 const COMMIT_EXTRA = 56;
 const DISARM_MARGIN = 16;
+const TOUCHED_DISTANCE = 4;
 
 function thresholdFeedback() {
   void haptics.impact("light");
@@ -41,6 +42,8 @@ export function useRowSwipe(
   const committing = useSharedValue(false);
   const [revealed, setRevealed] = useState(false);
   const [pending, setPending] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const touchedOnUI = useSharedValue(false);
 
   const close = useCallback(() => swipeable.current?.close(), []);
   const restore = useCallback(() => {
@@ -109,6 +112,10 @@ export function useRowSwipe(
         }
         const dx = (touch.absoluteX - origin.get().x) * END_X;
         const dy = touch.absoluteY - origin.get().y;
+        if (!touchedOnUI.get() && dx < -TOUCHED_DISTANCE && -dx > Math.abs(dy)) {
+          touchedOnUI.set(true);
+          scheduleOnRN(setTouched, true);
+        }
         if (Math.abs(dy) > 10) GestureStateManager.fail(event.handlerTag);
         else if (dx < -10 || (restOffset.get() < 0 && dx > 10)) GestureStateManager.activate(event.handlerTag);
         else if (dx > 10) GestureStateManager.fail(event.handlerTag);
@@ -159,6 +166,7 @@ export function useRowSwipe(
       restOffset,
       restore,
       start,
+      touchedOnUI,
     ],
   );
   const gesture = usePanGesture(config);
@@ -184,6 +192,10 @@ export function useRowSwipe(
         if (dx > 10 && dx > dy) GestureStateManager.fail(event.handlerTag);
         else if (dy > 10) guardVertical.set(true);
       },
+      onTouchesUp: (event) => {
+        "worklet";
+        if (event.numberOfTouches === 0 && guardVertical.get()) GestureStateManager.deactivate(event.handlerTag);
+      },
     }),
     [guardOrigin, guardVertical],
   );
@@ -207,5 +219,6 @@ export function useRowSwipe(
     pending,
     revealed,
     swipeable,
+    touched,
   };
 }

@@ -71,6 +71,10 @@ export const messages = {
   "email.filter.remove": "{name} 필터 제거",
   "email.filter.fromName": "보낸 사람: {name}",
   "email.filter.showAnyone": "모든 사람의 메일 보기",
+  "email.filter.anyTag": "모든 태그",
+  "email.sort.label": "정렬 기준",
+  "email.sort.date": "날짜",
+  "email.sort.tags": "태그",
 
   "email.senders.label": "{folder}(으)로 가는 보낸 사람",
   "email.senders.add": "보낸 사람 추가",
@@ -102,6 +106,8 @@ export const messages = {
   "email.thread.attachments": "첨부 파일",
   "email.attachment.save": "{name} 저장",
   "email.thread.truncated": "이 메시지는 너무 길어서 전체를 표시할 수 없어요.",
+  "email.thread.draftNotEditable":
+    "이 초안은 서식이나 첨부파일이 있거나 너무 길어서 여기에서 변경할 수 없어요. 초안을 작성한 이메일 앱에서 변경하세요.",
   "email.thread.content": "메시지 내용",
   "email.thread.showPictures": "이미지 표시",
   "email.thread.loading": "스레드 불러오는 중",

@@ -27,6 +27,17 @@ export const messages = {
   "server.connection.planHint": "打开账号设置，查看服务器套餐。",
   "server.connection.loadingHint": "加载期间，你可以选择其他服务器。",
   "server.connection.cachedHint": "已加载的内容和草稿会保留。重新连接后，服务器操作会继续。",
+  "server.connection.waitingMessages": {
+    one: "{name} 恢复后将发送 {count} 条消息。",
+    other: "{name} 恢复后将发送 {count} 条消息。",
+  },
+  "server.connection.editWaiting": "移到草稿",
+  "server.connection.offlineReason":
+    "这台电脑可能已休眠或关机，或者 OpenBot 已在上面关闭。恢复后，OpenBot 会自动重新连接。",
+  "server.connection.offlineOwnerStep":
+    "如果是 Mac 或 Windows 电脑，请在它的 OpenBot 设置中打开“{setting}”，并确认“{publish}”已打开。",
+  "server.connection.offlineMemberStep": "如果一直离线，请联系它的所有者启动它。",
+  "server.connection.lastOnline": "上次在线：{time}",
   "server.connection.computerOffline":
     "{name} 已离线。请确认它的电脑已开机并打开了 OpenBot，且已在服务器设置 > 成员中打开发布该服务器。",
   "server.connection.conversationFailed": "无法加载对话。请重试。",
@@ -838,6 +849,15 @@ export const messages = {
   "server.update.reason.temporarySpace": "服务器临时文件空间的释放",
   "server.update.reason.initialization": "OpenBot 的启动",
   "server.update.reason.openQuestion": "助手所提问题的回答",
+  "server.update.reason.computerInUse": "你对电脑的使用",
+  "server.update.reason.unsavedWork": "未保存的文本或文件处理",
+  "server.update.reason.openWindow": "打开的 OpenBot 窗口关闭",
+  "server.update.reason.openTerminal": "打开的终端关闭",
+  "server.update.reason.voiceCall": "语音通话或录音",
+  "server.update.reason.battery": "接通电源",
+  "server.update.reason.routineDue": "即将开始的自动化任务",
+  "server.update.reason.releaseCheck": "版本检查",
+  "server.update.reason.clientUse": "其他人对此服务器的使用",
   "server.update.reason.other": "其他工作结束",
   "server.restartNotice.waitingTitle": "{name} 需重启来安装更新",
   "server.restartNotice.waitingVersionTitle": "{name} 需重启来安装 OpenBot {version}",

@@ -75,6 +75,14 @@ const agents = new AgentService({
         removedShares.push(agentId);
         return shareRemovalFails ? Effect.fail({ cause: new Error("Offline.") }) : Effect.void;
       }),
+    allowsRemix: () => false,
+    allowRemix: () => Effect.void,
+    isCopied: () => false,
+    markCopied: () => Effect.void,
+    copy: () => Effect.succeed({ kind: "not-copied", problem: "failed" }),
+    collectAnswers: () => Effect.succeed(true),
+    liveData: () => Effect.succeed(null),
+    resetLiveData: () => Effect.succeed(false),
   },
   approvalAutomation: {
     autoApproves: () => true,

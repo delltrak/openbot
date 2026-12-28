@@ -13,7 +13,7 @@ import {
   isEmailSendResult,
   type TeamMemberSummary,
 } from "@openbot/contracts/ipc";
-import { TEAM_CURRENT_CAPABILITIES, teamCapabilityHeaders } from "@openbot/contracts/team-protocol/current";
+import { teamCapabilitiesForProtocol, teamCapabilityHeaders } from "@openbot/contracts/team-protocol/current";
 import { EMAIL_ROUTES, EMAIL_SEND_REFUSALS_CAPABILITY } from "@openbot/contracts/team-protocol/email-v1";
 import { TEAM_PROTOCOL_VERSION_HEADER } from "@openbot/contracts/team-protocol/v1";
 import { TEAM_PROTOCOL_V10 } from "@openbot/contracts/team-protocol/v10";
@@ -510,7 +510,7 @@ async function main(): Promise<void> {
       const outcome = result.ok ? "sent" : result.error;
       record(`SMTP ${smtpCase.name} gives ${smtpCase.expected}`, outcome === smtpCase.expected, outcome);
     }
-    const earlierClient = TEAM_CURRENT_CAPABILITIES.filter(
+    const earlierClient = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10).filter(
       (capability) => capability !== EMAIL_SEND_REFUSALS_CAPABILITY,
     );
     const fallbacks: readonly [EmailErrorCode, EmailErrorCode][] = [
@@ -527,7 +527,7 @@ async function main(): Promise<void> {
       const port = portOf(api);
       for (const [code, earlier] of fallbacks) {
         hostResult = { ok: false, error: code };
-        const current = await postSend(port, TEAM_CURRENT_CAPABILITIES);
+        const current = await postSend(port, teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10));
         const older = await postSend(port, earlierClient);
         record(`Team API send gives ${code} to a current client`, current === code, current);
         record(

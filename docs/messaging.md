@@ -151,8 +151,10 @@ agents.
 
 - A mention starts, or continues, the conversation of its reply chain. In a supergroup, Telegram
   gives each reply chain its own thread, so a reply to the bot, or to a message in the chain, reaches
-  the same agent without a mention. In a forum, each topic is one conversation. A direct chat is one
-  conversation.
+  the same agent without a mention. In a forum, each topic is one conversation, but a message in the
+  topic reaches the agent only as in other groups: with a mention, as a reply to the bot, or as a
+  reply in the reply chain of such a message. The agent gets the other messages of the topic as context
+  with the next one that reaches it. A direct chat is one conversation.
 - The OpenBot bot has privacy mode off, so Telegram sends it every message of a group, and Signal
   passes each one to this computer. OpenBot answers only a mention, a reply to the bot, or a message
   of a reply chain that an agent answers. It keeps the others for 90 days, and an agent can read
@@ -448,7 +450,8 @@ while this computer has no Signal connection is lost, except for a hosted server
   while it cannot reach Signal, is lost. A hosted server that sleeps starts for a message or a button
   press, and gets it when it connects.
 - In a basic Telegram group (not a supergroup), OpenBot finds the reply chain in memory. After a
-  restart, a reply to an older message starts a new conversation.
+  restart, a reply to an older message starts a new conversation. In a forum, after a restart, a reply to
+  an older message of another person does not reach the agent. A mention or a reply to the bot does.
 - When a Telegram group becomes a supergroup, it gets a new ID. OpenBot shows the chat as removed.
   When OpenBot misses that update, it shows the chat as removed after Telegram refuses the first call
   to the old ID.

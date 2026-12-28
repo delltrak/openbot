@@ -1,4 +1,5 @@
 import { sourceText } from "@openbot/i18n/source";
+import type { RemoteRecoveryStatus } from "@openbot/team-client/remote-recovery";
 
 const CONNECTION_STOPS = new Set([
   sourceText("error.remote.appInBackground"),
@@ -46,10 +47,34 @@ export class ConnectionUnavailableError extends Error {}
 
 export class ConnectionWaits {
   readonly #resuming = new Set<string>();
+  readonly #phases = new Map<string, RemoteRecoveryStatus["phase"]>();
   readonly #waits = new Map<string, Set<ConnectionWait>>();
 
   whenConnected = (serverId: string): Promise<void> =>
     this.#resuming.has(serverId) ? this.whenOnlineAgain(serverId) : Promise.resolve();
+
+  whenReady = (serverId: string): Promise<void> =>
+    this.#phases.get(serverId) === "connecting" ? this.whenOnlineAgain(serverId) : this.whenConnected(serverId);
+
+  whenReadyInApp = async (
+    serverId: string,
+    app: { untilActive: () => Promise<void>; checkServer: () => void },
+  ): Promise<void> => {
+    let ready = this.whenReady(serverId);
+    for (;;) {
+      try {
+        return await ready;
+      } catch (error) {
+        if (!stoppedInBackground(error)) throw error;
+        await app.untilActive();
+        app.checkServer();
+        const phase = this.#phases.get(serverId);
+        if (phase === "suspended")
+          throw new ConnectionUnavailableError(sourceText("error.remote.selectedServerOffline"));
+        ready = phase === "online" ? this.whenConnected(serverId) : this.whenOnlineAgain(serverId);
+      }
+    }
+  };
 
   whenOnlineAgain = (serverId: string): Promise<void> =>
     new Promise<void>((resolve, reject) => {
@@ -61,6 +86,10 @@ export class ConnectionWaits {
   setResuming(serverId: string, resuming: boolean): void {
     if (resuming) this.#resuming.add(serverId);
     else this.#resuming.delete(serverId);
+  }
+
+  setPhase(serverId: string, phase: RemoteRecoveryStatus["phase"]): void {
+    this.#phases.set(serverId, phase);
   }
 
   settle = (serverId: string, error: Error | null): void => {
@@ -75,11 +104,13 @@ export class ConnectionWaits {
 
   drop(serverId: string, error: Error): void {
     this.#resuming.delete(serverId);
+    this.#phases.delete(serverId);
     this.settle(serverId, error);
   }
 
   dropAll(error: Error): void {
     for (const serverId of [...this.#waits.keys()]) this.settle(serverId, error);
     this.#resuming.clear();
+    for (const [serverId, phase] of this.#phases) if (phase === "connecting") this.#phases.delete(serverId);
   }
 }

@@ -9,6 +9,7 @@ import { createOpenBotLogger } from "@openbot/logging";
 import { userErrorMessage } from "@openbot/user-errors";
 import { Effect } from "effect";
 import { RequestTimeoutError } from "./agent-client";
+import { withLowMemoryExit } from "./agent-process-scope";
 import { LineSplitter } from "./jsonl";
 import { PI_MCP_SERVER_VARIABLE } from "./pi-mcp-names";
 import { isDeniedWriteLine, type SpawnTarget, WORKSPACE_ONLY_HINT, withWorkspaceOnlyHint } from "./process-confinement";
@@ -183,7 +184,7 @@ export class PiRpc extends EventEmitter<{ record: [DynamicRecord]; diagnostic: [
       const message = this.redact(error.message);
       const safe =
         error instanceof PiProcessClosedError && !this.#stopping
-          ? new PiProcessClosedError(message)
+          ? withLowMemoryExit(child, new PiProcessClosedError(message))
           : new Error(message);
       for (const resume of this.#pending.values()) resume(Effect.fail(providerFailure(safe)));
       this.#pending.clear();

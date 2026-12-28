@@ -46,6 +46,7 @@ export interface CustomWidgetServerInput {
 
 export interface CustomWidgetPropsInput {
   status: CustomWidgetStatus;
+  appLockOn?: boolean;
   servers: readonly CustomWidgetServerInput[];
   androidChoice: string;
   now: number;
@@ -87,7 +88,9 @@ function card(
   };
 }
 
-function notice(status: CustomWidgetStatus, t: MobileText["t"]): Pick<CustomWidgetProps, "notice"> {
+function notice({ status, appLockOn }: CustomWidgetPropsInput, t: MobileText["t"]): Pick<CustomWidgetProps, "notice"> {
+  if (status === "locked" && appLockOn)
+    return { notice: { title: t("mobile.widget.appLock.title"), detail: t("mobile.widget.appLock.detail") } };
   if (status === "locked")
     return { notice: { title: t("mobile.widget.locked.title"), detail: t("mobile.widget.custom.lockedDetail") } };
   if (status === "signedOut")
@@ -113,7 +116,7 @@ export function buildCustomWidgetProps(input: CustomWidgetPropsInput): CustomWid
     status: input.status,
     preview: false,
     dir: input.dir,
-    ...notice(input.status, t),
+    ...notice(input, t),
     homeUrl: widgetHomeUrl(),
     settingsUrl: widgetCustomWidgetsUrl(),
     updatedLabel: t("mobile.widget.custom.updatedLabel"),

@@ -94,6 +94,8 @@ export const EMAIL_ERROR_CODES = [
 ] as const;
 export type EmailErrorCode = (typeof EMAIL_ERROR_CODES)[number];
 
+export const EMAIL_IMAP_OFF_REASON = "imap-off";
+
 export const EMAIL_ACCOUNT_STATES = ["ok", "error"] as const;
 export type EmailAccountState = (typeof EMAIL_ACCOUNT_STATES)[number];
 
@@ -258,6 +260,7 @@ export interface EmailLocateInput {
 
 export interface EmailLocateResult {
   thread: EmailThreadSummary | null;
+  draft?: EmailThreadSummary;
 }
 
 export interface EmailAttachment {
@@ -349,7 +352,13 @@ export interface EmailAccountRef {
   accountId: string;
 }
 
-export type EmailAccountResult = { ok: true; account: EmailAccount } | { ok: false; error: EmailErrorCode };
+export interface EmailAccountRefusal {
+  ok: false;
+  error: EmailErrorCode;
+  reason?: string | undefined;
+}
+
+export type EmailAccountResult = { ok: true; account: EmailAccount } | EmailAccountRefusal;
 
 export type EmailChange =
   | { kind: "flags"; accountId: string; refs: EmailMessageRef[]; seen?: boolean; flagged?: boolean }
@@ -720,6 +729,28 @@ export function emailReplyFrom(owner: EmailOwner, messages: readonly EmailMessag
     replyFromWith(owner, messages, canSendFromEmailAddress) ??
     owner.address
   );
+}
+
+const PLAIN_MAIL_TAGS = new Set(["html", "head", "meta", "body", "div", "p", "br", "span"]);
+const MAIL_TAG = /<\/?([a-z][^\s/<>]*)((?:"[^"]*"|'[^']*'|[^"'<>])*)>/giu;
+const MAIL_DOCTYPE = /^\s*<!doctype[^<>]*>/iu;
+const MAIL_MARKUP = /<[/!?a-z]/iu;
+const MAIL_ATTRIBUTE = /([^\s=/"'<>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?/gu;
+const PLAIN_MAIL_ATTRIBUTE = /^(?:charset|class|clear|content|dir|http-equiv|id|lang|name|data-[\w-]+)$/iu;
+
+export function isFormattedEmailHtml(html: string): boolean {
+  let formatted = false;
+  const rest = html.replace(MAIL_DOCTYPE, "").replace(MAIL_TAG, (_tag, name: string, attributes: string) => {
+    formatted ||=
+      !PLAIN_MAIL_TAGS.has(name.toLowerCase()) ||
+      [...attributes.matchAll(MAIL_ATTRIBUTE)].some((match) => !PLAIN_MAIL_ATTRIBUTE.test(match[1] ?? ""));
+    return "";
+  });
+  return formatted || MAIL_MARKUP.test(rest);
+}
+
+export function hasEmailFormatting(message: Pick<EmailMessage, "html" | "template">): boolean {
+  return message.template !== undefined || (message.html !== undefined && isFormattedEmailHtml(message.html));
 }
 
 export function emailReplyRecipient(message: Pick<EmailMessage, "from" | "replyTo">): EmailPerson {
@@ -1101,7 +1132,11 @@ export function isEmailLocateInput(value: unknown): value is EmailLocateInput {
 }
 
 export function isEmailLocateResult(value: unknown): value is EmailLocateResult {
-  return isDynamicRecord(value) && (value.thread === null || isThreadSummary(value.thread));
+  return (
+    isDynamicRecord(value) &&
+    (value.thread === null || isThreadSummary(value.thread)) &&
+    (value.draft === undefined || isThreadSummary(value.draft))
+  );
 }
 
 export function isEmailDetectInput(value: unknown): value is EmailDetectInput {
@@ -1169,7 +1204,8 @@ export function isEmailAccountRef(value: unknown): value is EmailAccountRef {
 
 export function isEmailAccountResult(value: unknown): value is EmailAccountResult {
   if (!isDynamicRecord(value)) return false;
-  return value.ok === true ? isEmailAccount(value.account) : value.ok === false && isErrorCode(value.error);
+  if (value.ok === true) return isEmailAccount(value.account);
+  return value.ok === false && isErrorCode(value.error) && isOptional(value.reason, isIdentifier);
 }
 
 function isTagName(value: unknown): value is string {

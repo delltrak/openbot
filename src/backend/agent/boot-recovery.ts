@@ -37,7 +37,7 @@ import { nearPaymentText } from "./near-payment-message";
 import { earlierPlanOf, type PlanContinuation } from "./plan-continuation";
 import { closedQuestionTitle } from "./prompts";
 import type { ProviderRuntime } from "./provider-runtime";
-import { answeredRequestId } from "./routine-quiet-runs";
+import { carriesResult } from "./routine-quiet-runs";
 import { stopRunningSubagents } from "./subagent-updates";
 import { isCodexMissingRollout, isCodexRolloutPending, isTextBeforeWake } from "./thread-items";
 import type { ThreadLifecycle } from "./thread-lifecycle";
@@ -183,22 +183,29 @@ export class BootRecovery {
 
   orphanDeliveriesOf(
     provider: AgentProvider,
-    runsOnOwnProcess: (agentId: string) => boolean,
+    runsOnOwnProcess: (agent: AgentSummary) => boolean,
     lowMemoryStop: string | null = null,
   ): void {
     const agents = this.#store.list();
     for (const { delivery } of this.#mailbox.unresolvedDeliveries()) {
       const saved = agents.find((candidate) => candidate.id === delivery.recipientAgentId);
       const agent = saved && this.#hooks.threadAgent(saved, this.#hooks.deliveryThreadId(delivery.id));
-      if (agent && agent.provider === provider && !runsOnOwnProcess(agent.id)) {
+      if (agent && agent.provider === provider && !runsOnOwnProcess(agent)) {
         this.#orphanForProviderExit(delivery.id, lowMemoryStop);
       }
     }
   }
 
-  orphanDeliveriesOfAgent(agentId: string, lowMemoryStop: string | null = null): void {
+  orphanDeliveriesOfAgent(
+    agentId: string,
+    ranOn: (agent: AgentSummary) => boolean,
+    lowMemoryStop: string | null = null,
+  ): void {
+    const saved = this.#store.get(agentId);
     for (const { delivery } of this.#mailbox.unresolvedDeliveries()) {
-      if (delivery.recipientAgentId === agentId) this.#orphanForProviderExit(delivery.id, lowMemoryStop);
+      if (delivery.recipientAgentId !== agentId) continue;
+      if (!saved || ranOn(this.#hooks.threadAgent(saved, this.#hooks.deliveryThreadId(delivery.id))))
+        this.#orphanForProviderExit(delivery.id, lowMemoryStop);
     }
   }
 
@@ -304,7 +311,7 @@ export class BootRecovery {
       !agent ||
       !this.#lostToProviderExit.has(delivery.id) ||
       !(this.#isChannelWork(delivery) || (delivery.sender.kind === "user" && this.#inOwnChatOf(delivery, agent.id))) ||
-      this.#providers.runsOnOwnProcess(agent.id) ||
+      this.#providers.runsOnOwnProcess(agent) ||
       this.#providers.startsOwnProcess(agent)
     )
       return null;
@@ -1174,7 +1181,7 @@ export class BootRecovery {
       quietTeammateThread:
         !this.#conversation.isExecutionThread(publicThreadId) || this.#hooks.isRoutineThread(publicThreadId),
       continuesQuietRun: (delivery) => {
-        const run = answeredRequestId(delivery) ? this.#mailbox.routineDeliveryOfAnswer(delivery) : null;
+        const run = carriesResult(delivery) ? this.#mailbox.routineDeliveryOfAnswer(delivery) : null;
         return run !== null && this.#hooks.quietRunDelivery(run.delivery.id);
       },
       skippableTaskReport: (deliveryId) => this.#mailbox.isSkippableTaskReport(deliveryId),

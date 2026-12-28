@@ -1,5 +1,5 @@
 const FENCE_LINE = /^( {0,3})(`{3,}|~{3,})(.*?)\r?$/u;
-const MARKDOWN_FENCE_START = /^ {0,3}`{3,}[ \t]*(?:markdown|md)(?:[ \t][^\n`]*)?(?:\n|$)/iu;
+export const MARKDOWN_FENCE_START = /^ {0,3}`{3,}[ \t]*(?:markdown|md)(?:[ \t][^\n`]*)?(?:\n|$)/iu;
 const NESTING_LANGUAGES = new Set(["markdown", "md"]);
 
 interface FenceLine {
@@ -92,7 +92,7 @@ export function nestedMarkdownFence(source: string): NestedMarkdownFence | null 
   };
 }
 
-function holdsInnerFence(raw: string): boolean {
+export function holdsInnerFence(raw: string): boolean {
   if (!MARKDOWN_FENCE_START.test(raw)) return false;
   return raw
     .split("\n")
@@ -104,6 +104,10 @@ function holdsInnerFence(raw: string): boolean {
 }
 
 export function settledBeforeNestedMarkdown(tokens: readonly { type: string; raw: string }[], settled: number): number {
-  const nested = tokens.slice(0, settled).findIndex((token) => token.type === "code" && holdsInnerFence(token.raw));
-  return nested === -1 ? settled : nested;
+  const limit = Math.min(settled, tokens.length);
+  for (let index = 0; index < limit; index += 1) {
+    const token = tokens[index];
+    if (token?.type === "code" && holdsInnerFence(token.raw)) return index;
+  }
+  return settled;
 }

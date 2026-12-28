@@ -75,7 +75,36 @@ export function compactRuntimeApproval(approval: AgentApproval): AgentRuntimeSna
   };
 }
 
+const RUNTIME_SNAPSHOT_ENVELOPE_OVERHEAD_BYTES = 48;
+
+function jsonUtf8UpperBound(value: unknown): number {
+  if (typeof value === "string") return value.length * 6 + 2;
+  if (typeof value === "number") return 24;
+  if (typeof value === "boolean") return 5;
+  if (value === null || value === undefined) return 4;
+  if (Array.isArray(value)) {
+    let total = 2;
+    for (let index = 0; index < value.length; index += 1) {
+      total += jsonUtf8UpperBound(value[index]) + 1;
+    }
+    return total;
+  }
+  if (typeof value === "object") {
+    if ("toJSON" in value && typeof value.toJSON === "function") return Number.POSITIVE_INFINITY;
+    let total = 2;
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === undefined) continue;
+      total += key.length * 6 + 4 + jsonUtf8UpperBound(entry);
+    }
+    return total;
+  }
+  return 0;
+}
+
 function fitRuntimeSnapshot(snapshot: AgentRuntimeSnapshot): AgentRuntimeSnapshot {
+  if (jsonUtf8UpperBound(snapshot) + RUNTIME_SNAPSHOT_ENVELOPE_OVERHEAD_BYTES <= AGENT_RUNTIME_SNAPSHOT_BYTES_LIMIT) {
+    return snapshot;
+  }
   if (runtimeSnapshotBytes(snapshot) <= AGENT_RUNTIME_SNAPSHOT_BYTES_LIMIT) return snapshot;
 
   if (snapshot.threadContextStates?.length) {
@@ -148,7 +177,7 @@ export interface RuntimeSnapshotSources {
   threadContextStates?: AgentRuntimeSnapshot["threadContextStates"];
   agents: AgentSummary[];
   conversation: Pick<ConversationRuntime, "loadedSnapshot">;
-  database: Pick<OpenBotDatabase, "readConversationRuntime">;
+  database: Pick<OpenBotDatabase, "readConversationRuntimes">;
   mailbox: Pick<MailboxStore, "listRuntimeWork">;
   turn: Pick<TurnLifecycle, "failedTurns" | "subagentTurns" | "backgroundWork">;
   attention: Pick<AttentionRegistry, "runtimeAttention">;
@@ -157,6 +186,7 @@ export interface RuntimeSnapshotSources {
   waitsForHeldBackup: (agentId: string) => boolean;
   agentsWithPoolRoom: string[];
   workingAgentIds: ReadonlySet<string>;
+  silentTurns: AgentRuntimeSnapshot["silentTurns"];
 }
 
 export function buildRuntimeSnapshot(sources: RuntimeSnapshotSources): AgentRuntimeSnapshot {
@@ -177,6 +207,7 @@ function buildRuntimeSnapshotNow({
   waitsForHeldBackup,
   agentsWithPoolRoom,
   workingAgentIds,
+  silentTurns,
 }: RuntimeSnapshotSources): AgentRuntimeSnapshot {
   const runtimeAgents: AgentRuntimeSnapshot["agents"] = agents.map((agent) => ({
     id: agent.id,
@@ -192,7 +223,7 @@ function buildRuntimeSnapshotNow({
   const activeTurns: AgentRuntimeSnapshot["activeTurns"] = [];
   const latestMessages: AgentRuntimeSnapshot["latestMessages"] = [];
   const planSteps: NonNullable<AgentRuntimeSnapshot["planSteps"]> = [];
-  for (const agent of agents) {
+  const agentLives = agents.map((agent) => {
     const live = conversation.loadedSnapshot(agent.id);
     const liveLatest = live?.messages.findLast(
       (message) =>
@@ -206,9 +237,19 @@ function buildRuntimeSnapshotNow({
         message.itemType !== CONVERSATION_SUBAGENTS_ITEM_TYPE &&
         message.itemType !== ROUTINE_QUIET_ANSWER_ITEM_TYPE,
     );
+    return { agent, live, liveLatest };
+  });
+  const persistedPairs: { agentId: string; threadId: string }[] = [];
+  for (const { agent, live, liveLatest } of agentLives) {
+    if ((!live || !liveLatest) && agent.threadId) {
+      persistedPairs.push({ agentId: agent.id, threadId: agent.threadId });
+    }
+  }
+  const persistedByThread = persistedPairs.length > 0 ? database.readConversationRuntimes(persistedPairs) : null;
+  for (const { agent, live, liveLatest } of agentLives) {
     const persisted =
-      !live || !liveLatest
-        ? database.readConversationRuntime(agent.id, agent.threadId)
+      (!live || !liveLatest) && agent.threadId
+        ? (persistedByThread?.get(agent.threadId) ?? { activeTurnId: null, latestMessage: null })
         : { activeTurnId: null, latestMessage: null };
     const activeTurnId = live ? live.activeTurnId : persisted.activeTurnId;
     if (activeTurnId && agent.threadId) {
@@ -248,6 +289,7 @@ function buildRuntimeSnapshotNow({
     backgroundWork: turn.backgroundWork(agentIds),
     planSteps,
     workingAgents: agents.filter((agent) => workingAgentIds.has(agent.id)).map((agent) => ({ agentId: agent.id })),
+    ...(silentTurns ? { silentTurns } : {}),
     ...(contextStates ? { contextStates } : {}),
     ...(threadContextStates ? { threadContextStates } : {}),
   });

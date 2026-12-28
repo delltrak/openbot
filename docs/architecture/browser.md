@@ -104,6 +104,14 @@ and hashes the archive; OpenBot never extracts it. Remote support is additive th
 MP4 attachments use the MP3 and MOV contract with `video/mp4`. Remote support is additive through
 the `mp4-attachments` capability, because a host with only `media-attachments` refuses MP4.
 
+A video of a joined server loads only when the user presses Play. Before that, the desktop app and the
+web client show a poster: `GET /v1/attachments/:id/preview?poster=1` gives a JPEG of the first frame,
+with a long side of at most 768 px. The host makes it on the first request (`src/main/video-poster.ts`)
+in a hidden, sandboxed window that can load only that file, one video at a time, and keeps it with the
+picture copies in `attachment-previews/`. The route needs `attachment-preview-v1`. It has no
+capability name of its own, because the protocol 10 host list is full: an older host answers 415 for a
+video, as it does for a video that the host cannot decode, and the client then shows no poster.
+
 SVG attachments are stored as `image/svg+xml` with `kind: "file"` and `previewKind: "image"`. The
 type comes from the file extension. Providers take only raster image blocks, so delivery sends the
 path as a mention and the agent reads the SVG text. The attachment schemes serve SVG with a `sandbox`
@@ -166,6 +174,20 @@ text is already in the field. The check also reads each frame element that holds
 because a frame in another process can keep its active element after the page takes focus.
 `bun run test:browser --scenario=typing-focus` covers it and writes
 `.openbot-build/browser-typing-focus.json`.
+
+Targeted typing in a rich-text field sends each character as a key, also a character that is not on a
+US keyboard, such as Korean or Japanese. A Google editor reads keys, and can lose a word that goes in as
+one insert with no key events: a selected Google Sheets cell lost the first word, and the tool reported
+success (#43143). This text still goes in as one insert, or as one paste when it has a line break:
+
+- Text with a bracket or a quote, because a code editor completes it.
+- Text over 500 characters, because each key takes about 3 ms. The limit is 128 characters for text that
+  a US keyboard can type.
+- Runs of Thai, Hindi, Arabic and other scripts with combining marks. TinyMCE mixes up a composition at
+  the end of its content, so targeted typing does not use one.
+
+Inputs and text areas get keys only for the characters of a US keyboard, up to 128 characters.
+`bun run test:browser --scenario=typing-at-focus` covers it.
 
 Typing with no target sends keys to the focus, and a line break is an Enter key press. That lets one
 call fill the rows of a canvas grid. When the focus is a text field that the user can see, text with a
@@ -1306,6 +1328,14 @@ response. The secret travels through a dedicated typed IPC endpoint or the optio
 `browser-secret-handoff` Team API capability, never a prompt answer or provider tool argument.
 Frozen protocol projections continue to show ordinary takeover to older clients. Current codecs
 carry validated metadata beside those projections. There is no database schema change.
+The host sets the optional `letters` field on an `otp` request: the card then takes letters and digits
+and keeps the typed case. Without the field, and for `authenticator`, the card takes digits only.
+
+When an entry stops, the page goes to the user. If the user then selects "I'm done", the result keeps
+the reason why the entry stopped, and also says that the user finished the step and if the tab moved to
+another page. The host compares the tab address, without its query, from the start of the takeover and
+from "I'm done", before it loads a protected page again (`takeoverMoved`). So a reload does not count as
+a move. The address does not go to the agent, and a move does not prove that the site accepted the step.
 
 A password can also go to the Vault of the server that runs the agent. The local app sends
 `saveToVault` over IPC. A remote client sends the same submit on `browser-secret-vault-v1`; the
@@ -1334,7 +1364,10 @@ The browser host owns the protection state and serializes entry behind existing 
 resolves fields before consent and checks the document and origin again before entry. After it enters a
 password, the field must hold the exact value, or the same number of one mask character (`*`, `•` or
 `●`), because some pages keep the real value in another field. A value of
-another length fails. The host
+another length fails. With `submission=click`, the host waits for the page to turn the button on: up to
+7 seconds after a password, because a robot check can keep the button off for some seconds after each
+change of a field, and 2 seconds after a code, because a page can send a code by itself, refuse it and
+turn the button on again. The host
 ends a running recording and keeps the part before the entry for `recording_stop` (`stoppedReason:
 "secret-entry"`), suppresses page diagnostics, blocks inspection and capture, rejects remote input,
 and invalidates existing live-view streams. Capture protection remains after same-document navigation

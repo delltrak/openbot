@@ -26,7 +26,6 @@ import type { BrowserHost } from "../browser-host";
 import { waitForLoading } from "../browser-navigation";
 import { installMeetListener } from "../meet-audio";
 import { createAvatarStream, type MeetAvatar } from "../meet-avatar-stream";
-import { meetAvatar } from "./meet-avatar";
 import { MeetChatReplies, MeetDiscussion } from "./meet-chat";
 import type { MeetWork } from "./meet-work";
 
@@ -723,6 +722,7 @@ export class AgentMeet {
           const page = yield* browser.controlPrivateCall(tab.id);
           step = "avatar";
           yield* progress(sourceText("status.agent.meetStepCamera"));
+          const { meetAvatar } = yield* browserCall(() => import("./meet-avatar"));
           const avatar = yield* meetAvatar(page, agent, file);
           yield* installListener(page, url, avatar);
           step = "load";

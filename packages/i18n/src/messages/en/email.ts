@@ -71,6 +71,10 @@ export const messages = defineMessages("email", {
   "email.filter.remove": "Remove the {name} filter",
   "email.filter.fromName": "From {name}",
   "email.filter.showAnyone": "Show mail from anyone",
+  "email.filter.anyTag": "Any tag",
+  "email.sort.label": "Sort by",
+  "email.sort.date": "Date",
+  "email.sort.tags": "Tags",
 
   "email.senders.label": "Senders that go to {folder}",
   "email.senders.add": "Add senders",
@@ -102,6 +106,8 @@ export const messages = defineMessages("email", {
   "email.thread.attachments": "Attachments",
   "email.attachment.save": "Save {name}",
   "email.thread.truncated": "This message is too long to show in full.",
+  "email.thread.draftNotEditable":
+    "You cannot change this draft here, because it has formatting or attachments, or is too long. Change it in the email app where you wrote it.",
   "email.thread.content": "Message content",
   "email.thread.showPictures": "Show pictures",
   "email.thread.loading": "Loading the thread",

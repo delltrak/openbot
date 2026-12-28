@@ -251,6 +251,8 @@ function previewHostConnections(events: WebRuntimeEvents, online: boolean): WebH
     demote: () => false,
     handOver: () => null,
     holdSelected: () => {},
+    holds: () => true,
+    agentsOf: async () => [],
     reportSelected: () => {},
     refresh: () => {},
     hostPresence: () => {},

@@ -1345,6 +1345,39 @@ try {
     "Chat startup does not restore a removed card",
     !(await mainMessages()).some((message) => message.id === routineCardMessageId(overlap.id)),
   );
+  await writeFile(fakeHold, "");
+  await writeFile(fakeStartHold, "");
+  const stoppedStep = await runCauseEffect(
+    agents.enqueueRoutineHandoff({
+      run: {
+        id: "stopped-step",
+        routineId: "workflow-stopped-step",
+        routineName: "Stopped step",
+        scheduledFor: new Date().toISOString(),
+      },
+      agentId: agent.id,
+      text: `${QUIET_MARK}: check the inbox.`,
+      inThread: true,
+      idempotencyKey: "workflow-step:stopped-step",
+    }),
+  );
+  await waitFor("the workflow step to start", () => {
+    const step = mailbox.getDelivery(stoppedStep)?.delivery;
+    return step?.status === "starting" && !step.turnId;
+  });
+  const stepStop = runCauseEffect(agents.stopHandoff(agent.id, stoppedStep));
+  await rm(fakeStartHold);
+  await stepStop;
+  const stepAfterStop = await waitFor("the stopped workflow step to end", () => {
+    const step = mailbox.getDelivery(stoppedStep)?.delivery;
+    return step && step.status !== "starting" && step.status !== "running" ? step : null;
+  });
+  await rm(fakeHold);
+  pass(
+    "A stop during the start of a workflow step ends its turn (#12760)",
+    stepAfterStop.status === "interrupted" &&
+      fakeEntries().some((entry) => entry.method === "turn/interrupt" && entry.turnId === stepAfterStop.turnId),
+  );
   const repeatRoutine = agents.createRoutine({
     agentId: agent.id,
     name: "Repeat check",

@@ -544,6 +544,8 @@ export const messages = {
   "workflow.canvas.label": "İş akışı tuvali: {name}",
   "workflow.canvas.untitled": "Adsız iş akışı",
   "workflow.canvas.opening": "İş akışı açılıyor…",
+  "workflow.canvas.failed.title": "Bu iş akışı açılamadı",
+  "workflow.canvas.failed.open": "{name} öğesini aç",
   "workflow.canvas.updating": "Güncelleniyor…",
   "workflow.canvas.copyOf": "{name} kopyası",
   "workflow.canvas.step": "Adım",
@@ -800,6 +802,8 @@ export const messages = {
   "workflow.builder.change.linked": "Bağlandı",
   "workflow.page.failed": "OpenBot bunu yapamadı. Tekrar deneyin.",
   "workflow.page.needsNewerApp":
-    "Bu iş akışında daha yeni bir OpenBot sürümünden adımlar var. Değiştirmek için OpenBot'u güncelleyin.",
+    "Bu iş akışında daha yeni bir OpenBot sürümünden adımlar var. Değiştirmek için bu bilgisayardaki OpenBot uygulamasını güncelleyin.",
+  "workflow.page.needsReload":
+    "Bu iş akışında daha yeni bir OpenBot sürümünden adımlar var. Değiştirmek için bu sayfayı yeniden yükleyin.",
   "workflow.page.manageOnly": "Bu iş akışını değiştirmek için her bir ajanı üzerinde Yönetme erişiminiz olmalı.",
 } as const satisfies PartialTranslation<typeof source>;

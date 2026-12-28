@@ -545,6 +545,8 @@ export const messages = {
   "workflow.canvas.label": "Workflow-Arbeitsfläche: {name}",
   "workflow.canvas.untitled": "Unbenannter Workflow",
   "workflow.canvas.opening": "Workflow wird geöffnet…",
+  "workflow.canvas.failed.title": "Dieser Workflow konnte nicht geöffnet werden",
+  "workflow.canvas.failed.open": "{name} öffnen",
   "workflow.canvas.updating": "Wird aktualisiert…",
   "workflow.canvas.copyOf": "{name} Kopie",
   "workflow.canvas.step": "Schritt",
@@ -805,6 +807,8 @@ export const messages = {
   "workflow.builder.change.linked": "Verbunden",
   "workflow.page.failed": "OpenBot konnte das nicht ausführen. Versuche es erneut.",
   "workflow.page.needsNewerApp":
-    "Dieser Workflow hat Schritte aus einer neueren OpenBot-Version. Aktualisiere OpenBot, um ihn zu ändern.",
+    "Dieser Workflow hat Schritte aus einer neueren OpenBot-Version. Aktualisiere die OpenBot-App auf diesem Computer, um ihn zu ändern.",
+  "workflow.page.needsReload":
+    "Dieser Workflow hat Schritte aus einer neueren OpenBot-Version. Lade diese Seite neu, um ihn zu ändern.",
   "workflow.page.manageOnly": "Um diesen Workflow zu ändern, brauchst du Verwalten-Zugriff auf jeden seiner Agenten.",
 } as const satisfies PartialTranslation<typeof source>;

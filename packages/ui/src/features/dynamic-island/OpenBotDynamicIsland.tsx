@@ -6,6 +6,8 @@ import type {
   DynamicIslandAction,
   DynamicIslandAgentIdentity,
   DynamicIslandApprovalItem,
+  DynamicIslandDragPhase,
+  DynamicIslandExpandDirection,
   DynamicIslandFailureItem,
   DynamicIslandPresentation,
   DynamicIslandPromptItem,
@@ -64,6 +66,7 @@ import { AgentAvatar } from "../agents/AgentAvatar";
 import { agentTint } from "../agents/agent-tint";
 import { agentAccentStyle } from "../conversation/CardAgent";
 import { StopIcon } from "../conversation/ConversationIcons";
+import { choiceNamed, ignoreEarlyPointerAnswers } from "../conversation/ui-blocks/ui-block-support";
 import { playIdleGreetingMotion } from "./idle-greeting-motion";
 import {
   animateModeLayers,
@@ -84,6 +87,7 @@ export interface OpenBotDynamicIslandProps {
   presentation: DynamicIslandPresentation;
   state: DynamicIslandViewState;
   displayMode?: "notch" | "island";
+  expandDirection?: DynamicIslandExpandDirection | undefined;
   builtInDisplay?: boolean;
   notchSize?: DynamicIslandNotchSize | undefined;
   variant?: AppVariant;
@@ -94,6 +98,7 @@ export interface OpenBotDynamicIslandProps {
   suppressInitialHover?: boolean;
   onStateChange: (state: DynamicIslandViewState, reason: DynamicIslandStateChangeReason) => void;
   onAction: (action: DynamicIslandAction) => Promise<boolean> | undefined;
+  onDrag?: ((phase: DynamicIslandDragPhase) => void) | undefined;
   actionError?: UserErrorDetails | undefined;
   onHaptic?: () => void;
   inlineReply?: boolean | undefined;
@@ -601,7 +606,9 @@ export function OpenBotDynamicIsland(props: OpenBotDynamicIslandProps): JSX.Elem
           ariaLive={config().ariaLive}
           state={props.state}
           displayMode={props.displayMode}
+          expandDirection={props.expandDirection}
           notchSize={islandNotchSize()}
+          onDrag={props.onDrag}
           extendedHoverArea={props.extendedHoverArea}
           suppressInitialHover={props.suppressInitialHover}
           onStateChange={changeState}
@@ -1381,7 +1388,9 @@ function QuestionContent(props: {
   function answerWith(label: string): boolean | Promise<boolean> | undefined {
     const question = currentQuestion();
     if (!question) return false;
-    return submitAnswer(question, question.multiSelect ? [...pickedLabels(question), label] : [label]);
+    const choice =
+      question.id === MCP_ELICITATION_DECISION_QUESTION_ID ? choiceNamed(label, question.options, sourceText) : label;
+    return submitAnswer(question, question.multiSelect ? [...pickedLabels(question), choice] : [choice]);
   }
 
   function submitPicks(): boolean | Promise<boolean> | undefined {
@@ -1501,6 +1510,7 @@ function QuestionContent(props: {
                 <div>
                   <Show when={directAnswerAvailable()}>
                     <ul
+                      ref={(element) => ignoreEarlyPointerAnswers(element, () => true)}
                       class="dynamic-island-surface-question-options"
                       aria-label={t("island.question.suggestedAnswers")}
                     >

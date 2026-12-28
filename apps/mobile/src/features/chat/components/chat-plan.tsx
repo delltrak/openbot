@@ -1,7 +1,13 @@
 import type { MobileTextKey } from "@openbot/i18n/mobile";
 import { Typography } from "heroui-native";
-import { useEffect } from "react";
-import { Pressable, View } from "react-native";
+import { type ReactNode, useCallback, useEffect, useRef } from "react";
+import {
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Pressable,
+  View,
+} from "react-native";
 import Animated, {
   cancelAnimation,
   cubicBezier,
@@ -12,6 +18,8 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedProps,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -20,6 +28,7 @@ import Animated, {
 import Svg, { Circle, Path } from "react-native-svg";
 import { useCSSVariable } from "uniwind";
 import type { ChatMessage, ChatPlanStepState } from "@/features/chat/model/chat-messages";
+import { useFontScale } from "@/shared/lib/font-scale";
 import { haptics } from "@/shared/lib/haptics";
 import { useLoopingMotion, useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
@@ -32,6 +41,12 @@ type PlanMessage = Extract<ChatMessage, { kind: "plan" }>;
 const GLYPH = 16;
 const RING_RADIUS = 7.25;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+const LONG_PLAN_STEPS = 7;
+const ROWS_ABOVE_CURRENT = 2;
+const ROW_HEIGHT = 24;
+const ROW_GAP = 4;
+const FADE_HEIGHT = 32;
 
 const OPEN_MS = 320;
 const CLOSE_MS = 200;
@@ -166,6 +181,7 @@ function PlanStep({
   opening,
   colors,
   label,
+  onLayout,
 }: {
   step: PlanMessage["steps"][number];
   index: number;
@@ -173,6 +189,7 @@ function PlanStep({
   opening: SharedValue<boolean>;
   colors: PlanColors;
   label: string;
+  onLayout?: ((event: LayoutChangeEvent) => void) | undefined;
 }) {
   const start = (Math.min(index, STAGGER_ROWS) * STAGGER_MS) / OPEN_MS;
   const style = useAnimatedStyle(() => {
@@ -184,7 +201,13 @@ function PlanStep({
     };
   });
   return (
-    <Animated.View style={style} accessible accessibilityLabel={label} className="flex-row items-start gap-3">
+    <Animated.View
+      style={style}
+      accessible
+      accessibilityLabel={label}
+      className="flex-row items-start gap-3"
+      onLayout={onLayout}
+    >
       <View className="h-6 justify-center">
         <StepMark state={step.state} colors={colors} />
       </View>
@@ -203,6 +226,110 @@ function PlanStep({
         )}
       </View>
     </Animated.View>
+  );
+}
+
+function currentStepIndex(steps: PlanMessage["steps"]): number {
+  const active = steps.findIndex((step) => step.state === "active");
+  return active >= 0 ? active : steps.findIndex((step) => step.state !== "done");
+}
+
+type StepLayout = (index: number, event: LayoutChangeEvent) => void;
+
+function PlanWindow({
+  current,
+  canvas,
+  children,
+}: {
+  current: number;
+  canvas: string;
+  children: (onStepLayout: StepLayout) => ReactNode;
+}) {
+  const fontScale = useFontScale();
+  const reducedMotion = useReducedMotion();
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const rows = useRef(new Map<number, { y: number; height: number }>());
+  const following = useRef(true);
+  const placed = useRef(false);
+  const offset = useSharedValue(0);
+  const viewportHeight = useSharedValue(0);
+  const contentHeight = useSharedValue(0);
+  const follow = useCallback(
+    (animated: boolean) => {
+      const row = rows.current.get(current);
+      if (!row || !following.current) return false;
+      const above = ROWS_ABOVE_CURRENT * (ROW_HEIGHT + ROW_GAP) * fontScale;
+      scrollRef.current?.scrollTo({ y: Math.max(row.y - above, 0), animated });
+      return true;
+    },
+    [current, fontScale, scrollRef],
+  );
+  useEffect(() => {
+    if (placed.current) follow(!reducedMotion);
+  }, [follow, reducedMotion]);
+  const place = () => {
+    if (!placed.current && contentHeight.get() > 0) placed.current = follow(false);
+  };
+  const onScroll = useAnimatedScrollHandler((event) => {
+    offset.set(event.contentOffset.y);
+  });
+  const noteReading = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const row = rows.current.get(current);
+    const top = nativeEvent.contentOffset.y;
+    following.current =
+      row === undefined || (row.y + row.height > top && row.y < top + nativeEvent.layoutMeasurement.height);
+  };
+  const topFade = useAnimatedStyle(() => ({
+    opacity: interpolate(offset.get(), [0, FADE_HEIGHT], [0, 1], "clamp"),
+  }));
+  const bottomFade = useAnimatedStyle(() => ({
+    opacity: interpolate(contentHeight.get() - viewportHeight.get() - offset.get(), [0, FADE_HEIGHT], [0, 1], "clamp"),
+  }));
+  return (
+    <View>
+      <Animated.ScrollView
+        ref={scrollRef}
+        nestedScrollEnabled
+        alwaysBounceVertical={false}
+        style={{ flexGrow: 0, maxHeight: (LONG_PLAN_STEPS + 0.5) * (ROW_HEIGHT + ROW_GAP) * fontScale }}
+        contentContainerStyle={{ gap: ROW_GAP, paddingBottom: 12 }}
+        scrollEventThrottle={16}
+        onScroll={onScroll}
+        onScrollBeginDrag={() => {
+          following.current = false;
+        }}
+        onScrollEndDrag={noteReading}
+        onMomentumScrollEnd={noteReading}
+        onLayout={(event) => viewportHeight.set(event.nativeEvent.layout.height)}
+        onContentSizeChange={(_, height) => {
+          contentHeight.set(height);
+          place();
+        }}
+      >
+        {children((index, { nativeEvent }) => {
+          rows.current.set(index, { y: nativeEvent.layout.y, height: nativeEvent.layout.height });
+          if (index !== current) return;
+          if (placed.current) follow(!reducedMotion);
+          else place();
+        })}
+      </Animated.ScrollView>
+      <Animated.View
+        pointerEvents="none"
+        className="absolute inset-x-0 top-0"
+        style={[
+          { height: FADE_HEIGHT, experimental_backgroundImage: `linear-gradient(to bottom, ${canvas}, ${canvas}00)` },
+          topFade,
+        ]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        className="absolute inset-x-0 bottom-0"
+        style={[
+          { height: FADE_HEIGHT, experimental_backgroundImage: `linear-gradient(to top, ${canvas}, ${canvas}00)` },
+          bottomFade,
+        ]}
+      />
+    </View>
   );
 }
 
@@ -234,6 +361,20 @@ export function ChatPlan({ message }: { message: PlanMessage }) {
   const active = message.steps.find((step) => step.state === "active");
   const title = message.stopped ? t("mobile.chat.plan.stopped") : (message.heading ?? t("mobile.chat.plan.title"));
   const headerText = !open && active ? active.text : title;
+  const long = total > LONG_PLAN_STEPS;
+  const stepRows = (onStepLayout?: StepLayout) =>
+    message.steps.map((step, index) => (
+      <PlanStep
+        key={step.id}
+        step={step}
+        index={index}
+        openness={openness}
+        opening={opening}
+        colors={colors}
+        label={`${t(STATE_LABELS[step.state])}, ${step.text}`}
+        onLayout={onStepLayout && ((event) => onStepLayout(index, event))}
+      />
+    ));
   return (
     <LayoutAnimationConfig skipEntering>
       <View
@@ -277,23 +418,22 @@ export function ChatPlan({ message }: { message: PlanMessage }) {
           accessibilityElementsHidden={!open}
           importantForAccessibility={open ? "auto" : "no-hide-descendants"}
         >
-          <View className="gap-1 px-3 pb-3" onLayout={(event) => contentHeight.set(event.nativeEvent.layout.height)}>
+          <View
+            className={long ? "gap-1 px-3" : "gap-1 px-3 pb-3"}
+            onLayout={(event) => contentHeight.set(event.nativeEvent.layout.height)}
+          >
             {message.explanation ? (
               <Typography.Paragraph type="body-sm" style={{ color: colors.muted }}>
                 {message.explanation}
               </Typography.Paragraph>
             ) : null}
-            {message.steps.map((step, index) => (
-              <PlanStep
-                key={step.id}
-                step={step}
-                index={index}
-                openness={openness}
-                opening={opening}
-                colors={colors}
-                label={`${t(STATE_LABELS[step.state])}, ${step.text}`}
-              />
-            ))}
+            {long ? (
+              <PlanWindow current={currentStepIndex(message.steps)} canvas={colors.canvas}>
+                {stepRows}
+              </PlanWindow>
+            ) : (
+              stepRows()
+            )}
           </View>
         </Animated.View>
       </View>

@@ -72,6 +72,10 @@ export const messages = {
   "email.filter.remove": "Retirer le filtre {name}",
   "email.filter.fromName": "De {name}",
   "email.filter.showAnyone": "Afficher les e-mails de tout le monde",
+  "email.filter.anyTag": "Toutes",
+  "email.sort.label": "Trier par",
+  "email.sort.date": "Date",
+  "email.sort.tags": "Étiquettes",
 
   "email.senders.label": "Expéditeurs classés dans {folder}",
   "email.senders.add": "Ajouter des expéditeurs",
@@ -103,6 +107,8 @@ export const messages = {
   "email.thread.attachments": "Pièces jointes",
   "email.attachment.save": "Enregistrer {name}",
   "email.thread.truncated": "Ce message est trop long pour être affiché en entier.",
+  "email.thread.draftNotEditable":
+    "Vous ne pouvez pas modifier ce brouillon ici, car il contient une mise en forme ou des pièces jointes, ou il est trop long. Modifiez-le dans l’app de messagerie où vous l’avez écrit.",
   "email.thread.content": "Contenu du message",
   "email.thread.showPictures": "Afficher les images",
   "email.thread.loading": "Chargement de la conversation",

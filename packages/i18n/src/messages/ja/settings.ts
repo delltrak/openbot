@@ -128,6 +128,13 @@ export const messages = {
   "settings.keepAwake.title": "このコンピュータをスリープさせない",
   "settings.keepAwake.description":
     "電源に接続している間、ルーティンが予定どおりに実行されます。ディスプレイはオフになることがあります。",
+  "settings.keepAwakeOffer.title": "電源接続中はこのコンピュータをスリープさせないようにしますか？",
+  "settings.keepAwakeOffer.body":
+    "スマートフォンやメンバーがエージェントを使えるのは、このコンピュータが起動している間だけです。画面はオフになることがあります。バッテリー使用時やふたを閉じたときは、スリープすることがあります。",
+  "settings.keepAwakeOffer.accept": "スリープさせない",
+  "settings.keepAwakeOffer.decline": "今はしない",
+  "settings.keepAwakeOffer.accepted":
+    "電源接続中、このコンピュータはスリープしません。設定 > アプリの動作 で変更できます。",
   "settings.keepAwakeOnBattery.title": "バッテリー駆動中も",
   "settings.keepAwakeOnBattery.description": "バッテリー駆動中もスリープさせません。バッテリーの消耗が早くなります。",
   "settings.restoreWorkspace.title": "起動時に前回のワークスペースを復元する",
@@ -400,6 +407,9 @@ export const messages = {
     "表示する状況がないときに OpenBot のロゴとあいさつを表示します。ノッチのあるディスプレイでは、ポインタをノッチに移動すると表示されます。",
   "settings.notch.displays.title": "追加のディスプレイにも表示する",
   "settings.notch.displays.description": "接続された外部ディスプレイにも Dynamic Island を表示します。",
+  "settings.notch.position.title": "位置",
+  "settings.notch.position.description": "アイランドを画面の好きな場所へドラッグできます。",
+  "settings.notch.position.reset": "リセット",
   "settings.notch.haptics.title": "触覚フィードバック",
   "settings.notch.haptics.description": "Force Touch トラックパッドで Dynamic Island の操作を確認します。",
   "settings.notch.servers.title": "サーバー",
@@ -768,7 +778,7 @@ export const messages = {
   "settings.updates.actionFailed": "OpenBot をアップデートできませんでした。",
   "settings.updates.autoInstall.title": "アップデートを自動的にインストールする",
   "settings.updates.autoInstall.description":
-    "エージェントがアイドル状態のときに、OpenBot はダウンロード済みのアップデートで再起動します。サーバーのメンバーは短時間切断されます。",
+    "離席中でエージェントがアイドル状態のときに、OpenBot はダウンロード済みのアップデートで再起動します。未保存のテキストがある間は待機し、パスワードを求めることはありません。サーバーのメンバーは短時間切断されます。",
   "settings.updates.idleRestart.title": "OpenBot を再起動",
   "settings.updates.idleRestart.relaunchDescription":
     "どのエージェントも作業していないときに OpenBot を再起動します。それまでルーティンは実行され続けます。",
@@ -1054,7 +1064,8 @@ export const messages = {
   "settings.voice.languages.description":
     "これらの言語に強いモデルが、先頭に「おすすめ」として表示されます。Codex ライブ音声も、これらの言語で話されるものとして聞き取ります。",
   "settings.voice.languages.edit": "優先する言語を編集",
-  "settings.voice.languages.dialogDescription": "OpenBot は、これらの言語に最も強い音声モデルを提案します。",
+  "settings.voice.languages.dialogDescription":
+    "OpenBot は、これらの言語に最も強い音声モデルを提案します。Codex ライブ音声も、これらの言語で話されるものとして聞き取ります。",
   "settings.voice.languages.search": "言語を検索",
   "settings.voice.languages.chosen": "あなたの言語",
   "settings.voice.languages.all": "すべての言語",

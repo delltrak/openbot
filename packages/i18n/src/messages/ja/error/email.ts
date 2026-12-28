@@ -6,6 +6,8 @@ export const messages = {
     "このサーバーはメールに対応していません。サーバーを実行しているコンピューターの OpenBot を更新してください。",
   "error.email.tooLargeToSend": "このメールは大きすぎるため、このクライアントに送れません。",
   "error.email.auth": "メールサーバーがこのユーザー名とパスワードを受け付けません。",
+  "error.email.imapOff":
+    "このメールボックスでは IMAP がオフのため、OpenBot は読み取れません。メールプロバイダーの設定で IMAP をオンにするか、メールのプランに IMAP が含まれているか確認してください。",
   "error.email.appPassword":
     "このプロバイダーでは、通常のパスワードではなくアプリパスワードが必要です。アカウント設定でアプリパスワードを作成し、ここで使ってください。",
   "error.email.appPasswordRefused":

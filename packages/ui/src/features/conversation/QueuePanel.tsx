@@ -22,13 +22,21 @@ import {
 } from "../../components/vertical-reorder";
 import type { ComposerAgent, ComposerSkill } from "../../data";
 import { useText } from "../../text";
+import { formatUsageReset } from "../account/account-usage-view";
 import { fileBadge } from "./AttachmentCards";
 import { EditIcon, QueueIcon, SteerIcon, TrashIcon } from "./ConversationIcons";
 import { createSmoothHeightResize } from "./createSmoothHeightResize";
 
+export interface QueueUsageLimitWait {
+  resetsAt: number | null;
+  nextModel?: string | undefined;
+  onChange?: (() => void) | undefined;
+}
+
 interface QueuePanelProps {
   deliveries: QueueDelivery[];
   hold?: QueueHold | null | undefined;
+  usageLimitWait?: QueueUsageLimitWait | undefined;
   agents?: ComposerAgent[];
   skills?: ComposerSkill[] | undefined;
   editingDeliveryId?: string | null | undefined;
@@ -58,7 +66,7 @@ function withoutIds(ids: readonly string[]) {
 }
 
 export function QueuePanel(props: QueuePanelProps) {
-  const { t } = useText();
+  const { t, format } = useText();
   const steerFailedReason = () =>
     t(
       props.wait?.cause === "routine"
@@ -285,6 +293,12 @@ export function QueuePanel(props: QueuePanelProps) {
       : t("queue.hold.unnamed", { channel: hold.channelName });
   }
 
+  function usageLimitText(wait: QueueUsageLimitWait): string {
+    if (wait.nextModel) return t("conversation.header.modelAfterWorkDetail", { next: wait.nextModel });
+    const reset = formatUsageReset(wait.resetsAt, { t, format });
+    return reset ? t("queue.hold.usageLimitReset", { reset }) : t("queue.hold.usageLimit");
+  }
+
   return (
     <>
       <section
@@ -319,6 +333,22 @@ export function QueuePanel(props: QueuePanelProps) {
             <p class="agent-queue-hold" role="status">
               {holdText(hold())}
             </p>
+          )}
+        </Show>
+        <Show when={!props.hold && props.usageLimitWait}>
+          {(wait) => (
+            <div class="agent-queue-limit">
+              <p class="agent-queue-hold" role="status">
+                {usageLimitText(wait())}
+              </p>
+              <Show when={wait().onChange}>
+                {(change) => (
+                  <Button variant="ghost" size="sm" type="button" onClick={() => change()()}>
+                    {t("queue.hold.usageLimitChange")}
+                  </Button>
+                )}
+              </Show>
+            </div>
           )}
         </Show>
         <div class="agent-queue-panel-resize" ref={(element) => (queueResizeContainer = element)}>

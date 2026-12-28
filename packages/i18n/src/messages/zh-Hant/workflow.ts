@@ -541,6 +541,8 @@ export const messages = {
   "workflow.canvas.label": "工作流畫布：{name}",
   "workflow.canvas.untitled": "未命名工作流",
   "workflow.canvas.opening": "正在開啟工作流…",
+  "workflow.canvas.failed.title": "無法開啟此工作流",
+  "workflow.canvas.failed.open": "開啟{name}",
   "workflow.canvas.updating": "正在更新…",
   "workflow.canvas.copyOf": "{name} 副本",
   "workflow.canvas.step": "步驟",
@@ -789,6 +791,7 @@ export const messages = {
   "workflow.builder.change.removed": "已移除",
   "workflow.builder.change.linked": "已連線",
   "workflow.page.failed": "OpenBot 無法完成該操作，請重試。",
-  "workflow.page.needsNewerApp": "該工作流包含來自更新版 OpenBot 的步驟。更新 OpenBot 後才能更改它。",
+  "workflow.page.needsNewerApp": "該工作流包含來自更新版 OpenBot 的步驟。更新這台電腦上的 OpenBot 應用後才能更改它。",
+  "workflow.page.needsReload": "該工作流包含來自更新版 OpenBot 的步驟。重新載入此頁面後才能更改它。",
   "workflow.page.manageOnly": "要更改該工作流，你需要對其中每個助手擁有「可管理」權限。",
 } as const satisfies PartialTranslation<typeof source>;

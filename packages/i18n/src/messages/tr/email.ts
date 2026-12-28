@@ -72,6 +72,10 @@ export const messages = {
   "email.filter.remove": "{name} filtresini kaldır",
   "email.filter.fromName": "Gönderen: {name}",
   "email.filter.showAnyone": "Herkesten gelen e-postaları göster",
+  "email.filter.anyTag": "Tüm etiketler",
+  "email.sort.label": "Sıralama ölçütü",
+  "email.sort.date": "Tarih",
+  "email.sort.tags": "Etiketler",
 
   "email.senders.label": "{folder} klasörüne giden gönderenler",
   "email.senders.add": "Gönderen ekle",
@@ -103,6 +107,8 @@ export const messages = {
   "email.thread.attachments": "Ekler",
   "email.attachment.save": "{name} dosyasını kaydet",
   "email.thread.truncated": "Bu ileti tamamı gösterilemeyecek kadar uzun.",
+  "email.thread.draftNotEditable":
+    "Bu taslağı burada değiştiremezsiniz, çünkü biçimlendirme veya ekler içeriyor ya da çok uzun. Taslağı yazdığınız e-posta uygulamasında değiştirin.",
   "email.thread.content": "İleti içeriği",
   "email.thread.showPictures": "Resimleri göster",
   "email.thread.loading": "İleti dizisi yükleniyor",

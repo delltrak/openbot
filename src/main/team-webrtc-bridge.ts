@@ -59,6 +59,7 @@ interface TeamWebRtcBridgeOptions {
   iceTransportPolicy?: "all" | "relay";
   prepareWindow?: () => void;
   hostedAppVersion?: string | undefined;
+  idleTeardownMs?: number | undefined;
 }
 
 const iceServerSchema = z
@@ -195,6 +196,7 @@ const COMMAND_TIMEOUT_MS = 15_000;
 const EGRESS_SEND_COMMAND_TIMEOUT_MS = 75_000;
 const LIVENESS_INTERVAL_MS = 30_000;
 const LIVENESS_MISSES = 2;
+const IDLE_TEARDOWN_MS = 2 * 60_000;
 
 const logger = createOpenBotLogger("team-webrtc-bridge");
 
@@ -215,6 +217,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
   readonly #linkReadings = new Map<string, TeamWebRtcLinkReading>();
   readonly #peers = new Set<string>();
   #lostWindow: BrowserWindow | null = null;
+  #idleTeardownTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: TeamWebRtcBridgeOptions = {}) {
     super();
@@ -222,6 +225,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
   }
 
   readonly start = Effect.fn("TeamWebRtcBridge.start")(function* (this: TeamWebRtcBridge) {
+    this.#cancelIdleTeardown();
     if (this.#stopping) yield* Deferred.await(this.#stopping);
     if (this.#ready) return yield* Fiber.join(this.#ready);
     const ready = yield* Effect.forkIn(this.#start(), this.#scope, { startImmediately: false });
@@ -246,6 +250,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
       waitForHost?: boolean;
     },
   ) {
+    this.#cancelIdleTeardown();
     yield* this.start();
     this.#peers.add(input.peerId);
     const { hostedAppVersion, iceTransportPolicy = "all" } = this.#options;
@@ -261,6 +266,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
     this: TeamWebRtcBridge,
     input: { peerId: string; signalUrl: string; token: string },
   ) {
+    this.#cancelIdleTeardown();
     yield* this.start();
     yield* this.#command({ type: "move-signal", ...input });
   }).bind(this);
@@ -288,7 +294,13 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
 
   readonly disconnect = Effect.fn("TeamWebRtcBridge.disconnect")(function* (this: TeamWebRtcBridge, peerId: string) {
     this.#peers.delete(peerId);
-    if (this.#port) yield* this.#command({ type: "disconnect", peerId });
+    yield* (this.#port ? this.#command({ type: "disconnect", peerId }) : Effect.void).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (this.#peers.size === 0) this.#scheduleIdleTeardown();
+        }),
+      ),
+    );
   }).bind(this);
 
   readonly disconnectPeer = Effect.fn("TeamWebRtcBridge.disconnectPeer")(function* (
@@ -348,6 +360,7 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
   }
 
   readonly stop = Effect.fn("TeamWebRtcBridge.stop")(function* (this: TeamWebRtcBridge) {
+    this.#cancelIdleTeardown();
     if (this.#stopping) return yield* Deferred.await(this.#stopping);
     const stopping = Deferred.makeUnsafe<void, RemoteWorkflowError>();
     this.#stopping = stopping;
@@ -367,7 +380,29 @@ export class TeamWebRtcBridge extends EventEmitter<TeamWebRtcBridgeEvents> {
     );
   }, Effect.uninterruptible).bind(this);
 
+  #cancelIdleTeardown(): void {
+    if (this.#idleTeardownTimer) clearTimeout(this.#idleTeardownTimer);
+    this.#idleTeardownTimer = null;
+  }
+
+  #scheduleIdleTeardown(): void {
+    this.#cancelIdleTeardown();
+    const delay = this.#options.idleTeardownMs ?? IDLE_TEARDOWN_MS;
+    if (delay <= 0 || this.#peers.size > 0 || this.#stopping || (!this.#window && !this.#ready)) return;
+    this.#idleTeardownTimer = setTimeout(() => {
+      this.#idleTeardownTimer = null;
+      if (this.#peers.size > 0 || this.#stopping || (!this.#window && !this.#ready)) return;
+      if (this.#pending.size > 0) {
+        this.#scheduleIdleTeardown();
+        return;
+      }
+      Effect.runFork(this.stop().pipe(Effect.ignore));
+    }, delay);
+    this.#idleTeardownTimer.unref?.();
+  }
+
   #reset(message: string): void {
+    this.#cancelIdleTeardown();
     const port = this.#port;
     this.#port = null;
     port?.close();

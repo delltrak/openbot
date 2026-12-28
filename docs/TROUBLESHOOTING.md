@@ -507,7 +507,7 @@ menu and paste the result into the form.
 
 For a problem in the iPhone or Android app, use the
 [mobile app bug report form](https://github.com/openbot-hub/openbot/issues/new?template=mobile_bug_report.yml).
-It asks for the full app version line from Settings → About. Settings → Support → **Save log file**
+It asks for the full app version line from Settings → About. Settings → Support → Support log → **Save log file**
 makes a log that you can attach. Attach it for a connection or network problem: we will most
 probably close such a report without it.
 

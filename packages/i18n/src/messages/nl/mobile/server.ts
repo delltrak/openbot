@@ -523,6 +523,8 @@ export const messages = {
   "mobile.server.library.fileType": "Bestandstype",
   "mobile.server.library.emptyTitle": "Nog geen bestanden",
   "mobile.server.library.emptyBody": "Bestanden die je bijvoegt en bestanden die agents maken, verschijnen hier.",
+  "mobile.server.library.leftOut":
+    "Sommige bestanden worden niet getoond. De bibliotheek toont maximaal {limit} bestanden.",
   "mobile.server.library.noMatches": "Geen overeenkomende bestanden",
   "mobile.server.library.showInChat": "Toon in chat",
   "mobile.server.library.share": "Delen",
@@ -1670,6 +1672,8 @@ export const messages = {
   "mobile.server.planLimits.notReported": "Geen gebruiksgegevens",
   "mobile.server.planLimits.readFailed": "Gebruik niet leesbaar",
   "mobile.server.planLimits.sameAccount": "Zelfde account als {name}",
+  "mobile.server.planLimits.accountsLeftOut":
+    "Andere mensen kunnen deze chat openen, dus sommige accounts staan hier niet. ‘Abonnementslimieten’ boven de agentenlijst toont alle accounts die je kunt zien.",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "Limiet",
   "mobile.server.planLimits.window.weekly": "Wekelijks",

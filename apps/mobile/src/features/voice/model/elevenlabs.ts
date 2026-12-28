@@ -1,4 +1,6 @@
 import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
+import { fetch } from "expo/fetch";
+import { bodyBytes } from "./pcm-stream";
 import type { ElevenLabsSpeechModelId, ElevenLabsVoice } from "./voice-settings";
 
 const API = "https://api.elevenlabs.io";
@@ -51,7 +53,7 @@ async function request(
   path: string,
   key: string,
   permission: ElevenLabsPermission,
-  init: RequestInit = {},
+  init: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal } = {},
 ): Promise<Response> {
   let response: Response;
   try {
@@ -82,15 +84,15 @@ export async function listElevenLabsVoices(key: string): Promise<ElevenLabsVoice
   );
 }
 
-export async function elevenLabsSpeech(
+export async function* elevenLabsSpeech(
   key: string,
   voiceId: string,
   model: ElevenLabsSpeechModelId,
   text: string,
   signal: AbortSignal,
-): Promise<Uint8Array> {
+): AsyncGenerator<Uint8Array, void, undefined> {
   const response = await request(
-    `/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=pcm_${ELEVENLABS_SAMPLE_RATE}`,
+    `/v1/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=pcm_${ELEVENLABS_SAMPLE_RATE}`,
     key,
     "text_to_speech",
     {
@@ -100,7 +102,7 @@ export async function elevenLabsSpeech(
       signal,
     },
   );
-  return new Uint8Array(await response.arrayBuffer());
+  yield* bodyBytes(response);
 }
 
 export async function scribeToken(key: string, signal: AbortSignal): Promise<string> {

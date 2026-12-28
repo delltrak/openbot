@@ -172,6 +172,7 @@ export const CLIENT_RECONFIRM_MS = SIGNAL_CLIENT_RECONNECT_GRACE_MS + 60_000;
 const peers = new Map<string, PeerState>();
 const remoteCandidateCounts = new WeakMap<RTCPeerConnection, { count: number; privateOnly: boolean }>();
 const connectedPeers = new WeakSet<RTCPeerConnection>();
+const announcedPeers = new WeakSet<RTCPeerConnection>();
 const reportedIceFailures = new WeakSet<RTCPeerConnection>();
 let signalRetryAt = 0;
 
@@ -191,8 +192,8 @@ const knownIceServers = new Map<
 >();
 const preparedPeers = new Map<string, PreparedPeer>();
 const dataChannelNames = ["rpc", "events", "files", "desktop"] as const;
-const DATA_CHANNEL_QUEUE_BYTES = 256 * 1024;
-const DATA_CHANNEL_LOW_BYTES = 64 * 1024;
+const DATA_CHANNEL_QUEUE_BYTES = 1024 * 1024;
+const DATA_CHANNEL_LOW_BYTES = 256 * 1024;
 const EGRESS_QUEUE_BYTES = 4 * 1024 * 1024;
 const TRANSPORT_PROGRESS_INTERVAL_MS = 1_000;
 const CHANNEL_STALL_MS = 60_000;
@@ -1291,23 +1292,34 @@ function bindDataChannel(
   state.payloadDecoders[kind]?.reset();
   const decoder = new TeamWebRtcPayloadDecoder();
   state.payloadDecoders[kind] = decoder;
-  channel.onopen = () => {
-    if (state.closed || state.channels[kind] !== channel) return;
+  const checkAllOpen = () => {
+    const connection = state.peerConnection;
+    if (
+      !connection ||
+      state.closed ||
+      state.channels[kind] !== channel ||
+      channel.readyState !== "open" ||
+      announcedPeers.has(connection)
+    )
+      return;
     if (dataChannelNames.every((name) => state.channels[name]?.readyState === "open")) {
+      announcedPeers.add(connection);
       try {
         if (state.role === "client") selectRtc(state);
         post({
           type: "peer-connected",
           peerId: state.id,
           connectionId: state.connectionId,
-          localFingerprint: descriptionFingerprint(state.peerConnection?.localDescription ?? null),
-          remoteFingerprint: descriptionFingerprint(state.peerConnection?.remoteDescription ?? null),
+          localFingerprint: descriptionFingerprint(connection.localDescription ?? null),
+          remoteFingerprint: descriptionFingerprint(connection.remoteDescription ?? null),
         });
       } catch {
         failPeer(state);
       }
     }
   };
+  channel.onopen = checkAllOpen;
+  if (channel.readyState === "open") checkAllOpen();
   channel.onmessage = (event) => {
     if (state.channels[kind] !== channel) return;
     try {

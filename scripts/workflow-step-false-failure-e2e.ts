@@ -47,6 +47,7 @@ const LABELED_FAILURE = "N/A: the API returned 503.";
 const REFUSED_FAILURE = "N/A. The API returned 503.";
 const REPEATED_FAILURE = "The API returned 503.";
 const THEN = " THEN ";
+const WITHDRAW = "WITHDRAW";
 const GIVE_ANSWER = "GIVE-ANSWER";
 const ANSWER_SUMMARY = "Selected 50 posts.";
 const LIMIT_MARK = "REACH-USAGE-LIMIT";
@@ -93,7 +94,7 @@ const callTool = (threadId, turnId, [reason, ...reasons]) => {
       tool: "tool_call",
       arguments: givesAnswer
         ? { name: "openbot.workflow_answer", arguments: { answer: { summary: ${JSON.stringify(ANSWER_SUMMARY)} } } }
-        : { name: "openbot.routine_report_failure", arguments: { reason } },
+        : { name: "openbot.routine_report_failure", arguments: reason === ${JSON.stringify(WITHDRAW)} ? { withdraw: true } : { reason } },
     },
   });
 };
@@ -397,13 +398,29 @@ try {
     JSON.stringify(repeated.select),
   );
 
-  const withdrawn = await runWorkflow("withdrawn failure", agent.id, REAL_FAILURE);
+  const standing = await runWorkflow("standing failure", agent.id, REAL_FAILURE);
   pass(
-    "A step that answers after one failure report ends done (#39228)",
-    withdrawn.call.text.includes("not-failed-yet") &&
+    "A step that answers after one failure report and does not take it back fails (#42654)",
+    standing.select?.status === "failed" &&
+      standing.select.error === REAL_FAILURE &&
+      standing.next?.status === "skipped",
+    JSON.stringify({ select: standing.select, next: standing.next }),
+  );
+
+  const withdrawn = await runWorkflow("withdrawn failure", agent.id, `${REAL_FAILURE}${THEN}${WITHDRAW}`);
+  pass(
+    "A step that takes its failure report back ends done (#39228)",
+    withdrawn.call.text.includes("check-your-reason") &&
       withdrawn.select?.status === "done" &&
       withdrawn.next?.status === "done",
     JSON.stringify({ call: withdrawn.call, select: withdrawn.select, next: withdrawn.next }),
+  );
+
+  const nothingFailed = await runWorkflow("report, then none", agent.id, `${REAL_FAILURE}${THEN}${NOTHING_FAILED}`);
+  pass(
+    "A reason that says nothing failed takes an earlier report of the step back (#42654)",
+    nothingFailed.select?.status === "done" && nothingFailed.next?.status === "done",
+    JSON.stringify({ select: nothingFailed.select, next: nothingFailed.next }),
   );
 
   const answered = await runWorkflow(

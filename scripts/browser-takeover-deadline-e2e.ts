@@ -45,6 +45,7 @@ interface AgentAnswer {
   vault?: string;
   page?: string;
   code?: string;
+  user?: string;
 }
 
 class RecordingClient extends CodexAppServerClient {
@@ -95,6 +96,7 @@ const takenTabs = new Set<string>();
 let takeoverStart: Promise<boolean> | undefined;
 const submitted: string[] = [];
 let fillFailure: Error | undefined;
+let tabMoved = false;
 let submitOutcome: BrowserSecretOutcome = "submitted";
 let pageRecovery: Deferred.Deferred<boolean> | undefined;
 const recoveryLateAnswers: string[] = [];
@@ -153,6 +155,7 @@ const registryOptions: AttentionRegistryOptions = {
       browserLog.push(`end:${tabId}`);
       takenTabs.delete(tabId);
     },
+    takeoverMoved: () => tabMoved,
     takeoverRecovery: () => (pageRecovery ? Deferred.await(pageRecovery) : undefined),
   },
   emit: (event) => events.push(event),
@@ -913,10 +916,10 @@ try {
   });
 
   await step("a routine question stays after its run only when the provider stops the call (#41902)", async () => {
-    const lateAnswers: { taskId?: string | undefined; text: string }[] = [];
+    const lateAnswers: { taskId?: string | undefined; requestTurnId?: string | undefined; text: string }[] = [];
     const routineCards = limitedRegistry(() => null, {
       routineAnswerTarget: () => ({ taskId: "routine-task", untilNextRun: true }),
-      sendLateAnswer: (_agentId, target, text) => lateAnswers.push({ taskId: target.taskId, text }),
+      sendLateAnswer: (_agentId, { taskId, requestTurnId }, text) => lateAnswers.push({ taskId, requestTurnId, text }),
     });
     const showQuestion = (turnId: string, isSecret = false) => {
       const id = nextRequest;
@@ -983,7 +986,9 @@ try {
     routineCards.clearForTurn(THREAD, "routine-2", true);
     assert.equal(open().length, 1, "a call that the provider stopped closed the question");
     await runCauseEffect(routineCards.respondToPrompt({ requestId: stoppedId, answers: { q1: ["Pro"] } }));
-    assert.deepEqual(lateAnswers, [{ taskId: "routine-task", text: "> Which plan?\n\nPro" }]);
+    assert.deepEqual(lateAnswers, [
+      { taskId: "routine-task", requestTurnId: "routine-2", text: "> Which plan?\n\nPro" },
+    ]);
 
     const heldId = showQuestion("routine-3");
     const chatCards = limitedRegistry(() => ({}));
@@ -1592,6 +1597,70 @@ try {
     const answer = await failedFill("turn-10", new Error(`ERR_ABORTED loading https://example.test/?code=${SECRET}`));
     assert.equal(answer.secureInput, "OpenBot could not finish entering the value. The page went to the user.");
     return answer;
+  });
+
+  await step("a stopped fill that the user finished says so, and says if the tab moved on (#42843)", async () => {
+    const stoppedFill = async (target: AttentionRegistry, turnId: string, released: boolean) => {
+      const answer = callOn(target, "submit_secret", turnId);
+      if (released) {
+        await answer;
+        target.clearForTurn(THREAD, turnId, true);
+      } else while (target.runtimeAttention().pendingBrowserTakeovers.length === 0) await new Promise(setImmediate);
+      const requestId = target.runtimeAttention().pendingBrowserTakeovers[0]?.requestId;
+      assert(requestId !== undefined);
+      fillFailure = new Error("Secure authentication could not be completed. Authentication target changed.");
+      await runCauseEffect(
+        target.respondToBrowserSecret({ requestId, agentId: AGENT, decision: "submit", secret: SECRET }),
+      );
+      fillFailure = undefined;
+      return { answer, requestId };
+    };
+    const userEnds = async (turnId: string, moved: boolean, decision: "complete" | "cancel") => {
+      const { answer, requestId } = await stoppedFill(registry, turnId, false);
+      tabMoved = moved;
+      await runCauseEffect(registry.respondToBrowserTakeover({ requestId, decision }));
+      tabMoved = false;
+      return answerOf(await answer);
+    };
+    try {
+      const moved = await userEnds("turn-moved", true, "complete");
+      assert.equal(moved.status, "completed");
+      assert.match(moved.secureInput ?? "", /Authentication target changed\./u);
+      assert.match(moved.user ?? "", /selected “I’m done”.*the tab moved to another page.*does not prove/u);
+      assert.match(moved.next ?? "", /treat the step as done by the user.*Do not open the form again/u);
+      const stayed = await userEnds("turn-stayed", false, "complete");
+      assert.match(stayed.user ?? "", /did not see the tab move.*does not mean that the step failed/u);
+      pageRecovery = Deferred.makeUnsafe<boolean>();
+      Effect.runSync(Deferred.succeed(pageRecovery, true));
+      const cleared = await userEnds("turn-finished-cleared", false, "complete");
+      assert.match(cleared.next ?? "", /check if the step is done/u);
+      assert.doesNotMatch(cleared.next ?? "", /must be done again/u);
+      pageRecovery = Deferred.makeUnsafe<boolean>();
+      const loading = await userEnds("turn-finished-loading", false, "complete");
+      assert.match(loading.next ?? "", /Wait a few seconds.*Do not open the form again/u);
+      pageRecovery = undefined;
+      const cancelled = await userEnds("turn-cancelled", true, "cancel");
+      assert.equal(cancelled.status, "cancelled");
+      assert.equal(cancelled.user, undefined, "a cancelled step was reported as finished");
+
+      const { requestId } = await stoppedFill(limited, "turn-limit-moved", true);
+      tabMoved = true;
+      const late = releasedAnswers.length;
+      await runCauseEffect(limited.respondToBrowserTakeover({ requestId, decision: "complete" }));
+      assert.equal(releasedAnswers.length, late + 1, "the late answer did not reach the agent once");
+      const lateAnswer = releasedAnswers.at(-1) ?? "";
+      assert.match(lateAnswer, /the tab moved to another page/u);
+      assert.match(lateAnswer, /Do not open the form again/u);
+      assert(
+        !JSON.stringify([moved, stayed, cleared, loading, cancelled, lateAnswer]).includes(SECRET),
+        "the agent got the secret",
+      );
+      return { moved, stayed, cleared, loading, cancelled, lateAnswer };
+    } finally {
+      fillFailure = undefined;
+      pageRecovery = undefined;
+      tabMoved = false;
+    }
   });
 
   await step("a password that the user saves stays in the Vault after an unconfirmed fill (#41519)", async () => {

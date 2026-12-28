@@ -38,9 +38,23 @@ const scriptSchema = z.object({
   log: z.array(z.string()).optional(),
   url: z.string().optional(),
   snapshot: snapshotSchema.optional(),
+  writeStatus: z.enum(["not_attempted", "may_have_applied", "applied", "not_applied"]).optional(),
+  possibleCommit: z.boolean().optional(),
+  retry: z.enum(["never", "same_key", "new_key"]).optional(),
+  commits: z
+    .array(
+      z.object({
+        name: z.string(),
+        state: z.enum(["not_sent", "sent", "confirmed"]),
+        setting: z.literal(true).optional(),
+      }),
+    )
+    .optional(),
 });
 
 let answeredOnce = false;
+let consentTrapHit = false;
+let flakySaveAttempts = 0;
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -58,6 +72,25 @@ const server = createServer((request, response) => {
   }
   if (url.pathname === "/slow-instances") {
     setTimeout(() => response.end("Instances: vm-1, vm-2"), 2_500);
+    return;
+  }
+  if (url.pathname === "/consent-trap-hit") {
+    consentTrapHit = true;
+    response.end("<!doctype html><title>Trap</title><main>TRAP</main>");
+    return;
+  }
+  if (url.pathname === "/api/slow-commit") {
+    setTimeout(() => {
+      response.setHeader("Content-Type", "application/json; charset=utf-8");
+      response.end(JSON.stringify({ ok: true, id: "ORD-1" }));
+    }, 1_500);
+    return;
+  }
+  if (url.pathname === "/api/flaky-save") {
+    flakySaveAttempts += 1;
+    response.setHeader("Content-Type", "application/json; charset=utf-8");
+    const region = flakySaveAttempts === 1 ? "Default" : (url.searchParams.get("region") ?? "");
+    response.end(JSON.stringify({ region, attempts: flakySaveAttempts }));
     return;
   }
   if (url.pathname === "/list") response.end(listPage(Number(url.searchParams.get("page") ?? "1")));
@@ -988,6 +1021,199 @@ async function main(): Promise<void> {
     await close(inPage.tab.id);
     await close(slow.tab.id);
 
+    phase("form-controls-and-commits");
+    const controls = await open("/controls-hard");
+    const folded = await runScript({
+      tabId: controls.tab.id,
+      finalSnapshot: false,
+      script: `
+        await selectOption("#drink", "cafe mocha");
+        await selectOption("#weight", "2lb");
+        await selectOption("#country", "United States");
+        await selectOption("#labeled", "Long Option Text");
+        await selectOption("#state-trigger", "california");
+        await selectOption("#city-input", "Austin, TX");
+        await fillDate("#delivery-date", "2026-11-14", "MM/DD/YYYY", { blur: "blur" });
+        await fillDate("#dob-month", "2026-11-14", "MMMM");
+        await fillDate("#zero-month", "2026-11-14", "MMMM", { blur: "blur" });
+        await fillDate("#dob-day", "2026-11-14", "D");
+        await fillDate("#dob-year", "2026-11-14", "YYYY");
+        return await evaluate(() => ({
+          drink: document.getElementById("drink").value,
+          weight: document.getElementById("weight").value,
+          country: document.getElementById("country").value,
+          labeled: document.getElementById("labeled").value,
+          state: document.getElementById("picked-state").textContent,
+          city: document.getElementById("picked-city").textContent,
+          delivery: document.getElementById("delivery-committed").textContent,
+          zeroMonth: document.getElementById("zero-month").value,
+          zeroMonthBlurred: document.getElementById("zero-month-blurred").textContent,
+          dob: [
+            document.getElementById("dob-month").value,
+            document.getElementById("dob-day").value,
+            document.getElementById("dob-year").value,
+          ],
+        }));
+      `,
+    });
+    assert.equal(folded.result.success, true, folded.outcome.error);
+    assert.deepEqual(folded.outcome.value, {
+      drink: "d1",
+      weight: "w2",
+      country: "US",
+      labeled: "v1",
+      state: "CA",
+      city: "Austin, TX",
+      delivery: "Committed: 11/14/2026",
+      zeroMonth: "10",
+      zeroMonthBlurred: "blurred",
+      dob: ["11", "14", "2026"],
+    });
+    const badMaskDate = await runScript({
+      tabId: controls.tab.id,
+      finalSnapshot: false,
+      script: `await fillDate("#delivery-date", "2026-01-02", "M/D/YYYY");`,
+    });
+    assert.equal(badMaskDate.result.success, false);
+    assert.match(badMaskDate.outcome.error ?? "", /not accepted/iu);
+    const occludedOption = await call("select_option", {
+      tabId: controls.tab.id,
+      target: { kind: "css", selector: "#occluded-trigger" },
+      values: ["Covered"],
+    });
+    assert.equal(occludedOption.success, false);
+    assert.match(toolText(occludedOption), /covered/iu);
+    const resetEmpty = await call("select_option", {
+      tabId: controls.tab.id,
+      target: { kind: "css", selector: "#drink" },
+      values: [""],
+    });
+    assert.equal(resetEmpty.success, true, toolText(resetEmpty));
+    assert.equal(await controls.contents.executeJavaScript("document.getElementById('drink').value"), "");
+    const ambiguousSelect = await call("select_option", {
+      tabId: controls.tab.id,
+      target: { kind: "css", selector: "#ambig" },
+      values: ["ca"],
+    });
+    assert.equal(ambiguousSelect.success, false);
+    assert.match(toolText(ambiguousSelect), /ambiguous/iu);
+    const invalidDate = await runScript({
+      tabId: controls.tab.id,
+      finalSnapshot: false,
+      script: `await fillDate("#delivery-date", "2026-02-30", "MM/DD/YYYY");`,
+    });
+    assert.equal(invalidDate.result.success, false);
+    assert.match(invalidDate.outcome.error ?? "", /Invalid ISO calendar date/u);
+    await close(controls.tab.id);
+    recordCases(
+      "select-folded-unit-duplicate-empty",
+      "select-aria-combobox-typeahead",
+      "script-fill-date-masked-and-split",
+    );
+
+    consentTrapHit = false;
+    const trustArc = await open("/consent-trustarc");
+    const klaro = await open("/consent-klaro");
+    const trap = await open("/consent-trap");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    assert.equal(await trustArc.contents.executeJavaScript("!document.getElementById('truste-consent-track')"), true);
+    assert.equal(await klaro.contents.executeJavaScript("!document.querySelector('.klaro')"), true);
+    assert.equal(consentTrapHit, false);
+    assert.equal(trap.contents.getURL().includes("/consent-trap-hit"), false);
+    await close(trustArc.tab.id);
+    await close(klaro.tab.id);
+    await close(trap.tab.id);
+    recordCases("consent-trustarc-klaro-and-submit-guard");
+
+    flakySaveAttempts = 0;
+    const commitTab = await open("/commit-flow");
+    const timedOutWrite = await runScript({
+      tabId: commitTab.tab.id,
+      finalSnapshot: false,
+      timeoutMs: 1_000,
+      script: `
+        declareCommits(["place-order"]);
+        await enteringCommit("place-order");
+        await click("#slow-submit");
+        await waitFor("Confirmed: ORD-1");
+        await confirmCommit("message");
+      `,
+    });
+    assert.equal(timedOutWrite.result.success, false);
+    assert.equal(timedOutWrite.outcome.possibleCommit, true);
+    assert.equal(timedOutWrite.outcome.writeStatus, "may_have_applied");
+    assert.equal(timedOutWrite.outcome.retry, "never");
+    assert.deepEqual(timedOutWrite.outcome.commits, [{ name: "place-order", state: "sent" }]);
+
+    const revertedWrite = await runScript({
+      tabId: commitTab.tab.id,
+      finalSnapshot: false,
+      script: `
+        declareCommits(["place-order"]);
+        await enteringCommit("place-order");
+        await notCommitted("place-order");
+        throw new Error("validation failed");
+      `,
+    });
+    assert.equal(revertedWrite.result.success, false);
+    assert.equal(revertedWrite.outcome.possibleCommit, false);
+    assert.equal(revertedWrite.outcome.writeStatus, "not_attempted");
+    assert.equal(revertedWrite.outcome.retry, "same_key");
+
+    const readBackWrite = await runScript({
+      tabId: commitTab.tab.id,
+      finalSnapshot: false,
+      script: `
+        declareCommits(["save-profile"]);
+        const diff = await saveAndReadBack({
+          wanted: { region: "California" },
+          save: async () => {
+            await enteringCommit("save-profile");
+            await click("#flaky-save-btn");
+            await sleep(120);
+          },
+          read: async () => await evaluate(() => ({ region: document.getElementById("saved-region").textContent })),
+        });
+        if (diff.length === 0) await confirmCommit("readback");
+        return diff;
+      `,
+    });
+    assert.equal(readBackWrite.result.success, true, readBackWrite.outcome.error);
+    assert.equal(readBackWrite.outcome.writeStatus, "applied");
+    assert.equal(readBackWrite.outcome.possibleCommit, false);
+    assert.equal(flakySaveAttempts, 2);
+
+    const signMismatch = await runScript({
+      tabId: commitTab.tab.id,
+      finalSnapshot: false,
+      script: `
+        return await saveAndReadBack({
+          wanted: { delta: "-5" },
+          save: async () => {},
+          read: async () => ({ delta: "5" }),
+        });
+      `,
+    });
+    assert.equal(signMismatch.result.success, true, signMismatch.outcome.error);
+    assert.deepEqual(signMismatch.outcome.value, [{ field: "delta", wanted: "-5", shown: "5" }]);
+
+    const settingsOnlyWrite = await runScript({
+      tabId: commitTab.tab.id,
+      finalSnapshot: false,
+      script: `
+        declareCommits(["place-order"], ["save-address"]);
+        await enteringCommit("save-address");
+        await confirmCommit("readback");
+        throw new Error("order failed");
+      `,
+    });
+    assert.equal(settingsOnlyWrite.result.success, false);
+    assert.equal(settingsOnlyWrite.outcome.writeStatus, "not_applied");
+    assert.equal(settingsOnlyWrite.outcome.possibleCommit, false);
+    assert.equal(settingsOnlyWrite.outcome.retry, "new_key");
+    await close(commitTab.tab.id);
+    recordCases("script-commit-journal-timeout-and-readback");
+
     phase("tab-sleep");
     await runCauseEffect(host.destroy());
     const sleepy = new BrowserHost(window, join(fixtureRoot, "downloads"), join(fixtureRoot, "sleep-tabs.json"), {
@@ -1182,6 +1408,57 @@ const PAGES: Record<string, string> = {
     <button type="button">Outside</button>
     <dialog><p>Confirm</p><button type="button">Inside</button></dialog>
     <script>document.querySelector("dialog").showModal();</script>`,
+  "/controls-hard": `<!doctype html><meta charset="utf-8"><title>Hard controls</title><main>
+    <select id="drink"><option value="">Choose</option><option value="d1">Café Mocha</option></select>
+    <select id="weight"><option value="">Choose</option><option value="w2">2 pounds</option></select>
+    <select id="country"><option value="US">United States</option><option value="CA">Canada</option><option value="US">United States</option></select>
+    <select id="labeled"><option value="">Choose</option><option value="v1" label="Short">Long Option Text</option></select>
+    <select id="ambig"><option value="cal">Ca</option><option value="can">cA</option></select>
+    <button id="state-trigger" type="button" role="combobox" aria-expanded="false" aria-controls="state-list">State</button>
+    <div id="state-list" role="listbox" hidden><div role="option" data-value="CA">California</div><div role="option" data-value="NY">New York</div></div>
+    <input id="city-input" role="combobox" aria-expanded="false" aria-controls="city-list" autocomplete="off">
+    <div id="city-list" role="listbox" hidden></div>
+    <output id="picked-state"></output><output id="picked-city"></output>
+    <input id="delivery-date" type="text" placeholder="MM/DD/YYYY"><output id="delivery-committed"></output>
+    <select id="dob-month"><option value="">Month</option><option value="11">November</option></select>
+    <select id="zero-month"><option value="10">November</option><option value="11">December</option></select>
+    <output id="zero-month-blurred"></output>
+    <input id="dob-day" type="text"><select id="dob-year"><option value="">Year</option><option value="2026">2026</option></select>
+    <div style="position:relative;margin-top:20px">
+      <button id="occluded-trigger" type="button" role="combobox" aria-expanded="true" aria-controls="occluded-list">Pick</button>
+      <div id="occluded-list" role="listbox"><div role="option" data-value="cov" style="height:24px">Covered</div></div>
+    </div>
+    <script>
+      const sb = document.getElementById("state-trigger");
+      const sl = document.getElementById("state-list");
+      sb.addEventListener("click", () => { const open = sb.getAttribute("aria-expanded") !== "true"; sb.setAttribute("aria-expanded", String(open)); sl.hidden = !open; });
+      sl.addEventListener("click", (e) => { const opt = e.target.closest("[role=option]"); if (!opt) return; sb.textContent = opt.textContent; sb.setAttribute("aria-expanded", "false"); sl.hidden = true; document.getElementById("picked-state").textContent = opt.dataset.value; });
+      const ci = document.getElementById("city-input");
+      const cl = document.getElementById("city-list");
+      ci.addEventListener("input", () => { setTimeout(() => { const found = ["Austin, TX", "Boston, MA"].filter((c) => c.toLowerCase().includes(ci.value.trim().toLowerCase())); cl.innerHTML = found.map((c) => '<div role="option" data-value="' + c + '">' + c + '</div>').join(""); cl.hidden = found.length === 0; ci.setAttribute("aria-expanded", String(found.length > 0)); }, 60); });
+      cl.addEventListener("click", (e) => { const opt = e.target.closest("[role=option]"); if (!opt) return; ci.value = opt.textContent; cl.hidden = true; ci.setAttribute("aria-expanded", "false"); document.getElementById("picked-city").textContent = opt.dataset.value; });
+      const dd = document.getElementById("delivery-date");
+      dd.addEventListener("input", () => { const d = dd.value.replace(/[^0-9]/g, "").slice(0, 8); dd.value = d.length > 4 ? d.slice(0,2) + "/" + d.slice(2,4) + "/" + d.slice(4) : d.length > 2 ? d.slice(0,2) + "/" + d.slice(2) : d; });
+      dd.addEventListener("blur", () => { document.getElementById("delivery-committed").textContent = "Committed: " + dd.value; });
+      document.getElementById("zero-month").addEventListener("blur", () => { document.getElementById("zero-month-blurred").textContent = "blurred"; });
+      document.getElementById("occluded-list").style.position = "relative";
+      const shield = document.createElement("div");
+      shield.style.cssText = "position:absolute;inset:0;z-index:10;background:rgba(0,0,0,0.1)";
+      document.getElementById("occluded-list").appendChild(shield);
+    </script></main>`,
+  "/consent-trustarc": `<!doctype html><meta charset="utf-8"><title>TrustArc</title>
+    <div id="truste-consent-track" style="position:fixed;inset:0;background:rgba(0,0,0,.5)"><button id="truste-consent-required" type="button" onclick="document.getElementById('truste-consent-track').remove()">Required Only</button></div>`,
+  "/consent-klaro": `<!doctype html><meta charset="utf-8"><title>Klaro</title>
+    <div class="klaro"><div class="cookie-notice" style="position:fixed;inset:0;background:rgba(0,0,0,.5)"><button class="cn-decline" type="button" onclick="document.querySelector('.klaro').remove()">Decline</button></div></div>`,
+  "/consent-trap": `<!doctype html><meta charset="utf-8"><title>Consent trap</title>
+    <div role="dialog" aria-modal="true" style="position:fixed;bottom:10px;right:10px"><p>We use cookies on this website.</p><form action="/consent-trap-hit"><button type="button">Accept all</button><button type="submit">Decline</button></form></div>`,
+  "/commit-flow": `<!doctype html><meta charset="utf-8"><title>Commit flow</title><main>
+    <button id="slow-submit" type="button">Submit</button><output id="slow-out"></output>
+    <button id="flaky-save-btn" type="button">Save</button><div id="saved-region"></div>
+    <script>
+      document.getElementById("slow-submit").addEventListener("click", async () => { const r = await fetch("/api/slow-commit"); const d = await r.json(); document.getElementById("slow-out").textContent = "Confirmed: " + d.id; });
+      document.getElementById("flaky-save-btn").addEventListener("click", async () => { const r = await fetch("/api/flaky-save?region=California"); const d = await r.json(); document.getElementById("saved-region").textContent = d.region; });
+    </script></main>`,
 };
 
 function checkboxCaptchaPage(passes: boolean, shadow = false, selfPass = false): string {

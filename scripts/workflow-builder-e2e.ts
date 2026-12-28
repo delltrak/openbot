@@ -596,44 +596,47 @@ try {
     return { blocked: blocked.status, off: off.status, builderProvider: session.provider, on: on.status };
   });
 
-  await step("provider switches: a provider that starts slowly does not hold the other switches", async () => {
+  await step("provider switches: a slow start holds neither its own answer nor the other switches", async () => {
     const setUse = (provider: string, on: boolean) =>
       call("POST", PROVIDER_USE_ROUTES.set, { token: ownerToken, body: { provider, on } });
-    const grokState = () => agents.getStatus().providers?.find((row) => row.id === "grok")?.state;
+    const providerState = (id: string) => agents.getStatus().providers?.find((row) => row.id === id)?.state;
+    const grokState = () => providerState("grok");
+    const startEnds = (id: string) => waitFor(`the start of ${id} to end`, () => providerState(id) !== "checking");
+    await startEnds("codex");
     assert.equal((await setUse("openrouter", true)).status, 200);
+    await startEnds("openrouter");
     assert.equal((await setUse("codex", false)).status, 200);
 
-    let grokAnswered = false;
-    const grokOn = setUse("grok", true).finally(() => {
-      grokAnswered = true;
-    });
-    await waitFor("Grok to start", () => grokState() === "checking");
+    const started = await setUse("grok", true);
+    const stateAtAnswer = grokState();
     const other = await setUse("openrouter", false);
     const phaseAfterOff = agents.getStatus().phase;
     const otherOn = await setUse("openrouter", true);
+    await startEnds("openrouter");
     const phaseAfterOn = agents.getStatus().phase;
     const sameOff = await setUse("grok", false);
     const sameOn = await setUse("grok", true);
-    const answeredFirst = !grokAnswered;
+    const stateBeforeEnd = grokState();
     writeFileSync(endGrokStart, "");
-    const started = await grokOn;
+    await waitFor("Grok to fail", () => grokState() === "error");
+    await waitFor("the last start to end", () => agents.getStatus().phase === "blocked");
 
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    assert.ok(!decodeProviderUseResponse(started.body).includes("grok"), JSON.stringify(started.body));
+    assert.equal(stateAtAnswer, "checking", "The answer comes while Grok starts.");
+    assert.equal(stateBeforeEnd, "checking", "The other switches answer while Grok starts.");
     assert.equal(other.status, 200, JSON.stringify(other.body));
     const offAfterOther = decodeProviderUseResponse(other.body);
     assert.ok(offAfterOther.includes("openrouter") && !offAfterOther.includes("grok"), JSON.stringify(other.body));
-    assert.ok(answeredFirst, "The other switches answer while Grok starts.");
     assert.equal(phaseAfterOff, "starting", "Turning off another provider does not end the start of Grok.");
     assert.equal(otherOn.status, 200, JSON.stringify(otherOn.body));
     assert.equal(phaseAfterOn, "starting", "A failed start of another provider does not end the start of Grok.");
-    assert.equal(agents.getStatus().phase, "blocked", "No provider is ready after the last start fails.");
     assert.equal(sameOff.status, 409, JSON.stringify(sameOff.body));
     assert.ok(
       JSON.stringify(sameOff.body).includes(sourceText("error.provider.useBusy")),
       JSON.stringify(sameOff.body),
     );
     assert.equal(sameOn.status, 200, JSON.stringify(sameOn.body));
-    assert.equal(started.status, 200, JSON.stringify(started.body));
-    assert.ok(!decodeProviderUseResponse(started.body).includes("grok"), JSON.stringify(started.body));
     return {
       other: other.status,
       phaseAfterOff,
@@ -641,6 +644,8 @@ try {
       sameOff: sameOff.status,
       sameOn: sameOn.status,
       started: started.status,
+      stateAtAnswer,
+      stateAfterEnd: grokState(),
     };
   });
 

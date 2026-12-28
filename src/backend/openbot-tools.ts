@@ -78,6 +78,7 @@ import {
 import { LOCAL_SKILL_TOOL_DEFINITIONS } from "./agent/skill-tools";
 import { startNewChatToolSchema } from "./agent/start-new-chat-tool";
 import { PREVIOUS_GAME_FILE_TOOL } from "./agent/studio-history";
+import { STUDIO_VISITOR_DATA_TOOL } from "./agent/studio-visitor-data";
 import { ANSWER_TEAMMATE_QUESTION_TOOL, answerTeammateQuestionToolSchema } from "./agent/teammate-question-relay";
 import { READ_USAGE_TOOL, readUsageToolSchema } from "./agent/usage-tool";
 import { readVideoToolShape } from "./agent/video-reader";
@@ -224,7 +225,8 @@ const uiChoices = z.array(uiLabelSchema).min(1).max(UI_BLOCK_LIMITS.selectOption
 export const routineNoUpdateToolSchema = z.object({ forNextAgent: z.string().trim().nullish() });
 
 export const routineReportFailureToolSchema = z.object({
-  reason: z.string().trim().min(1).max(INPUT_LIMITS.routineFailureReason).describe("Why, in one short line"),
+  reason: z.string().trim().max(INPUT_LIMITS.routineFailureReason).nullish(),
+  withdraw: z.boolean().nullish(),
 });
 
 export const ACKNOWLEDGE_REQUEST_ACTIONS = { start: "start", alternative: "alternative", cancel: "cancel" } as const;
@@ -298,7 +300,10 @@ export const removeApiKeyToolSchema = z.strictObject({ name: apiKeyNameSchema })
 export const sendGmailDraftToolSchema = z.strictObject({
   draftId: z
     .string()
-    .regex(/^[A-Za-z0-9_-]{1,128}$/u)
+    .trim()
+    .min(1)
+    .max(512)
+    .refine((value) => value !== "." && value !== ".." && !/\p{Cs}/u.test(value), "Invalid Gmail draft id.")
     .describe("The draft id from create_draft, such as r123456789."),
 });
 
@@ -474,6 +479,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   },
   PLAYTEST_GAME_TOOL,
   PREVIOUS_GAME_FILE_TOOL,
+  STUDIO_VISITOR_DATA_TOOL,
   {
     name: "html_preview",
     description: `Privately preview HTML before html_render. Check the screenshot, height and console and fix errors. ${VISUAL_PAGE_RULES}`,
@@ -625,7 +631,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   {
     name: "interrupt_agent",
     description:
-      "Stop another agent's current turn when that turn works on your message, and cancel your requests still queued for it. The agent receives a notice from you with the reason. You cannot stop work that the user, a routine, a channel, or another agent started. To give new work, call send_message after this tool.",
+      "Stop another agent's current turn when that turn works on your message, and cancel your requests still queued for it. The agent will read the reason with its next message. You cannot stop work that the user, a routine, a channel, or another agent started. To give new work, call send_message after this tool.",
     shape: interruptAgentToolSchema.shape,
   },
   {
@@ -655,7 +661,7 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
   {
     name: "update_agents",
     description:
-      "Give several local OpenBot agents the same provider, model, reasoning effort, access, Computer Use, or notifications setting in one call, from the user's request. Each agent gets the checks of update_profile and its own change, one after the other. A failure for one agent does not stop the others and does not undo the earlier changes. The result has updated and failed counts and, for each agent id, ok with its new settings or the error. A provider or model that list_models does not list fails the whole call. Tell the user which agents failed and why. You can restrict access to workspace and turn Computer Use off; only the user can widen them again. Call list_models before you change a model.",
+      "Give several local agents the same provider, model, reasoning effort, backup models, access, Computer Use, or notifications setting in one call, from the user's request. Each agent gets the checks of update_profile. A failure for one agent does not stop or undo the others. The result has the new settings or the error of each agent. Except in backupModels, an unlisted provider or model fails the whole call. backupModels works as in update_profile, without each agent's own model. Tell the user which agents failed and why. You can restrict access to workspace and turn Computer Use off; only the user can widen them again. Call list_models before you change a model or backup models.",
     shape: updateAgentsToolSchema.shape,
   },
   {
@@ -821,7 +827,10 @@ export const OPENBOT_TOOL_DEFINITIONS: readonly OpenBotToolDefinition[] = [
     name: ROUTINE_REPORT_FAILURE_TOOL,
     description:
       "Only in a routine run whose task could not be done, such as when a server, file or service it needs is not available. OpenBot ends the run as failed with your reason. Still give your answer. Not when it was done or nothing failed, also with bad news.",
-    shape: routineReportFailureToolSchema.shape,
+    shape: {
+      reason: z.string().max(INPUT_LIMITS.routineFailureReason).optional().describe("Why, one line."),
+      withdraw: z.boolean().optional(),
+    },
   },
   {
     name: AWAIT_EVENT_TOOL,

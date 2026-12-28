@@ -64,6 +64,16 @@ private func withReplyGain(_ samples: [Float]) -> [Float] {
   return samples.map { $0 * gain }
 }
 
+private let audibleSample: Float = 0.01
+private let firstPartLeadSeconds = 0.02
+private let laterPartLeadSeconds = 0.12
+
+private func withoutLeadingSilence(_ samples: [Float], sampleRate: Double, keeping seconds: Double) -> [Float] {
+  guard let audible = samples.firstIndex(where: { abs($0) >= audibleSample }) else { return samples }
+  let start = audible - Int(seconds * sampleRate)
+  return start > 0 ? Array(samples[start...]) : samples
+}
+
 private struct ScheduledPart {
   let token: Int
   let part: SpeechPart
@@ -304,6 +314,7 @@ private let speechLoudness = 0.3
 /// Speech for this long starts a segment; silence for this long after it ends the segment.
 private let speechStartFrames = 3
 private let segmentEndFrames = 7
+private let settledFrames = 2
 /// A segment this long ends even while the user speaks, so one decode stays short.
 private let maximumSegmentSamples = 25 * 16_000
 /// Silence before speech is kept for this long, so the first word is not cut.
@@ -330,6 +341,10 @@ private final class SpeechCapture {
   private var spoke = false
   private var framesSinceInterim = 0
   private var interimRunning = false
+  private var segmentNumber = 0
+  private var firstSegmentAfterSplit = 0
+  private var voicedFrames = 0
+  private var settled: (segment: Int, voiced: Int, text: String)?
   /// Each start, finish and cancel makes the work of the session before it stale.
   private(set) var session = 0
   private(set) var mode: String?
@@ -747,11 +762,7 @@ private final class SpeechCapture {
 
   private func reset() {
     pending.removeAll()
-    segment.removeAll()
-    loudFrames = 0
-    quietFrames = 0
-    spoke = false
-    framesSinceInterim = 0
+    nextSegment()
   }
 
   private func stopEngine() {
@@ -856,8 +867,11 @@ private final class SpeechCapture {
       return
     }
     framesSinceInterim += 1
+    if speaking { voicedFrames += 1 }
     if quietFrames >= segmentEndFrames || segment.count >= maximumSegmentSamples {
       commit()
+    } else if quietFrames == settledFrames {
+      settle()
     } else if framesSinceInterim >= interimFrames && !interimRunning {
       interim()
     }
@@ -867,25 +881,58 @@ private final class SpeechCapture {
   private func commit() {
     let samples = segment
     let own = session
+    let number = segmentNumber
+    let voiced = voicedFrames
+    nextSegment()
+    recognition.async { [weak self] in
+      guard let self, let recognizer = self.recognizer() else { return }
+      let known = self.settled.flatMap { $0.segment == number && $0.voiced == voiced ? $0.text : nil }
+      let text = known ?? recognizer.decode(samples)
+      self.queue.async {
+        guard own == self.session, number >= self.firstSegmentAfterSplit else { return }
+        self.send("onCaptureText", ["text": text, "final": true, "settled": true])
+      }
+    }
+  }
+
+  private func nextSegment() {
     segment.removeAll()
     loudFrames = 0
     quietFrames = 0
     spoke = false
     framesSinceInterim = 0
+    segmentNumber += 1
+    voicedFrames = 0
+  }
+
+  private func settle() {
+    let samples = segment
+    let own = session
+    let number = segmentNumber
+    let voiced = voicedFrames
+    framesSinceInterim = 0
     recognition.async { [weak self] in
       guard let self, let recognizer = self.recognizer() else { return }
       let text = recognizer.decode(samples)
+      self.settled = (number, voiced, text)
       self.queue.async {
-        guard own == self.session else { return }
-        self.send("onCaptureText", ["text": text, "final": true])
+        guard own == self.session, number == self.segmentNumber, self.mode == "transcribe" else { return }
+        self.send("onCaptureText", ["text": text, "final": false, "settled": voiced == self.voicedFrames])
       }
     }
+  }
+
+  func split() {
+    guard mode == "transcribe" else { return }
+    nextSegment()
+    firstSegmentAfterSplit = segmentNumber
   }
 
   /// Shows the words of the segment so far. One runs at a time, so a slow phone skips some.
   private func interim() {
     let samples = segment
     let own = session
+    let number = segmentNumber
     framesSinceInterim = 0
     interimRunning = true
     recognition.async { [weak self] in
@@ -894,7 +941,7 @@ private final class SpeechCapture {
       self.queue.async {
         self.interimRunning = false
         // A final text of this segment can be on its way already; it is sent after this one.
-        guard own == self.session, self.mode == "transcribe" else { return }
+        guard own == self.session, number == self.segmentNumber, self.mode == "transcribe" else { return }
         self.send("onCaptureText", ["text": text, "final": false])
       }
     }
@@ -988,6 +1035,16 @@ private final class CuePlayer {
       }
     }
   }
+
+  func whenFinished(_ action: @escaping () -> Void) {
+    queue.async { [self] in
+      guard let remaining = players.filter(\.isPlaying).map({ $0.duration - $0.currentTime }).max() else {
+        action()
+        return
+      }
+      queue.asyncAfter(deadline: .now() + max(remaining, 0.05)) { [self] in whenFinished(action) }
+    }
+  }
 }
 
 private final class SpeechPlayer {
@@ -1065,6 +1122,13 @@ private final class SpeechPlayer {
     scheduled.removeAll()
     paused = false
     node.stop()
+  }
+
+  func stopIdleEngine() {
+    guard engine === ownEngine, scheduled.isEmpty, ownEngine.isRunning else { return }
+    node.stop()
+    ownEngine.stop()
+    voiceAudioLog.notice("Reply player engine stopped")
   }
 
   func leave(_ shared: AVAudioEngine) {
@@ -1328,6 +1392,7 @@ public class SpeechModule: Module {
   private let lock = NSLock()
   /// Each stop makes the parts that wait or play stale.
   private var generation = 0
+  private var spokenGeneration = -1
   private let hold = AudioHold()
   private var speakerModel: SpeakerModel?
   private let cuePlayer = CuePlayer()
@@ -1620,6 +1685,11 @@ public class SpeechModule: Module {
       capture.queue.async { capture.finish() }
     }
 
+    Function("splitCapture") {
+      let capture = self.capture
+      capture.queue.async { capture.split() }
+    }
+
     /// Closes the microphone and drops the speech that was not sent.
     Function("cancelCapture") {
       let capture = self.capture
@@ -1679,7 +1749,13 @@ public class SpeechModule: Module {
           self.sendEvent("onSpeechError", ["id": id, "code": "inference-failed"])
           return
         }
-        self.enqueue(SpeechPart(id: id, samples: withReplyGain(audio.samples), sampleRate: audio.sampleRate), generation: own)
+        let samples = withoutLeadingSilence(
+          withReplyGain(audio.samples),
+          sampleRate: audio.sampleRate,
+          keeping: self.spokenGeneration == own ? laterPartLeadSeconds : firstPartLeadSeconds
+        )
+        self.spokenGeneration = own
+        self.enqueue(SpeechPart(id: id, samples: samples, sampleRate: audio.sampleRate), generation: own)
       }
     }
 
@@ -1710,6 +1786,16 @@ public class SpeechModule: Module {
       self.lock.unlock()
       let player = self.player
       player.queue.async { player.stop() }
+    }
+
+    AsyncFunction("stopIdlePlayback") { (promise: Promise) in
+      let player = self.player
+      self.cuePlayer.whenFinished {
+        player.queue.async {
+          player.stopIdleEngine()
+          promise.resolve(nil)
+        }
+      }
     }
 
     OnDestroy {

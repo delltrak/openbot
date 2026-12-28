@@ -1,7 +1,10 @@
 import {
+  AGENT_WELCOME_ITEM_TYPE,
   type AgentEvent,
   type AgentRuntimeSnapshot,
+  CHANNEL_RESUME_ITEM_TYPE,
   CONVERSATION_SNAPSHOT_MESSAGE_LIMIT,
+  type ConversationMessage,
   type ConversationPage,
   type ConversationPageInfo,
   type ConversationReadState,
@@ -10,8 +13,12 @@ import {
   openExchangesOutside,
 } from "@openbot/contracts/ipc";
 import { THREAD_MESSAGE_SEARCH_PAGE_LIMIT } from "@openbot/contracts/team-protocol/thread-message-search-v1";
-import { cleanAgentMessageText } from "@openbot/team-client/agent-message-text";
-import { createVisibleMessageSearch } from "@openbot/team-client/conversation-visibility";
+import {
+  appendCleanAgentMessageDelta,
+  cleanAgentMessageText,
+  hasAgentMessageCitationMarker,
+} from "@openbot/team-client/agent-message-text";
+import { createVisibleMessageSearch, isNextStepContinuationNotice } from "@openbot/team-client/conversation-visibility";
 import type { AgentMessage, ComposerThreadMessageMatch } from "@openbot/ui/data";
 import { currentText } from "@openbot/ui/text";
 import { createEffect, createMemo, createStore, onCleanup, untrack } from "solid-js";
@@ -94,6 +101,71 @@ type MissingMessageReads = Map<
   string,
   { messageId: string; attempts: number; reading: Promise<readonly string[]> | null }
 >;
+
+function selectInactiveLatestTail(
+  messages: readonly ConversationMessage[],
+  keepCount: number,
+): { tail: readonly ConversationMessage[]; extraReferences: ConversationMessage[]; trimmed: boolean } {
+  if (messages.length <= keepCount) return { tail: messages, extraReferences: [], trimmed: false };
+  const commentaryKeys = new Set<string>();
+  let projectedCount = 0;
+  let startIndex = messages.length;
+  let trimmed = false;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (!message) continue;
+    if ((message.delivery?.status === "queued" || message.delivery?.status === "cancelled") && !message.routine) {
+      continue;
+    }
+    if (message.itemType === AGENT_WELCOME_ITEM_TYPE || message.itemType === CHANNEL_RESUME_ITEM_TYPE) continue;
+    if (isNextStepContinuationNotice(message)) continue;
+    if (message.author === "assistant" && message.itemType === "commentary") {
+      const key = message.turnId ?? message.id;
+      if (!commentaryKeys.has(key)) {
+        if (projectedCount >= keepCount) {
+          trimmed = true;
+          break;
+        }
+        commentaryKeys.add(key);
+        projectedCount += 1;
+      }
+      startIndex = index;
+      continue;
+    }
+    if (projectedCount >= keepCount) {
+      trimmed = true;
+      break;
+    }
+    projectedCount += 1;
+    startIndex = index;
+  }
+  if (!trimmed || startIndex === 0) return { tail: messages, extraReferences: [], trimmed: false };
+  if (commentaryKeys.size > 0) {
+    for (let index = startIndex - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.author !== "assistant" || message.itemType !== "commentary") continue;
+      if (commentaryKeys.has(message.turnId ?? message.id)) {
+        return { tail: messages, extraReferences: [], trimmed: false };
+      }
+    }
+  }
+  const tail = messages.slice(startIndex);
+  const tailIds = new Set(tail.map((message) => message.id));
+  const neededReferences = new Set<string>();
+  for (const message of tail) {
+    if (message.replyToMessageId && !tailIds.has(message.replyToMessageId)) {
+      neededReferences.add(message.replyToMessageId);
+    }
+  }
+  const extraReferences: ConversationMessage[] = [];
+  if (neededReferences.size > 0) {
+    for (let index = 0; index < startIndex; index += 1) {
+      const message = messages[index];
+      if (message && neededReferences.has(message.id)) extraReferences.push(message);
+    }
+  }
+  return { tail, extraReferences, trimmed: true };
+}
 
 function trimToLatestPage(conversation: ConversationState): void {
   if (conversation.messages.length <= LATEST_PAGE_SIZE) return;
@@ -200,15 +272,24 @@ const Conversation = createSimpleContext({
 
     const [conversations, writeConversations] = createStore<Record<string, ConversationState>>({});
     const rawAgentMessageBodies = new Map<string, string>();
+    const rawAgentMessageHasMarkers = new Map<string, boolean>();
     let queuedDeltas: ConversationDeltaEvent[] = [];
     let cancelDeltaFrame: (() => void) | undefined;
 
     function keepStreamingBodies(read: ConversationSnapshot | ConversationPage): void {
-      if (read.activeTurnId === null) deleteAgentMessageBodies(rawAgentMessageBodies, read.agentId);
+      if (read.activeTurnId === null) {
+        deleteAgentMessageBodies(rawAgentMessageBodies, read.agentId);
+        deleteAgentMessageBodies(rawAgentMessageHasMarkers, read.agentId);
+      }
       for (const message of read.messages) {
         const key = agentMessageKey(read.agentId, message.id);
-        if (message.author !== "user" && message.status === "streaming") rawAgentMessageBodies.set(key, message.text);
-        else rawAgentMessageBodies.delete(key);
+        if (message.author !== "user" && message.status === "streaming") {
+          rawAgentMessageBodies.set(key, message.text);
+          rawAgentMessageHasMarkers.set(key, hasAgentMessageCitationMarker(message.text));
+        } else {
+          rawAgentMessageBodies.delete(key);
+          rawAgentMessageHasMarkers.delete(key);
+        }
       }
     }
 
@@ -502,6 +583,7 @@ const Conversation = createSimpleContext({
         delete current[agentId];
       });
       deleteAgentMessageBodies(rawAgentMessageBodies, agentId);
+      deleteAgentMessageBodies(rawAgentMessageHasMarkers, agentId);
       pendingConversationSnapshots.delete(agentId);
       conversationPageRequests.delete(agentId);
       idlePages.delete(agentId);
@@ -808,14 +890,26 @@ const Conversation = createSimpleContext({
           ? undefined
           : messages.find((message) => message.kind === "thinking" && message.itemIds?.includes(event.messageId));
         const thinkingItemIndex = thinking?.itemIds?.indexOf(event.messageId) ?? -1;
-        const rawBody =
-          (rawAgentMessageBodies.get(messageKey) ??
-            existing?.body ??
-            (thinkingItemIndex >= 0 ? thinking?.items?.[thinkingItemIndex] : "") ??
-            "") + event.delta;
-        rawAgentMessageBodies.set(messageKey, rawBody);
-        const cleanedBody = cleanAgentMessageText(rawBody);
-        rendererPerfCount("conversation.cleanTextChars", rawBody.length);
+        const storedBody =
+          existing?.body ?? (thinkingItemIndex >= 0 ? thinking?.items?.[thinkingItemIndex] : undefined);
+        const storedRaw = rawAgentMessageBodies.get(messageKey);
+        const previousRaw = storedRaw ?? storedBody ?? "";
+        const previousCleaned = storedBody ?? (storedRaw === undefined ? "" : cleanAgentMessageText(storedRaw));
+        const previousHadMarker =
+          rawAgentMessageHasMarkers.get(messageKey) ?? hasAgentMessageCitationMarker(previousRaw);
+        const cleanedResult = appendCleanAgentMessageDelta(
+          previousRaw,
+          previousCleaned,
+          event.delta,
+          previousHadMarker,
+        );
+        rawAgentMessageBodies.set(messageKey, cleanedResult.raw);
+        rawAgentMessageHasMarkers.set(messageKey, cleanedResult.hasMarker);
+        const cleanedBody = cleanedResult.cleaned;
+        rendererPerfCount(
+          "conversation.cleanTextChars",
+          cleanedResult.hasMarker ? cleanedResult.raw.length : event.delta.length,
+        );
         const foldCommentary = (baseMessages: typeof messages, replaceMessages: boolean) => {
           const turnThinking = baseMessages.findLast(
             (candidate) => candidate.kind === "thinking" && candidate.turnId === event.turnId,
@@ -917,10 +1011,15 @@ const Conversation = createSimpleContext({
       const initialLoad = conversations[agentId]?.loaded !== true;
       const inactive = agentId !== activeAgentId();
       const windowMode = conversations[agentId]?.windowMode ?? "latest";
-      const sourceMessages =
+      const cappedSourceMessages =
         inactive && windowMode === "latest" && snapshot.messages.length > INACTIVE_SNAPSHOT_TAIL
           ? snapshot.messages.slice(-INACTIVE_SNAPSHOT_TAIL)
           : snapshot.messages;
+      const inactiveSelection =
+        inactive && windowMode === "latest"
+          ? selectInactiveLatestTail(cappedSourceMessages, LATEST_PAGE_SIZE)
+          : { tail: cappedSourceMessages, extraReferences: [], trimmed: false };
+      const sourceMessages = inactiveSelection.tail;
       const activeTurnId = completedTurnByAgent.get(agentId) === snapshot.activeTurnId ? null : snapshot.activeTurnId;
       updateConversation(agentId, (conversation) => {
         conversation.revision = snapshot.revision;
@@ -949,8 +1048,27 @@ const Conversation = createSimpleContext({
         }
         conversation.messages = next;
         if (!inactive) return;
+        if (inactiveSelection.trimmed) {
+          const extraById = new Map(
+            inactiveSelection.extraReferences.map((original) => [
+              original.id,
+              toAgentMessage(original, snapshot.agentId),
+            ]),
+          );
+          const references: Record<string, AgentMessage> = {};
+          for (const message of conversation.messages) {
+            const originalId = message.replyToMessageId;
+            const original = originalId
+              ? (extraById.get(originalId) ?? conversation.references?.[originalId])
+              : undefined;
+            if (originalId && original) references[originalId] = original;
+          }
+          conversation.references = references;
+        }
         trimToLatestPage(conversation);
-        if (sourceMessages !== snapshot.messages) conversation.page = { hasOlder: true, olderCursor: null };
+        if (cappedSourceMessages !== snapshot.messages || inactiveSelection.trimmed) {
+          conversation.page = { hasOlder: true, olderCursor: null };
+        }
       });
       const presentedRequestKey = presentedPromptResolutions()[agentId];
       const promptKey = ownChatAttentionKey(agentId);
@@ -1209,10 +1327,7 @@ const Conversation = createSimpleContext({
       return conversation.messages.length > OPEN_CHAT_RETAINED_MESSAGES;
     }
 
-    async function releaseOlderAgentMessages(
-      stillAtLatest: () => boolean,
-      oldestMessageInView: string | undefined,
-    ): Promise<void> {
+    async function releaseOlderAgentMessages(stillAtLatest: () => boolean, oldestMessageInView: string): Promise<void> {
       const agentId = activeAgent()?.id;
       if (!agentId || !releasesOlderMessages(agentId)) return;
       const request = conversationPageRequests.get(agentId);
@@ -1225,7 +1340,7 @@ const Conversation = createSimpleContext({
         .catch(() => null);
       if (!page || !scopeIsCurrent() || conversationPageRequests.get(agentId) !== request) return;
       if (!stillAtLatest() || activeAgent()?.id !== agentId || !releasesOlderMessages(agentId)) return;
-      if (oldestMessageInView && !page.messages.some((message) => message.id === oldestMessageInView)) return;
+      if (!page.messages.some((message) => message.id === oldestMessageInView)) return;
       applyConversationPage(page, "replace", "latest");
     }
 
@@ -1299,6 +1414,46 @@ const Conversation = createSimpleContext({
       const serverId = target?.serverId ?? activeServerId();
       if (!agentId || (!body.trim() && attachmentDraftIds.length === 0 && !voiceRecordingDraftId))
         return { error: currentText().t("chat.errorStatus.send") };
+      const result = await sendMessageToAgent(
+        agentId,
+        body,
+        attachmentDraftIds,
+        replyToMessageId,
+        serverId,
+        clientMessageId,
+        voiceRecordingDraftId,
+        spoken,
+      );
+      markReadThroughSent(agentId, result, serverId);
+      return result;
+    }
+
+    async function deliverHeldMessage(
+      ...message: Parameters<typeof sendMessageToAgent>
+    ): Promise<AgentSendMessageResult> {
+      const [agentId, , , , serverId = activeServerId()] = message;
+      const result = await sendMessageToAgent(...message);
+      if (serverId === activeServerId() && isAgentChatReadable(agentId)) markReadThroughSent(agentId, result, serverId);
+      return result;
+    }
+
+    function markReadThroughSent(agentId: string, result: AgentSendMessageResult, serverId: string): void {
+      if (!("messageId" in result)) return;
+      markAgentMessagesRead(agentId, result.messageId, serverId).catch((error: unknown) => {
+        reportAutomaticReadFailure(agentId, error, serverId);
+      });
+    }
+
+    async function sendMessageToAgent(
+      agentId: string,
+      body: string,
+      attachmentDraftIds: string[],
+      replyToMessageId: string | null = null,
+      serverId = activeServerId(),
+      clientMessageId?: string,
+      voiceRecordingDraftId?: string,
+      spoken?: boolean,
+    ): Promise<AgentSendMessageResult> {
       const analytics = desktopAnalytics.scope();
       const properties = analyticsAgentProperties(agentId);
       const attachmentKinds = takeAttachmentKinds(attachmentDraftIds);
@@ -1329,11 +1484,7 @@ const Conversation = createSimpleContext({
         });
         noteAgentMessageSent();
         noteSocialFollowMessageSent();
-        const messageId = receipt.deliveries[0]?.id ?? receipt.messageId;
-        markAgentMessagesRead(agentId, messageId, serverId).catch((error: unknown) => {
-          reportAutomaticReadFailure(agentId, error, serverId);
-        });
-        return { messageId };
+        return { messageId: receipt.deliveries[0]?.id ?? receipt.messageId };
       } catch (error) {
         analytics.track("message_send", {
           ...(properties ?? {}),
@@ -1345,7 +1496,8 @@ const Conversation = createSimpleContext({
           failure_code: "send_failed",
         });
         const { t, errorMessage } = currentText();
-        return { error: errorMessage(error, t("chat.errorStatus.send")) };
+        const message = errorMessage(error, t("chat.errorStatus.send"));
+        return isConnectionDrop(error) ? { error: message, connectionDrop: true } : { error: message };
       }
     }
 
@@ -1512,6 +1664,7 @@ const Conversation = createSimpleContext({
       if (!scopeIsCurrent() || !conversations[agentId]) return;
       flushConversationDeltas();
       rawAgentMessageBodies.delete(agentMessageKey(agentId, messageId));
+      rawAgentMessageHasMarkers.delete(agentMessageKey(agentId, messageId));
       updateConversation(agentId, (conversation) => {
         conversation.messages = conversation.messages.filter((message) => message.id !== messageId);
         conversation.references = Object.fromEntries(
@@ -1647,6 +1800,7 @@ const Conversation = createSimpleContext({
       searchAgentMessages,
       searchAgentThreadMessages,
       sendMessage,
+      deliverHeldMessage,
       markAgentMessagesRead,
       markAgentMessagesUnread,
       deleteAgentMessage,

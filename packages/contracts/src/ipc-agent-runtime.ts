@@ -255,6 +255,25 @@ export interface AgentRuntimeSnapshot {
   backgroundWork?: Array<{ agentId: string; taskId: string | null; since: number }>;
   planSteps?: AgentRuntimePlanStep[];
   workingAgents?: Array<{ agentId: string }>;
+  silentTurns?: AgentRuntimeSilentTurn[];
+}
+
+export interface AgentRuntimeSilentTurn {
+  agentId: string;
+  turnId: string;
+  since: number;
+  retry: boolean;
+}
+
+export function isAgentRuntimeSilentTurn(value: unknown): value is AgentRuntimeSilentTurn {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.agentId) &&
+    isIdentifier(value.turnId) &&
+    typeof value.since === "number" &&
+    Number.isFinite(value.since) &&
+    typeof value.retry === "boolean"
+  );
 }
 
 export type AgentFailedModel = AgentModelChoice & { agentId: string };
@@ -388,7 +407,11 @@ export function isAgentRuntimeSnapshot(value: unknown): value is AgentRuntimeSna
     (value.workingAgents === undefined ||
       (Array.isArray(value.workingAgents) &&
         value.workingAgents.length <= INPUT_LIMITS.hostAgents &&
-        value.workingAgents.every((entry) => isDynamicRecord(entry) && isIdentifier(entry.agentId))))
+        value.workingAgents.every((entry) => isDynamicRecord(entry) && isIdentifier(entry.agentId)))) &&
+    (value.silentTurns === undefined ||
+      (Array.isArray(value.silentTurns) &&
+        value.silentTurns.length <= INPUT_LIMITS.hostAgents &&
+        value.silentTurns.every(isAgentRuntimeSilentTurn)))
   );
 }
 

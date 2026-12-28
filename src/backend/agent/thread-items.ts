@@ -22,7 +22,7 @@ import {
   RequestTimeoutError,
   reportsMissingClaudeSession,
 } from "../agent-client";
-import { AppServerError } from "../app-server-client";
+import { AppServerError, codexMcpConnectionClosed } from "../app-server-client";
 import { OPENBOT_BROWSER_NAMESPACE } from "../browser-tools";
 import { piOpenBotToolName } from "../pi-mcp-names";
 import {
@@ -39,6 +39,7 @@ import {
 import {
   GEMINI_INVALID_ARGUMENT,
   GEMINI_UNREADABLE_HISTORY,
+  isContextTooSmallFailure,
   isImageCountDiagnostic,
   isImageTooLargeDiagnostic,
   isImageTooSmallDiagnostic,
@@ -115,7 +116,7 @@ export function codexRunningTurnId(error: unknown): string | null {
   return /^expected active turn id \S+ but found (\S+)$/.exec(error.message)?.[1] ?? null;
 }
 
-const MISSING_CODEX_HISTORY = [/thread not found:|\bno rollout found\b/i, CODEX_MISSING_SOURCE_ROLLOUT];
+const MISSING_CODEX_HISTORY = [/thread not found:|\bno (?:archived )?rollout found\b/i, CODEX_MISSING_SOURCE_ROLLOUT];
 
 function isCodexUnconfiguredThreadProvider(error: AppServerError): boolean {
   return (
@@ -350,11 +351,15 @@ function isClaudeContextOverflow(provider: AgentProvider, message: string): bool
 export function isCodexContextOverflow(provider: AgentProvider, message: string, errorInfo: string | null): boolean {
   return (
     provider === "codex" &&
-    (errorInfo === "contextWindowExceeded" || /\bran out of room in the model's context window\b/iu.test(message))
+    (errorInfo === "contextWindowExceeded" ||
+      /\bran out of room in the model's context window\b|\bmaximum context length\b|\bexceeds the context window\b/iu.test(
+        message,
+      ) ||
+      isContextTooSmallFailure(message))
   );
 }
 
-function runsOnPiClient(provider: AgentProvider): boolean {
+export function runsOnPiClient(provider: AgentProvider): boolean {
   return provider === "pi" || isKeyOnlyProvider(provider);
 }
 
@@ -364,6 +369,7 @@ function isPiContextOverflow(provider: AgentProvider, message: string): boolean 
     (classifyFailure(message) === "context_too_long" ||
       isUnreadRequestBody(message) ||
       isCutPiSummary(message) ||
+      isRepeatedPiTruncation(message) ||
       hasNoRoomForReply(message))
   );
 }
@@ -376,6 +382,10 @@ function hasNoRoomForReply(message: string): boolean {
 
 function isCutPiSummary(message: string): boolean {
   return /\bgeneration hit the token cap and the summary is incomplete\b/u.test(message);
+}
+
+function isRepeatedPiTruncation(message: string): boolean {
+  return /^Truncated response recovery failed\b/u.test(message);
 }
 
 function isUnreadRequestBody(message: string): boolean {
@@ -475,6 +485,10 @@ export function refusesUnreadableFile(provider: AgentProvider | undefined, refus
   );
 }
 
+export function refusesUnreadableSound(provider: AgentProvider | undefined, refusedFailure: string | null): boolean {
+  return provider === "codex" && refusedFailure === sourceText("error.provider.codexAudioUnreadable");
+}
+
 function isGeneralOpenCodeRefusal(provider: AgentProvider, refusedFailure: string | null): boolean {
   if (provider !== "opencode" || refusedFailure === null) return false;
   return (
@@ -486,6 +500,7 @@ function isGeneralOpenCodeRefusal(provider: AgentProvider, refusedFailure: strin
 export function continuesInNewSession(provider: AgentProvider, refusedFailure: string | null): boolean {
   return (
     refusesUnreadableFile(provider, refusedFailure) ||
+    refusesUnreadableSound(provider, refusedFailure) ||
     isGeneralOpenCodeRefusal(provider, refusedFailure) ||
     refusedFailure === sourceText("error.provider.antigravitySessionRejected") ||
     ((runsOnPiClient(provider) || provider === "antigravity") &&
@@ -670,7 +685,7 @@ const MCP_CALL_NOT_ABOUT_CONNECTION =
 
 export function codexMcpCallResult(item: DynamicRecord): { server: string; failed: boolean } | null {
   const server = getString(item, "server");
-  if (getString(item, "type") !== "mcpToolCall" || !server) return null;
+  if (getString(item, "type") !== "mcpToolCall" || !server || codexMcpConnectionClosed(item)) return null;
   const failed = getString(item, "status") === "failed";
   if (failed && resultParts(item).some((part) => MCP_CALL_NOT_ABOUT_CONNECTION.test(part))) return null;
   return { server, failed };
@@ -1042,6 +1057,10 @@ function boundedResultText(
   return tail
     ? `…${text.slice(1 - limit).replace(/^[\uDC00-\uDFFF]/u, "")}`
     : `${text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+}
+
+export function isTimedWait(item: ThreadItem): boolean {
+  return item.type === "sleep";
 }
 
 export function isToolItem(item: ThreadItem): boolean {

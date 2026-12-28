@@ -287,6 +287,18 @@ when a server is idle or boat stops a sandbox; and `error` and `deleted`. The Wo
    runs with no payment. A cancel at the period end (`cancel_at_period_end` or `cancel_at`)
    shows the end date and keeps the server running until then.
 
+   Failed payment emails. The Worker emails the owner when a renewal payment fails, for a server
+   plan with or without added storage, a configured server, a custom server offer and a license. It
+   sends one more email 5 days after the failure and a last one after 11 days. The 14-day Smart Retries
+   default of Stripe is the reason for these times: check them when you change the retry setting. The Stripe webhook
+   stores one row for each subscription in `billing_payment_reminders`, and the check that runs each
+   minute sends the emails (`payment-reminders.ts`). Before each send, the Worker reads the
+   subscription from Stripe again. It sends nothing after a payment, a cancel or the end of the
+   subscription. A failed first payment makes no row. The first email of a license still comes from
+   the webhook. The desktop app and the web app show the owner a notice while the payment is past due
+   (`GET /v1/me/billing/payment-due`). `bun run test:payment-reminder` checks this with a fake Stripe
+   and a local mail relay.
+
    Refunds and disputes. A refund alone (`refund.created` or `refund.updated` with `succeeded`) changes
    no plan, so an operator can give back part of a payment and keep the server. To end a plan with a
    refund, the operator cancels the subscription now in the Stripe Dashboard and refunds the payment,
@@ -649,7 +661,7 @@ On a server, root runs `openbot-hosted-update`:
    all hosting files, installs the packages in the `packages.txt` and `optional-packages.txt` of
    that release, and copies it to `/opt/OpenBot/staged`. The packages install with `--no-remove`.
    A package of `optional-packages.txt` is skipped when a command with its name already exists,
-   or when it needs a removal. `stage` runs the installed
+   when it needs a removal, or when its download or install fails. `stage` runs the installed
    script with the list of the new release, so a package that conflicts with a host package must
    not be in `packages.txt`: an older script would remove the host package or stop.
    `staged.ready` comes after the last file. OpenBot keeps running. The download and unpack use
@@ -954,8 +966,16 @@ or unwritable record, and a shutdown before the check.
 One systemd unit holds OpenBot, its browser tabs and every agent process: one `claude` process for
 each thread, one set of MCP servers for each ACP session, and one set for each loaded Codex thread.
 A Starter server has 4 GB. The guards are on a hosted server, a
-[self-hosted server](self-hosted-server.md#memory) and a [container](docker.md#memory); the desktop
-app does not change.
+[self-hosted server](self-hosted-server.md#memory) and a [container](docker.md#memory). The desktop
+app on Linux does not use them. When it runs under a systemd user manager, it moves each provider
+process into its own scope, `app.slice/openbot-agent-<pid>-<id>.scope`, with `OOMPolicy=continue`
+(`src/backend/agent-process-scope.ts`). An OOM kill in that scope then does not stop the scope of the
+app, which has the default `OOMPolicy=stop`. Scopes take `OOMPolicy` from systemd 253; on an older
+systemd, or when `busctl` fails, the provider stays in the app scope. When a provider stops with
+SIGKILL and its scope counted a new OOM kill in the 10 s before (OpenBot watches the scope's
+`memory.events`), the chat says that the computer was low on memory. A `busctl` timeout skips only that
+process; other failures keep all later providers in the app scope for the session. A child that a
+provider starts before the move (about 10 to 30 ms) stays in the app scope.
 
 The unit (`openbot.service`):
 
@@ -977,10 +997,16 @@ The unit (`openbot.service`):
   | `main` | `cpu.weight` 100, `io.weight` 100, `memory.low` 15% of `MemoryMax` (at least 1 GiB) |
   | `agents` | `cpu.weight` 20, `io.weight` 20, `memory.max` `MemoryMax` minus the `memory.low` of `main` (at least half of `MemoryMax`), `memory.swap.max` the swap minus the `memory.low` of `main` (at least half of the swap) |
 
-  A background loop of the launcher (`follow_memory_limits`) reads the `memory.max` of the unit
-  every 60 s. When it changed, for example after `systemctl set-property openbot.service
-  MemoryMax=...`, the loop writes the three memory values again with the same formula, so the
-  agents do not keep the limit of the old `MemoryMax`. When a write fails, the next round tries again.
+  For these values, the launcher uses the smaller of the `memory.max` of the unit and the `MemTotal` of
+  the machine (`memory_ceiling`). In a Proxmox container, systemd cannot see the memory limit of the
+  container, so `MemoryMax=90%` is 90% of the memory of the Proxmox host. `MemTotal` shows the memory of
+  the container (LXCFS). Without it, the limit of the agents can be higher than the container, and a
+  leaking agent process fills the container.
+
+  A background loop of the launcher (`follow_memory_limits`) reads both values every 60 s. When the
+  smaller one changed, for example after `systemctl set-property openbot.service MemoryMax=...` or
+  after a new memory size of the container, the loop writes the three memory values again with the
+  same formula, so the agents do not keep the old limit. When a write fails, the next round tries again.
 
   The weights act only when the two children want more than the machine has. An idle server gives
   a build all of the CPU. At the `memory.max` of the agents, the kernel moves memory of the agents

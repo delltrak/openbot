@@ -1,4 +1,9 @@
-import type { AgentEvent, AgentPromptQuestion, TeamRealtimeEvent } from "@openbot/contracts/ipc";
+import {
+  type AgentEvent,
+  type AgentPromptQuestion,
+  openRequestId,
+  type TeamRealtimeEvent,
+} from "@openbot/contracts/ipc";
 import { type MobileAgentWaitReason, WAIT_RANK } from "./agent-activity";
 
 export interface MobileThreadWait {
@@ -118,6 +123,16 @@ export function reduceThreadWaits(
     default:
       return current;
   }
+}
+
+export function questionPromptMessageId(turnId: string, requestId: string | number): string {
+  return `question-prompt:${turnId}:${String(requestId)}`;
+}
+
+export function questionWaitOf(waits: readonly MobileThreadWait[], queueItemId: string): MobileThreadWait | undefined {
+  return waits.find(
+    (wait) => wait.reason === "question" && openRequestId("question", wait.agentId, wait.requestId) === queueItemId,
+  );
 }
 
 export function hostAwaitsQuestion(

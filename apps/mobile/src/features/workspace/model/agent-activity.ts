@@ -1,5 +1,5 @@
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
-import type { AgentEvent, TeamRealtimeEvent } from "@openbot/contracts/ipc";
+import type { AgentEvent, AgentRuntimeSilentTurn, TeamRealtimeEvent } from "@openbot/contracts/ipc";
 import { shownTurnProgress } from "@openbot/team-client/turn-progress";
 
 export type MobileAgentWaitReason = "question" | "approval" | "takeover";
@@ -78,6 +78,26 @@ export function reduceWorkingAgentIds(
   if (event.type !== "runtime-snapshot") return current;
   const next = (event.snapshot.workingAgents ?? []).map(({ agentId }) => agentId);
   return next.length === current.length && next.every((agentId, index) => agentId === current[index]) ? current : next;
+}
+
+export function reduceSilentTurns(
+  current: readonly AgentRuntimeSilentTurn[] | undefined,
+  event: AgentEvent | TeamRealtimeEvent,
+): readonly AgentRuntimeSilentTurn[] | undefined {
+  if (event.type !== "runtime-snapshot") return current;
+  const next = event.snapshot.silentTurns;
+  if (!current || !next || current.length !== next.length) return next;
+  const same = next.every((turn, index) => {
+    const previous = current[index];
+    return (
+      previous !== undefined &&
+      previous.agentId === turn.agentId &&
+      previous.turnId === turn.turnId &&
+      previous.since === turn.since &&
+      previous.retry === turn.retry
+    );
+  });
+  return same ? current : next;
 }
 
 export function reduceAgentActivity(

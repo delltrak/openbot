@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "关于 OpenBot",
   "mobile.app.route.support": "获取支持",
   "mobile.app.route.supportLog": "支持日志",
-  "mobile.app.route.hiddenChats": "已隐藏的聊天",
   "mobile.app.route.share": "分享",
   "mobile.app.route.deletedChannels": "被删除的频道",
   "mobile.app.route.cropPhoto": "移动和缩放",

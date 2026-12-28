@@ -493,6 +493,7 @@ export const messages = {
   "mobile.server.library.fileType": "ประเภทไฟล์",
   "mobile.server.library.emptyTitle": "ยังไม่มีไฟล์",
   "mobile.server.library.emptyBody": "ไฟล์ที่คุณแนบและไฟล์ที่เอเจนต์สร้างจะแสดงที่นี่",
+  "mobile.server.library.leftOut": "บางไฟล์ไม่แสดงที่นี่ คลังแสดงได้สูงสุด {limit} ไฟล์",
   "mobile.server.library.noMatches": "ไม่มีไฟล์ที่ตรงกัน",
   "mobile.server.library.showInChat": "แสดงในแชท",
   "mobile.server.library.share": "แชร์",
@@ -1844,6 +1845,8 @@ export const messages = {
   "mobile.server.planLimits.notReported": "ไม่มีข้อมูลการใช้งาน",
   "mobile.server.planLimits.readFailed": "อ่านการใช้งานไม่สำเร็จ",
   "mobile.server.planLimits.sameAccount": "บัญชีเดียวกับ {name}",
+  "mobile.server.planLimits.accountsLeftOut":
+    "คนอื่นเปิดแชทนี้ได้ จึงไม่แสดงบางบัญชีที่นี่ “ขีดจำกัดแพ็กเกจ” เหนือรายการเอเจนต์แสดงทุกบัญชีที่คุณดูได้",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "ขีดจำกัด",
   "mobile.server.planLimits.window.weekly": "รายสัปดาห์",

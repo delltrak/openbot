@@ -18,7 +18,7 @@ import type { DynamicToolCallParams } from "../src/backend/protocol";
 import { WorkflowGitHubStore } from "../src/backend/workflows/workflow-github-store";
 import { WorkflowRunStore } from "../src/backend/workflows/workflow-run-store";
 import { WorkflowStore } from "../src/backend/workflows/workflow-store";
-import { handleWorkflowTool } from "../src/backend/workflows/workflow-tools";
+import { handleWorkflowTool, type WorkflowOp } from "../src/backend/workflows/workflow-tools";
 import { workflowScheduleDueAt } from "../src/backend/workflows/workflow-triggers";
 import { createWorkflows, type WorkflowsHandle } from "../src/backend/workflows/workflows";
 import { makeCheck } from "./e2e-report";
@@ -273,6 +273,35 @@ try {
     "a workflow search says to run the tools with tool_call, and has no browser note",
     search.call?.includes("tool_call") === true && !("note" in search),
     search,
+  );
+  const discovered = (tool: "tool_search" | "tool_describe", args: Parameters<typeof params>[1]) => {
+    try {
+      return discoverTools(params(tool, args), "acp").tools.map(({ name }) => name);
+    } catch {
+      return null;
+    }
+  };
+  const asked = "openbot.list_workflows";
+  const blankFields = [
+    ...["", " ", null, [], [""]].map((queries) => discovered("tool_search", { query: asked, queries })),
+    ...["", " ", null].map((query) => discovered("tool_search", { query, queries: [asked], limit: 5 })),
+    ...["", null, [], [""]].map((names) => discovered("tool_describe", { name: asked, names })),
+    ...["", null].map((blank) => discovered("tool_describe", { name: blank, names: [asked] })),
+  ];
+  check(
+    "a tool search or description ignores the blank field that a strict model must send (#43059)",
+    blankFields.every((names) => names?.[0] === asked),
+    blankFields,
+  );
+  const nothingAsked = [
+    discovered("tool_search", {}),
+    discovered("tool_search", { query: "", queries: [] }),
+    discovered("tool_describe", { name: " ", names: [""] }),
+  ];
+  check(
+    "a tool search or description with only blank fields is refused",
+    nothingAsked.every((names) => names === null),
+    nothingAsked,
   );
   const alias = resolveDeferredTool(params("tool_call", { tool: "openbot.list_workflows", arguments: {} }), "codex");
   check("tool_call accepts the qualified name as tool", alias?.tool === "list_workflows", alias);
@@ -529,6 +558,36 @@ try {
     "a branch edge from an agent is refused with the reason",
     refusedWith(badEdge, "only an edge from a condition"),
     badEdge.value,
+  );
+  const conditionExit = (label: string, op: Partial<WorkflowOp>, more: WorkflowOp[] = []) =>
+    call(label, "edit_workflow", {
+      title: "Refused exit",
+      ops: [
+        { op: "add", ref: "ready", kind: "condition", fields: { rule: "Is it ready?" } },
+        { op: "add", ref: "work", kind: "agent", from: "ready", ...op },
+        ...more,
+      ],
+    });
+  const work = { agentId: "agent-research", task: "Do the work." };
+  const noBranch = await conditionExit("failure-no-branch", { fields: work });
+  check(
+    "a condition exit with no branch is refused with its operation and refs (#43596)",
+    refusedWith(noBranch, "Op 2: edge ready -> work: an edge from a condition needs branch yes or no."),
+    noBranch.value,
+  );
+  const secondEdge = await conditionExit("failure-second-edge", { branch: "yes", fields: work }, [
+    { op: "connect", from: "ready", to: "work" },
+  ]);
+  check(
+    "a second connect with no branch is refused as the wrong operation, not the add",
+    refusedWith(secondEdge, "Op 3: edge ready -> work: "),
+    secondEdge.value,
+  );
+  const branchField = await conditionExit("failure-branch-field", { fields: { ...work, branch: "yes" } });
+  check(
+    "branch inside fields is refused as a wrong field",
+    refusedWith(branchField, "Op 2: branch is not a field of agent steps."),
+    branchField.value,
   );
   const badAgent = await call("failure-agent", "edit_workflow", {
     workflowId,

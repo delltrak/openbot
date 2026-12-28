@@ -72,6 +72,10 @@ export const messages = {
   "email.filter.remove": "إزالة عامل التصفية {name}",
   "email.filter.fromName": "من {name}",
   "email.filter.showAnyone": "عرض البريد من أي شخص",
+  "email.filter.anyTag": "أي وسم",
+  "email.sort.label": "الترتيب حسب",
+  "email.sort.date": "التاريخ",
+  "email.sort.tags": "الوسوم",
 
   "email.senders.label": "المرسلون الذين يذهب بريدهم إلى {folder}",
   "email.senders.add": "إضافة مرسلين",
@@ -117,6 +121,8 @@ export const messages = {
   "email.thread.attachments": "المرفقات",
   "email.attachment.save": "حفظ {name}",
   "email.thread.truncated": "هذه الرسالة أطول من أن تُعرض كاملة.",
+  "email.thread.draftNotEditable":
+    "لا يمكنك تعديل هذه المسودة هنا لأنها تحتوي على تنسيق أو مرفقات، أو لأنها طويلة جدًا. عدّلها في تطبيق البريد الذي كتبتها فيه.",
   "email.thread.content": "محتوى الرسالة",
   "email.thread.showPictures": "إظهار الصور",
   "email.thread.loading": "جارٍ تحميل السلسلة",

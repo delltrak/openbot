@@ -98,7 +98,7 @@ export const dashboardPageToolSchema = z.strictObject({
 
 export const DASHBOARD_PAGE_TOOL_DESCRIPTION = [
   "Dashboard reports. list, then read or show (chat card) by pageId. offset reads a long page in parts. Link with chatLink [Title](dashboard:pageId). Give publicUrl only on request.",
-  "On request, write a new page with title, topic icon and markdown or html. With pageId, write changes only the given fields: content as a whole, or with replace only the exact old text. Edit only your own pages. Up to 8 sources. routineId links a refresh routine (null clears).",
+  `On request, write a new page with title, topic icon and markdown or html. With pageId, write changes only the given fields: content as a whole, or with replace only the exact old text. Edit only your own pages. Up to 8 sources, ${DASHBOARD_PAGE_LIMITS.source} characters each. routineId links a refresh routine (null clears).`,
   "Markdown: finding first, ## cards, tables, lists, chat chart blocks. A fenced stats block has up to 8 lines: value | label | optional note | optional good or bad.",
   'End items with [Skip](action:skip-42) [Approve](action:approve-42 "primary"). Choices and comments arrive on Send. Read, act and update the page.',
   "Custom layouts: self-contained sandboxed HTML. Follow html_preview theme rules; preview first.",

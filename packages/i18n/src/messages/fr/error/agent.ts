@@ -200,6 +200,8 @@ export const messages = {
     "Un autre programme utilise encore le dossier de cet agent, par exemple un programme que l’agent a lancé. Fermez ce programme ou redémarrez l’ordinateur sur lequel cet agent fonctionne, puis supprimez à nouveau l’agent.",
   "error.agent.deleteFolderNoPermission":
     "OpenBot n’a pas l’autorisation de supprimer certains fichiers du dossier de cet agent. Demandez à l’administrateur de l’ordinateur sur lequel cet agent fonctionne de les supprimer, puis supprimez à nouveau l’agent.",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot n’a pas l’autorisation de supprimer certains fichiers de cet agent. L’agent n’a pas été supprimé, mais certains de ses fichiers l’ont peut-être déjà été. Demandez à l’administrateur de l’ordinateur sur lequel il fonctionne de supprimer le reste, puis supprimez à nouveau l’agent.",
   "error.agent.deletedFolderHeld":
     "Un autre programme utilise encore le dossier d’un agent supprimé. Fermez ce programme et OpenBot supprimera le dossier automatiquement.",
   "error.agent.deletedFolderRefused":
@@ -266,6 +268,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "Les données envoyées dépassent {limit} caractères.",
   "error.agent.automationRateLimited":
     "Des scripts locaux ont exécuté les routines de cet agent {limit} fois au cours de la dernière heure. Réessayez plus tard.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "Avec ce fournisseur, « Espace de travail uniquement » n’est disponible que sur macOS. Dans les réglages de l’agent, choisissez « Demander d’abord » ou « Accès complet ».",
   "error.agent.workspaceOnlyMacOnly":
     "« Espace de travail uniquement » n’est disponible pour ce fournisseur que sur macOS. Choisissez « Accès complet » dans les réglages de l’agent.",
   "error.agent.lowMemory":
@@ -327,6 +331,9 @@ export const messages = {
   "error.agent.terminalNoAgent": "Le dossier de cet agent n’est pas sur cet ordinateur.",
   "error.agent.terminalFailed": "Le terminal n’a pas pu démarrer.",
   "error.agent.retryUnavailable": "Ce tour ne peut pas être relancé maintenant.",
+  "error.agent.retryAfterWork":
+    "L’agent a déjà effectué une partie du travail dans ce tour. Arrêtez-le, puis renvoyez le message.",
+  "error.agent.retryWorksAgain": "L’agent travaille à nouveau. Le message n’a pas été renvoyé.",
   "error.agent.retryModelUnavailable": "Ce modèle n’est pas disponible pour cet agent en ce moment.",
   "error.agent.memorySourceAccount": "Connectez-vous d’abord à l’app de mémoire pour cet agent.",
 } as const satisfies PartialTranslation<typeof source>;

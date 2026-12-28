@@ -11,6 +11,9 @@ const STORAGE_FAILURE_CODES = new Set([5, 6, 10, 13, 14]);
 const SEND_INTERVAL_MS = 100;
 const SAVE_INTERVAL_MS = 1000;
 const SEND_AT_ONCE_BYTES = 8 * 1024;
+const OPENED_LIMIT = 200;
+const OPENING_MS = 1000;
+const OPENING_SEND_INTERVAL_MS = 40;
 
 function isStorageFailure(error: unknown): boolean {
   if (!(error instanceof Error) || !("code" in error) || error.code !== "ERR_SQLITE_ERROR") return false;
@@ -55,6 +58,8 @@ export class DeltaBuffer {
   readonly #database: OpenBotDatabase;
   readonly #hooks: DeltaBufferHooks;
   readonly #messages = new Map<string, StreamingMessage>();
+  readonly #opened = new Set<string>();
+  #openedAt = Number.NEGATIVE_INFINITY;
   #sendTick: NodeJS.Timeout | null = null;
   #saveTick: NodeJS.Timeout | null = null;
   #saveFailing = false;
@@ -96,13 +101,24 @@ export class DeltaBuffer {
     message.unsent = true;
     if (delta.itemType !== undefined) message.itemType = delta.itemType;
     this.#messages.set(key, message);
-    if (!this.#saveFailing && message.bytes >= SEND_AT_ONCE_BYTES) this.#sendLive(message);
+    const opens = delta.text.trim() !== "" && !this.#opened.has(key);
+    if (opens) this.#rememberOpened(key);
+    if (!this.#saveFailing && (opens || message.bytes >= SEND_AT_ONCE_BYTES)) this.#sendLive(message);
     this.#scheduleSend();
     this.#scheduleSave();
   }
 
   flush(key: string): void {
     this.#flush(key, false);
+  }
+
+  #rememberOpened(key: string): void {
+    this.#openedAt = performance.now();
+    this.#opened.add(key);
+    for (const oldest of this.#opened) {
+      if (this.#opened.size <= OPENED_LIMIT) break;
+      this.#opened.delete(oldest);
+    }
   }
 
   #flush(key: string, keepOnFailure: boolean): void {
@@ -139,7 +155,8 @@ export class DeltaBuffer {
 
   #scheduleSend(): void {
     if (this.#sendTick) return;
-    this.#sendTick = setTimeout(() => this.#sendWaiting(), SEND_INTERVAL_MS);
+    const opening = performance.now() - this.#openedAt < OPENING_MS;
+    this.#sendTick = setTimeout(() => this.#sendWaiting(), opening ? OPENING_SEND_INTERVAL_MS : SEND_INTERVAL_MS);
   }
 
   #scheduleSave(): void {

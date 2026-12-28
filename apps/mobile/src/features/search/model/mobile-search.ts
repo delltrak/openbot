@@ -27,6 +27,8 @@ export type MobileSearchSettingId =
   | "notifications"
   | "liveActivities"
   | "privacy"
+  | "appLock"
+  | "widgetsShortcuts"
   | "conversations"
   | "hiddenChats"
   | "deletedChannels"

@@ -110,6 +110,7 @@ function record(page: Page, anchor: string, area = CHAT_AREA): Promise<void> {
         const row = scroll.querySelector<HTMLElement>(`[data-chat-search-message="${anchorId}"], #${anchorId}`);
         const tail =
           scroll.querySelector<HTMLElement>(".agent-activity-slot") ??
+          scroll.querySelector<HTMLElement>(".agent-thread-body") ??
           scroll.querySelector<HTMLElement>(".virtual-chat-list-static");
         samples.push({
           top: row ? Math.round(row.getBoundingClientRect().top) : null,
@@ -507,6 +508,7 @@ async function checkLateRecord(
 
 const roomNow = () => {
   const tail =
+    document.querySelector<HTMLElement>(".agent-thread-scroll > .agent-thread-body") ??
     document.querySelector<HTMLElement>(".agent-thread-scroll .virtual-chat-list-static") ??
     document.querySelector<HTMLElement>(".agent-activity-slot");
   return Number.parseInt(tail?.style.marginBottom ?? "", 10) || 0;
@@ -601,6 +603,134 @@ async function checkClosedSteps(page: Page, { name, story, area, args }: (typeof
     last(samples).room > 0 && tops.size === 1 && !tops.has(null) && (await gap()) === usualGap,
     { room: last(samples).room, tops: [...tops], gap: await gap() },
   );
+}
+
+async function checkLongReply(page: Page, { name, story, area, args }: (typeof CLOSED_STEPS)[number]): Promise<void> {
+  await openStory(page, story, area, false);
+  const show = async (count: number, streaming: boolean) => {
+    const shown = args(answered(2, `${paragraphs(count)}\n\n`));
+    const messages = shown.messages.map((message) =>
+      message.id.endsWith(":assistant") ? { ...message, streaming } : message,
+    );
+    await updateStoryArgs(page, story, {
+      ...shown,
+      messages,
+      ...(streaming ? {} : { activeTurnId: null, running: false }),
+    });
+    await page.waitForTimeout(FRAME_WAIT_MS * 2);
+  };
+  const reply = page.locator(`${area} [data-chat-search-message$=":assistant"]`);
+  const drawn = async () => (await reply.innerText()).split(paragraph).length - 1;
+  const drawnUpTo = async (count: number) => {
+    const deadline = Date.now() + ROOM_CLOSES_WITHIN_MS;
+    while (Date.now() < deadline && (await drawn()) !== count) await page.waitForTimeout(100);
+    return drawn();
+  };
+  const press = (button: string) => reply.getByRole("button", { name: button, exact: true }).click();
+  if (story === CHAT) await updateStoryArgs(page, CHAT, { activeTurnId: null, messages: history, unreadCount: 0 });
+  do await show(100, true);
+  while ((await reply.count()) === 0);
+  const short = await drawnUpTo(100);
+  await show(200, true);
+  const held = await drawn();
+  await show(400, true);
+  const grown = await drawn();
+  const working = await page.locator(`${area} .agent-activity-entry`).isVisible();
+  await show(400, false);
+  const ended = await drawn();
+  await press("Show full message");
+  const opened = await drawnUpTo(400);
+  await press("Show less");
+  const folded = await drawnUpTo(held);
+  await show(420, true);
+  await press("Show full message");
+  const openedLive = await drawnUpTo(420);
+  await show(440, true);
+  const grownOpen = await drawnUpTo(440);
+  await show(440, false);
+  const endedOpen = await drawnUpTo(440);
+  check(
+    `${name}: a very long reply stops at its start while the agent writes, and opens in full on request`,
+    short === 100 &&
+      held > 100 &&
+      held < 200 &&
+      [grown, ended, folded].every((count) => count === held) &&
+      working &&
+      opened === 400 &&
+      openedLive === 420 &&
+      grownOpen === 440 &&
+      endedOpen === 440,
+    { short, held, grown, working, ended, opened, folded, openedLive, grownOpen, endedOpen },
+  );
+}
+
+interface CutBlock {
+  name: string;
+  source: string;
+  body: (source: string) => string;
+  button: string;
+  copy?: string;
+}
+const longLines = (line: (index: number) => string) =>
+  Array.from({ length: 900 }, (_, index) => line(index)).join("\n");
+const CUT_BLOCKS: CutBlock[] = [
+  {
+    name: "code block",
+    source: longLines((index) => `value_${index} = compute(${index}, "the plan")`),
+    body: (source: string) => `Run this:\n\n\`\`\`python\n${source}\n\`\`\`\n\nThat is all.`,
+    button: "Copy code",
+  },
+  {
+    name: "table",
+    source: `| Name | Note |\n| --- | --- |\n${longLines((index) => `| row ${index} | text for row ${index} |`)}`,
+    body: (source: string) => `The list:\n\n${source}\n\nThat is all.`,
+    button: "Copy as Markdown",
+  },
+  {
+    name: "table as CSV",
+    source: `| Name | Note | Text |\n| --- | --- | --- |\n${longLines((index) => `| row ${index} | ${["-", "> 90%", "1. Setup"][index % 3]} | text for row ${index} |`)}`,
+    body: (source: string) => `The list:\n\n${source}\n\nThat is all.`,
+    button: "Copy as CSV",
+    copy: `Name,Note,Text\n${longLines((index) => `row ${index},${["-", "> 90%", "1. Setup"][index % 3]},text for row ${index}`)}`,
+  },
+  {
+    name: "Markdown block with a closed inner block",
+    source: `# Guide\n\n\`\`\`js\nrun();\n\`\`\`\n\n${longLines((index) => `Line ${index} of the guide text.`)}`,
+    body: (source: string) => `Save this:\n\n\`\`\`markdown\n${source}\n\`\`\`\n\nThat is all.`,
+    button: "Copy code",
+  },
+];
+
+async function checkCutBlock(page: Page, { name, source, body, button, copy = source }: CutBlock): Promise<void> {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (text: string) => document.body.setAttribute("data-copied", text) },
+    });
+  });
+  await openStory(page, CHAT);
+  const reply = page.locator('[data-chat-search-message="cut:assistant"]');
+  const show = async (streaming: boolean) => {
+    const [message] = answerMessages("cut", answered(0, body(source)));
+    await updateStoryArgs(page, CHAT, {
+      activeTurnId: streaming ? "cut" : null,
+      responseStyle: "classic",
+      messages: [{ ...message, streaming }],
+      unreadCount: 0,
+    });
+    await page.waitForTimeout(FRAME_WAIT_MS);
+  };
+  await show(true);
+  await reply.getByRole("button", { name: "Show full message", exact: true }).waitFor();
+  await show(false);
+  await reply.getByRole("button", { name: button, exact: true }).click();
+  await page.waitForFunction(() => document.body.hasAttribute("data-copied"));
+  const copied = (await page.locator("body").getAttribute("data-copied")) ?? "";
+  const held = await reply.getByRole("button", { name: "Show full message", exact: true }).isVisible();
+  check(`A ${name} that a very long reply cuts copies in full`, held && copied.trimEnd() === copy, {
+    held,
+    expected: copy.length,
+    copied: copied.length,
+  });
 }
 
 async function checkPages(page: Page): Promise<void> {
@@ -715,6 +845,45 @@ async function checkThread(page: Page): Promise<void> {
     "Side thread: an answered approval card keeps the text in place",
     movedDown(answeredSamples) <= 1 && last(answeredSamples).room > 0 && last(answeredSamples).top !== null,
     { movedDown: movedDown(answeredSamples), after: last(answeredSamples) },
+  );
+}
+
+async function checkThreadDiagram(page: Page): Promise<void> {
+  await openStory(page, THREAD);
+  const diagram = ["```mermaid", "flowchart TD", ...[1, 2, 3, 4, 5].map((n) => `  A${n} --> A${n + 1}`), "```"].join(
+    "\n",
+  );
+  const loaded = history.map((message) =>
+    message.id === "history-29" ? { ...message, body: `${diagram}\n\n${paragraph}` } : message,
+  );
+  const show = (steps: number, answer: string | null, running: boolean) =>
+    updateStoryArgs(page, THREAD, {
+      messages: [...loaded, ...answerMessages("thread", { steps, notes: [], answer })],
+      steps: Array.from({ length: steps }, (_, index) => ({
+        id: `s-${index}`,
+        kind: "thinking",
+        text: `Part ${index}`,
+      })),
+      answerId: answer === null ? null : "thread:assistant",
+      running,
+    });
+  await show(1, null, true);
+  const drawn = await page.locator(`${THREAD_AREA} [data-preview-kind="mermaid"] img`).elementHandle();
+  assert.ok(drawn, "The diagram is missing.");
+  await page.waitForTimeout(CARD_WAIT_MS);
+  await scrollToLatest(page, THREAD_AREA);
+  await record(page, "ask", THREAD_AREA);
+  await show(1, "Yes.", true);
+  await page.waitForTimeout(FRAME_WAIT_MS);
+  await show(1, "Yes. The plan is ready.", true);
+  await show(1, "Yes. The plan is ready.", false);
+  await page.waitForTimeout(CARD_WAIT_MS);
+  const samples = await recorded(page);
+  const keptDiagram = await drawn.evaluate((image) => image.isConnected);
+  check(
+    "Side thread: a turn end keeps a finished diagram and stays at the latest message",
+    keptDiagram && last(samples).below <= 1,
+    { keptDiagram, frames: samples.length, after: last(samples) },
   );
 }
 
@@ -962,7 +1131,10 @@ try {
     checkThreadQuestion,
     checkThreadReader,
     checkThreadCards,
+    checkThreadDiagram,
     ...CLOSED_STEPS.map((view) => (page: Page) => checkClosedSteps(page, view)),
+    ...CLOSED_STEPS.map((view) => (page: Page) => checkLongReply(page, view)),
+    ...CUT_BLOCKS.map((block) => (page: Page) => checkCutBlock(page, block)),
     ...LATE_RECORDS.map((record) => (page: Page) => checkLateRecord(page, record)),
   ];
   const runWaiting = async () => {
@@ -974,7 +1146,7 @@ try {
     }
   };
   await Promise.all(Array.from({ length: PAGES_AT_ONCE }, runWaiting));
-  report.passed = report.checks.length === 37 && report.checks.every(({ passed }) => passed);
+  report.passed = report.checks.length === 45 && report.checks.every(({ passed }) => passed);
 } finally {
   await browser.close();
   mkdirSync(out, { recursive: true });

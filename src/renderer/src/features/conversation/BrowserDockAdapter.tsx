@@ -460,6 +460,7 @@ export function BrowserDockAdapter(adapterProps: { tab: BrowserTab | undefined; 
             skills={installedSkills()}
             mcpServers={mcpServers()}
             value={currentDraft().text}
+            draftSaved
             focusRequest={composerFocusRequest() > shownAt ? composerFocusRequest() : undefined}
             sendShortcut={deviceSendShortcut(props.platform)}
             working={working()}

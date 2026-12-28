@@ -44,8 +44,12 @@ import {
   AGENT_FIRST_REQUEST_CAPABILITY,
   AGENT_SETUP_GUIDE_CAPABILITY,
   CONVERSATION_DELTA_ITEM_TYPE_CAPABILITY,
+  encodeTeamCapabilitiesV10,
   expandTeamCapabilitiesV10,
+  TEAM_CLIENT_ONLY_CAPABILITIES,
+  TEAM_HOST_CAPABILITIES,
   TEAM_PROTOCOL_V10_BASELINE_CAPABILITIES,
+  TEAM_WATCH_CAPABILITIES,
   TEAM_WEB_CLIENT_PROTOCOL,
   teamCapabilitiesForProtocol,
   teamCapabilityHeaders,
@@ -53,6 +57,7 @@ import {
   teamWebRtcClientProtocol,
 } from "@openbot/contracts/team-protocol/current";
 import { teamHttpCodec } from "@openbot/contracts/team-protocol/http-codecs";
+import { MESSAGE_ATTACHMENTS_CAPABILITY } from "@openbot/contracts/team-protocol/message-attachments-v1";
 import { optionalTeamEvent } from "@openbot/contracts/team-protocol/optional-events";
 import { TEAM_PROMPT_ANSWERED_BY_CAPABILITY } from "@openbot/contracts/team-protocol/prompt-answered-by-v1";
 import { TEAM_PROMPT_CLOSE_REASON_CAPABILITY } from "@openbot/contracts/team-protocol/prompt-close-reason-v1";
@@ -64,6 +69,7 @@ import { TEAM_REPLY_STEPS_CAPABILITY } from "@openbot/contracts/team-protocol/re
 import { STOPPED_NOTICE_TURN_CAPABILITY } from "@openbot/contracts/team-protocol/stopped-notice-turn-v1";
 import { STUDIO_HISTORY_CAPABILITY, STUDIO_HISTORY_ROUTE } from "@openbot/contracts/team-protocol/studio-history-v1";
 import { STUDIO_SHARE_CAPABILITY, STUDIO_SHARE_ROUTE } from "@openbot/contracts/team-protocol/studio-share-v1";
+import { QUEUE_SYNC_COLLECTION } from "@openbot/contracts/team-protocol/sync-collections";
 import { TEAM_UI_BLOCK_ADMIN_ACTIONS_CAPABILITY } from "@openbot/contracts/team-protocol/ui-block-admin-actions-v1";
 import { TEAM_UI_BLOCK_ARCHIVE_THREADS_CAPABILITY } from "@openbot/contracts/team-protocol/ui-block-archive-threads-v1";
 import { TEAM_UI_BLOCK_HEALTH_CAPABILITY } from "@openbot/contracts/team-protocol/ui-block-health-v1";
@@ -79,6 +85,7 @@ import {
   TEAM_ABSENT_CAPABILITIES_HEADER,
   TEAM_CAPABILITY_BASELINE_CAPABILITY,
   TEAM_PROTOCOL_V10,
+  TEAM_PROTOCOL_V10_CAPABILITY_LIMIT,
 } from "@openbot/contracts/team-protocol/v10";
 import {
   decodeTeamProtocolV10WebRtcHttpResponse,
@@ -97,6 +104,8 @@ import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { SidebarLayoutStore } from "../src/backend/sidebar-layout-store";
+import { decodeRemoteBody } from "../src/main/remote-server-http";
+import type { TeamApiAgents } from "../src/main/team-api/dependencies";
 import type { TeamWebRtcChannel } from "../src/main/team-webrtc-bridge";
 import { readWebHostCompatibility } from "../src/renderer/src/features/web-client/web-host-compatibility";
 
@@ -391,6 +400,14 @@ try {
           return sharedGames.has(agent.id) ? SHARED_GAME : { kind: "private" };
         }),
       removeAgent: (agentId) => Effect.sync(() => void sharedGames.delete(agentId)),
+      allowsRemix: () => false,
+      allowRemix: () => Effect.void,
+      isCopied: () => false,
+      markCopied: () => Effect.void,
+      copy: () => Effect.succeed({ kind: "not-copied", problem: "failed" }),
+      collectAnswers: () => Effect.succeed(true),
+      liveData: () => Effect.succeed(null),
+      resetLiveData: () => Effect.succeed(false),
     },
   });
   const identity = await runCauseEffect(team.configure("E2E Host", OWNER.username, OWNER.password));
@@ -463,6 +480,25 @@ try {
     assert.deepEqual([...teamCapabilitiesForProtocol(TEAM_PROTOCOL_V9)], frozen);
     assert.ok(!TEAM_PROTOCOL_V10_BASELINE_CAPABILITIES.includes(TEAM_CAPABILITY_BASELINE_CAPABILITY));
     return { names: TEAM_PROTOCOL_V10_BASELINE_CAPABILITIES.length };
+  });
+
+  await step("limit: each protocol 10 list fits the limit that a released peer accepts", async () => {
+    const desktop = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10);
+    const sent = {
+      host: TEAM_HOST_CAPABILITIES,
+      desktop,
+      web: [...desktop, ...TEAM_CLIENT_ONLY_CAPABILITIES],
+      watch: [...TEAM_WATCH_CAPABILITIES],
+    };
+    const names = Object.fromEntries(
+      Object.entries(sent).map(([peer, list]) => [peer, encodeTeamCapabilitiesV10(list).capabilities.length]),
+    );
+    for (const [peer, count] of Object.entries(names))
+      assert.ok(
+        count <= TEAM_PROTOCOL_V10_CAPABILITY_LIMIT,
+        `The ${peer} sends ${count} names, but a released peer refuses more than ${TEAM_PROTOCOL_V10_CAPABILITY_LIMIT}.`,
+      );
+    return { ...names, limit: TEAM_PROTOCOL_V10_CAPABILITY_LIMIT };
   });
 
   const protocol9List = await step(
@@ -1582,6 +1618,162 @@ try {
       modern.socket.close();
       older.socket.close();
     }
+  });
+
+  await step("a message with 50 files: a current app gets and sends all, an older app gets 10 and a note", async () => {
+    const owner = await http(
+      port,
+      { protocol: TEAM_PROTOCOL_V1, method: "POST", path: "/v1/auth/login", body: OWNER },
+      v1Headers,
+    );
+    const token = text(record(owner.body, "owner login").sessionToken, "owner session token");
+    const attachments = Array.from({ length: 50 }, (_, index) => ({
+      id: `file-${index}`,
+      name: `statement-${index}.pdf`,
+      size: 10,
+      kind: "file" as const,
+      mimeType: "application/pdf",
+      previewKind: "pdf" as const,
+      previewUrl: null,
+    }));
+    const message: ConversationMessage = {
+      id: "fifty-files",
+      author: "user",
+      source: "user",
+      text: "Read these.",
+      status: "completed",
+      createdAt: "2026-12-28T07:00:00.000Z",
+      attachments,
+    };
+    const threadId = agentStore.ensureThreadIdNow(source.id);
+    const snapshot = { agentId: source.id, threadId, activeTurnId: null, revision: 5, messages: [message] };
+    hostAgents.readConversationPageFor = () =>
+      Effect.succeed({ ...snapshot, references: {}, pageInfo: { hasOlder: false, olderCursor: null } });
+    hostAgents.listQueue = (agentId) => ({
+      agentId,
+      deliveries: [
+        {
+          id: "fifty-delivery",
+          messageId: message.id,
+          recipientAgentId: agentId,
+          sender: { kind: "user" },
+          text: message.text,
+          attachments,
+          replyToMessageId: null,
+          status: "queued",
+          position: 1,
+          turnId: null,
+          error: null,
+          createdAt: message.createdAt,
+        },
+      ],
+    });
+    const current = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10);
+    assert.ok(current.includes(MESSAGE_ATTACHMENTS_CAPABILITY));
+    assert.ok(!teamCapabilitiesForProtocol(TEAM_PROTOCOL_V9).includes(MESSAGE_ATTACHMENTS_CAPABILITY));
+    assert.ok(!TEAM_WATCH_CAPABILITIES.has(MESSAGE_ATTACHMENTS_CAPABILITY));
+    const older = current.filter((capability) => capability !== MESSAGE_ATTACHMENTS_CAPABILITY);
+    const pagePath = TEAM_API_ROUTES.agent.conversationPage(source.id);
+    const queuePath = TEAM_API_ROUTES.agent.queue(source.id);
+    const read = async (path: string, protocol: number, capabilities: readonly string[]) => {
+      const response = await http(port, { protocol, path, token }, teamCapabilityHeaders(protocol, capabilities));
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body;
+    };
+    const readWeb = async (path: string, capabilities: readonly string[]) => {
+      const frame = await web.call(path, teamCapabilityLists(TEAM_PROTOCOL_V10, [...capabilities]));
+      assert.ok("result" in frame, JSON.stringify(frame));
+      return record(frame.result, "result").body;
+    };
+    const item = (body: unknown, list: "messages" | "deliveries") => {
+      const items = record(body, "body")[list];
+      assert.ok(Array.isArray(items));
+      return record(items[0], list);
+    };
+    const count = (value: unknown) => (Array.isArray(value) ? value.length : 0);
+    const shape = (value: JsonObject) => ({
+      shown: count(value.attachments),
+      more: count(value.moreAttachments),
+      note: String(value.text).includes("More files in this message (40): statement-10.pdf"),
+    });
+    const all = { shown: 10, more: 40, note: false };
+    const cut = { shown: 10, more: 0, note: true };
+    const sent = {
+      httpCurrent: shape(item(await read(pagePath, TEAM_PROTOCOL_V10, current), "messages")),
+      httpOlder: shape(item(await read(pagePath, TEAM_PROTOCOL_V10, older), "messages")),
+      httpProtocol9: shape(
+        item(await read(pagePath, TEAM_PROTOCOL_V9, teamCapabilitiesForProtocol(TEAM_PROTOCOL_V9)), "messages"),
+      ),
+      webCurrent: shape(item(await readWeb(pagePath, current), "messages")),
+      webOlder: shape(item(await readWeb(pagePath, older), "messages")),
+      queueCurrent: shape(item(await read(queuePath, TEAM_PROTOCOL_V10, current), "deliveries")),
+      queueOlder: shape(item(await read(queuePath, TEAM_PROTOCOL_V10, older), "deliveries")),
+    };
+    assert.deepEqual(sent, {
+      httpCurrent: all,
+      httpOlder: cut,
+      httpProtocol9: cut,
+      webCurrent: all,
+      webOlder: cut,
+      queueCurrent: all,
+      queueOlder: { ...cut, note: false },
+    });
+    const decoded = decodeRemoteBody(
+      "GET",
+      pagePath,
+      200,
+      await read(pagePath, TEAM_PROTOCOL_V10, current),
+      TEAM_PROTOCOL_V10,
+      current,
+      (body) => body,
+    );
+    assert.deepEqual(
+      item(decoded, "messages").attachments,
+      attachments,
+      "The desktop client joins the two lists in order.",
+    );
+    const queueRow = await read(queuePath, TEAM_PROTOCOL_V10, current);
+    const [syncedDelivery] = QUEUE_SYNC_COLLECTION.decode(queueRow).deliveries;
+    assert.deepEqual(syncedDelivery?.attachments, attachments, "A synced queue row keeps all files.");
+    assert.ok(!Object.hasOwn(syncedDelivery, "moreAttachments"));
+
+    const received: unknown[] = [];
+    const recordSend: TeamApiAgents["sendMessage"] = (input) => {
+      received.push(input.attachmentDraftIds);
+      return Effect.succeed({ messageId: "sent", deliveries: [] });
+    };
+    Object.defineProperty(hostAgents, "sendMessage", { configurable: true, value: recordSend });
+    const ids = attachments.map(({ id }) => id);
+    const sendPath = TEAM_API_ROUTES.agent.messages(source.id);
+    const body = { text: "Read these.", attachmentDraftIds: ids, replyToMessageId: null };
+    const encoded = encodeTeamProtocolV10WebRtcHttpRequest("POST", sendPath, body);
+    const overHttp = await http(
+      port,
+      { protocol: TEAM_PROTOCOL_V10, method: "POST", path: sendPath, token, body: encoded },
+      teamCapabilityHeaders(TEAM_PROTOCOL_V10, current),
+    );
+    assert.ok(overHttp.status < 300, JSON.stringify(overHttp.body));
+    const overWeb = await web.call(sendPath, teamCapabilityLists(TEAM_PROTOCOL_V10, [...current]), encoded);
+    assert.ok("result" in overWeb, JSON.stringify(overWeb));
+    assert.ok(Number(record(overWeb.result, "sent").status) < 300, JSON.stringify(overWeb));
+    assert.deepEqual(received, [ids, ids]);
+    const tooMany = await http(
+      port,
+      {
+        protocol: TEAM_PROTOCOL_V10,
+        method: "POST",
+        path: sendPath,
+        token,
+        body: {
+          ...record(encoded, "message"),
+          moreAttachmentDraftIds: Array.from({ length: 41 }, (_, i) => `more-${i}`),
+        },
+      },
+      teamCapabilityHeaders(TEAM_PROTOCOL_V10, current),
+    );
+    assert.equal(tooMany.status, 400, JSON.stringify(tooMany.body));
+    assert.equal(received.length, 2);
+    return { ...sent, received: received.map(count), refused: tooMany.status };
   });
 
   await step(

@@ -41,6 +41,7 @@ import {
   showsInLiveActivity,
   usePushNotificationPreference,
 } from "@/features/settings/model/push-notifications";
+import { retryNotSent } from "@/features/workspace/model/connection-waits";
 import type { LiveWorkspaceStore } from "@/features/workspace/model/live-workspace-store";
 import type { OutsideTarget } from "@/features/workspace/model/outside-target";
 import type { MobileAgent, MobileServer } from "@/features/workspace/model/workspace-types";
@@ -72,7 +73,7 @@ import {
   setLiveActivityLinkKeys,
 } from "./model/live-activity-link";
 import { liveActivityRegistrationFile } from "./model/live-activity-registration-file";
-import { LiveActivityRemovals } from "./model/live-activity-removals";
+import { emptyLiveActivityRegistrations, LiveActivityRemovals } from "./model/live-activity-removals";
 import {
   LiveActivitySync,
   RESTART_AFTER_MS,
@@ -89,6 +90,7 @@ const AWAY_COLOR_MOOD: LiveActivityMood = "idle";
 const MAX_TIMER_MS = 2_147_483_647;
 const PUSH_ROUTES = isAndroid ? ANDROID_LIVE_ACTIVITY_PUSH_ROUTES : LIVE_ACTIVITY_PUSH_ROUTES;
 const REQUEST_MODES: ReadonlySet<string> = new Set(["question", "approval", "takeover"]);
+const NOT_SENT_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 
 type ConfirmingEvent = "any" | "runtime-snapshot";
 
@@ -667,7 +669,11 @@ export function useLiveActivity({
     if (closed()) return;
     const perform = () => {
       if (closed()) return;
-      void performAction(action, post).then(
+      void retryNotSent(
+        () => (closed() ? Promise.resolve() : performAction(action, post)),
+        NOT_SENT_RETRY_DELAYS_MS,
+        () => !disposed.current && foregroundRef.current,
+      ).then(
         () => {
           if (disposed.current) return;
           live.coordinator.resolveAction(action);
@@ -810,7 +816,7 @@ export function useLiveActivity({
     removals.current = created;
     return () => {
       removals.current = null;
-      created.clear();
+      created.dispose();
     };
   }, [live, enqueueRegistration]);
   const wasForeground = useRef(false);
@@ -937,26 +943,34 @@ export function useLiveActivity({
       disposed.current = true;
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+      sync.current?.dispose();
+      sync.current = null;
       resetLiveActivityActions();
-      const previous = registered.current;
       registered.current = null;
       hostRegistered.current = null;
-      if (previous) {
-        void enqueueRegistration(() => postRef.current(previous.serverId, PUSH_ROUTES.remove, {}));
-      }
-      void resetLiveActivitySecret().catch(() => undefined);
-      if (!live) return;
-      live.native.setSealKeys(null, unreadableProps(currentText().t));
-      live.native.removeAvatars(new Set());
-      avatars.current.clear();
-      keptAvatars.current = 0;
-      setPhotos({});
-      void syncFor(live.native).show(null);
-      updateDismissals(emptyLiveActivityDismissals());
     };
-  }, [live, syncFor, enqueueRegistration, updateDismissals]);
+  }, []);
 
   return applyTeamEvent;
+}
+
+export function resetLiveActivity(): void {
+  resetLiveActivityActions();
+  void resetLiveActivitySecret().catch(() => undefined);
+  const native = agentLiveActivity();
+  if (!native) return;
+  liveActivityRegistrationFile.save(emptyLiveActivityRegistrations());
+  native.setSealKeys(null, unreadableProps(currentText().t));
+  native.removeAvatars(new Set());
+  const ignore = () => undefined;
+  void new LiveActivitySync(native.starter, {
+    pushToken: ignore,
+    change: (action) => mobileAnalytics.track("live_activity_action", { action }),
+    shown: ignore,
+    dismissed: ignore,
+  }).show(null);
+  native.removeSavedState?.();
+  saveLiveActivityDismissals(emptyLiveActivityDismissals());
 }
 
 function notifiesMainChat({ serverId, agentId, threadId }: OutsideTarget, agent: MobileAgent): boolean {

@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.96.9",
+    "date": "2026-12-27",
+    "notices": ["Actualiza a 0.96.9 el servidor al que te has unido para usar las correcciones del servidor."],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "OpenBot se inicia más rápido y va más fluido mientras los agentes escriben. También usa menos CPU en chats y canales largos.",
+          "Un agente puede terminar una solicitud que necesita varias ejecuciones de flujo de trabajo. Antes, se detenía después de la primera ejecución y esperaba un mensaje nuevo."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Los agentes con Uso del equipo vuelven a poder hacer capturas de pantalla. En algunos Mac, la versión 0.96.8 rechazaba cada captura de pantalla.",
+          "La app vuelve a conectarse sola a un servidor al que te has unido cuando la conexión se corta durante el inicio de sesión. Antes, tenías que pulsar «Reintentar».",
+          "Una respuesta muy larga ya no bloquea la ventana.",
+          "Un archivo del chat sigue disponible después de editarlo en otra aplicación, como Excel. Si un archivo ya muestra «Este archivo ya no está disponible», adjúntalo de nuevo.",
+          "Una rutina muestra «Fallida» con el motivo cuando su agente no pudo hacer la tarea. Antes, podía mostrar «Completada».",
+          "Los mensajes de Telegram ya no se pierden tras iniciar OpenBot cuando también hay conectado Discord o un disparador de GitHub."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.8",
     "date": "2026-12-27",
     "notices": ["Actualiza a 0.96.8 el servidor al que te has unido para usar las correcciones del servidor."],

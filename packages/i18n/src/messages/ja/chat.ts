@@ -206,6 +206,12 @@ export const messages = {
     "メッセージはまだ開始されていません。今すぐ別のモデルに送信するか、{reset} までお待ちください。",
   "chat.usageLimit.body":
     "メッセージはまだ開始されていません。今すぐ別のモデルに送信するか、上限が解除されるまでお待ちください。",
+  "chat.usageLimit.connectBodyReset":
+    "メッセージはまだ開始されていません。{reset} に自動的に開始されます。今すぐ送信するには、別のプロバイダーにサインインしてください。",
+  "chat.usageLimit.connectBody":
+    "メッセージはまだ開始されていません。上限が解除されると自動的に開始されます。今すぐ送信するには、別のプロバイダーにサインインしてください。",
+  "chat.usageLimit.connect": "別のプロバイダーにサインイン",
+  "chat.usageLimit.continued": "{model} にメッセージを送信しました",
   "chat.usageLimit.channelBodyReset":
     "{name} はまだこの作業を開始していません。今すぐ {name} を別のモデルに切り替えるか、{reset} までお待ちください。",
   "chat.usageLimit.channelBody":
@@ -315,6 +321,7 @@ export const messages = {
   "chat.preview.switchLabel": "プレビューまたはコード",
   "chat.preview.code": "コード",
   "chat.preview.preview": "プレビュー",
+  "chat.preview.table": "表",
   "chat.preview.expandLabel": "拡大",
   "chat.preview.htmlTitle": "HTML プレビュー",
   "chat.preview.mermaidTitle": "Mermaid 図",
@@ -344,6 +351,8 @@ export const messages = {
   "chat.table.data": "データ表",
   "chat.table.copyMarkdown": "Markdown としてコピー",
   "chat.table.copyCsv": "CSV としてコピー",
+  "chat.table.filterPlaceholder": "行を絞り込む…",
+  "chat.table.filterMatches": "{shown} / {total}",
   "chat.file.openShared": "共有ファイル {name} を開く",
   "chat.file.openWorkspace": "ワークスペースのファイル {name} を開く",
   "chat.file.openWorkspaceFolder": "ワークスペースのフォルダー {name} を開く",
@@ -405,6 +414,7 @@ export const messages = {
   "chat.video.didNotComplete": "動画の生成が完了しませんでした。",
   "chat.video.previewUnavailable": "生成された動画を表示できません。",
   "chat.video.didNotLoad": "この動画を読み込めませんでした。",
+  "chat.video.noPicture": "OpenBot ではこのファイルの映像を表示できません。音声は再生できます。",
   "chat.video.play": "動画を再生",
   "chat.video.pause": "動画を一時停止",
   "chat.video.position": "再生位置",
@@ -514,10 +524,14 @@ export const messages = {
   "chat.errorStatus.deleteMessage": "メッセージを削除できませんでした",
   "chat.errorStatus.send": "メッセージを送信できませんでした",
   "chat.send.failed": "未送信",
+  "chat.send.connectionLost": "サーバーとの接続が切れました。「再試行」を選ぶと、もう一度送信します。",
   "chat.send.unconfirmed": "未確認です。もう一度送信する前にチャットを確認してください。",
   "chat.send.edit": "編集",
   "chat.send.dismiss": "メッセージ欄に戻す",
   "chat.send.waitingForFailed": "送信されなかったメッセージを待っています",
+  "chat.send.held": "{server} が復帰したら送信します",
+  "chat.send.expired": "このメッセージは24時間以上待っていました。今すぐ送信しますか？",
+  "chat.send.now": "今すぐ送信",
   "chat.history.olderFailed": "以前のメッセージを読み込めませんでした。",
   "chat.messageUnavailable": "このメッセージはもう利用できません。",
   "chat.activity.workingIn": "{channel} で作業しています",

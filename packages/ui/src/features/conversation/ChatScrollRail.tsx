@@ -130,7 +130,35 @@ interface RailState {
 export interface ChatScrollRailProps {
   scrollElement: () => HTMLElement | undefined;
   sections: () => readonly ChatScrollSection[];
+  totalSize?: () => number;
   onJump: (section: number) => void;
+}
+
+function sameScrollQuestions(left: readonly ChatScrollQuestion[], right: readonly ChatScrollQuestion[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) =>
+        item.key === right[index]?.key &&
+        item.index === right[index]?.index &&
+        item.label === right[index]?.label &&
+        item.reply === right[index]?.reply,
+    )
+  );
+}
+
+function sameScrollSections(left: readonly ChatScrollSection[], right: readonly ChatScrollSection[]): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) =>
+        item.key === right[index]?.key &&
+        item.label === right[index]?.label &&
+        item.reply === right[index]?.reply &&
+        item.row === right[index]?.row &&
+        item.start === right[index]?.start,
+    )
+  );
 }
 
 export function createChatScrollRail<Row extends ChatScrollRow>(options: {
@@ -146,23 +174,30 @@ export function createChatScrollRail<Row extends ChatScrollRow>(options: {
   const { t, format } = useText();
   const [scrollElement, setScrollElement] = createSignal<HTMLElement>();
   let labels = new Map<string, string>();
-  const questions = createMemo(() => {
-    const read = chatScrollQuestions(options.rows(), options.question, labels, options.reply);
-    labels = read.labels;
-    return read.questions;
-  });
-  const sections = createMemo(() => {
-    const rowCount = options.rows().length;
-    return chatScrollSections({
-      questions: questions(),
-      rowCount,
-      storedCount: options.storedCount?.() ?? rowCount,
-      itemStart: options.virtualizer.itemStart,
-      totalSize: options.virtualizer.getTotalSize(),
-      unloaded: options.unloaded(),
-      text: { t, format },
-    });
-  });
+  const questions = createMemo(
+    () => {
+      const read = chatScrollQuestions(options.rows(), options.question, labels, options.reply);
+      labels = read.labels;
+      return read.questions;
+    },
+    { equals: sameScrollQuestions },
+  );
+  const totalSize = () => options.virtualizer.getTotalSize();
+  const sections = createMemo(
+    () => {
+      const rowCount = options.rows().length;
+      return chatScrollSections({
+        questions: questions(),
+        rowCount,
+        storedCount: options.storedCount?.() ?? rowCount,
+        itemStart: options.virtualizer.itemStart,
+        totalSize: totalSize(),
+        unloaded: options.unloaded(),
+        text: { t, format },
+      });
+    },
+    { equals: sameScrollSections },
+  );
   const onJump = (index: number) => {
     const section = sections()[index];
     if (!section) return;
@@ -174,7 +209,7 @@ export function createChatScrollRail<Row extends ChatScrollRow>(options: {
     }
     options.virtualizer.scrollToIndex(section.row, { smooth: !prefersReducedMotion() });
   };
-  return { ref: setScrollElement, props: { scrollElement, sections, onJump } };
+  return { ref: setScrollElement, props: { scrollElement, sections, totalSize, onJump } };
 }
 
 export function ChatScrollRail(props: ChatScrollRailProps) {
@@ -338,6 +373,11 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
 
   createEffect(
     () => props.sections(),
+    () => schedule(true),
+  );
+
+  createEffect(
+    () => props.totalSize?.(),
     () => schedule(true),
   );
 

@@ -71,6 +71,10 @@ export const messages = {
   "email.filter.remove": "הסרת המסנן {name}",
   "email.filter.fromName": "מאת {name}",
   "email.filter.showAnyone": "הצגת דואר מכל שולח",
+  "email.filter.anyTag": "כל תגית",
+  "email.sort.label": "מיון לפי",
+  "email.sort.date": "תאריך",
+  "email.sort.tags": "תגיות",
 
   "email.senders.label": "שולחים שהדואר שלהם עובר אל {folder}",
   "email.senders.add": "הוספת שולחים",
@@ -102,6 +106,8 @@ export const messages = {
   "email.thread.attachments": "קבצים מצורפים",
   "email.attachment.save": "שמירת {name}",
   "email.thread.truncated": "ההודעה הזו ארוכה מכדי להציג אותה במלואה.",
+  "email.thread.draftNotEditable":
+    "אי אפשר לשנות את הטיוטה הזו כאן, כי יש בה עיצוב או קבצים מצורפים, או שהיא ארוכה מדי. אפשר לשנות אותה באפליקציית הדוא״ל שבה היא נכתבה.",
   "email.thread.content": "תוכן ההודעה",
   "email.thread.showPictures": "הצגת תמונות",
   "email.thread.loading": "טוען את השרשור",

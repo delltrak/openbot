@@ -26,7 +26,7 @@ import {
   SelectValue,
 } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
-import { EMAIL_ERROR_KEYS } from "@openbot/user-errors/email";
+import { emailConnectErrorKey } from "@openbot/user-errors/email";
 import { createEffect, createSignal, createStore, createUniqueId, Show, untrack } from "solid-js";
 import type { EmailConnectDraft, EmailModel } from "./email-model";
 
@@ -38,7 +38,6 @@ interface ConnectDraft {
   smtp: EmailServerDraft;
 }
 
-const CONNECT_ERROR_KEYS = { ...EMAIL_ERROR_KEYS, "app-password": "error.email.appPasswordRefused" } as const;
 const SECURITY_OPTIONS: EmailSecurity[] = [...EMAIL_SECURITY];
 
 function sameServer(left: EmailServerDraft, right: EmailServerDraft): boolean {
@@ -203,7 +202,7 @@ export function ConnectAccount(props: {
     setChecking(true);
     setError("");
     const typed = address();
-    const code = await props.model.addAccount({
+    const refusal = await props.model.addAccount({
       address: typed,
       name: "",
       username: draft.username.trim() || typed,
@@ -212,12 +211,14 @@ export function ConnectAccount(props: {
       smtp: smtpServer,
     });
     setChecking(false);
-    if (code === null) {
+    if (refusal === null) {
       model.keepConnectDraft(null);
       props.onDone?.();
       return;
     }
-    setError(code === "duplicate" ? t("email.connect.taken", { address: typed }) : t(CONNECT_ERROR_KEYS[code]));
+    setError(
+      refusal.error === "duplicate" ? t("email.connect.taken", { address: typed }) : t(emailConnectErrorKey(refusal)),
+    );
   };
 
   return (

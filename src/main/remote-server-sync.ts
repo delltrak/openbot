@@ -31,6 +31,7 @@ import {
 import { CHANNEL_ROUTES } from "@openbot/contracts/team-protocol/channels-v1";
 import { CRM_CAPABILITY, CRM_ROUTES } from "@openbot/contracts/team-protocol/crm-v1";
 import { type TeamCurrentCapability, teamCapabilitiesForProtocol } from "@openbot/contracts/team-protocol/current";
+import { splitMessageAttachments } from "@openbot/contracts/team-protocol/message-attachments-v1";
 import { QUEUE_WELCOME_CAPABILITY } from "@openbot/contracts/team-protocol/queue-welcome-v1";
 import {
   SIDEBAR_FOLDERS_CAPABILITY,
@@ -913,7 +914,11 @@ export class RemoteServerSync {
         const decodeBatch = (rows: readonly unknown[]): ChannelMessage[] => {
           const decoded = rows.map((row) => CHANNEL_MESSAGES_SYNC_LOG.decode(row));
           const page = decodeAsHttp(
-            { method: "POST", path: CHANNEL_ROUTES.read, body: { ...EMPTY_CHANNEL_PAGE_WIRE, messages: decoded } },
+            {
+              method: "POST",
+              path: CHANNEL_ROUTES.read,
+              body: { ...EMPTY_CHANNEL_PAGE_WIRE, messages: splitMessageAttachments(decoded, null) },
+            },
             decodeChannelPage,
           );
           return addRemotePreviewUrls(page.messages, serverId);

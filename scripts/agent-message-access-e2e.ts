@@ -1147,6 +1147,7 @@ async function checkStudioToolsAfterHelpers() {
   const teammate = await create("Teammate");
   const playtest = { tool: "playtest_game", args: {} };
   const previousFile = { tool: "previous_game_file", args: {} };
+  const visitorData = { tool: "app_visitor_data", args: { what: "answers" } };
   writeFileSync(
     planFile,
     JSON.stringify({
@@ -1157,6 +1158,13 @@ async function checkStudioToolsAfterHelpers() {
       "studio-unknown-file": previousFile,
       "studio-agent-test": playtest,
       "studio-agent-file": previousFile,
+      "studio-person-data": visitorData,
+      "studio-unknown-data": visitorData,
+      "studio-agent-data": visitorData,
+      "ask-studio-data": {
+        tool: "send_message",
+        args: { recipientAgentIds: [project.id], text: "STEP:studio-agent-data", expectsReply: false },
+      },
       "ask-studio-test": {
         tool: "send_message",
         args: { recipientAgentIds: [project.id], text: "STEP:studio-agent-test", expectsReply: false },
@@ -1176,7 +1184,7 @@ async function checkStudioToolsAfterHelpers() {
     const result = await stepResult(step);
     return result.text.includes("Only a person's request in ");
   };
-  for (const tool of ["test", "file"]) {
+  for (const tool of ["test", "file", "data"]) {
     for (const origin of ["person", "unknown"]) {
       await runCauseEffect(agents.sendMessage({ agentId: project.id, text: `STEP:studio-${origin}-${tool}` }, PERSON));
       pass(

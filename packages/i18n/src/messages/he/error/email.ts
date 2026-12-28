@@ -5,6 +5,8 @@ export const messages = {
   "error.email.serverTooOld": "השרת הזה אינו תומך בדואר. יש לעדכן את OpenBot במחשב שמפעיל אותו.",
   "error.email.tooLargeToSend": "האימייל הזה גדול מכדי לשלוח אותו ללקוח הזה.",
   "error.email.auth": "שרת הדואר לא מקבל את שם המשתמש והסיסמה האלה.",
+  "error.email.imapOff":
+    "הגישה ב-IMAP כבויה בתיבת הדואר הזו, ולכן OpenBot לא יכול לקרוא אותה. יש להפעיל IMAP בהגדרות של ספק הדואר, או לבדוק שתוכנית הדואר כוללת אותו.",
   "error.email.appPassword":
     "הספק הזה צריך סיסמת אפליקציה, לא את הסיסמה הרגילה שלך. יש ליצור סיסמת אפליקציה בהגדרות החשבון ולהשתמש בה כאן.",
   "error.email.appPasswordRefused":

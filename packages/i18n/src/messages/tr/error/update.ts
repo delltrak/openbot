@@ -24,8 +24,12 @@ export const messages = {
   "error.update.checkOffline": "Güncelleme hizmetine ulaşılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.",
   "error.update.checkUnavailable":
     "Güncelleme hizmeti yanıt vermedi. OpenBot birkaç dakika içinde kendiliğinden yeniden dener.",
+  "error.update.checkUnavailableLater":
+    "Güncelleme hizmeti yanıt vermedi. OpenBot yaklaşık bir saat içinde kendiliğinden yeniden dener.",
   "error.update.checkNoRelease":
     "Bu platform için yayımlanmış bir güncelleme bulunamadı. OpenBot birkaç dakika içinde kendiliğinden yeniden dener.",
+  "error.update.checkNoReleaseLater":
+    "Bu platform için yayımlanmış bir güncelleme bulunamadı. OpenBot yaklaşık bir saat içinde kendiliğinden yeniden dener.",
   "error.update.managedByNix": "Bu OpenBot kopyasının güncellemelerini Nix yükler. Nix ile güncelleyin.",
   "error.update.managedByHost":
     "Bu Mac'teki güncellemeleri ana makine kurar. Güncelleme, ana makinenin bakımı çalışana kadar hazır bekler.",

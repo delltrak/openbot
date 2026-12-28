@@ -93,7 +93,7 @@ function callRunsWith(target: CarTarget): boolean {
   return sameTarget(target, request) && live?.open === true && !live.exit;
 }
 
-type CarVoiceProblem = "voiceMatch" | "replyVoice" | "unavailable";
+type CarVoiceProblem = "phoneLocked" | "voiceMatch" | "replyVoice" | "unavailable";
 
 function voiceMatchOn(): boolean {
   return (
@@ -381,6 +381,7 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
   }, []);
 
   const voiceProblem = useCallback((): CarVoiceProblem | null => {
+    if (!useVoiceSettings.getState().ready) return "phoneLocked";
     if (!voiceMatchOn()) return "voiceMatch";
     if (!speechNative || !dictationRef.current) return "unavailable";
     return replyVoiceReady() ? null : "replyVoice";
@@ -436,7 +437,9 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
             ]
           : problem === "replyVoice"
             ? replyVoiceTitles()
-            : [t("mobile.car.voice.unavailable")];
+            : problem === "phoneLocked"
+              ? [t("mobile.car.voice.needsUnlock"), t("mobile.car.voice.needsUnlockShort")]
+              : [t("mobile.car.voice.unavailable")];
       showCarAlert({ titles, button: t("mobile.car.voice.ok") });
     },
     [t, replyVoiceTitles],
@@ -449,7 +452,8 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
       const target: CarTarget = { kind: "agent", serverId, id: agentId };
       const running = callRunsWith(target);
       const problem = voiceProblem();
-      if (problem === "voiceMatch" || (problem && !running)) {
+      const blocksRunningCall = problem === "phoneLocked" || problem === "voiceMatch";
+      if (problem && (blocksRunningCall || !running)) {
         alertVoice(problem);
         return;
       }

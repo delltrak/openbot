@@ -1,3 +1,0 @@
-### Changed
-
-- OpenBot starts faster.

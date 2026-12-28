@@ -34,6 +34,7 @@ import {
 } from "@openbot/contracts/team-protocol/instance-transfer-v1";
 import type { AppTranslate } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
+import { withMessagesLeftOutNotice } from "@openbot/team-client/instance-transfer-copy";
 import { Effect } from "effect";
 import { app, type BrowserWindow, type OpenDialogOptions, type SaveDialogOptions, shell } from "electron";
 import { runCauseEffect } from "../../backend/effect-boundary";
@@ -159,7 +160,19 @@ export function instanceTransferIpcHandlers({
     requireRemote(serverId);
     const path = await chooseFile();
     if (!path) return null;
-    return stageRemoteFile(serverId, path);
+    if (inParts(serverId)) return uploadOnce(serverId, path);
+    const bytes = await readWholeFile(path);
+    return withMessagesLeftOutNotice(await runCauseEffect(remoteServers.stageInstanceTransfer(serverId, bytes)), {
+      size: bytes.length,
+      read: (offset, length) => bytes.subarray(offset, offset + length),
+    });
+  };
+
+  const readWholeFile = async (path: string): Promise<Uint8Array> => {
+    const info = await stat(path);
+    if (!info.isFile() || info.size === 0) throw new Error(sourceText("error.import.chooseZip"));
+    if (info.size > INSTANCE_TRANSFER_REMOTE_BYTES) throw new Error(sourceText("error.import.transferRemoteTooLarge"));
+    return new Uint8Array(await readFile(path));
   };
 
   const runningUploads = new Map<string, { file: string; preview: Promise<InstanceTransferPreview> }>();
@@ -190,13 +203,10 @@ export function instanceTransferIpcHandlers({
   const stageRemoteFile = async (
     serverId: string,
     path: string,
-    report?: ReportProgress,
+    report: ReportProgress,
   ): Promise<InstanceTransferPreview> => {
     if (inParts(serverId)) return uploadOnce(serverId, path, report);
-    const info = await stat(path);
-    if (!info.isFile() || info.size === 0) throw new Error(sourceText("error.import.chooseZip"));
-    if (info.size > INSTANCE_TRANSFER_REMOTE_BYTES) throw new Error(sourceText("error.import.transferRemoteTooLarge"));
-    return runCauseEffect(remoteServers.stageInstanceTransfer(serverId, new Uint8Array(await readFile(path))));
+    return runCauseEffect(remoteServers.stageInstanceTransfer(serverId, await readWholeFile(path)));
   };
 
   const applyRemote = async (input: ApplyInstanceTransferInput, serverId: string) => {

@@ -190,6 +190,8 @@ export const messages = {
     "Program lain masih menggunakan folder agen ini, misalnya program yang dimulai oleh agen. Tutup program itu atau mulai ulang komputer yang menjalankan agen ini, lalu hapus agen lagi.",
   "error.agent.deleteFolderNoPermission":
     "OpenBot tidak memiliki izin untuk menghapus beberapa file di folder agen ini. Minta administrator komputer yang menjalankan agen ini untuk menghapus file tersebut, lalu hapus agen lagi.",
+  "error.agent.deleteFolderPartlyRefused":
+    "OpenBot tidak memiliki izin untuk menghapus beberapa file di folder agen ini. Agen tidak dihapus, tetapi beberapa filenya mungkin sudah terhapus. Minta administrator komputer yang menjalankan agen ini untuk menghapus sisanya, lalu hapus agen lagi.",
   "error.agent.deletedFolderHeld":
     "Program lain masih menggunakan folder agen yang sudah dihapus. Tutup program itu, lalu OpenBot akan menghapus foldernya secara otomatis.",
   "error.agent.deletedFolderRefused":
@@ -254,6 +256,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "Panjang data melebihi {limit} karakter.",
   "error.agent.automationRateLimited":
     "Dalam satu jam terakhir, skrip lokal menjalankan rutinitas agen ini {limit} kali. Coba lagi nanti.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "Hanya ruang kerja hanya tersedia di macOS untuk penyedia ini. Pilih Tanya dulu atau Akses penuh di pengaturan agen.",
   "error.agent.workspaceOnlyMacOnly":
     "Untuk penyedia ini, izin Hanya ruang kerja hanya tersedia di macOS. Pilih Akses penuh di pengaturan agen.",
   "error.agent.lowMemory":
@@ -327,6 +331,9 @@ export const messages = {
   "error.agent.terminalNoAgent": "Folder agen ini tidak ada di komputer ini.",
   "error.agent.terminalFailed": "Terminal gagal dimulai.",
   "error.agent.retryUnavailable": "Giliran ini belum dapat dicoba lagi.",
+  "error.agent.retryAfterWork":
+    "Agen sudah melakukan sebagian pekerjaan di giliran ini. Hentikan, lalu kirim ulang pesannya.",
+  "error.agent.retryWorksAgain": "Agen bekerja lagi. Pesan tidak dikirim ulang.",
   "error.agent.retryModelUnavailable": "Model ini belum tersedia untuk agen ini.",
   "error.agent.memorySourceAccount": "Masuk dahulu ke aplikasi memori untuk agen ini.",
 } as const satisfies PartialTranslation<typeof source>;

@@ -7,6 +7,7 @@ import { type ConversationUiBlock, UI_CHOICE_QUESTION_ID } from "@openbot/contra
 import { sourceText as sourceMessage } from "@openbot/i18n/source";
 import { Button, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
+import { useEffect, useRef } from "react";
 import { View } from "react-native";
 import { useChatCardSurface } from "@/features/chat/components/chat-bubble-fill";
 import { ChatHealthRequest, ChatHealthRequestLoading } from "@/features/chat/components/chat-health-request";
@@ -49,6 +50,16 @@ function closedByMessageText(
   return byMessage || outcome === closed ? translate(closed) : undefined;
 }
 
+const EARLY_TAP_MS = 500;
+
+function useTakesTap(answerable: boolean): () => boolean {
+  const shownAt = useRef(0);
+  useEffect(() => {
+    if (answerable) shownAt.current = performance.now();
+  }, [answerable]);
+  return () => performance.now() - shownAt.current >= EARLY_TAP_MS;
+}
+
 export function ChatQuestionPrompt({
   serverId,
   prompt,
@@ -67,6 +78,7 @@ export function ChatQuestionPrompt({
   onLoadPrompt?: ((byUser: boolean) => Promise<void>) | undefined;
 }) {
   const { t, sourceText } = useText();
+  const takesTap = useTakesTap(Boolean(controller?.question));
   const card = useChatCardSurface();
   const muted = useThemeColor("muted");
   const canEditPreview = useMobileWorkspaceSelector((workspace) => workspace.canEditUiBlockPreview(serverId));
@@ -261,7 +273,9 @@ export function ChatQuestionPrompt({
       className={hasPages ? undefined : "-my-1.5 ms-auto -me-2"}
       accessibilityLabel={t("mobile.chat.question.cancelForm")}
       isDisabled={disabled}
-      onPress={() => void submit({})}
+      onPress={() => {
+        if (takesTap()) void submit({});
+      }}
     >
       <X color={String(muted)} size={18} />
     </Button>
@@ -375,6 +389,7 @@ export function ChatQuestionPrompt({
               accessibilityHint={promptOptionText(question, option.description, sourceText)}
               accessibilityState={question.multiSelect ? { checked, disabled } : { disabled }}
               onPress={() => {
+                if (!takesTap()) return;
                 if (question.multiSelect) return togglePick(option.label);
                 void haptics.selection();
                 answer([option.label]);
@@ -406,6 +421,7 @@ export function ChatQuestionPrompt({
           className="rounded-full"
           isDisabled={disabled}
           onPress={() => {
+            if (!takesTap()) return;
             void haptics.selection();
             answer([]);
           }}

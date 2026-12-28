@@ -544,6 +544,8 @@ export const messages = defineMessages("workflow", {
   "workflow.canvas.label": "Workflow canvas: {name}",
   "workflow.canvas.untitled": "Untitled workflow",
   "workflow.canvas.opening": "Opening workflow…",
+  "workflow.canvas.failed.title": "This workflow could not open",
+  "workflow.canvas.failed.open": "Open {name}",
   "workflow.canvas.updating": "Updating…",
   "workflow.canvas.copyOf": "{name} copy",
   "workflow.canvas.step": "Step",
@@ -797,6 +799,8 @@ export const messages = defineMessages("workflow", {
   "workflow.builder.change.removed": "Removed",
   "workflow.builder.change.linked": "Connected",
   "workflow.page.failed": "OpenBot could not do this. Try again.",
-  "workflow.page.needsNewerApp": "This workflow has steps from a newer OpenBot. Update OpenBot to change it.",
+  "workflow.page.needsNewerApp":
+    "This workflow has steps from a newer OpenBot. Update the OpenBot app on this computer to change it.",
+  "workflow.page.needsReload": "This workflow has steps from a newer OpenBot. Reload this page to change it.",
   "workflow.page.manageOnly": "To change this workflow, you need “Can manage” on each of its agents.",
 });

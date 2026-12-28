@@ -2,7 +2,7 @@ import { providerDisplayName } from "@openbot/contracts/agent-providers";
 import { type QueueDelivery, queuedMessageRunsInNewThread } from "@openbot/contracts/ipc";
 import { GlassView } from "expo-glass-effect";
 import { router } from "expo-router";
-import { Typography } from "heroui-native";
+import { Spinner, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import { memo, type ReactNode, useState } from "react";
 import { Pressable, View, type ViewStyle } from "react-native";
@@ -130,6 +130,7 @@ function ChatQueueCard({
   const locks = next ? queuedMessageLocks(next, { busy: queue.busy, online: queue.online, held }) : null;
   const locked = locks?.locked ?? true;
   const editedElsewhere = locks?.editedElsewhere ?? false;
+  const steering = locks?.steering ?? false;
   const holdLabel = queue.restartingProvider
     ? t("mobile.chat.queue.providerRestart", { provider: providerDisplayName(queue.restartingProvider) })
     : queue.signInProvider
@@ -199,6 +200,7 @@ function ChatQueueCard({
           {queue.activeTurnId ? (
             <CardAction
               accessibilityLabel={t(queue.steers ? "mobile.chat.queue.steerNext" : "mobile.chat.queue.sendNowNext")}
+              busy={steering}
               disabled={locked || editedElsewhere || queue.steerRefused}
               onPress={() => {
                 if (!next) return;
@@ -207,7 +209,11 @@ function ChatQueueCard({
               }}
             >
               <View className="flex-row items-center gap-1 px-1">
-                <CornerDownRight color={foreground} size={18} style={MIRROR_IN_RTL} />
+                {steering ? (
+                  <Spinner size="sm" color={foreground} />
+                ) : (
+                  <CornerDownRight color={foreground} size={18} style={MIRROR_IN_RTL} />
+                )}
                 <Typography.Paragraph type="body-sm" weight="semibold">
                   {t(queue.steers ? "mobile.chat.queue.steer" : "mobile.chat.queue.sendNow")}
                 </Typography.Paragraph>
@@ -299,11 +305,13 @@ function usageLimitLabel(limit: { resetsAt: number | null }, { t, format }: Mobi
 
 function CardAction({
   accessibilityLabel,
+  busy = false,
   children,
   disabled,
   onPress,
 }: {
   accessibilityLabel: string;
+  busy?: boolean;
   children: ReactNode;
   disabled: boolean;
   onPress: () => void;
@@ -312,7 +320,7 @@ function CardAction({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled }}
+      accessibilityState={{ busy, disabled }}
       disabled={disabled}
       className="h-11 min-w-11 items-center justify-center px-1"
       style={({ pressed }) => ({ opacity: disabled ? 0.45 : pressed ? 0.55 : 1 })}

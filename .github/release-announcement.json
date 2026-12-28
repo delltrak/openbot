@@ -1,10 +1,10 @@
 {
-  "version": "0.96.8",
+  "version": "0.96.9",
   "highlights": [
-    "Update your joined server to 0.96.8 to use the server fixes.",
-    "OpenBot no longer stops when an agent closes a browser tab that crashed.",
-    "A Gemini agent moves to its backup model when a usage limit comes after a background command.",
-    "\"Delete history\" also deletes the copy of the chat that OpenCode, Claude Code or Pi keeps.",
-    "Long agent replies use less CPU while they arrive."
+    "Update your joined server to 0.96.9 to use the server fixes.",
+    "Agents with Computer Use can take screenshots again on Macs where 0.96.8 refused them.",
+    "The app connects to a joined server again by itself when the connection breaks during sign-in.",
+    "An agent can finish a request that needs several workflow runs.",
+    "OpenBot starts faster and stays smoother while agents write long replies."
   ]
 }

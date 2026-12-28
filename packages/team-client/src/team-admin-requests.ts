@@ -607,9 +607,11 @@ import {
   saveOnceEventRoutine,
 } from "./routines-once";
 import {
+  listRoutineFailureHolds,
   listRoutinePauseReasons,
   type TeamApiRequest,
   withRoutineEndTimes,
+  withRoutineFailureHolds,
   withRoutinePauseReasons,
   withRoutineRunPlaces,
 } from "./team-api-requests";
@@ -810,8 +812,9 @@ export function listEventRoutines(
   once = false,
   pauseReasons = false,
   endTimes = false,
+  failureHolds = false,
 ): Effect.Effect<EventRoutine[], TeamAdminRequestError> {
-  const routines = listReleasedEventRoutines(request, input, recovery, runPlaces, pauseReasons, endTimes);
+  const routines = listReleasedEventRoutines(request, input, recovery, runPlaces, pauseReasons, endTimes, failureHolds);
   if (!once) return routines;
   const onceRoutines = adminCall(() => listOnceEventRoutines(onceSend(request), input.owner));
   return Effect.all([routines, onceRoutines], { concurrency: "unbounded" }).pipe(
@@ -826,11 +829,12 @@ function listReleasedEventRoutines(
   runPlaces: boolean,
   pauseReasons: boolean,
   endTimes: boolean,
+  failureHolds: boolean,
 ): Effect.Effect<EventRoutine[], TeamAdminRequestError> {
   const path = recovery ? ROUTINE_RECOVERY_ROUTES.listRoutines : EVENTS_ROUTES.listRoutines;
   const routines = adminCall(() => request("POST", path, decodeEventRoutines, eventBody(input)));
   const { owner } = input;
-  if (owner.kind !== "agent" || (!runPlaces && !pauseReasons && !endTimes)) return routines;
+  if (owner.kind !== "agent" || (!runPlaces && !pauseReasons && !endTimes && !failureHolds)) return routines;
   const places = runPlaces
     ? adminCall(() => request("POST", ROUTINE_RUN_PLACE_ROUTES.list, decodeRoutineRunPlaces, { agentId: owner.id }))
     : Effect.succeed([]);
@@ -840,9 +844,13 @@ function listReleasedEventRoutines(
         request("POST", ROUTINE_END_TIMES_ROUTES.list, decodeRoutineEndTimes, { agentId: owner.id }),
       ).pipe(Effect.orElseSucceed(() => []))
     : Effect.succeed([]);
-  return Effect.all([routines, places, reasons, ends], { concurrency: "unbounded" }).pipe(
-    Effect.map(([list, entries, paused, ended]) =>
-      withRoutineEndTimes(withRoutinePauseReasons(withRoutineRunPlaces(list, entries), paused), ended),
+  const holds = failureHolds ? adminCall(() => listRoutineFailureHolds(request, owner.id)) : Effect.succeed([]);
+  return Effect.all([routines, places, reasons, ends, holds], { concurrency: "unbounded" }).pipe(
+    Effect.map(([list, entries, paused, ended, held]) =>
+      withRoutineFailureHolds(
+        withRoutineEndTimes(withRoutinePauseReasons(withRoutineRunPlaces(list, entries), paused), ended),
+        held,
+      ),
     ),
   );
 }

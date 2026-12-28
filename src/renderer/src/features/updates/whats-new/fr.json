@@ -1,5 +1,32 @@
 [
   {
+    "version": "0.96.9",
+    "date": "2026-12-27",
+    "notices": [
+      "Mettez à jour le serveur que vous avez rejoint en version 0.96.9 pour utiliser les corrections du serveur."
+    ],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "OpenBot démarre plus vite et reste plus fluide pendant que les agents écrivent. Il utilise aussi moins de CPU dans les longues discussions et les canaux.",
+          "Un agent peut terminer une demande qui nécessite plusieurs exécutions de workflow. Avant, il s’arrêtait après la première exécution et attendait un nouveau message."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Les agents qui utilisent Computer Use peuvent à nouveau prendre des captures d’écran. Sur certains Mac, la version 0.96.8 refusait chaque capture d’écran.",
+          "L’application se reconnecte seule à un serveur que vous avez rejoint quand la connexion se coupe pendant l’authentification. Avant, vous deviez cliquer sur « Réessayer ».",
+          "Une réponse très longue ne bloque plus la fenêtre.",
+          "Un fichier de discussion reste disponible après que vous l’avez modifié dans une autre application, comme Excel. Si un fichier affiche déjà « Ce fichier n’est plus disponible », joignez-le à nouveau.",
+          "Une routine affiche « Échouée » avec la raison lorsque son agent n’a pas pu faire la tâche. Avant, elle pouvait afficher « Réussie ».",
+          "Les messages Telegram ne disparaissent plus après un démarrage d’OpenBot lorsque Discord ou un déclencheur GitHub est aussi connecté."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.8",
     "date": "2026-12-27",
     "notices": [

@@ -9,7 +9,9 @@ import {
   type AgentBackupModels,
   DEFAULT_PROVIDER_ACCOUNT_ID,
   defaultProviderModel,
+  SIGN_IN_FAILURE_ITEM_TYPE_PREFIX,
   TURN_FAILURE_NOTICE_ITEM_TYPE,
+  type TurnRetryOffer,
 } from "@openbot/contracts/ipc";
 import { TEAM_PROTOCOL_VERSION_HEADER } from "@openbot/contracts/team-protocol";
 import { CLAUDE_API_KEY_ACCOUNT_ID } from "@openbot/contracts/team-protocol/claude-api-key-v1";
@@ -51,6 +53,7 @@ stubElectron("claude-ended-sign-in-electron-boundary", "0.0.0-e2e");
 const { AgentService } = await import("../src/backend/agent-service");
 const { AgentStore } = await import("../src/backend/agent-store");
 const { ProviderAccountStore } = await import("../src/backend/agent/provider-account-store");
+const { listModelsPayload } = await import("../src/backend/agent/model-tools");
 const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
@@ -70,7 +73,8 @@ const { join } = require("node:path");
 const { randomUUID } = require("node:crypto");
 const args = process.argv.slice(2);
 const NL = String.fromCharCode(10);
-if (args.includes("--version")) { process.stdout.write("2.1.354 (Claude Code)" + NL); process.exit(0); }
+const VERSION = "2.1.354";
+if (args.includes("--version")) { process.stdout.write(VERSION + " (Claude Code)" + NL); process.exit(0); }
 const folder = process.env.CLAUDE_CONFIG_DIR;
 const key = process.env.ANTHROPIC_API_KEY;
 const settingsPath = join(folder, ".claude.json");
@@ -107,6 +111,7 @@ if (command === "auth status --json") {
   process.exit(0);
 }
 fs.appendFileSync(${JSON.stringify(sessionLog)}, "session" + NL);
+if (folder !== ${JSON.stringify(claudeHome)} && readJson(${JSON.stringify(servedFile)}).addedFails === VERSION) process.exit(1);
 const write = (message) => process.stdout.write(JSON.stringify(message) + NL);
 const option = (name) => { const index = args.indexOf(name); return index < 0 ? null : args[index + 1]; };
 const sessionId = option("--resume") ?? option("--session-id") ?? randomUUID();
@@ -126,7 +131,7 @@ process.stdin.on("data", (chunk) => {
     const message = JSON.parse(line);
     if (message.type === "control_request") {
       if (message.request?.subtype === "set_model") model = message.request.model ?? model;
-      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { models, commands: [], agents: [], ...served().answer } } });
+      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { models, commands: [], agents: [], ...served().answer, ...served().answers?.[VERSION]?.[folder === ${JSON.stringify(claudeHome)} ? "own" : "added"] } } });
     } else if (message.type === "user") {
       fs.appendFileSync(${JSON.stringify(startLog)}, JSON.stringify({ text: JSON.stringify(message.message), key: key === undefined ? "absent" : key === ${JSON.stringify(KEY)} ? "saved" : "other", model, process: process.pid }) + NL);
       const answer = () => {
@@ -284,7 +289,12 @@ async function callKeyRoute(
   }
 }
 
-async function openService(name: string, startKey: string | null, startVariables: Record<string, string> = {}) {
+async function openService(
+  name: string,
+  startKey: string | null,
+  startVariables: Record<string, string> = {},
+  providerIdleRelease?: { afterMs: number; checkMs: number },
+) {
   const userData = join(root, name);
   let key = startKey;
   let variables = startVariables;
@@ -309,19 +319,41 @@ async function openService(name: string, startKey: string | null, startVariables
     },
     preferredProvider: "claude",
     offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "claude"),
+    ...(providerIdleRelease ? { providerIdleRelease } : {}),
   });
+  const retryOffers: TurnRetryOffer[] = [];
+  agents.on("event", (event) => {
+    if (event.type === "error" && event.retry) retryOffers.push(event.retry);
+  });
+  const signInWaits: string[] = [];
+  agents.signInWaits.on("signInWait", () => signInWaits.push("wait"));
+  agents.signInWaits.on("signInSettled", () => signInWaits.push("settled"));
   const claude = () => agents.getStatus().providers?.find((row) => row.id === "claude");
   const account = (id: string) => claude()?.accounts?.find((row) => row.id === id);
+  const lastFailure = async (agentId: string) =>
+    (await runCauseEffect(agents.readConversation(agentId))).messages.findLast(
+      ({ itemType }) =>
+        itemType === TURN_FAILURE_NOTICE_ITEM_TYPE || itemType?.startsWith(SIGN_IN_FAILURE_ITEM_TYPE_PREFIX),
+    )?.text ?? null;
   const send = async (agentId: string, text: string) => {
+    const triesBefore = turnsWith("").length;
     const receipt = await runCauseEffect(agents.sendMessage({ agentId, text }));
-    const deliveryId = receipt.deliveries[0]?.id;
+    const deliveryId = receipt.deliveries.at(-1)?.id;
     assert.ok(deliveryId, `No delivery for "${text}".`);
-    const delivery = await waitFor(`"${text}" to end`, () => {
-      const current = mailbox.getDelivery(deliveryId)?.delivery;
-      return current && (current.status === "completed" || current.status === "failed") ? current : null;
+    const ended = await waitFor(`"${text}" to end`, () => {
+      const delivery = mailbox.getDelivery(deliveryId)?.delivery;
+      if (delivery?.status === "completed" || delivery?.status === "failed")
+        return { status: delivery.status, error: delivery.error ?? null };
+      const waits =
+        delivery?.status === "queued" &&
+        agents.listQueue(agentId).hold?.reason === "sign-in" &&
+        turnsWith("").length > triesBefore;
+      return waits ? { status: "waiting" as const, error: null } : null;
     });
-    return { status: delivery.status, error: delivery.error ?? null, turns: turnsWith(text) };
+    const error = ended.status === "waiting" ? await lastFailure(agentId) : ended.error;
+    return { deliveryId, status: ended.status, error, turns: turnsWith(text) };
   };
+  const statusOf = (deliveryId: string) => mailbox.getDelivery(deliveryId)?.delivery.status;
   const lastNotice = async (agentId: string) =>
     (await runCauseEffect(agents.readConversation(agentId))).messages.findLast(
       (message) => message.itemType === TURN_FAILURE_NOTICE_ITEM_TYPE,
@@ -353,6 +385,9 @@ async function openService(name: string, startKey: string | null, startVariables
     claude,
     account,
     send,
+    statusOf,
+    retryOffers,
+    signInWaits,
     lastNotice,
     create,
     addPlanAccount: async () => {
@@ -384,9 +419,11 @@ async function openService(name: string, startKey: string | null, startVariables
         writeFileSync(heldTurnEnd, "");
         const delivery = await waitFor(`"${text}" to end`, () => {
           const current = mailbox.getDelivery(deliveryId)?.delivery;
-          return current && (current.status === "completed" || current.status === "failed") ? current : null;
+          if (current?.status === "completed" || current?.status === "failed") return { status: current.status };
+          const waits = current?.status === "queued" && agents.listQueue(agentId).hold?.reason === "sign-in";
+          return waits ? { status: "waiting" as const } : null;
         });
-        return { status: delivery.status, turns: turnsWith(text) };
+        return { deliveryId, status: delivery.status, turns: turnsWith(text) };
       };
     },
     saveKey: (value: string) =>
@@ -779,9 +816,14 @@ async function refusedPlan() {
     writeFileSync(refusalFile, TOKEN_REFUSED);
     const refused = await service.send(agent, "REFUSED-PLAN");
     pass(
-      "A refused plan sign-in marks the default account and gives the reason",
-      refused.status === "failed" && showsRefusal(service, EXPIRED),
+      "A refused plan sign-in marks the default account, gives the reason and keeps the message",
+      refused.status === "waiting" && refused.error === EXPIRED && showsRefusal(service, EXPIRED),
       { refused, row: ownRow(service) },
+    );
+    pass(
+      "The error of a message that waits for the sign-in offers no retry",
+      service.retryOffers.length === 0,
+      service.retryOffers,
     );
     await restart(service);
     pass(
@@ -790,7 +832,28 @@ async function refusedPlan() {
       ownRow(service),
     );
     const again = await service.send(agent, "REFUSED-AGAIN");
-    pass("The agent still tries the next message", again.turns.length > 0 && again.error === EXPIRED, again);
+    const tries = turnsWith("REFUSED-PLAN").length;
+    pass(
+      "A new message tries the sign-in again, and both messages wait",
+      tries === refused.turns.length + 1 && again.status === "waiting" && again.error === EXPIRED,
+      { again, tries },
+    );
+    for (const { deliveryId } of [refused, again])
+      await runCauseEffect(service.agents.cancelQueuedMessage(agent, deliveryId));
+    pass(
+      "The user can cancel the messages that wait for the sign-in",
+      service.agents.listQueue(agent).hold === undefined &&
+        [refused, again].every(({ deliveryId }) => service.statusOf(deliveryId) !== "queued"),
+      {
+        queue: service.agents.listQueue(agent),
+        statuses: [refused, again].map((row) => service.statusOf(row.deliveryId)),
+      },
+    );
+    pass(
+      "The wait for the sign-in ends when no message waits for it",
+      service.signInWaits.at(-1) === "settled",
+      service.signInWaits,
+    );
 
     const local = await service.send(agent, "LOCAL-COMMAND");
     pass(
@@ -807,8 +870,16 @@ async function refusedPlan() {
     );
 
     writeFileSync(refusalFile, TOKEN_REFUSED);
-    await service.send(agent, "REFUSED-LOGIN");
+    const waitsBefore = service.signInWaits.length;
+    const beforeLogin = await service.send(agent, "REFUSED-LOGIN");
     assert.ok(showsRefusal(service, EXPIRED));
+    await restart(service);
+    pass(
+      "A refused sign-in keeps its wait open, also after a restart of Claude Code",
+      service.signInWaits.slice(waitsBefore).join() === "wait",
+      service.signInWaits.slice(waitsBefore),
+    );
+    await rm(refusalFile);
     await runCauseEffect(service.agents.connectProvider("claude", async () => {}));
     await waitFor("the new sign-in to end the mark", () => ownRow(service).state === "connected");
     pass(
@@ -816,8 +887,23 @@ async function refusedPlan() {
       readFileSync(join(claudeHome, ".credentials.json"), "utf8").includes("rt-login"),
       ownRow(service),
     );
+    pass(
+      "The new sign-in settles the wait one time",
+      service.signInWaits.slice(waitsBefore).join() === "wait,settled",
+      service.signInWaits.slice(waitsBefore),
+    );
+    await waitFor(
+      "the message to continue after the sign-in",
+      () => service.statusOf(beforeLogin.deliveryId) === "completed",
+    );
+    pass(
+      "After the sign-in, the message that waited runs one time",
+      beforeLogin.status === "waiting" && turnsWith("REFUSED-LOGIN").length === beforeLogin.turns.length + 1,
+      { beforeLogin, turns: turnsWith("REFUSED-LOGIN") },
+    );
 
-    await service.send(agent, "REFUSED-LOGOUT");
+    writeFileSync(refusalFile, TOKEN_REFUSED);
+    const beforeLogout = await service.send(agent, "REFUSED-LOGOUT");
     assert.ok(showsRefusal(service, EXPIRED));
     writeSignIn("");
     await runCauseEffect(service.agents.restartProvider("claude"));
@@ -843,15 +929,21 @@ async function refusedPlan() {
         silentLogin?.message === "OpenBot could not connect Claude. Try again.",
       { refusedLogin, silentLogin },
     );
+    await rm(refusalFile);
     writeSignIn("rt-new");
     await runCauseEffect(service.agents.restartProvider("claude")).catch(() => {});
     await waitFor("Claude to be available after a new sign-in", () => service.claude()?.state === "available");
+    await waitFor(
+      "the message from before the sign-out to complete",
+      () => service.statusOf(beforeLogout.deliveryId) === "completed",
+    );
     pass(
       "After a sign-out and a new sign-in, the default account has no old mark",
       ownRow(service).state === "connected",
       ownRow(service),
     );
 
+    writeFileSync(refusalFile, TOKEN_REFUSED);
     await service.send(agent, "REFUSED-KEY");
     assert.ok(showsRefusal(service, EXPIRED));
     const starts = service.starts();
@@ -1095,8 +1187,8 @@ interface ServedAccount {
 const FIRST_PARTY_ACCOUNT: ServedAccount = { apiProvider: "firstParty" };
 const PRO_ACCOUNT: ServedAccount = { ...FIRST_PARTY_ACCOUNT, subscriptionType: "Claude Pro" };
 
-function serve(account: ServedAccount, ids: readonly string[], refused?: string) {
-  const models = ids.map((id) => ({
+const servedModels = (ids: readonly string[]) =>
+  ids.map((id) => ({
     value: id,
     resolvedModel: id,
     displayName: id,
@@ -1104,7 +1196,9 @@ function serve(account: ServedAccount, ids: readonly string[], refused?: string)
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high"],
   }));
-  writeFileSync(servedFile, JSON.stringify({ answer: { models, account }, refused }));
+
+function serve(account: ServedAccount, ids: readonly string[], refused?: string) {
+  writeFileSync(servedFile, JSON.stringify({ answer: { models: servedModels(ids), account }, refused }));
 }
 
 const claudeModels = (service: Service) =>
@@ -1209,6 +1303,129 @@ async function plansWithTheirOwnList() {
       await rm(settingsFile, { force: true });
       await rm(servedFile, { force: true });
     }
+  }
+}
+
+type AccountLists = { own: readonly string[]; added: readonly string[] };
+
+function serveAccounts(versions: Record<string, AccountLists>, addedFails?: string) {
+  const account = { ...FIRST_PARTY_ACCOUNT, subscriptionType: "Claude Max" };
+  const answers = Object.fromEntries(
+    Object.entries(versions).map(([version, { own, added }]) => [
+      version,
+      { own: { models: servedModels(own), account }, added: { models: servedModels(added), account } },
+    ]),
+  );
+  writeFileSync(servedFile, JSON.stringify({ answers, addedFails }));
+}
+
+function listedAccounts(service: Service, query?: string) {
+  const { agents } = service;
+  const providers = agents.getStatus().providers ?? [];
+  return listModelsPayload(
+    agents.listModels(),
+    "claude",
+    (provider) => providers.find((row) => row.id === provider)?.accounts,
+    providers,
+    { provider: "claude", query },
+  ).providers[0];
+}
+
+async function addedAccountModels() {
+  const version = "2.1.354";
+  const newVersion = "2.1.355";
+  const newestVersion = "2.1.356";
+  const older = [OLDER_OPUS, OLDER_SONNET, HAIKU];
+  const newer = [OPUS, SONNET, HAIKU];
+  const oldLists = { own: older, added: older };
+  writeSignIn("rt-lists");
+  serveAccounts({ [version]: oldLists });
+  const service = await openService("added-lists", null, {}, { afterMs: Number.MAX_SAFE_INTEGER, checkMs: 100 });
+  const realNow = Date.now;
+  let skewMs = 0;
+  try {
+    Date.now = () => realNow() + skewMs;
+    const added = await service.addPlanAccount();
+    await runCauseEffect(service.agents.initialize());
+    await waitFor("the added account to list its models", () => service.account(added)?.models !== undefined);
+    const agentId = await service.create("Added", "ADDED-FIRST", OLDER_OPUS);
+    const choose = (model: string) =>
+      runCauseEffect(service.agents.updateAgent({ agentId, providerAccountId: added, provider: "claude", model }));
+    await choose(OLDER_OPUS);
+    await service.send(agentId, "ADDED-OLD-VERSION");
+    const update = async (to: string) => {
+      const updated = join(root, `claude-${to}`);
+      await writeFile(updated, FAKE_CLAUDE.replace(`VERSION = "${version}"`, `VERSION = "${to}"`));
+      await chmod(updated, 0o755);
+      await runCauseEffect(
+        service.agents.updateProviderCli(
+          "claude",
+          () => Effect.succeed(updated),
+          new AbortController().signal,
+          () => {},
+        ),
+      );
+    };
+    const rowOf = (query?: string) => listedAccounts(service, query)?.accounts?.find(({ id }) => id === added);
+    const extraOpus = () => (rowOf("opus")?.models ?? []).map(({ id }) => id).join();
+    const rowBecomes = async (label: string, opus: string) => {
+      await waitFor(
+        label,
+        () =>
+          service.account(added)?.state === "connected" && extraOpus() === opus && claudeModels(service).includes(OPUS),
+        5_000,
+      ).catch(() => {});
+      pass(label, extraOpus() === opus && claudeModels(service).includes(OPUS), listedAccounts(service, "opus"));
+    };
+
+    serveAccounts({ [version]: oldLists, [newVersion]: { own: newer, added: newer } });
+    await restart(service);
+    pass(
+      "A restart on the same version less than 5 minutes after the check does not check the added account again",
+      service.account(added)?.state === "connected",
+      service.account(added)?.state,
+    );
+    delete process.env.OPENBOT_CLAUDE_PATH;
+    await update(newVersion);
+    pass("Claude runs on the new version", service.claude()?.version === newVersion, service.claude()?.version);
+    await rowBecomes("After an update less than 5 minutes after the check, the added account has the new models", "");
+    pass(
+      "list_models says that an account row leaves out the provider's own models",
+      listedAccounts(service)?.accountsNote !== undefined && rowOf()?.modelsNotRead === undefined,
+      listedAccounts(service),
+    );
+
+    await choose(OPUS);
+    await service.send(agentId, "ADDED-NEW-VERSION");
+    const reread = async (addedIds: readonly string[]) => {
+      serveAccounts({ [newVersion]: { own: newer, added: addedIds } });
+      const starts = service.starts();
+      skewMs += 11 * 60_000;
+      await waitFor("the timed read of both accounts", () => service.starts() >= starts + 2, 5_000).catch(() => {});
+    };
+    await reread([...newer, OLDER_OPUS]);
+    await rowBecomes("The timed read adds a model that only the added account has", OLDER_OPUS);
+    await reread([]);
+    await rowBecomes("An empty timed read keeps the last models of the added account", OLDER_OPUS);
+    await reread(newer);
+    await rowBecomes("The timed read removes a model that the added account lost", "");
+    await reread(older);
+    await rowBecomes("The timed read shows an account that has only older models", OLDER_OPUS);
+    const { model } = service.store.get(agentId) ?? {};
+    pass("A timed read without the model of an agent does not move the agent", model === OPUS, model);
+
+    const newestLists = { [newestVersion]: { own: newer, added: newer } };
+    serveAccounts(newestLists, newestVersion);
+    await update(newestVersion);
+    await rowBecomes("An update whose check gets no list keeps the last models of the added account", OLDER_OPUS);
+    serveAccounts(newestLists);
+    await restart(service);
+    await rowBecomes("The next start checks the added account again after a check with no list", "");
+  } finally {
+    Date.now = realNow;
+    process.env.OPENBOT_CLAUDE_PATH = executable;
+    await service.close();
+    await rm(servedFile, { force: true });
   }
 }
 
@@ -1325,15 +1542,22 @@ async function keyInUseChangesDuringTurns() {
 
     endHeld = await service.startHeldTurn(idle, "HELD-NEW-REFUSED");
     writeFileSync(refusalFile, KEY_REFUSED);
-    await endHeld();
+    const newRefused = await endHeld();
     pass(
-      "A refusal of the new key marks the account",
-      showsRefusal(service, sourceText("error.provider.accountKeySignedOut", { provider: "Claude" })),
+      "A refusal of the new key marks the account and keeps the message",
+      newRefused.status === "waiting" &&
+        showsRefusal(service, sourceText("error.provider.accountKeySignedOut", { provider: "Claude" })),
       ownRow(service),
     );
     await rm(refusalFile, { force: true });
     await service.keyRoute(apiKeySet, { provider: "claude", key: NEW_KEY });
     await waitFor("Claude to be available again", () => service.claude()?.state === "available");
+    await waitFor("the message to run on the new key", () => service.statusOf(newRefused.deliveryId) === "completed");
+    pass(
+      "The message that waited runs one time on the key that the user saved",
+      keysOf(turnsWith("HELD-NEW-REFUSED")) === "saved,other",
+      turnsWith("HELD-NEW-REFUSED").map(({ key }) => key),
+    );
 
     endHeld = await service.startHeldTurn(busy, "HELD-REMOVE");
     const cleared = await service.keyRoute(apiKeyClear, { provider: "claude" });
@@ -1585,6 +1809,7 @@ try {
   await otherRefusals();
   await opusOnProPlan();
   await plansWithTheirOwnList();
+  await addedAccountModels();
   report.passed = true;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

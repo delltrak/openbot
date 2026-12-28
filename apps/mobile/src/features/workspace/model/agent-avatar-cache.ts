@@ -14,7 +14,7 @@ function invalidatePictures() {
 }
 
 AppState.addEventListener("change", (status) => {
-  if (status === "active") invalidatePictures();
+  if (status === "active") index.clear();
 });
 
 function safeName(raw: string) {

@@ -188,6 +188,8 @@ export const messages = {
     "Outro programa ainda usa a pasta deste agente, por exemplo um programa que o agente iniciou. Feche esse programa ou reinicie o computador em que este agente roda e exclua o agente novamente.",
   "error.agent.deleteFolderNoPermission":
     "O OpenBot não tem permissão para remover alguns arquivos da pasta deste agente. Peça ao administrador do computador em que este agente roda para removê-los e exclua o agente novamente.",
+  "error.agent.deleteFolderPartlyRefused":
+    "O OpenBot não tem permissão para remover alguns arquivos da pasta deste agente. O agente não foi excluído, mas alguns dos seus arquivos talvez já tenham sido removidos. Peça ao administrador do computador em que este agente roda para remover o restante e exclua o agente novamente.",
   "error.agent.deletedFolderHeld":
     "Outro programa ainda usa a pasta de um agente excluído. Feche esse programa e o OpenBot removerá a pasta automaticamente.",
   "error.agent.deletedFolderRefused":
@@ -251,6 +253,8 @@ export const messages = {
   "error.agent.automationPayloadTooLong": "O payload tem mais de {limit} caracteres.",
   "error.agent.automationRateLimited":
     "Scripts locais executaram as rotinas deste agente {limit} vezes na última hora. Tente de novo mais tarde.",
+  "error.agent.workspaceOnlyNeedsMac":
+    "Com este provedor, “Apenas o espaço de trabalho” só está disponível no macOS. Escolha “Perguntar antes” ou “Acesso total” nas configurações do agente.",
   "error.agent.workspaceOnlyMacOnly":
     "Somente o espaço de trabalho só está disponível para este provedor no macOS. Escolha Acesso completo nas configurações do agente.",
   "error.agent.lowMemory":
@@ -312,6 +316,8 @@ export const messages = {
   "error.agent.terminalNoAgent": "A pasta deste agente não está neste computador.",
   "error.agent.terminalFailed": "Não foi possível iniciar o terminal.",
   "error.agent.retryUnavailable": "Não é possível repetir este turno agora.",
+  "error.agent.retryAfterWork": "O agente já fez parte do trabalho neste turno. Pare-o e envie a mensagem novamente.",
+  "error.agent.retryWorksAgain": "O agente voltou a trabalhar. A mensagem não foi enviada novamente.",
   "error.agent.retryModelUnavailable": "Este modelo não está disponível para este agente agora.",
   "error.agent.memorySourceAccount": "Primeiro entre no app de memória para este agente.",
 } as const satisfies PartialTranslation<typeof source>;

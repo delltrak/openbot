@@ -8,8 +8,7 @@ import {
   applyOpenBotMigrations,
   assertQuickCheck,
   assertQuickCheckResult,
-  hasExistingSchema,
-  openBotDatabaseNeedsMigration,
+  inspectOpenBotSchema,
 } from "../openbot-database-schema";
 import { storedIO, storedSync } from "../stored-state-effects";
 import { databaseRow, databaseRows, errorCode, requiredNumberColumn, requiredStringColumn } from "./database-rows";
@@ -71,14 +70,17 @@ export class DatabaseCore {
           db.exec(`PRAGMA wal_autocheckpoint = ${MAIN_THREAD_CHECKPOINT_PAGES}`);
           registerTextFunctions(db);
         });
-        const hadSchema = yield* storedSync(() => hasExistingSchema(db));
-        const needsMigration = yield* storedSync(() => openBotDatabaseNeedsMigration(db));
-        if (!closedCleanly && !needsMigration) yield* this.#assertIntact(db);
+        const inspection = yield* storedSync(() => inspectOpenBotSchema(db));
+        if (!closedCleanly && !inspection.needsMigration) yield* this.#assertIntact(db);
         const checkAfterMigration = yield* storedSync(() => {
           this.#db = db;
-          return applyOpenBotMigrations(db, { closedCleanly: closedCleanly || !needsMigration });
+          return applyOpenBotMigrations(db, {
+            closedCleanly: closedCleanly || !inspection.needsMigration,
+            inspection,
+          });
         });
-        if (checkAfterMigration) yield* hadSchema ? this.#assertIntact(db) : storedSync(() => assertQuickCheck(db));
+        if (checkAfterMigration)
+          yield* inspection.hasSchema ? this.#assertIntact(db) : storedSync(() => assertQuickCheck(db));
         yield* storedIO(() => chmod(this.path, 0o600));
         yield* storedSync(() => this.#checkpointOffMainThread(db));
       }),

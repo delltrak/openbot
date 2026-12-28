@@ -13,7 +13,6 @@ export const messages = {
   "mobile.app.route.about": "Over",
   "mobile.app.route.support": "Ondersteuning",
   "mobile.app.route.supportLog": "Ondersteuningslog",
-  "mobile.app.route.hiddenChats": "Verborgen chats",
   "mobile.app.route.share": "Delen",
   "mobile.app.route.deletedChannels": "Verwijderde kanalen",
   "mobile.app.route.cropPhoto": "Verplaats en schaal",

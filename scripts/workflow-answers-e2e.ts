@@ -745,6 +745,65 @@ try {
   complete(untypedHandoff?.deliveryId ?? "", "Done.");
   await runUntil(workflows, untypedStarted.runId, ended);
 
+  const manualText = await tool("edit_workflow", {
+    title: "Manual text",
+    ops: [
+      { op: "add", ref: "start", kind: "trigger", fields: { trigger: "manual" } },
+      { op: "add", ref: "work", kind: "agent", from: "start", fields: { agentId: AGENT, task: "Summarize {{text}}" } },
+      { op: "add", ref: "tell", kind: "output", from: "start", fields: { target: "notify", message: "Got {{text}}" } },
+      { op: "add", ref: "later", kind: "agent", from: "work", fields: { agentId: AGENT, task: "Check {{total}}" } },
+    ],
+  });
+  const manualNotes = lastJsonObject(manualText.text)?.notes;
+  assert.ok(Array.isArray(manualNotes));
+  const noteOf = (ref: string) => manualNotes.find((note) => String(note).startsWith(`Node ${ref}:`)) ?? "";
+  check(
+    "edit_workflow says that a manual trigger has no named fields and where the run input is",
+    manualText.ok &&
+      noteOf("work").includes("a manual trigger has no named fields") &&
+      noteOf("work").includes("as plain text below the task") &&
+      !noteOf("work").includes("add text to the answer") &&
+      noteOf("tell").includes("leave message empty"),
+    manualNotes,
+  );
+  check(
+    "edit_workflow still says to add the field to the answer when a step before it can give one",
+    noteOf("later").includes("add total to the answer of a step that connects before it"),
+    manualNotes,
+  );
+  const advised = lastJsonObject(
+    (
+      await tool("edit_workflow", {
+        title: "Manual text as advised",
+        ops: [
+          { op: "add", ref: "start", kind: "trigger", fields: { trigger: "manual" } },
+          { op: "add", ref: "ask", kind: "approval", from: "start", fields: { question: "Go on?" } },
+          { op: "add", ref: "work", kind: "agent", from: "start", fields: { agentId: AGENT, task: "Summarize it." } },
+          { op: "add", ref: "after", kind: "agent", from: "ask", fields: { agentId: AGENT, task: "Archive it." } },
+          { op: "add", ref: "tell", kind: "output", from: "start", fields: { target: "notify" } },
+        ],
+      })
+    ).text,
+  );
+  assert.ok(advised && typeof advised.workflowId === "string" && isDynamicRecord(advised.ids));
+  const askId = advised.ids.ask;
+  const advisedStarted = lastJsonObject(
+    (await tool("run_workflow", { workflowId: advised.workflowId, input: "Three users cannot sign in." })).text,
+  );
+  assert.ok(typeof askId === "string" && advisedStarted && typeof advisedStarted.runId === "string");
+  const advisedHandoff = (task: string) =>
+    report.handoffs.find((handoff) => handoff.text.includes(`${task}\n\n--- input ---\nThree users cannot sign in.`));
+  detail = await runUntil(workflows, advisedStarted.runId, (run) => stepOf(run, askId)?.status === "approval");
+  await runCauseEffect(workflows.decide({ stepId: stepOf(detail, askId)?.id ?? "", approved: true }));
+  await runUntil(workflows, advisedStarted.runId, () => advisedHandoff("Archive it.") !== undefined);
+  check(
+    "the run input of a manual run is where the notes say, with no placeholder",
+    advised.notes === undefined &&
+      advisedHandoff("Summarize it.") !== undefined &&
+      report.notices.includes("Three users cannot sign in."),
+    { advised, handoffs: report.handoffs.slice(-2), notices: report.notices.slice(-3) },
+  );
+
   modelReplies = [
     'Here: {"count":2.5,"score":"0x10","tags":"one","Count":3,"note":"x"}',
     '{"count":"12","score":"1.5e2","tags":["a","b \\"c\\""]}',

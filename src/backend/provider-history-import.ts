@@ -25,6 +25,7 @@ import {
   quietTeammateTurnDelivery,
   teammateRequest,
   teammateUpdate,
+  withdrawsFailureReport,
 } from "./agent/routine-quiet-runs";
 import {
   isClaudeReasoning,
@@ -513,6 +514,7 @@ function routineTurnAnswers(
     let failureReported = false;
     let failureQuestioned = false;
     let imageGenerated = false;
+    let quietCallStands = false;
     let needsNoUpdate = false;
     let reportsTask = false;
     let eligibleOnly = true;
@@ -570,9 +572,15 @@ function routineTurnAnswers(
         }
         answers.add(item);
         if (generatedMediaKind(item)) imageGenerated = true;
-        if (isNoUpdateToolCall(item)) noUpdateCalled = true;
+        if (isNoUpdateToolCall(item)) {
+          noUpdateCalled = true;
+          quietCallStands = !failureQuestioned;
+        }
         if (isCloseWaitCall(item)) waitClosed = true;
-        if (isAcceptedFailureReport(item)) failureQuestioned = true;
+        if (isAcceptedFailureReport(item)) {
+          failureQuestioned = !withdrawsFailureReport(item);
+          quietCallStands &&= !failureQuestioned;
+        }
       }
       const cursor = rows.at(-1)?.itemIndex;
       if (rows.length < query.limit || cursor === undefined || cursor <= query.afterIndex) break;
@@ -582,7 +590,7 @@ function routineTurnAnswers(
     const { reported, filler, signaled } = answers.summary(routineOnly, routineOnly && callTextEndsRun);
     if (waitClosed && showedAnswer(input, liveTurnId)) return turnAnswers("answered");
     if (failureReported || (reportsTask && (reported || filler))) return turnAnswers("answered");
-    if (noUpdateCalled && !failureQuestioned)
+    if (quietCallStands)
       return turnAnswers(imageGenerated ? "image" : requestsOnly && replied && filler ? "replied" : "quiet");
     if (requestsOnly)
       return turnAnswers(

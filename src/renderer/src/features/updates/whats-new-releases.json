@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.96.9",
+    "date": "2026-12-27",
+    "notices": ["Update your joined server to 0.96.9 to use the server fixes."],
+    "groups": [
+      {
+        "type": "changed",
+        "items": [
+          "OpenBot starts faster and stays smoother while agents write. It also uses less CPU in long chats and channels.",
+          "An agent can finish a request that needs several workflow runs. Before, it stopped after the first run and waited for a new message."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Agents with Computer Use can take screenshots again. On some Macs, version 0.96.8 refused each screenshot.",
+          "The app connects to a joined server again by itself when the connection breaks during sign-in. Before, you had to click Retry.",
+          "A very long reply no longer freezes the window.",
+          "A chat file stays available after you edit it in another app, such as Excel. If a file already shows \"This file is no longer available\", attach it again.",
+          "A routine shows \"Failed\" with the reason when its agent could not do the task. Before, it could show \"Succeeded\".",
+          "Telegram messages no longer go missing after a start of OpenBot when Discord or a GitHub trigger is connected too."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.8",
     "date": "2026-12-27",
     "notices": ["Update your joined server to 0.96.8 to use the server fixes."],

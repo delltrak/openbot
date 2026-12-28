@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { connect, type Socket } from "node:net";
 import {
   type EmailDesignPicture,
   type EmailDesignSignatureCard,
@@ -9,6 +10,7 @@ import {
 import type {
   EmailMessageRef,
   EmailSendInput,
+  EmailServer,
   EmailSignatureCard,
   EmailTemplatePicture,
   EmailTemplateStyle,
@@ -32,7 +34,7 @@ import {
 } from "./email-imap";
 import { person } from "./email-list";
 import type { EmailError } from "./email-operations";
-import { domainOf, isLoopbackHost } from "./email-presets";
+import { domainOf } from "./email-presets";
 import type { StoredPicture } from "./email-template-store";
 import { messageIds, parseHeaderBlock } from "./email-text";
 
@@ -63,6 +65,27 @@ export type ComposeInput = Pick<EmailSendInput, "from" | "to" | "cc" | "bcc" | "
   automatic?: EmailAutoSubmitted | null;
 };
 
+function connectWithSystemLookup(
+  { host, port }: EmailServer,
+  done: (error: Error | null, socketOptions?: { connection: Socket }) => void,
+): void {
+  const socket = connect({ host, port });
+  const deadline = setTimeout(
+    () => socket.destroy(Object.assign(new Error("Connection timeout"), { code: "ETIMEDOUT" })),
+    CONNECT_TIMEOUT_MS,
+  );
+  const fail = (error: Error) => {
+    clearTimeout(deadline);
+    done(error);
+  };
+  socket.once("error", fail);
+  socket.once("connect", () => {
+    clearTimeout(deadline);
+    socket.off("error", fail);
+    done(null, { connection: socket });
+  });
+}
+
 function smtpOptions(access: MailAccess): SMTPTransportOptions {
   const { smtp } = access.account;
   return {
@@ -80,7 +103,7 @@ function smtpOptions(access: MailAccess): SMTPTransportOptions {
     logger: false,
     debug: false,
     transactionLog: false,
-    allowInternalNetworkInterfaces: isLoopbackHost(smtp.host),
+    getSocket: (_options, done) => connectWithSystemLookup(smtp, done),
   };
 }
 

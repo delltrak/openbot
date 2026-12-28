@@ -86,6 +86,31 @@ words and redaction marks as `•••`. A reply that is only an HTML page or o
 shows the page title, else its headings, else its visible text, without styles and scripts
 (`replyPreview`); secrets are redacted after this step. The Live Activity shows the same lead, without this HTML step. Otherwise it is the fixed desktop text, such as "Finished working.".
 
+A question, an approval, a browser takeover or a provider sign-in that still waits gets a reminder after
+15 minutes and one last reminder after 4 hours (`RequestReminders` in
+`packages/team-client/src/request-reminders.ts`). The first step covers a user who missed the
+notification, and the last step covers a user who was away for some hours. A request never gets more
+than two reminders. The reminder uses the text, preview, redaction, levels and mutes of the first
+notification, and replaces it. Requests of one server that are due within 10 minutes share one
+notification. A step also counts when nothing shows, because the app has focus or the agent is muted,
+so an old request does not notify when the mute ends. The clock check runs each minute. After a gap of
+more than 3 minutes (sleep) it waits 2 minutes, so an answer from another device can come first, and
+then sends one reminder for all missed steps. An answer, a cancelled turn or a new runtime snapshot
+without the request closes the reminder.
+
+- The desktop app shows reminders for this computer and for its joined servers
+  (`src/main/request-reminder-service.ts`). A host sends the reminder of its own requests to the
+  registered phones through `PushNotificationService`, with the same away rules and no change on the
+  wire. A Live Activity that shows the request does not replace a reminder.
+- Requests of this computer end with the process, so nothing is saved for them. For joined servers,
+  `openbot-request-reminders-v1.json` keeps the request key, the time and the number of sent steps, not
+  the text, so a restart sends no reminder again. Entries older than 7 days are dropped.
+- The web client runs the same class (`web-request-reminders.ts`) while a tab is open. It keeps the same
+  values in `localStorage` for each account, and one tab claims each step, so two tabs show one
+  reminder. Sign-out deletes them.
+- An app sign-in (MCP) has no event for its end, so it gets no reminder. A provider sign-in gets one on
+  the phone only, as its first notification does.
+
 Channels are an exception. The desktop and the web client notify an agent reply in a channel from
 the channel list (`channelReplyNotifications`), because the channel service consumes the
 `turn-completed` event of a channel thread. On a host with `channel-attention-v1`, each summary names
@@ -110,11 +135,35 @@ after a start has no list before it: the desktop then shows only the stops of it
 started, which covers its own restart. It shows none of a joined server, and the web client shows none.
 When the provider does not start again and no other provider runs, no recovery follows, so
 `onProviderNotBack` settles the channel work, as it does a person's message in the agent's own chat. The notification uses the level, rules and
-mutes of a channel reply. A task that fails with an error does not use this mark.
+mutes of a channel reply.
+
+A task that fails with an error notifies too, also when the agent wrote nothing (#39644). The host stores
+`failure` with the task revision and the time when a turn ends with an error, a delivery cannot start
+or an assignment cannot be queued. Resume, Reassign and Cancel raise the revision and end the mark. A
+failed answer to another agent's reply (`isReplyTask`) gets no mark, because its parent task takes the work back.
+A start failure for which `DrainScheduler` sends the agent error `delivery_start_failed` gets no mark
+(`startErrorShown`): that error already notifies each client, released ones too, and opens the agent's chat.
+Each channel and side thread summary gives the newest marked failure of each agent as `failedWork`,
+apart from `stoppedWork`, which keeps its released meaning. The field goes to a peer with
+`channel-stopped-work-v1`; a released client drops a field that it does not know. It has no capability
+of its own, because the protocol 10 list is at its limit (`capability-limits.ts`).
+`newChannelStops` reads both, with the text `notification.failed` for a failure. A cut answer of the
+same failure does not notify again (`failureCovers`). No list shows a mark for it: the card of the task
+in the open channel does.
+
+The phone gets this one from the host: `ChannelService` reports each marked failure (`workFailed`),
+`AgentService` emits `channelWorkFailed`, and `PushNotificationService` sends a push of the kind
+`failed` with the `channel` rule, the level, the mutes and the away rule. It goes only to a phone
+with `channel-attention-v1`, and it carries the ID of the thread of that channel, so a tap opens the channel. A
+failure that an open app held goes out only when the task still shows it (`HostService.failedChannelWork`).
+A stop with an `unexpectedStop` mark takes the same path with `stopped` and the text `notification.workStopped`
+(#40360). After a restart, the host can settle the channel work before the push service listens. `AgentService` then
+keeps the newest 20 stops, and the push service takes them when it starts (`takeUnheardChannelStops`). A stop that a
+person already continued, reassigned or cancelled sends nothing.
 
 The title of a prompt, an approval or
 a takeover on a channel thread names the agent and the channel (`notification.channelTitle`), and a
-click opens the channel. The phone gets no channel reply notification. For a phone that sends
+click opens the channel. The phone gets no notification of a channel reply. For a phone that sends
 `channel-attention-v1`, the host names the channel in the title of a prompt, an approval or a
 takeover on a channel thread (`PushNotificationService` reads `HostService.channelForThread`), and a
 tap opens the channel. An older phone gets the agent name as the title, as before.
@@ -421,6 +470,10 @@ with the kind (`message`), and the host checks it on the tasks as they are after
 kind, the message becomes a new task of each owner, or of the lead for stopped work. An addition, a new request, a
 question about the work and an unclear message are routed by area. For a routine run or a message from another agent, the
 prompt has none of this: no rule, no kinds and no extra task fields. Thus these do not stop or correct the work of a person.
+The prompt lists only active tasks (queued, running or waiting). Paused and failed tasks stay in the
+channel until a person continues or cancels them, so a list with them can fill the prompt (#43603). A typed "continue"
+finds stopped work before routing. When the prompt is over `ROUTING_PROMPT_CHARACTERS`, the oldest active tasks are left out
+first. The list keeps at least half of the limit when it needs it, and then the member descriptions get shorter.
 An existing task that routing selects keeps its instruction, and the new message is its follow-up.
 Each selected owner or existing task adds one channel message from the lead, so the selection is
 visible and the user can correct it. Deterministic selection adds no message, and a lead that selects
@@ -446,8 +499,12 @@ task continues only when no root task is stopped. When the message has a recipie
 own stopped (or else failed) task continues first. Older open work does not block it, and a member
 that still works stays as it is. A resumed task keeps its instruction; the dispatch and the packet
 add the new message as a follow-up line. A child task gets the follow-up only when the message
-replies to that task, because a new child task has the request of its parent. A request that needs routing in a channel with no lead stops with the reason
-`channelLeadRequired`. A save that sets a new lead queues these requests again, and the lead routes
+replies to that task, because a new child task has the request of its parent. In a channel with no lead, a request with
+no opening address goes to each member that it mentions anywhere in the text (a tag, a typed "@Name" or `@everyone`), except a member
+that the person cannot chat with (`#assignWithoutLead`). It adds no dispatch message. In a channel with a lead, the lead routes such a
+request, because a later mention can only talk about a member. A request in a channel with no lead that mentions nobody stops with the reason
+`channelLeadRequired`. **Continue** on a stopped request reads its mentions again,
+and a follow-up that mentions a member gives the stopped request to that member. A save that sets a new lead queues these requests again, and the lead routes
 them. A lead change does not move a task that already has an owner. The member packet names the lead
 (`leadAgentId`).
 
@@ -495,7 +552,7 @@ the sending agent as a member author with the id `agent:<agentId>`. The assignme
 from it starts with "Request from OpenBot teammate <name> (<agentId>)" (`assignmentText`), so the
 member does not read the agent's words as the user's. A follow-up under that line names its
 sender, such as "Follow-up from the user". Routing is the same as for a person's request: each named recipient and each opening @mention gets a root task, and with none the
-lead routes it. A channel without a lead refuses a request that names nobody
+lead routes it. A channel without a lead gives the request to each member that it mentions anywhere, and refuses a request that names nobody
 (`channelLeadRequired`). The command does not go through `parseChannelCommand`, so no client can
 post as an agent. The tool call id gives the operation id, so a retried call posts no second
 message. Inside a channel task, `send_to_channel` is refused; use `channel_assign` or
@@ -690,6 +747,16 @@ these fields. A peer with only `channel-task-waits-v1` gets no `resource` wait a
 wait without names, as before. The host leaves out the names of agents that the viewer cannot see.
 When the active assignments of a channel change, the other channels with a queued task that reserves
 a resource are read again, so the note stays current.
+
+A running task gets the wait `service-silent` when its model service sent nothing for the time after
+which the agent's own chat shows "No answer yet" (#43602): a third of the time limit of the turn, and
+at least 2 minutes (`turn-silence.ts`), so 10 minutes for a custom provider that runs in OpenCode. `service` is the name of the custom provider, or of the provider. An open
+tool, a question, a retry or subagent work is not silence. `SilentTurns` checks each 5 seconds and
+publishes the channel when the silence starts or ends. The turn does not go in `silentTurns` of the
+runtime snapshot, which is only for the agent's own chat. The desktop, the web client and the phone show
+the text above the composer. Only a peer with `channel-task-waits-v4` gets it: the codecs of v1 to v3
+refuse a wait of a task that is not queued. Only the client sends this name. The routing of a request by
+the lead is not a turn of a task, so its 2 minutes show no such text.
 
 `taskWaits` leaves out a task that waits because its owner, or the lead that must route it, is at a
 usage limit (#24399). Each client makes this note itself, from the agent usage limits that it already
@@ -907,6 +974,13 @@ refused erases nothing, and no thread can be made while the channel is deleted.
   generation slot of `ProfileClients`. A packet starts it also then, with the budget of its agent,
   and with that agent when the channel has no lead. A deleted channel stops the summary. It uses the member's
   reasoning effort only on the member's own model.
+- A failed background summary saves nothing, so the next one sends the same messages again. The channel
+  thus waits 1 minute after the first failure, 5 minutes after the second and 15 minutes after each later
+  one (`summaryPauseMs`, #43181). The pause is in memory, for each channel and each agent that
+  summarizes it: a channel with no lead uses the agent of the packet. It ends early when that agent or
+  its provider, account or model changes, when the saved summary changes, and at a restart. A summary
+  that is saved starts the count again; a check with nothing to summarize does not. Turns never wait
+  for it. The log line "A background channel summary failed." gives the chain of causes, with the provider's own error and secrets masked.
 - The log line "A channel packet was prepared." gives the size of each part (`packetParts`,
   `deltaParts`): assignment, memories, summary, referenced messages, transcript, and the count of
   kept and left-out messages. `otherCharacters` is the rest: the rules and the JSON facts. It never
@@ -929,11 +1003,18 @@ with no reason. Reassign waits for the old assignment to finish stopping. Cancel
 failed task: it sets every open task of the same root to `cancelled`, interrupts active work, and
 keeps the messages. A parent waits for each task that it delegated, so a cancel always ends the whole
 run, and a cancelled routine run records `cancelled`. The host refuses Cancel for a task that is not
-stopped or failed. The clients show Cancel without a confirmation, once for each run, and only on a
-host that advertises `channel-task-cancel-v1`; a host rejects `cancel` from a peer without it. Restart
-recovery checks accepted provider work before retrying. Unknown outcomes require attention.
-Command, assignment, and result IDs prevent duplicate dispatch and visible results; external side
-effects do not have an exactly-once guarantee.
+stopped or failed. A person's Stop and Cancel also end the running turn that an agent of the task
+branch started itself in that channel (`#stopSelfStartedWork`; completed parts and earlier owners
+count too), for example after a background command ended: no assignment points to such a turn, so it
+would hold the next messages and a provider change. A turn that answers a message goes on, and so
+does a turn whose known origin is another open task. A known origin in another task that is no
+longer open also keeps the turn, unless a stopped message of the same agent waits behind it. A peer
+cannot end the work of an agent that they have no chat access to, or that left the channel. The
+clients show Cancel without a confirmation, once for each run, and only on a host that advertises
+`channel-task-cancel-v1`; a host rejects `cancel` from a peer without it. Restart recovery checks
+accepted provider work before retrying. Unknown outcomes require attention. Command, assignment, and
+result IDs prevent duplicate dispatch and visible results; external side effects do not have an
+exactly-once guarantee.
 
 Desktop IPC and remote desktop transports expose `channel-chats-v1` as an optional capability with
 separate payload codecs. Released Team API adapters keep their existing meaning. A host advertises
@@ -1115,6 +1196,11 @@ must not reach any host. Only Signal has it (`TELEGRAM_BOT_TOKENS`), and the con
   `message_thread_id`, the ID of its first message. A forum topic is one conversation, a direct chat
   is one, and a basic group finds the chain in an in-memory reply map, which a restart forgets. A
   mention starts or continues a conversation; a reply without a mention continues only a linked one.
+  Every message of a forum topic has the thread key of the topic, so the link alone does not show that a
+  message is for the bot. `TelegramChatState` keeps in memory the IDs of the messages and albums that
+  went to the agent, and in a forum only a mention, a reply to the bot, or a reply to one of these
+  messages goes on. Telegram marks each plain topic message as a reply to the message that created the
+  topic; `answeredMessage` ignores that reply.
   Telegram has no history API, so `TelegramChatState` keeps the names it saw in memory and the
   messages in `projection_messaging_history`, with the Telegram ID of each file but not the file.
   `messaging_history` with `filesOf` (a message ID) downloads the files of that one message through

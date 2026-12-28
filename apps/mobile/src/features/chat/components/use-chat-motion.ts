@@ -18,6 +18,7 @@ import { perfMarks } from "@/features/screen-metrics/perf-marks";
 import { clearChartTooltips } from "@/shared/components/chart-view";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { chatContentIsVisible } from "../model/chat-layout";
+import { useRowGlide } from "./use-row-glide";
 
 export const CHAT_ROW_GAP = 10;
 export const FOCUS_GAP = 12;
@@ -166,6 +167,15 @@ export function useChatMotion(
   const responseOpacity = useSharedValue(1);
   const revealed = useSharedValue(false);
   const endSpace = useSharedValue(0);
+  const { attachScrollView, keptRows, glideUpTo, cancelGlide } = useRowGlide(listRef);
+  const jumping = useRef(false);
+  const jumpStopped = useRef(false);
+  const onReaderMoveOn = useRef<(() => void) | null>(null);
+  const dropJump = useCallback(() => {
+    jumpStopped.current = true;
+    onReaderMoveOn.current?.();
+    cancelGlide();
+  }, [cancelGlide]);
   const { visible: atLatest, latest: atLatestNow, update: updateAtLatest } = useChatVisibility(false);
   const { visible: atScrollEnd, latest: atScrollEndNow, update: reportEnd } = useChatVisibility(true);
   const [sendLanding, setSendLanding] = useState(false);
@@ -435,6 +445,7 @@ export function useChatMotion(
     setPositionHeld(true);
   }, []);
   const beginSend = useCallback(() => {
+    dropJump();
     setPositionHeld(false);
     setOpeningFollow(false);
     setPinnedToLatest(false);
@@ -451,7 +462,7 @@ export function useChatMotion(
       responseOpacity.set(0);
       setResponseVisible(false);
     }
-  }, [atLatestNow, firstOpacity, responseOpacity]);
+  }, [atLatestNow, dropJump, firstOpacity, responseOpacity]);
   const beginSendClosingKeyboard = useCallback(() => {
     beginSend();
     if (keyboardHeight.get() <= keyboardOffset || keyboardDismissed.get()) return;
@@ -501,7 +512,8 @@ export function useChatMotion(
     leaveLatest();
     reveal();
     cancelSend();
-  }, [leaveLatest, reveal, cancelSend, dragging]);
+    dropJump();
+  }, [leaveLatest, reveal, cancelSend, dropJump, dragging]);
   const settleFocus = useCallback(
     (unread: boolean) => {
       if (!unread) {
@@ -517,9 +529,10 @@ export function useChatMotion(
     [leaveLatest, followFrom],
   );
   const expectLatest = useCallback(() => {
+    dropJump();
     followLatest.current = true;
     setKeyboardLiftBehavior("whenAtEnd");
-  }, []);
+  }, [dropJump]);
   const returnToLatest = useCallback((pin = false) => {
     followLatest.current = true;
     setPositionHeld(false);
@@ -543,11 +556,12 @@ export function useChatMotion(
     [followFrom, dragging],
   );
   const scrollToLatest = useCallback(() => {
+    dropJump();
     followLatest.current = true;
     setPositionHeld(false);
     setKeyboardLiftBehavior("whenAtEnd");
     void listRef.current?.scrollToEnd({ animated: !reducedMotion });
-  }, [reducedMotion]);
+  }, [dropJump, reducedMotion]);
   const pinToLatest = useCallback(() => {
     setPinnedToLatest(true);
     scrollToLatest();
@@ -625,6 +639,81 @@ export function useChatMotion(
     [atLatestNow, header, visibleRoom, reducedMotion, glideToEnd],
   );
 
+  const arrivingRow = useRef<string | null>(null);
+  const isJumping = useCallback(() => jumping.current, []);
+  const stopJump = useCallback(() => {
+    const list = listRef.current;
+    if (!jumping.current || !list) return;
+    jumpStopped.current = true;
+    const moving = cancelGlide();
+    const offset = scrollOffset.get();
+    const arrivingIndex = arrivingRow.current ? list.getState().indexByKey(arrivingRow.current) : undefined;
+    if (moving) void list.scrollToOffset({ offset, animated: false });
+    else {
+      list.cancelScroll();
+      if (arrivingIndex !== undefined) {
+        jumpStopped.current = false;
+        void list.scrollToIndex({ index: arrivingIndex, viewOffset: header + FOCUS_GAP, animated: false });
+        return;
+      }
+    }
+    followFrom(offset);
+  }, [cancelGlide, followFrom, header, scrollOffset]);
+  const showsWholeRow = useCallback(
+    (state: ListState, index: number) => {
+      const position = state.positionAtIndex(index);
+      const size = state.sizeAtIndex(index);
+      if (position === undefined || size === undefined) return false;
+      const top = position + state.startOffset - state.scroll;
+      return top >= header && top + size - CHAT_ROW_GAP <= header + visibleRoom();
+    },
+    [header, visibleRoom],
+  );
+  const jumpToRow = useCallback(
+    async (rowId: string, after: "tap" | "load"): Promise<boolean> => {
+      const list = listRef.current;
+      const state = list?.getState();
+      const index = state?.indexByKey(rowId);
+      if (!list || !state || index === undefined || jumping.current) return false;
+      if (showsWholeRow(state, index)) return true;
+      setOpeningFollow(false);
+      leaveLatest();
+      cancelSend();
+      jumpStopped.current = false;
+      jumping.current = true;
+      try {
+        const topInset = header + FOCUS_GAP;
+        if (reducedMotion || index > state.start)
+          await list.scrollToIndex({ index, viewOffset: topInset, animated: !reducedMotion });
+        else if (!(await glideUpTo(rowId, topInset, after))) return false;
+      } finally {
+        jumping.current = false;
+      }
+      if (jumpStopped.current || listRef.current !== list) return false;
+      followFrom(list.getState().scroll);
+      return true;
+    },
+    [cancelSend, followFrom, glideUpTo, header, leaveLatest, reducedMotion, showsWholeRow],
+  );
+
+  const arriveAtRow = useCallback(
+    async (rowId: string): Promise<boolean> => {
+      leaveLatest();
+      if (jumping.current) return false;
+      jumpStopped.current = false;
+      jumping.current = true;
+      arrivingRow.current = rowId;
+      try {
+        await glideUpTo(rowId, header + FOCUS_GAP, "load", true);
+        return !jumpStopped.current;
+      } finally {
+        arrivingRow.current = null;
+        jumping.current = false;
+      }
+    },
+    [glideUpTo, header, leaveLatest],
+  );
+
   const readerMoved = userScrolled || positionHeld || sendSettling;
   const followsInput = requiredInputId !== null && keyboardLiftBehavior === "whenAtEnd";
   const followsOpening = !positionHeld && !followsInput && !pinnedToLatest && openingFollow;
@@ -674,6 +763,13 @@ export function useChatMotion(
       scrollToLatest,
       pinToLatest,
       followArrival,
+      jumpToRow,
+      arriveAtRow,
+      isJumping,
+      stopJump,
+      onReaderMoveOn,
+      attachScrollView,
+      keptRows,
       holdPosition,
       returnToLatest,
       latestGeneration,
@@ -721,6 +817,12 @@ export function useChatMotion(
       scrollToLatest,
       pinToLatest,
       followArrival,
+      jumpToRow,
+      arriveAtRow,
+      isJumping,
+      stopJump,
+      attachScrollView,
+      keptRows,
       returnToLatest,
       latestGeneration,
     ],

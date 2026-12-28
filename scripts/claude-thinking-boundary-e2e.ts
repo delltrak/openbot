@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import { isNarrationItemId, liftsVisualBlock, narrationKey } from "@openbot/contracts/conversation-narration";
 import { AGENT_PROVIDERS, type ChannelMessage, type ConversationMessage } from "@openbot/contracts/ipc";
 import { isString } from "@openbot/contracts/runtime-values";
+import type { SpokenReplyEvent } from "@openbot/contracts/team-protocol/spoken-reply-v1";
+import type { SpokenTurn } from "../apps/mobile/src/features/chat/model/spoken-reply";
 import { isRecord } from "../src/backend/protocol";
 import { readJsonLines } from "./complete-lines";
 import { ClaudeStandIn } from "./provider-fakes/agent-stand-in";
@@ -12,7 +14,8 @@ import { claudeProgram, claudeTranscript } from "./provider-fakes/claude-program
 import { idleAgentBrowser as browser, waitForProvider as waitFor } from "./provider-fakes/host";
 import { isIdle } from "./wait-for";
 
-const OUT = resolve(import.meta.dirname, "../.openbot-build/claude-thinking-boundary-e2e");
+const SPOKEN = process.argv.includes("--spoken");
+const OUT = resolve(import.meta.dirname, `../.openbot-build/claude-thinking-boundary-e2e${SPOKEN ? "-spoken" : ""}`);
 const root = await mkdtemp(join(tmpdir(), "openbot-claude-thinking-boundary-"));
 const userData = join(root, "user-data");
 const home = join(root, "home");
@@ -71,12 +74,14 @@ const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 const { isAnswer } = await import("../src/backend/messaging/messaging-threads");
+const { isQuietLine } = await import("../src/backend/messaging/messaging-prompt");
 const {
   presentChatMessages,
   projectChannelMessages,
   projectChatMessages,
   withQuestionContext: withPhoneQuestionContext,
 } = await import("../apps/mobile/src/features/chat/model/chat-messages");
+const { spokenMarkdown, withSpokenReply } = await import("../apps/mobile/src/features/chat/model/spoken-reply");
 const DESKTOP_PROJECTION_MODULE = "../src/renderer/src/app-message-projection";
 const DESKTOP_NARRATION_MODULE = "../src/renderer/src/features/conversation/narration-rows";
 const DESKTOP_SCROLL_MODULE = "../src/renderer/src/features/conversation/stores/scroll-store";
@@ -327,6 +332,7 @@ class BackgroundClaudeStandIn extends ClaudeStandIn {
 }
 
 interface CaseResult {
+  heard: { text: string; whole: boolean } | null;
   status: string | null;
   posted: string | null;
   notes: { id: string; text: string; progress: boolean }[];
@@ -381,6 +387,12 @@ const openWorkspace = () => {
 };
 let { database, store, agents } = openWorkspace();
 
+const heardText = (turn: SpokenTurn | null): CaseResult["heard"] => {
+  if (!turn) return null;
+  const { all, ended } = spokenMarkdown(turn.parts);
+  return { text: narrationKey(all), whole: ended && !turn.broken };
+};
+
 try {
   await runCauseEffect(agents.initialize());
   const agent = await runCauseEffect(
@@ -399,7 +411,12 @@ try {
   if (!threadId) throw new Error("The agent has no chat thread.");
 
   const runCase = async (text: string): Promise<CaseResult> => {
-    await runCauseEffect(agents.sendMessage({ agentId: agent.id, text }));
+    let heard: SpokenTurn | null = null;
+    const hear = (event: SpokenReplyEvent) => {
+      heard = withSpokenReply(heard, event);
+    };
+    agents.on("spokenReply", hear);
+    await runCauseEffect(agents.sendMessage({ agentId: agent.id, text, ...(SPOKEN ? { spoken: true } : {}) }));
     const delivery = await waitFor(`the message "${text}" to settle`, () => {
       const found = agents.listQueue(agent.id).deliveries.find((item) => item.text === text);
       return found &&
@@ -408,11 +425,13 @@ try {
         ? found
         : null;
     });
+    agents.off("spokenReply", hear);
     const shown = database.readConversationPage(agent.id, threadId, { type: "latest" }, 200).messages;
     const turnMessages = shown.slice(
       shown.findLastIndex((message) => message.author === "user" && message.text === text) + 1,
     );
     const result: CaseResult = {
+      heard: heardText(heard),
       status: delivery.status,
       posted: [...turnMessages].reverse().find(isAnswer)?.text ?? null,
       notes: turnMessages
@@ -475,6 +494,12 @@ try {
     if (result.status !== "completed") report.failures.push(`${label}: the message ended as ${result.status}.`);
     if (result.posted !== posted)
       report.failures.push(`${label}: the posted answer is ${JSON.stringify(result.posted)}.`);
+    const spokenText = narrationKey(
+      [...notes.map((note) => note.text), posted].filter((text) => !isQuietLine(text)).join("\n\n"),
+    );
+    const heard = SPOKEN ? { text: spokenText, whole: true } : null;
+    if (JSON.stringify(result.heard) !== JSON.stringify(heard))
+      report.failures.push(`${label}: the phone hears ${JSON.stringify(result.heard)}, not ${JSON.stringify(heard)}.`);
     const shownNotes = result.notes.map(({ text, progress }) => ({ text, progress }));
     if (JSON.stringify(shownNotes) !== JSON.stringify(notes))
       report.failures.push(`${label}: the notes are ${JSON.stringify(shownNotes)}, not ${JSON.stringify(notes)}.`);

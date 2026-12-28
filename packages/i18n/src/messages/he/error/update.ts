@@ -22,7 +22,9 @@ export const messages = {
   "error.update.checkStalled": "בדיקת העדכונים הפסיקה להגיב. יש לנסות שוב.",
   "error.update.checkOffline": "לא ניתן להתחבר לשירות העדכונים. יש לבדוק את חיבור האינטרנט ולנסות שוב.",
   "error.update.checkUnavailable": "שירות העדכונים לא הגיב. OpenBot ינסה שוב מעצמו בעוד כמה דקות.",
+  "error.update.checkUnavailableLater": "שירות העדכונים לא הגיב. OpenBot ינסה שוב מעצמו בעוד כשעה.",
   "error.update.checkNoRelease": "לא נמצא עדכון שפורסם עבור הפלטפורמה הזו. OpenBot ינסה שוב מעצמו בעוד כמה דקות.",
+  "error.update.checkNoReleaseLater": "לא נמצא עדכון שפורסם עבור הפלטפורמה הזו. OpenBot ינסה שוב מעצמו בעוד כשעה.",
   "error.update.managedByNix": "Nix מתקין עדכונים עבור העותק הזה של OpenBot. יש לעדכן אותו באמצעות Nix.",
   "error.update.managedByHost": "עדכונים ב-Mac הזה מותקנים על ידי המארח. העדכון נשאר מוכן עד להרצת התחזוקה של המארח.",
   "error.update.siblingSession":

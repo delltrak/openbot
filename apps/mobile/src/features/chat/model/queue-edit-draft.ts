@@ -65,7 +65,7 @@ function parseQueueEditDraft(value: unknown): QueueEditDraft {
   const addedAttachments = value.addedAttachments ?? [];
   if (
     !Array.isArray(addedAttachments) ||
-    addedAttachments.length > INPUT_LIMITS.attachments ||
+    addedAttachments.length > INPUT_LIMITS.messageAttachments ||
     !addedAttachments.every(isStoredQueueAttachment)
   )
     throw new QueueEditDraftError("attachments", "Could not read the saved edit attachments.");
@@ -100,9 +100,20 @@ export function orderedQueue(deliveries: QueueDelivery[]): QueueDelivery[] {
     );
 }
 
-export function queueRowsWithHeldEdit(queued: QueueDelivery[], held: QueueDelivery | null): QueueDelivery[] {
-  if (!held) return queued;
-  return orderedQueue([held, ...queued.filter((item) => item.id !== held.id)]);
+export function awaitsSteerAnswer(delivery: QueueDelivery): boolean {
+  return delivery.status === "starting" && delivery.turnId !== null && delivery.sender.kind === "user";
+}
+
+export function queueRowsWithHeldEdit(
+  queued: QueueDelivery[],
+  held: QueueDelivery | null,
+  steering: QueueDelivery[],
+): QueueDelivery[] {
+  if (!held) return steering.length > 0 ? [...steering, ...queued] : queued;
+  return [
+    ...steering.filter((item) => item.id !== held.id),
+    ...orderedQueue([held, ...queued.filter((item) => item.id !== held.id)]),
+  ];
 }
 
 export function queueReceiptMessages(deliveries: QueueDelivery[]): ChatMessage[] {

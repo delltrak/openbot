@@ -140,6 +140,7 @@ import { guardedListDecoder, optionalHistoryExtent, requiredString } from "@open
 import type { AcceptedOwnerTransfer, OwnerTransfer } from "@openbot/contracts/owner-transfer";
 import type { RemoteSessionTicket } from "@openbot/contracts/remote-control-plane";
 import { isDynamicRecord, isNumber, isString } from "@openbot/contracts/runtime-values";
+import { isStudioAppResult, type StudioAppInput, type StudioAppResult } from "@openbot/contracts/studio-apps";
 import { TEAM_API_ROUTES, WORKSPACE_FILE_EXACT_PATH_QUERY } from "@openbot/contracts/team-api-routes";
 import {
   AGENT_ACTIVE_QUEUES_ROUTES,
@@ -180,6 +181,7 @@ import {
   AGENT_WAITS_ROUTES,
   decodeAgentWaitsResponse,
 } from "@openbot/contracts/team-protocol/agent-waits-v1";
+import { attachmentPosterPath } from "@openbot/contracts/team-protocol/attachment-preview-v1";
 import {
   BROWSER_ELEMENT_NOTES_CAPABILITY,
   BROWSER_ELEMENT_NOTES_ROUTES,
@@ -190,6 +192,7 @@ import {
   BROWSER_HTTP_SIGN_IN_CAPABILITY,
   BROWSER_HTTP_SIGN_IN_ROUTES,
   decodeBrowserHttpSignInSnapshot,
+  remoteHttpSignInAnswer,
 } from "@openbot/contracts/team-protocol/browser-http-sign-in-v1";
 import {
   BROWSER_PAGE_STATE_CAPABILITY,
@@ -318,6 +321,7 @@ import {
   SPREADSHEET_CELLS_CAPABILITY,
   SPREADSHEET_CELLS_ROUTES,
 } from "@openbot/contracts/team-protocol/spreadsheet-cells-v1";
+import { STUDIO_APPS_CAPABILITY, STUDIO_APPS_ROUTE } from "@openbot/contracts/team-protocol/studio-apps-v1";
 import { STUDIO_HISTORY_CAPABILITY, STUDIO_HISTORY_ROUTE } from "@openbot/contracts/team-protocol/studio-history-v1";
 import { STUDIO_SHARE_CAPABILITY, STUDIO_SHARE_ROUTE } from "@openbot/contracts/team-protocol/studio-share-v1";
 import {
@@ -350,6 +354,7 @@ import {
   WORKSPACE_PATH_FIND_ROUTE,
 } from "@openbot/contracts/team-protocol/workspace-path-find-v1";
 import { matchingSourceKeys } from "@openbot/i18n";
+import { sourceText } from "@openbot/i18n/source";
 import { runTeamEffect } from "@openbot/team-client";
 import type { AccountLiveHostList } from "@openbot/team-client/account-live";
 import { base64ToBytes, bytesToBase64 } from "@openbot/team-client/base64";
@@ -455,6 +460,11 @@ export interface WebFile {
   name: string;
   mimeType: string;
   base64: string;
+  bytes?: Uint8Array<ArrayBuffer> | undefined;
+}
+
+export function webFileBytes(file: WebFile): Uint8Array<ArrayBuffer> {
+  return file.bytes ?? base64ToBytes(file.base64);
 }
 
 interface WebEarlyReads {
@@ -585,10 +595,12 @@ export interface WebWorkspaceRuntime {
   discard(attachmentId: string): Promise<void>;
   download(attachmentId: string, progress?: RemoteDownloadWatch): Promise<WebFile>;
   downloadPreview(attachmentId: string): Promise<WebFile>;
+  downloadPoster(attachmentId: string): Promise<WebFile>;
   sharedFile(path: string): Promise<WebFile>;
   workspaceFile(agentId: string, path: string, options?: { exactPath?: boolean }): Promise<WebFile>;
   studioHistory(input: StudioHistoryInput): Promise<StudioHistoryResult>;
   studioShare(input: StudioShareInput): Promise<StudioShareResult>;
+  studioApp(input: StudioAppInput): Promise<StudioAppResult>;
   workspaceDirectory(agentId: string, path: string): Promise<WorkspaceDirectory>;
   findWorkspacePath(agentId: string, path: string): Promise<FoundWorkspacePath>;
   readSpreadsheetCell(input: SpreadsheetCellInput): Promise<SpreadsheetCellValue>;
@@ -655,6 +667,7 @@ export interface WebRuntimeEvents {
   hostState?(hostId: string, state: WebHostState): void;
   hostSessionRevoked?(): void;
   hostTaken?(hostId: string): void;
+  holdsDraft?(draftId: string): boolean;
   hostNotice?(hostId: string, event: WebHostNotice, agents: ClientAgentSummary[]): void;
   liveTicket?(sessionId: string, clientPublicKey: string): Promise<RemoteSessionTicket | null>;
   liveHosts?(bookmark: string | null): Promise<AccountLiveHostList | null>;
@@ -1029,7 +1042,7 @@ export function createWebWorkspaceRuntime(
       draftCleanupRetryHosts.delete(hostId);
       return;
     }
-    for (const id of [...ids]) {
+    for (const id of [...ids].filter((draftId) => !events.holdsDraft?.(draftId))) {
       if (lockedHostId !== hostId) {
         draftCleanupRetryHosts.add(hostId);
         return;
@@ -1084,7 +1097,7 @@ export function createWebWorkspaceRuntime(
       ? request("POST", PROVIDER_MODEL_SOURCE_ROUTES.list, {}).then(decodeProviderModelSources, () => [])
       : [];
   }
-  async function request(
+  async function requestResult(
     method: string,
     path: string,
     body: TeamProtocolV2Json = {},
@@ -1135,9 +1148,29 @@ export function createWebWorkspaceRuntime(
           (upload ? uploadFailure(result) : null) ??
           slowExport(path, result) ??
           currentText().t("webClient.error.requestIncomplete"),
-        result.status === undefined ? (result.reference ?? null) : referenceFrom("http", result.status),
+        result.status === undefined ? unsentReference(result) : referenceFrom("http", result.status),
       );
-    return result.body;
+    return result;
+  }
+  async function request(
+    method: string,
+    path: string,
+    body: TeamProtocolV2Json = {},
+    upload?: RemoteFileUploadSource,
+    largeDownload?: RemoteLargeDownload,
+    download?: RemoteDownloadWatch,
+  ) {
+    return (await requestResult(method, path, body, upload, largeDownload, download)).body;
+  }
+  async function requestFile(
+    method: string,
+    path: string,
+    body: TeamProtocolV2Json = {},
+    largeDownload?: RemoteLargeDownload,
+    download?: RemoteDownloadWatch,
+  ) {
+    const result = await requestResult(method, path, body, undefined, largeDownload, download);
+    return result.binaryFile ?? result.body;
   }
   async function teamApi<T>(
     method: string,
@@ -1676,7 +1709,8 @@ export function createWebWorkspaceRuntime(
     async answerBrowserHttpSignIn(input) {
       if (!capabilities.includes(BROWSER_HTTP_SIGN_IN_CAPABILITY))
         throw new Error(currentText().t("error.backend.browserHttpSignInUnsupported"));
-      decodeBrowserHttpSignInSnapshot(await request("POST", BROWSER_HTTP_SIGN_IN_ROUTES.answer, { ...input }));
+      const answer = remoteHttpSignInAnswer(input);
+      decodeBrowserHttpSignInSnapshot(await request("POST", BROWSER_HTTP_SIGN_IN_ROUTES.answer, { ...answer }));
     },
     async changeBrowserElementNotes(change) {
       if (!capabilities.includes(BROWSER_ELEMENT_NOTES_CAPABILITY))
@@ -2164,39 +2198,50 @@ export function createWebWorkspaceRuntime(
     },
     async download(id, progress) {
       return decodeWebFile(
-        await request("GET", TEAM_API_ROUTES.attachment(id), {}, undefined, WEB_FILE_DOWNLOAD, progress),
+        await requestFile("GET", TEAM_API_ROUTES.attachment(id), {}, WEB_BINARY_FILE_DOWNLOAD, progress),
       );
     },
     async downloadPreview(id) {
       return decodeWebFile(
-        await request("GET", TEAM_API_ROUTES.attachmentPreview(id), {}, undefined, WEB_FILE_DOWNLOAD),
+        await requestFile("GET", TEAM_API_ROUTES.attachmentPreview(id), {}, WEB_BINARY_FILE_DOWNLOAD),
       );
+    },
+    async downloadPoster(id) {
+      return decodeWebFile(await requestFile("GET", attachmentPosterPath(id), {}, WEB_BINARY_FILE_DOWNLOAD));
     },
     async sharedFile(path) {
       const query = new URLSearchParams({ path });
       return decodeWebFile(
-        await request("GET", `${TEAM_API_ROUTES.sharedFiles}?${query}`, {}, undefined, WEB_FILE_DOWNLOAD),
+        await requestFile("GET", `${TEAM_API_ROUTES.sharedFiles}?${query}`, {}, WEB_BINARY_FILE_DOWNLOAD),
       );
     },
     async workspaceFile(agentId, path, options) {
       const query = new URLSearchParams({ botId: agentId, path });
       if (options?.exactPath) query.set(WORKSPACE_FILE_EXACT_PATH_QUERY, "1");
       return decodeWebFile(
-        await request("GET", `${TEAM_API_ROUTES.workspaceFiles}?${query}`, {}, undefined, WEB_FILE_DOWNLOAD),
+        await requestFile("GET", `${TEAM_API_ROUTES.workspaceFiles}?${query}`, {}, WEB_BINARY_FILE_DOWNLOAD),
       );
     },
     async studioHistory(input) {
       if (!capabilities.includes(STUDIO_HISTORY_CAPABILITY)) return { kind: "unavailable" };
-      const waits = input.kind === "preview" ? WEB_FILE_DOWNLOAD : undefined;
-      const value = await request("POST", STUDIO_HISTORY_ROUTE, input, undefined, waits);
+      const waits = input.kind === "preview" ? WEB_BINARY_FILE_DOWNLOAD : undefined;
+      const value = await requestFile("POST", STUDIO_HISTORY_ROUTE, input, waits);
       if (isStudioHistoryResult(value)) return value;
       if (input.kind !== "preview") throw new Error(currentText().t("error.team.requestFailed"));
-      return { kind: "web", html: new TextDecoder().decode(base64ToBytes(decodeWebFile(value).base64)) };
+      return { kind: "web", html: new TextDecoder().decode(webFileBytes(decodeWebFile(value))) };
     },
     async studioShare(input) {
       if (!capabilities.includes(STUDIO_SHARE_CAPABILITY)) return { kind: "unavailable" };
       const value = await request("POST", STUDIO_SHARE_ROUTE, { ...input });
       if (!isStudioShareResult(value)) throw new Error(currentText().t("error.team.requestFailed"));
+      return value;
+    },
+    async studioApp(input) {
+      if (!connectedCompatibility) throw new Error(currentText().t("webClient.error.hostNotConnected"));
+      if (!capabilities.includes(STUDIO_APPS_CAPABILITY)) return { kind: "unavailable" };
+      const waits = input.kind === "copy" ? WEB_FILE_DOWNLOAD : undefined;
+      const value = await request("POST", STUDIO_APPS_ROUTE, { ...input }, undefined, waits);
+      if (!isStudioAppResult(value)) throw new Error(currentText().t("error.team.requestFailed"));
       return value;
     },
     async workspaceDirectory(agentId, path) {
@@ -2592,6 +2637,7 @@ export function createWebWorkspaceRuntime(
 
 const WEB_FILE_BYTES = TEAM_PROTOCOL_V2_MAX_FILE_BYTES;
 const WEB_FILE_DOWNLOAD: RemoteLargeDownload = { maxBytes: WEB_FILE_BYTES };
+const WEB_BINARY_FILE_DOWNLOAD: RemoteLargeDownload = { maxBytes: WEB_FILE_BYTES, binary: true };
 
 interface ChannelPicture {
   source: string;
@@ -2613,12 +2659,27 @@ function channelPictureVersion(source: string, channelId: string): string | null
 
 export function decodeWebFile(value: unknown): WebFile {
   if (!isDynamicRecord(value)) throw new Error(currentText().t("error.remote.invalidData"));
+  const name = requiredString(value, "name");
+  const mimeType = requiredString(value, "mimeType");
+  if (value.bytes instanceof Uint8Array) {
+    if (value.bytes.byteLength > WEB_FILE_BYTES) throw new Error(currentText().t("error.remote.fileTooLarge"));
+    const bytes =
+      value.bytes.buffer instanceof ArrayBuffer
+        ? new Uint8Array(value.bytes.buffer, value.bytes.byteOffset, value.bytes.byteLength)
+        : new Uint8Array(value.bytes);
+    return {
+      name,
+      mimeType,
+      base64: isString(value.base64) ? value.base64 : "",
+      bytes,
+    };
+  }
   const base64 = requiredString(value, "base64");
   const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0;
   if ((base64.length / 4) * 3 - padding > WEB_FILE_BYTES) throw new Error(currentText().t("error.remote.fileTooLarge"));
   return {
-    name: requiredString(value, "name"),
-    mimeType: requiredString(value, "mimeType"),
+    name,
+    mimeType,
     base64,
   };
 }
@@ -2638,6 +2699,11 @@ function uploadFailure(result: RemoteTeamCommandResult): string | null {
   const keys = matchingSourceKeys(result.error.trim());
   const key = UPLOAD_FAILURE_KEYS.find((candidate) => keys.includes(candidate));
   return key ? currentText().t(key) : null;
+}
+
+function unsentReference(result: RemoteTeamCommandResult): string | null {
+  const dropped = !result.ok && result.error === sourceText("error.remote.serverDisconnected");
+  return result.reference ?? (dropped ? referenceFrom("http", 503, "remote_disconnected") : null);
 }
 
 function slowExport(path: string, result: RemoteTeamCommandResult): string | null {

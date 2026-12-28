@@ -6,6 +6,8 @@ export const messages = {
     "이 서버는 이메일을 지원하지 않아요. 서버를 실행하는 컴퓨터에서 OpenBot을 업데이트하세요.",
   "error.email.tooLargeToSend": "이 이메일은 너무 커서 이 클라이언트로 보낼 수 없어요.",
   "error.email.auth": "메일 서버가 이 사용자 이름과 비밀번호를 받아들이지 않아요.",
+  "error.email.imapOff":
+    "이 메일함은 IMAP이 꺼져 있어서 OpenBot이 읽을 수 없어요. 메일 제공자의 설정에서 IMAP을 켜거나 메일 요금제에 IMAP이 포함되어 있는지 확인하세요.",
   "error.email.appPassword":
     "이 제공자는 일반 비밀번호가 아닌 앱 비밀번호가 필요해요. 계정 설정에서 앱 비밀번호를 만들어 여기에 사용하세요.",
   "error.email.appPasswordRefused":

@@ -16,6 +16,7 @@ import {
   nextUnansweredQuestion,
   questionOpens,
   secretQuestionsLast,
+  typedAnswer,
 } from "@/features/chat/model/question-prompt";
 import { RefusedActionError } from "@/features/workspace/model/pending-approvals";
 import { haptics } from "@/shared/lib/haptics";
@@ -192,7 +193,7 @@ export function useQuestionPrompt(
     }
 
     function answerText(text: string): Promise<boolean> {
-      return answer([...picked, text]);
+      return answer([...picked, question ? typedAnswer(question, text, currentText().sourceText) : text]);
     }
 
     return {

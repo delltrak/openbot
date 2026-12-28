@@ -145,6 +145,8 @@ const parseFull = Effect.fn("EmailRead.full")(function* (
   const body = clip(bodyText(email), EMAIL_LIMITS.text);
   const outgoing = isOutgoing(own, folderPath, fromParsed.address);
   const template = outgoing ? templateOf(email) : {};
+  const html = mailHtml(email.html);
+  const omitsDraftHtml = folderPath === own.draftsFolder && Boolean(email.html?.trim()) && html === null;
   const { replyTo: envelopeReplyTo, ...rest } = base;
   const message: EmailMessage = {
     ...rest,
@@ -156,9 +158,9 @@ const parseFull = Effect.fn("EmailRead.full")(function* (
     subject: (email.subject ?? base.subject).slice(0, EMAIL_LIMITS.subject),
     outgoing,
     text: body.text,
-    truncated: body.truncated,
+    truncated: body.truncated || omitsDraftHtml,
     attachments: fetched.bodyStructure ? attachmentsOf(fetched.bodyStructure) : parsedAttachments(email),
-    ...(template.template ? template : richOf(mailHtml(email.html), fetched.bodyStructure)),
+    ...(template.template ? template : richOf(html, fetched.bodyStructure)),
   };
   return message;
 });

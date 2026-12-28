@@ -941,7 +941,7 @@ interface PhoneClient {
 interface PhoneTransport {
   client: PhoneClient;
   setActive(active: boolean): void;
-  close(): void;
+  close(options: { keepsSession: boolean }): void;
 }
 
 interface PhoneHandlers {
@@ -1201,13 +1201,17 @@ try {
       );
       if (!isNativeTransportModule(transportModule)) throw new Error("native-team-transport.ts changed its exports.");
       assert.equal(transportModule.nativeTeamTransportAvailable, true, "The native WebRTC module is not seen.");
-      const transport = transportModule.createNativeTeamTransport(
-        serverId,
-        directory,
-        { current: handlers },
-        { endsSession: true },
-      );
-      assert.ok(transport, "The native transport did not start.");
+      const startTransport = (): PhoneTransport => {
+        const started = transportModule.createNativeTeamTransport(
+          serverId,
+          directory,
+          { current: handlers },
+          { endsSession: true },
+        );
+        assert.ok(started, "The native transport did not start.");
+        return started;
+      };
+      const transport = startTransport();
       opened.phone = transport;
       transport.setActive(true);
       const connected = await transport.client.connect(serverId, identity.publicKey);
@@ -1218,7 +1222,15 @@ try {
         StrictUtf8Decoder,
         "The runtime without TextDecoder did not get the decoder.",
       );
-      return { service, transport, serverId, hostPublicKey: identity.publicKey, agentId: agent.id, connected };
+      return {
+        service,
+        transport,
+        startTransport,
+        serverId,
+        hostPublicKey: identity.publicKey,
+        agentId: agent.id,
+        connected,
+      };
     },
     ({ connected }) => ({
       kept: connected.kept,
@@ -1226,7 +1238,7 @@ try {
       phases: [...phoneLog.phases],
     }),
   );
-  const { service, transport, serverId, hostPublicKey, agentId } = setup;
+  const { service, transport, startTransport, serverId, hostPublicKey, agentId } = setup;
 
   const loadAgents = async () => {
     const agents = await transport.client.request("GET", TEAM_API_ROUTES.agents.all, agentsOf);
@@ -1932,19 +1944,32 @@ try {
 
   await step("A closed transport refuses requests and the host sees the phone leave", async () => {
     const sessionEndsBefore = counts.sessionEnds;
-    transport.close();
+    transport.close({ keepsSession: true });
     opened.phone = null;
     const refused = await transport.client.request("GET", TEAM_API_ROUTES.agents.all, agentsOf).then(
       () => false,
       () => true,
     );
     assert.ok(refused, "The closed transport still sent a request.");
-    await until(() => counts.sessionEnds > sessionEndsBefore);
     await until(() => links.size === 0);
+    assert.equal(counts.sessionEnds, sessionEndsBefore, "An app that closes ended the session that its push needs.");
     assert.equal(counts.hostDisconnects, counts.hostPeers);
     assert.equal(counts.phoneCloses, counts.phonePeers);
     assert.equal(counts.duplicateCandidates, 0);
-    return { openHostLinks: links.size, sessionEndsOnClose: counts.sessionEnds - sessionEndsBefore };
+    return { openHostLinks: links.size };
+  });
+
+  await step("A transport of a removed server ends its session", async () => {
+    const sessionEndsBefore = counts.sessionEnds;
+    const removed = startTransport();
+    opened.phone = removed;
+    removed.setActive(true);
+    await removed.client.connect(serverId, hostPublicKey);
+    await removed.client.request("GET", TEAM_API_ROUTES.agents.all, agentsOf);
+    removed.close({ keepsSession: false });
+    opened.phone = null;
+    await until(() => counts.sessionEnds > sessionEndsBefore);
+    await until(() => links.size === 0);
   });
 
   report.passed = report.steps.every((entry) => entry.passed);
@@ -1967,7 +1992,7 @@ try {
       ready: link.ready,
     })),
   };
-  opened.phone?.close();
+  opened.phone?.close({ keepsSession: false });
   for (const link of [...links.values()]) link.close();
   if (server) await Effect.runPromise(server.stop()).catch(() => undefined);
   signal.stop(true);

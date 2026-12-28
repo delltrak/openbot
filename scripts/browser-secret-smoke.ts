@@ -367,13 +367,37 @@ const PASSCODE_PAGES = [
   { name: "newPageAtOnce", method: "password", moves: "new-page", after: 0, signsIn: true },
   { name: "newPageAfter300ms", method: "password", moves: "new-page", after: 300, signsIn: true },
   { name: "newPageAfter2500ms", method: "password", moves: "new-page", after: 2_500, signsIn: true },
+  { name: "buttonOnAfter3000ms", method: "password", moves: "button-on", after: 3_000, signsIn: true },
+  { name: "codeButtonOnAfter3000ms", method: "authenticator", moves: "button-on", after: 3_000, signsIn: false },
   { name: "inPagePassword", method: "password", moves: "in-page", after: 300, signsIn: true },
   { name: "inPageCode", method: "authenticator", moves: "in-page", after: 300, signsIn: true },
   { name: "inPageFieldStays", method: "password", moves: "address-only", after: 300, signsIn: false },
 ] as const;
 
+interface TakeoverMoves {
+  atStart: boolean;
+  afterReload: boolean;
+  afterNewPage: boolean;
+}
+
+async function takeoverMovesAfterStop(
+  browser: BrowserHost,
+  tabId: string,
+  contents: WebContents,
+): Promise<TakeoverMoves> {
+  await runCauseEffect(browser.beginTakeover(tabId));
+  const atStart = browser.takeoverMoved(tabId);
+  const [address] = contents.getURL().split("?");
+  await contents.loadURL(`${address}?state=2`);
+  const afterReload = browser.takeoverMoved(tabId);
+  await contents.loadURL("https://authentication.openbot.test/wrong");
+  const afterNewPage = browser.takeoverMoved(tabId);
+  browser.endTakeover(tabId, true);
+  return { atStart, afterReload, afterNewPage };
+}
+
 async function runPasscodeSignsInCase(browser: BrowserHost): Promise<void> {
-  const results: Record<string, { passed: boolean; outcome: string; url: string }> = {};
+  const results: Record<string, { passed: boolean; outcome: string; url: string; moved?: TakeoverMoves }> = {};
   for (const { name, method, moves, after, signsIn } of PASSCODE_PAGES) {
     const value = method === "password" ? "4821" : "482193";
     const tab = await runCauseEffect(
@@ -401,7 +425,9 @@ async function runPasscodeSignsInCase(browser: BrowserHost): Promise<void> {
         (error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`,
       );
       if (!signsIn) {
-        results[name] = { passed: outcome.startsWith("failed: "), outcome, url: contents.getURL() };
+        const moved = await takeoverMovesAfterStop(browser, tab.id, contents);
+        const passed = outcome.startsWith("failed: ") && !moved.atStart && !moved.afterReload && moved.afterNewPage;
+        results[name] = { passed, outcome, url: contents.getURL(), moved };
         continue;
       }
       const snapshot = await runCauseEffect(browser.snapshot(tab.id));
@@ -424,8 +450,7 @@ async function runPasscodeSignsInCase(browser: BrowserHost): Promise<void> {
     ...results,
   };
   await writeJsonReport(".openbot-build/browser-secret-passcode-signs-in.json", report);
-  if (report.status !== "passed")
-    throw new Error(`A page that signed in by itself got the wrong result: ${JSON.stringify(report)}`);
+  if (report.status !== "passed") throw new Error(`A passcode page got the wrong result: ${JSON.stringify(report)}`);
 }
 
 async function runLiveViewScenario(browser: BrowserHost): Promise<void> {
@@ -639,6 +664,51 @@ async function runCaptchaAfterPasswordScenario(browser: BrowserHost): Promise<vo
     variants: results,
   });
   if (!passed) throw new Error(`The CAPTCHA image after a password was wrong: ${JSON.stringify(results)}`);
+}
+
+async function runLetterCodeScenario(browser: BrowserHost): Promise<void> {
+  const code = "a7K9Q2";
+  const results: { path: string; method: string; passed: boolean; submitted: string; agentGetsCode: boolean }[] = [];
+  for (const [method, letters, outcome, typed, path] of [
+    ["otp", true, "page-stayed", code, "wrong-code"],
+    ["otp", true, "submitted", code, "wrong-code?capitals"],
+    ["authenticator", undefined, "refused", "", "wrong-code"],
+  ] as const) {
+    const tab = await runCauseEffect(
+      browser.open(`https://authentication.openbot.test/${path}`, "secret-thread", "secret-agent"),
+    );
+    try {
+      const contents = await presentedContentsAt(tab.url);
+      const handoff = await runCauseEffect(
+        browser.prepareSecret(
+          secretCall("submit_secret", `secret-letters-${method}`, {
+            tabId: tab.id,
+            method,
+            digits: 6,
+            targets: [{ kind: "css", selector: "#sms-code" }],
+            submission: "click",
+            submitTarget: { kind: "css", selector: "#sms-continue" },
+          }),
+        ),
+      );
+      const submitted = await runCauseEffect(handoff.submit(code, false)).catch(() => "refused");
+      handoff.cancel();
+      const received = z.string().parse(await contents.executeJavaScript("window.receivedCode ?? ''", true));
+      const agentGets = JSON.stringify([await runCauseEffect(browser.snapshot(tab.id)), handoff.pageAlert()]);
+      const agentGetsCode = agentGets.toLowerCase().includes(code.toLowerCase());
+      const passed =
+        handoff.request.letters === letters && submitted === outcome && received === typed && !agentGetsCode;
+      results.push({ path, method, passed, submitted, agentGetsCode });
+    } finally {
+      await runCauseEffect(browser.close(tab.id));
+    }
+  }
+  const passed = results.every((result) => result.passed);
+  await writeJsonReport(".openbot-build/browser-secret-letter-code.json", {
+    status: passed ? "passed" : "issues_found",
+    results,
+  });
+  if (!passed) throw new Error(`A code with letters was handled wrongly: ${JSON.stringify(results)}`);
 }
 
 async function runStayedCodeScenario(browser: BrowserHost): Promise<void> {
@@ -1176,7 +1246,7 @@ export async function runSecretHandoffScenario(
       return new Response(
         `<!doctype html><body>
         <label>SMS code<input id="sms-code" autocomplete="one-time-code" inputmode="numeric"></label>
-        <button id="sms-continue" onclick="document.querySelector('#sms-answer').textContent = 'Wrong code'">Continue</button>
+        <button id="sms-continue" onclick="window.receivedCode = document.querySelector('#sms-code').value; document.querySelector('#sms-answer').textContent = 'Wrong code'; ${url.searchParams.has("capitals") ? "document.querySelector('#sms-answer').textContent += ' ' + receivedCode.toUpperCase(); alert('Wrong code ' + receivedCode.toUpperCase());" : ""}">Continue</button>
         <p id="sms-answer"></p></body>`,
         { headers: { "Content-Type": "text/html" } },
       );
@@ -1205,11 +1275,13 @@ export async function runSecretHandoffScenario(
       const signIn =
         moves === "new-page"
           ? "location.href = '/complete'"
-          : `history.pushState({}, '', '/complete')${moves === "in-page" ? "; document.body.innerHTML = '<h1>Signed in</h1>'" : ""}`;
+          : moves === "button-on"
+            ? "document.querySelector('#sign-in').disabled = false"
+            : `history.pushState({}, '', '/complete')${moves === "in-page" ? "; document.body.innerHTML = '<h1>Signed in</h1>'" : ""}`;
       return new Response(
         `<!doctype html><title>Passcode</title><body>
         <label>Passcode<input id="passcode" ${field} oninput="if (this.value.length === ${url.searchParams.get("length")}) { ${after === 0 ? signIn : `setTimeout(() => { ${signIn}; }, ${after})`} }"></label>
-        <button id="sign-in" type="button" disabled>Sign in</button></body>`,
+        <button id="sign-in" type="button" disabled onclick="location.href = '/complete'">Sign in</button></body>`,
         { headers: { "Content-Type": "text/html" } },
       );
     }
@@ -1384,6 +1456,7 @@ export async function runSecretHandoffScenario(
       await runTranslatedCodeFieldScenario(browser);
       await runSecondFactorFieldScenario(browser);
       await runStayedCodeScenario(browser);
+      await runLetterCodeScenario(browser);
       await runCaptchaAfterPasswordScenario(browser);
     }
     if (downloadsRoot && runs("recording")) await runRecordingScenario(browser, downloadsRoot);

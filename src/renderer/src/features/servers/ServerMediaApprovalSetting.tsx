@@ -106,6 +106,7 @@ export function ServerMediaApprovalSetting(
                 disabled={props.disabled}
                 value={shownCredits()}
                 onValueChange={setDraft}
+                data-own-save="done"
                 onBlur={commit}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") event.currentTarget.blur();

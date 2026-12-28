@@ -21,7 +21,9 @@ export const messages = {
   "error.update.checkStalled": "การตรวจหาอัปเดตหยุดตอบสนอง ลองอีกครั้ง",
   "error.update.checkOffline": "ไม่สามารถเชื่อมต่อบริการอัปเดตได้ ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต แล้วลองอีกครั้ง",
   "error.update.checkUnavailable": "บริการอัปเดตไม่ตอบกลับ OpenBot จะลองอีกครั้งเองในอีกไม่กี่นาที",
+  "error.update.checkUnavailableLater": "บริการอัปเดตไม่ตอบกลับ OpenBot จะลองอีกครั้งเองในอีกประมาณหนึ่งชั่วโมง",
   "error.update.checkNoRelease": "ไม่พบอัปเดตที่เผยแพร่สำหรับแพลตฟอร์มนี้ OpenBot จะลองอีกครั้งเองในอีกไม่กี่นาที",
+  "error.update.checkNoReleaseLater": "ไม่พบอัปเดตที่เผยแพร่สำหรับแพลตฟอร์มนี้ OpenBot จะลองอีกครั้งเองในอีกประมาณหนึ่งชั่วโมง",
   "error.update.managedByNix": "Nix เป็นผู้ติดตั้งอัปเดตสำหรับ OpenBot ชุดนี้ อัปเดตด้วย Nix",
   "error.update.managedByHost": "โฮสต์เป็นผู้ติดตั้งอัปเดตบน Mac เครื่องนี้ อัปเดตจะพร้อมอยู่จนกว่าการบำรุงรักษาของโฮสต์จะทำงาน",
   "error.update.siblingSession":

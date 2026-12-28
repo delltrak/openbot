@@ -130,6 +130,13 @@ export const messages = {
   "settings.keepAwake.title": "Manter o computador ativo",
   "settings.keepAwake.description":
     "As rotinas rodam no horário enquanto o computador está ligado na tomada. A tela ainda pode desligar.",
+  "settings.keepAwakeOffer.title": "Manter o computador ativo enquanto está na tomada?",
+  "settings.keepAwakeOffer.body":
+    "Seu celular e os membros só acessam seus agentes enquanto este computador está ativo. A tela ainda pode desligar. Na bateria ou com a tampa fechada, o computador ainda pode entrar em repouso.",
+  "settings.keepAwakeOffer.accept": "Manter ativo",
+  "settings.keepAwakeOffer.decline": "Não, obrigado",
+  "settings.keepAwakeOffer.accepted":
+    "Este computador fica ativo enquanto está na tomada. Você pode mudar isso em Configurações > Como o app se comporta.",
   "settings.keepAwakeOnBattery.title": "Também na bateria",
   "settings.keepAwakeOnBattery.description":
     "Mantenha o computador acordado também na bateria. A bateria descarrega mais rápido.",
@@ -432,6 +439,9 @@ export const messages = {
     "Mostre o logotipo do OpenBot e a saudação quando nenhum status estiver ativo. Em uma tela com entalhe, leve o ponteiro até o entalhe para vê-los.",
   "settings.notch.displays.title": "Exibir em outras telas",
   "settings.notch.displays.description": "Mostrar a Dynamic Island em telas externas conectadas.",
+  "settings.notch.position.title": "Posição",
+  "settings.notch.position.description": "Arraste a ilha para qualquer lugar da tela.",
+  "settings.notch.position.reset": "Redefinir",
   "settings.notch.haptics.title": "Resposta háptica",
   "settings.notch.haptics.description": "Use o trackpad Force Touch para confirmar as interações com a Dynamic Island.",
   "settings.notch.servers.title": "Servidores",
@@ -806,7 +816,7 @@ export const messages = {
   "settings.updates.actionFailed": "Falha ao atualizar o OpenBot.",
   "settings.updates.autoInstall.title": "Instalação automática de atualizações",
   "settings.updates.autoInstall.description":
-    "O OpenBot reinicia com uma atualização baixada quando os agentes estão ociosos. Os membros dos seus servidores são desconectados por pouco tempo.",
+    "O OpenBot reinicia com uma atualização baixada quando você não está no computador e os agentes estão ociosos. Ele espera enquanto houver texto não salvo e nunca pede uma senha. Os membros dos seus servidores são desconectados por pouco tempo.",
   "settings.updates.idleRestart.title": "Reiniciar o OpenBot",
   "settings.updates.idleRestart.relaunchDescription":
     "O OpenBot reinicia quando nenhum agente está trabalhando. As rotinas continuam sendo executadas até lá.",
@@ -1098,7 +1108,8 @@ export const messages = {
   "settings.voice.languages.description":
     "Os modelos que conhecem bem esses idiomas aparecem primeiro, como sugeridos. A voz ao vivo do Codex também espera ouvir esses idiomas.",
   "settings.voice.languages.edit": "Editar idiomas preferidos",
-  "settings.voice.languages.dialogDescription": "O OpenBot sugere os modelos de voz que melhor conhecem esses idiomas.",
+  "settings.voice.languages.dialogDescription":
+    "O OpenBot sugere os modelos de voz que melhor conhecem esses idiomas. A voz ao vivo do Codex também espera ouvir esses idiomas.",
   "settings.voice.languages.search": "Pesquisar idiomas",
   "settings.voice.languages.chosen": "Seus idiomas",
   "settings.voice.languages.all": "Todos os idiomas",

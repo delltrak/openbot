@@ -7,6 +7,7 @@ import {
 } from "@openbot/contracts/ipc";
 import { AGENT_ACCESS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-access-v1";
 import { LIBRARY_FOLDERS_CAPABILITY } from "@openbot/contracts/team-protocol/library-folders-v1";
+import { leavesFilesOut } from "@openbot/team-client/stored-files";
 import { classifyFailure } from "@openbot/telemetry";
 import type { AgentProfile } from "@openbot/ui/data";
 import type { AttachmentMediaSource } from "@openbot/ui/features/conversation/AttachmentCards";
@@ -19,6 +20,8 @@ import { actionToast } from "../../action-toast";
 import { usePlatform } from "../../platform";
 import {
   attachmentFilePreview,
+  canPreviewCopyImage,
+  localAttachmentCopyUrl,
   openedAttachmentUrl,
   remoteAttachmentUrlWith,
 } from "../conversation/attachment-preview";
@@ -42,7 +45,8 @@ const VIEWER_WIDTH = 4000;
 
 function thumbnailUrl(file: StoredFileRow): string | null {
   if (file.previewUrl === null || file.previewKind !== "image") return file.previewUrl;
-  return remoteAttachmentUrlWith(file.previewUrl, "preview");
+  if (!canPreviewCopyImage(file)) return file.previewUrl;
+  return localAttachmentCopyUrl(file.previewUrl) ?? remoteAttachmentUrlWith(file.previewUrl, "preview");
 }
 
 interface Viewing {
@@ -184,6 +188,7 @@ export function ServerLibrary(props: ServerLibraryProps) {
           {(serverId) => (
             <LibraryPage
               files={storage.state.usage?.files ?? []}
+              leavesFilesOut={leavesFilesOut(storage.state.usage)}
               agents={agents()}
               loading={storage.scanState() === "scanning" && !storage.state.usage}
               error={storage.error()}

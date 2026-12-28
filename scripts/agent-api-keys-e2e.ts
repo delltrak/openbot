@@ -10,6 +10,12 @@ import { UI_API_KEY_SCOPE_FIELD_ID, type UiBlockSpec, uiBlockAnswersFromResponse
 import { redactPostText, redactText } from "@openbot/logging";
 import { Effect } from "effect";
 
+import {
+  questionPromptMessageId,
+  questionWaitOf,
+  reduceThreadWaits,
+} from "../apps/mobile/src/features/workspace/model/thread-waits";
+import { buildAttentionQueue } from "../src/backend/agent/attention-queue";
 import { AttentionRegistry, type PromptResponder } from "../src/backend/agent/attention-registry";
 import { API_KEY_FIELD_ID, API_KEY_SCOPE_AGENT, apiKeyFormSpec } from "../src/backend/agent/prompts";
 import { AgentApiKeys } from "../src/backend/agent-api-keys";
@@ -1152,6 +1158,18 @@ try {
     const cardState = (blockId: string) =>
       snapshot.messages.find((candidate) => candidate.uiBlock?.blockId === blockId)?.uiBlock?.state;
 
+    const needsYou = () =>
+      buildAttentionQueue({
+        agents: [{ id: AGENT, threadId: THREAD }],
+        tasks: () => [],
+        pending: messageRegistry.pendingAttention(),
+        askedAt: (requestId) => messageRegistry.requestAskedAt(requestId),
+        needsChat: (requestId) => messageRegistry.requestNeedsChat(requestId),
+        unread: () => false,
+        latestReply: () => null,
+        turnAttachments: () => [],
+      });
+
     const login = await askLogin("turn-login");
     assert.equal(messageRegistry.hasAttentionFor(AGENT), true);
     messageRegistry.releaseForUserMessage(AGENT, THREAD, "turn-login");
@@ -1162,6 +1180,19 @@ try {
     assert.equal(cardState(login.card.blockId)?.status, "pending");
     messageRegistry.closeDetachedForUserMessage(AGENT, THREAD);
     assert.equal(cardState(login.card.blockId)?.status, "pending");
+
+    const [waitingItem] = needsYou();
+    const asked = events.findLast((event) => event.type === "prompt");
+    assert.ok(waitingItem && asked, "the open form is not in the Needs you list");
+    const wait = questionWaitOf(
+      reduceThreadWaits([], asked, () => false),
+      waitingItem.id,
+    );
+    assert.ok(wait, "the phone does not find the wait of the Needs you row");
+    const cardMessage = snapshot.messages.find(
+      (candidate) => candidate.id === questionPromptMessageId(wait.turnId, wait.requestId),
+    );
+    assert.equal(cardMessage?.uiBlock?.blockId, login.card.blockId, "the Needs you row opens a different message");
 
     await runCauseEffect(
       messageRegistry.respondToPrompt(
@@ -1177,6 +1208,7 @@ try {
     );
     assert.equal(vault.state().items.length, 1);
     assert.equal(cardState(login.card.blockId)?.status, "answered");
+    assert.deepEqual(needsYou(), []);
     assert.equal(lateAnswers.length, 1);
     assert.match(lateAnswers[0] ?? "", /^> Example sign-in/);
     assert.ok(!lateAnswers[0]?.includes("e2e-late-password"), "the password is in the late answer");

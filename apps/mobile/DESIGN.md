@@ -112,6 +112,22 @@ Agent and channel rows on Home use `ChatRowHeading` (`features/agents/components
   because a row is opaque.
 - Home shows no server name. The drawer shows the servers.
 
+### Drawer motion
+
+One shared value (`drawerProgress` in `features/servers/components/app-drawer-shell.tsx`, 0 closed, 1 open)
+drives the whole motion on the UI thread, so each part follows the finger and can turn back at any point:
+
+- The page moves with the finger. A release or a tap uses a critically damped spring that keeps the
+  velocity of the finger, and has no bounce.
+- The drawer content grows from 0.97 to 1 from its leading edge and fades in between 12% and 76% of
+  the travel. With reduced motion it does not grow.
+- The header buttons and the bottom field stay in place on the page and move with it. On tablets and
+  foldables in landscape, the page stays mostly visible, so controls that leave look wrong.
+- Animate only `transform` and `opacity` here, and do not put a blur over the page. An animated corner
+  radius draws the shadow again on each frame, so the page gets its full radius at once where the
+  screen corners hide it. Only iPads and iPhones with a Home button round the page during the first
+  15% of the travel.
+
 ### Threads
 
 The Threads screen (`features/servers/screens/server-tasks-screen.tsx`) groups the open threads by
@@ -393,7 +409,7 @@ Use `src/shared/components/sheet-scroll-view.tsx` as the root scroll container. 
   following existing screens. Reuse `SheetFormField` instead of rebuilding its platform inputs.
 - `SheetScrollView` uses `KeyboardAwareScrollView` to reveal the focused field and keep the last
   action reachable above the keyboard. Keep `mode="insets"` so keyboard clearance does not add a
-  layout spacer. Use `disableScrollOnKeyboardHide` to keep the user's position. The keyboard-controller 1.22.7 patch shrinks insets during dismissal and
+  layout spacer. Use `disableScrollOnKeyboardHide` to keep the user's position. The keyboard-controller 1.22.8 patch shrinks insets during dismissal and
   clamps only the current offset beyond the remaining content, instead of replaying a saved offset
   after a new drag. Check that event sequence again when the library changes. Leave
   `automaticallyAdjustKeyboardInsets` disabled and do not add another keyboard-avoiding wrapper. Verify tapping outside a field followed immediately by scrolling,
@@ -417,7 +433,13 @@ header draws the page's `headerLeft`, title and `headerRight`, so `androidBackOp
 clears exactly that height. A sheet header (`sheetHeaderInsetOptions`, see `isSheetHeader`) does not
 reach the status bar; a full screen adds it. A page without `SheetScrollView`, such as a scanner or a
 PIN page, keeps the opaque native header. A page that puts a `Stack.SearchBar` in the header (the
-audit log) sets `androidNativeHeader`, because the custom header cannot draw it. Before Android 12, and at the top of a sheet with no header, the
+audit log) sets `androidNativeHeader`, because the custom header cannot draw it.
+
+Before Android 12, `AndroidBlurHeader` draws the same bar on an opaque `bg-sheet` surface with no
+blur, and the content starts below it. Do not put the native header back there: its toolbar can miss
+the layout of a button that appears late, so the `SheetSaveAction` checkmark did not show on
+Android 10 (issue #40281). Pages without `SheetScrollView` still use the native header, so a late
+button can have the same fault there. Before Android 12, and at the top of a sheet with no header, the
 content fades into a 32 dp masked `bg-sheet` layer below the opaque header.
 The fade follows the same rule as the iOS blur. A sticky custom header, such as search, uses the opaque `bg-sheet` color. Chat and drawer
 edges keep their canvas effect. On Android the chat header sets `androidBarCover`: the chat background
@@ -504,15 +526,41 @@ respective media or identity roles. Do not replace these with foreground/backgro
 - Favor composition and shared variants over copying styled JSX between screens.
 - Keep status and instructional copy evidence-based. Do not introduce badges, alerts, or lifecycle requirements that cannot be derived from the actual session, connectivity, or persistence implementation.
 
+### Settings structure
+
+The first page of Settings has the profile, the account (Billing, Credits, Invite friends) and three
+groups with no captions: the app (Appearance, Conversations, Notifications, Voice, Proactivity), the
+phone (Gestures and haptics, Widgets and shortcuts, Low power mode, Language), and Privacy and
+security with Support and About. Add a new setting to one of these pages. Do not add a row to the
+first page for one switch, and do not link to one page from two places.
+
+- A label must be clear without help. Add text only for a privacy effect, a cost, a limit or a reason
+  why a control is off, in one short sentence. Put it in `description` when it is about one row, and
+  in `footer` when it is about the group.
+- Put related switches in one group (`PreferenceSwitchSection`), not one group for each switch.
+- Keep the options of a switch that is off on the page, but disabled, such as Reply haptics with Haptics
+  off. An option that is not shown looks removed.
+- Show the current value on the row (`value`) when it is one short word. Use `SettingsPicker` for a
+  short list of values, not one row for each value.
+- A row that needs a native module must also show in Expo Go in development: add `layoutPreview`
+  (`src/shared/lib/expo-go.ts`) to its condition. It is off in every other build.
+- Do not give a group a caption that repeats the page title, the tab or its only row.
+
 ### Appearance settings
 
-Settings › Appearance is a Studio: a live preview of a chat (`AppearancePreview`), then four tabs
-(`UsageSegments`): Theme (theme, text size, app icon), Colors (message color, bubble style, chat
-background), Backdrop (scene, strength, See-through bubbles) and Chat (reply details, routine
-collapse, full visuals). Each tab holds the sections of one topic, so the page stays short. The
-preview follows every setting, the text size too, so add a new appearance setting to a tab and to
-the preview when it changes how a chat looks. The preview and the tabs scroll with the page: a
-sticky header would stick under the native bar.
+Settings › Appearance is a plain page with no tabs and no preview: Theme, Text size, and rows that show
+their current value and open one page each: Message color, Chat background, Animations and App icon.
+
+- Message color and Chat background show a live chat with two messages (`AppearancePreview`) in the same
+  group as the choices, above them. It has no outline and no group of its own. It follows the message
+  color, the bubble style, the backdrop, the background color and the text size.
+- Chat background has the backdrops as a grid of pictures, their strength and See-through bubbles, and
+  the plain color, because a backdrop replaces the color.
+- Every choice with pictures uses `PictureTile`: a picture with no outline, a ring with a gap around the
+  selected one, and its label in semibold. Do not add a radio circle or a check mark. Two tiles are wide
+  and low, so the drawing fills them. Center a drawing in its tile, and keep all of it inside the tile.
+- When a live preview shows the result, use rows for the choices, not more pictures.
+- What a chat shows (reply details, routine collapse, full visuals) is in Settings › Conversations.
 
 ### Language scene
 
@@ -563,7 +611,8 @@ switching on and off around the start level. iOS gives the battery level in step
   only when the user saw the first block. A change that the user makes in Settings shows no block.
 - This is an exception to the rule for the state Done ("No toast or badge"): the phone makes this
   change, not the user.
-- A build without the `ExpoBattery` native module does not show the setting.
+- A build without the `ExpoBattery` native module does not show the setting. Expo Go in development
+  shows it, but the mode never starts there.
 
 ### Proactivity
 
@@ -596,10 +645,12 @@ window backdrop in the Ambient look: a quiet layer, not a wallpaper.
   fixed layer under the clear list (`HomeBackdropBand`, down to the top of the card at rest), so the
   scroll moves nothing in it. The title, the pinned agents and the card scroll together, with no
   parallax: a layer that moves back by the scroll each frame jumps when React renders during the
-  scroll, such as when rows mount. Each row of the card is opaque. With no backdrop, Home keeps its
-  plain list. On Android the bar has no blur or solid surface over the backdrop at rest: it comes in with
-  the scroll while the big title fades out under the bar (`androidSurfaceWithTitle` of
-  `LargeTitleBar`), so the small title always reads over it. The mask of the blur follows the
+  scroll, such as when rows mount. Each row of the card is opaque, and `HomeCardTop` hangs an opaque
+  body below the rounded top, so the card stays whole with few rows or none. The list grows to the
+  full height only to center an empty message: on iOS that adds an empty scroll of the bar height.
+  With no backdrop, Home keeps its plain list. On Android the bar has no blur or solid surface over
+  the backdrop at rest: it comes in with the scroll while the big title fades out under the bar
+  (`androidSurfaceWithTitle` of `LargeTitleBar`), so the small title always reads over it. The mask of the blur follows the
   scroll (`progress` of `AndroidHeaderBlur`), and the blur keeps its full strength: a lower strength
   is grainy, a strength of 0 turns the blur off and flashes, and a fade of a parent snapped.
 - An agent page (`set_backdrop`) shows in a web view with no touches. A build without the web view
@@ -614,7 +665,7 @@ window backdrop in the Ambient look: a quiet layer, not a wallpaper.
   60%) and of another member (their color at 22%) is mixed onto the chat background or the backdrop
   base, so nothing shows through it and a chat with no backdrop looks as before. The card of a table
   out of a bubble does the same (`useSolidChatFill` in `chat-bubble-fill.tsx`). The See-through
-  bubbles switch in the Backdrop section of Settings › Appearance brings back the translucent fill,
+  bubbles switch in Settings › Appearance › Chat background brings back the translucent fill,
   only while a backdrop shows; the Appearance preview shows it. Do not add glass to bubbles.
 
 ## Development workflow
@@ -652,7 +703,7 @@ Every state that is not the success path uses one rule for its kind. Use the sha
 | Blocking | A sheet that the user cannot close, with one action | `BlockingOverlay`, `BlockingSheet` |
 | Confirm | Bottom sheet with a puzzled Bloub, title, body, the action (red when it deletes) and Cancel | `showConfirmSheet` |
 | Done | No toast or badge. The changed row or screen shows the result, with a success haptic | `haptics` |
-| Message not sent | A line under the bubble with visible Retry and Edit | chat outbox status |
+| Message not sent | A line under the bubble with visible Retry, Edit and Don't send, which asks first | chat outbox status |
 | Agent problem | A notice on the right edge of the timeline, colored by the cause, with one action under it | chat event rows |
 
 The HeroUI `secondary` button keeps its rounded-square shape, which matches the squircle tiles in

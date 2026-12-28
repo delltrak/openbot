@@ -1,5 +1,7 @@
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type AcpPeer, type AcpRequest, logEntry, promptText, serveFakeAcpAgent } from "../acp-agent";
 
 const BACKUP_MODEL = "gemini-backup";
@@ -16,6 +18,7 @@ const LATER_THAN_POLL_MS = 2_300;
 const ownReply = process.env.FAKE_OWN_REPLY === "1";
 const silentWake = process.env.FAKE_SILENT_WAKE === "1";
 const holdsPrompt = process.env.FAKE_HOLD_PROMPT === "1";
+const chatFiles = process.env.FAKE_CHAT_FILES ?? "";
 const usageBefore = process.env.FAKE_USAGE_BEFORE ?? "";
 const usedTokens = Number(process.env.FAKE_USED ?? 100);
 const sessions = new Map<string, { cwd: string; updatedAt: number; commandAt: number | null; finished: boolean }>();
@@ -24,6 +27,22 @@ let replies = 0;
 const heldPrompts = new Map<string, AcpRequest>();
 const followedSessions = new Map<string, AcpPeer>();
 const backupSessions = new Set<string>();
+
+const flag = (name: string) => process.argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? "";
+
+function saveStep(sessionId: string): void {
+  if (!chatFiles) return;
+  const folder = join(flag("--gemini-dir"), flag("--app-data-dir"), "conversations");
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, `${sessionId}.db`);
+  if (chatFiles === "damaged") {
+    writeFileSync(file, "This file is not a database.");
+    return;
+  }
+  const database = new DatabaseSync(file);
+  database.exec("CREATE TABLE IF NOT EXISTS steps (idx integer PRIMARY KEY); INSERT INTO steps DEFAULT VALUES");
+  database.close();
+}
 
 function replyAfterCommand(peer: AcpPeer, sessionId: string): void {
   peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: COMMAND, status: "completed" });
@@ -39,6 +58,7 @@ function finishedCommand(sessionId: string, peer?: AcpPeer): boolean {
     session.commandAt = null;
     session.finished = true;
     session.updatedAt += 1_000;
+    saveStep(sessionId);
     logEntry({ event: "command-finished", sessionId });
     if (ownReply && peer) setTimeout(() => replyAfterCommand(peer, sessionId), 500);
   }
@@ -201,13 +221,15 @@ serveFakeAcpAgent(
       }),
     "session/new": (request, peer) => {
       opened += 1;
-      const sessionId = `agy-${process.pid}-${opened}`;
+      const sessionId = chatFiles ? randomUUID() : `agy-${process.pid}-${opened}`;
       sessions.set(sessionId, {
         cwd: request.params.cwd ?? "",
         updatedAt: Date.now(),
         commandAt: null,
         finished: false,
       });
+      saveStep(sessionId);
+      if (chatFiles === "saved") setInterval(() => finishedCommand(sessionId), 200);
       peer.reply(request, { sessionId, models: MODELS });
     },
     "session/resume": (request, peer) => {

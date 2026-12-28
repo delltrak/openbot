@@ -231,6 +231,8 @@ export const messages = {
   "mobile.chat.attachment.nameTooLong": "Escolha um arquivo com nome mais curto.",
   "mobile.chat.attachment.damaged": "O anexo está danificado. Selecione-o de novo.",
   "mobile.chat.attachment.tooLarge": "{name} tem mais de {limit}.",
+  "mobile.chat.attachment.totalTooLarge":
+    "Neste celular, os arquivos de uma mensagem podem somar {limit}. Envie os outros em uma nova mensagem.",
   "mobile.chat.attachment.cameraPermission": "Permita o acesso à câmera em Ajustes para tirar uma foto.",
   "mobile.chat.attachment.cameraUnavailable": "Este dispositivo não tem câmera.",
   "mobile.chat.attachment.photoNotLoaded":
@@ -567,7 +569,14 @@ export const messages = {
   "mobile.chat.outbox.waitingForFailed": "Aguardando a mensagem não enviada",
   "mobile.chat.outbox.retryHeld": "Tentar novamente a mensagem não enviada",
   "mobile.chat.outbox.failed": "Não enviada",
+  "mobile.chat.outbox.expired": "Esta mensagem esperou mais de 24 horas. Enviar agora?",
+  "mobile.chat.outbox.sendNow": "Enviar agora",
   "mobile.chat.outbox.cancelSend": "Não enviar",
+  "mobile.chat.outbox.cancelTitle": "Não enviar esta mensagem?",
+  "mobile.chat.outbox.cancelBody":
+    "A mensagem e os arquivos dela são excluídos deste celular. Depois, as mensagens que esperam por ela podem ser enviadas.",
+  "mobile.chat.outbox.cancelUnconfirmedBody":
+    "O servidor talvez já tenha esta mensagem. Ela é removida apenas deste celular. Depois, as mensagens que esperam por ela podem ser enviadas.",
   "mobile.chat.outbox.menuHint": "Mostra as opções desta mensagem.",
   "mobile.chat.outbox.unconfirmed":
     "Não confirmada. Verifique o chat e depois toque e segure a mensagem para editá-la ou cancelá-la.",
@@ -583,6 +592,7 @@ export const messages = {
   "mobile.chat.reply.to": "Em resposta a: {text}",
   "mobile.chat.reply.attachment": "Arquivo anexo",
   "mobile.chat.reply.unavailable": "Mensagem não disponível",
+  "mobile.chat.reply.showOriginal": "Mostrar a mensagem original",
   "mobile.chat.reply.stillWorking": "Ainda trabalhando nisso",
   "mobile.chat.question.inputRequired": "Resposta necessária. {question}",
   "mobile.chat.activity.waitingForAnswer": "Esperando pela sua resposta",
@@ -636,6 +646,12 @@ export const messages = {
     one: "{provider} não envia nada há {count} minuto.",
     other: "{provider} não envia nada há {count} minutos.",
   },
+  "mobile.chat.noAnswerTitle": "Ainda sem resposta",
+  "mobile.chat.noAnswerRetry":
+    "{provider} não envia nada há alguns minutos. Tentar novamente para este turno e envia sua mensagem de novo.",
+  "mobile.chat.noAnswerWorked":
+    "{provider} não envia nada há alguns minutos. Não é possível tentar novamente porque o agente pode já ter feito parte do trabalho. Espere ou pare o agente.",
+  "mobile.chat.noAnswerStop": "Parar",
   "mobile.chat.thinking.titleLive": "Pensando",
   "mobile.chat.thinking.titleDone": "Pensou por {duration}",
   "mobile.chat.thinking.summary": "Pensou por {duration} · {steps}",

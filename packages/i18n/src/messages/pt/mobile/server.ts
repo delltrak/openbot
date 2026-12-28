@@ -527,6 +527,7 @@ export const messages = {
   "mobile.server.library.fileType": "Tipo de arquivo",
   "mobile.server.library.emptyTitle": "Nenhum arquivo ainda",
   "mobile.server.library.emptyBody": "Os arquivos que você anexa e que os agentes criam aparecem aqui.",
+  "mobile.server.library.leftOut": "Alguns arquivos não aparecem. A biblioteca mostra até {limit} arquivos.",
   "mobile.server.library.noMatches": "Nenhum arquivo correspondente",
   "mobile.server.library.showInChat": "Mostrar no chat",
   "mobile.server.library.share": "Compartilhar",
@@ -1716,6 +1717,8 @@ export const messages = {
   "mobile.server.planLimits.notReported": "Sem dados de uso",
   "mobile.server.planLimits.readFailed": "Não foi possível ler o uso",
   "mobile.server.planLimits.sameAccount": "Mesma conta que {name}",
+  "mobile.server.planLimits.accountsLeftOut":
+    "Outras pessoas podem abrir este chat, por isso algumas contas não aparecem aqui. “Limites do plano”, acima da lista de agentes, mostra todas as contas que você pode ver.",
   "mobile.server.planLimits.more": "+{number}",
   "mobile.server.planLimits.window.limit": "Limite",
   "mobile.server.planLimits.window.weekly": "Semanal",

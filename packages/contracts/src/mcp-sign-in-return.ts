@@ -1,5 +1,6 @@
 import { GOOGLE_MCP_SCOPES } from "./google-mcp";
 import { isBoundedString } from "./ipc-bounded-values";
+import { isPrivateIpv4 } from "./local-network-host";
 import { isOutlookMcpUrl } from "./outlook-mcp";
 import { isDynamicRecord } from "./runtime-values";
 
@@ -42,18 +43,6 @@ const RETURN_STATE_LIMIT = 1_024;
 
 export function mcpSignInReturnUrl(siteOrigin: string, client: McpSignInReturnClient): string {
   return `${siteOrigin}${MCP_SIGN_IN_RETURN_PATHS[client]}`;
-}
-
-function isPrivateIpv4(hostname: string): boolean {
-  const octets = hostname.split(".").map(Number);
-  if (octets.length !== 4 || octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) return false;
-  const [first = 0, second = 0] = octets;
-  return (
-    first === 10 ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168) ||
-    (first === 100 && second >= 64 && second <= 127)
-  );
 }
 
 function isReturnOrigin(url: URL): boolean {

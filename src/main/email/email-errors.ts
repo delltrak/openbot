@@ -1,5 +1,5 @@
 import { domainToASCII } from "node:url";
-import type { EmailAuthKind, EmailErrorCode } from "@openbot/contracts/ipc";
+import { EMAIL_IMAP_OFF_REASON, type EmailAuthKind, type EmailErrorCode } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, redactText } from "@openbot/logging";
@@ -16,6 +16,10 @@ const LOGGED_IMAP_LEVELS: ReadonlySet<string> = new Set(["warn", "error", "fatal
 
 export function emailError(code: EmailErrorCode): EmailError {
   return new EmailError({ code, message: sourceText(EMAIL_ERROR_KEYS[code]) });
+}
+
+function imapOffError(code: EmailErrorCode): EmailError {
+  return new EmailError({ code, message: sourceText("error.email.imapOff"), reason: EMAIL_IMAP_OFF_REASON });
 }
 
 export type RefusalReason =
@@ -90,6 +94,9 @@ const THROTTLE_TEXT_PATTERN =
 
 const MICROSOFT_BLOCK_PATTERN = /basicauthblocked|5\.7\.139|basic authentication is disabled/iu;
 const APP_PASSWORD_PATTERN = /application[- ]specific password|app[- ]password|web login required|webloginrequired/iu;
+const IMAP_OFF_PATTERN =
+  /\byet to enable imap\b|\bnot enabled for imap\b|\bimap (?:access |service )?(?:is |has been )?(?:currently )?(?:disabled|not enabled|turned off)\b/iu;
+const CREDENTIALS_PATTERN = /\bcredentials?\b|\bpasswords?\b|\buser ?names?\b/iu;
 const AUTH_TEXT_PATTERN = /authenticat|invalid credentials|login failed|logon failure|incorrect password/iu;
 
 interface FailureRecord {
@@ -150,6 +157,11 @@ function isAuthFailure(record: FailureRecord, text: string): boolean {
 
 function failureText(record: FailureRecord): string {
   return [record.responseText, record.response, record.message, record.serverResponseCode, record.command].join(" ");
+}
+
+function isImapOffRefusal(record: FailureRecord): boolean {
+  const reply = `${record.responseText} ${record.response}`.replace(/\s+/gu, " ");
+  return record.authenticationFailed && IMAP_OFF_PATTERN.test(reply) && !CREDENTIALS_PATTERN.test(reply);
 }
 
 function isThrottle(record: FailureRecord): boolean {
@@ -267,6 +279,8 @@ function logUnexplainedFailure(cause: unknown): void {
 export function mailFailure(cause: unknown, context: MailFailureContext): EmailError {
   const code = classifyMailFailure(cause, context);
   if (code === "server" && !(cause instanceof EmailError)) logUnexplainedFailure(cause);
+  if ((code === "auth" || code === "app-password") && causeChain(cause).some(isImapOffRefusal))
+    return imapOffError(code);
   return emailError(code);
 }
 

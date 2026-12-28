@@ -95,6 +95,7 @@ export const messages = defineMessages("browser", {
   "browser.secret.submitOnce": "Submit once to {origin}",
   "browser.secret.notAddedToChat": "This value is not added to chat.",
   "browser.secret.codeLength": "{digits}-digit code",
+  "browser.secret.codeCharacters": "{digits}-character code",
   "browser.secret.password": "Password",
   "browser.secret.saveToVaultOn": "Save to Vault on {server}",
   "browser.secret.saveToVaultLocal": "Save to Vault on this computer",
@@ -206,6 +207,8 @@ export const messages = defineMessages("browser", {
   "browser.signIn.failed": "OpenBot could not send the sign-in.",
   "browser.httpSignIn.title": "Sign in to {site}",
   "browser.httpSignIn.description": "This site asks for its own username and password.",
+  "browser.httpSignIn.notSecure":
+    "This site asks for its own username and password over a connection that is not secure. Sign in only to a device on your own network.",
   "browser.httpSignIn.refused": "The site did not accept this username or password.",
   "browser.httpSignIn.username": "Username",
   "browser.httpSignIn.password": "Password",

@@ -5,6 +5,8 @@ export const messages = {
   "error.email.serverTooOld": "Ten serwer nie obsługuje poczty. Zaktualizuj OpenBot na komputerze, na którym działa.",
   "error.email.tooLargeToSend": "Ten e-mail jest za duży, aby wysłać go do tego klienta.",
   "error.email.auth": "Serwer poczty nie akceptuje tej nazwy użytkownika i hasła.",
+  "error.email.imapOff":
+    "IMAP jest wyłączony dla tej skrzynki, więc OpenBot nie może jej odczytać. Włącz IMAP w ustawieniach dostawcy poczty lub sprawdź, czy Twój plan pocztowy go obejmuje.",
   "error.email.appPassword":
     "Ten dostawca wymaga hasła aplikacji, a nie zwykłego hasła. Utwórz hasło aplikacji w ustawieniach konta i użyj go tutaj.",
   "error.email.appPasswordRefused":

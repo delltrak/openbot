@@ -43,7 +43,10 @@ import { CONTEXT_COMPACT_ROUTES } from "@openbot/contracts/team-protocol/context
 import { CONTEXT_RESET_ROUTES } from "@openbot/contracts/team-protocol/context-reset-v1";
 import { CRM_ROUTES } from "@openbot/contracts/team-protocol/crm-v1";
 import { FOCUS_USE_ROUTES } from "@openbot/contracts/team-protocol/focus-use-v1";
+import { FOLLOW_UP_CONTROLS_ROUTES } from "@openbot/contracts/team-protocol/follow-up-controls-v1";
+import { FOLLOW_UP_ROUTES } from "@openbot/contracts/team-protocol/follow-ups-v1";
 import { MESSAGE_DELETE_ROUTES } from "@openbot/contracts/team-protocol/message-delete-v1";
+import { ASSISTANCE_ROUTES } from "@openbot/contracts/team-protocol/proactive-assistance-v1";
 import { SIDEBAR_FOLDERS_ROUTES } from "@openbot/contracts/team-protocol/sidebar-folders-v1";
 import { SIDEBAR_PINS_ROUTES } from "@openbot/contracts/team-protocol/sidebar-pins-v1";
 import {
@@ -512,6 +515,13 @@ try {
       assert.equal(classifySyncWriteScope("POST", path), null, `Computer sharing gets a write scope: ${path}.`);
       assert.equal(isClientUse("POST", path), false, `Computer sharing counts as use by a person: ${path}.`);
     }
+    const proactivityRoutes = [FOLLOW_UP_ROUTES, FOLLOW_UP_CONTROLS_ROUTES, ASSISTANCE_ROUTES].flatMap(Object.values);
+    const proactivityUse = proactivityRoutes.filter((path) => isClientUse("POST", path));
+    assert.deepEqual(
+      proactivityUse,
+      [FOLLOW_UP_ROUTES.change, FOLLOW_UP_CONTROLS_ROUTES.change, ASSISTANCE_ROUTES.change],
+      "Only a Proactivity change is use by a person.",
+    );
     assert.equal(classifySyncWriteScope("POST", AGENT_SESSION_SETTINGS_ROUTES.read), null);
     assert.equal(classifySyncWriteScope("POST", AGENT_THREAD_UNREAD_ROUTE), null, "The unread thread list is a write.");
     assert.equal(classifySyncWriteScope("POST", "/v1/no-such-route"), null, "An unknown POST gets a write scope.");
@@ -1111,7 +1121,12 @@ try {
       revision: database.readConversationRevision(agentId, threadId),
     });
   };
-  const captureChannelMessage = (channelId: string, id: string, text: string) => {
+  const captureChannelMessage = (
+    channelId: string,
+    id: string,
+    text: string,
+    attachments?: ConversationMessage["attachments"],
+  ) => {
     const store = hostService.channels.store;
     store.captureMessage(store.get(channelId), {
       id,
@@ -1120,7 +1135,7 @@ try {
       author: { kind: "member", id: "remote-sync-writer", name: "Writer" },
       taskId: null,
       superseded: false,
-      message: conversationMessage(id, "user", text),
+      message: { ...conversationMessage(id, "user", text), ...(attachments ? { attachments } : {}) },
     });
     hostService.emit("event", { type: "channels-changed", channelId, revision: store.get(channelId).revision });
   };
@@ -1288,6 +1303,48 @@ try {
       syncedRevision: updated.channel.revision,
     };
   });
+
+  await step(
+    "a synced message with 50 pictures keeps all files, sizes and placeholders on the desktop, the web client and the phone",
+    async () => {
+      const attachments = Array.from({ length: 50 }, (_, index) => ({
+        ...PICTURE_ATTACHMENT,
+        id: `sync-file-${index}`,
+        name: `picture-${index}.png`,
+        width: 100 + index,
+        height: 50,
+        thumbhash: "1QcSHQRnh493V4dIh4eXh1h4kJUI",
+      }));
+      const factsOf = (message: Pick<ConversationMessage, "attachments"> | undefined) =>
+        message?.attachments?.map(({ name, width, height, thumbhash }) => ({ name, width, height, thumbhash }));
+      const facts = factsOf({ attachments });
+      const receivedBefore = received.length;
+      writeAgentMessages([{ ...conversationMessage("sync-fifty", "user", "Read these files."), attachments }]);
+      captureChannelMessage(first, "sync-channel-fifty", "Read these files.", attachments);
+      const agentPage = await until(manager, () => {
+        const page = conversationRead.synced(manager, serverId);
+        return page?.messages.some(({ id }) => id === "sync-fifty") ? page : null;
+      });
+      const channelPage = await until(manager, () => {
+        const page = channelRead.synced(manager, serverId);
+        return page?.messages.some(({ message }) => message.id === "sync-channel-fifty") ? page : null;
+      });
+      assert.deepEqual(factsOf(agentPage.messages.find(({ id }) => id === "sync-fifty")), facts);
+      assert.deepEqual(
+        factsOf(channelPage.messages.find(({ message }) => message.id === "sync-channel-fifty")?.message),
+        facts,
+      );
+      const rows = received
+        .slice(receivedBefore)
+        .flatMap((message) => (message.type === "sync-log-changes" ? message.rows : []));
+      const agentRow = rows.find(({ key }) => key === "sync-fifty");
+      const channelRow = rows.find(({ key }) => key === "sync-channel-fifty");
+      assert.ok(agentRow && channelRow, "The sync rows did not arrive.");
+      assert.deepEqual(factsOf(AGENT_MESSAGES_SYNC_LOG.decode(agentRow.value)), facts);
+      assert.deepEqual(factsOf(CHANNEL_MESSAGES_SYNC_LOG.decode(channelRow.value).message), facts);
+      return { files: attachments.length };
+    },
+  );
 
   await step(
     "agent-messages.v1: a read right after a reaction waits for the sync barrier and returns the reaction with no HTTP page call",

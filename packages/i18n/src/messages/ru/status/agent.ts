@@ -38,6 +38,32 @@ export const messages = {
   "status.agent.routineSkippedRunWaitsProvider": "Пропущено: предыдущий запуск ждёт запуска провайдера",
   "status.agent.routineSkippedUsageLimit": "Пропущено: достигнут лимит использования",
   "status.agent.routineSkippedNotRunning": "Пропущено: OpenBot не был запущен",
+  "status.agent.routineSkippedFailures":
+    "Пропущено: последние запуски завершились с ошибкой, поэтому OpenBot запускает эту задачу реже",
+  "status.agent.routinePausedNotice":
+    "OpenBot приостановил регулярную задачу «{name}», потому что её запуски постоянно завершались с ошибкой.",
+  "status.agent.routinePausedAlert":
+    "OpenBot приостановил регулярную задачу, потому что её запуски постоянно завершались с ошибкой.",
+  "status.agent.routinePausedHold":
+    "OpenBot приостановил эту регулярную задачу, потому что её запуски постоянно завершались с ошибкой.",
+  "status.agent.routineSlowedHold":
+    "OpenBot запускает эту регулярную задачу реже, потому что последние запуски завершились с ошибкой.",
+  "status.agent.routineSlowedNext": "Следующий запуск: {time}.",
+  "status.agent.routineCauseSignIn": "Нужно снова войти в аккаунт провайдера ИИ.",
+  "status.agent.routineCauseBilling": "В аккаунте провайдера ИИ нет кредитов или активного тарифа.",
+  "status.agent.routineCauseModel": "Модель ИИ недоступна.",
+  "status.agent.routineCauseTemporary": "Провайдер ИИ не ответил, или достигнут его лимит использования.",
+  "status.agent.routineCauseReported": "Агент сообщил, что не смог выполнить задачу.",
+  "status.agent.routineCauseOther": "Последняя ошибка показана в истории запусков.",
+  "status.agent.routineFixSignIn": "Войдите, и OpenBot снова включит регулярную задачу.",
+  "status.agent.routineFixModel":
+    "Выберите другого провайдера или другую модель, и OpenBot снова включит регулярную задачу.",
+  "status.agent.routineFixOpen": "Откройте регулярную задачу, устраните проблему и снова включите её.",
+  "status.agent.routineFixResume": "Снова включите регулярную задачу, когда провайдер заработает.",
+  "status.agent.routineActionSignIn": "Войти",
+  "status.agent.routineActionModel": "Сменить модель",
+  "status.agent.routineActionOpen": "Открыть задачу",
+  "status.agent.routineActionResume": "Включить снова",
   "status.agent.modelSwitchedForError": "Ошибка провайдера. Переключено на {model}.",
   "status.agent.modelSwitchedForErrorReason": "Переключено на {model} после ошибки провайдера: {reason}",
   "status.agent.modelSwitchCauseOutputLimit": "Ответ модели три раза превысил её лимит вывода.",
@@ -56,6 +82,8 @@ export const messages = {
   "status.agent.modelSwitchCauseGeminiKeyRefused": "Gemini отклонил сохранённый ключ API.",
   "status.agent.modelSwitchCauseGeminiVerification":
     "Google нужно подтвердить ваш аккаунт, прежде чем Gemini сможет ответить.",
+  "status.agent.modelSwitchCauseGeminiLocation":
+    "Google не разрешает Gemini работать из сетевого местоположения компьютера, на котором работает этот агент.",
   "status.agent.modelSwitchedForNoAnswer": "{previous} завершил ход без ответа. Переключено на {model}.",
   "status.agent.modelSwitchedForSpentBalance":
     "У {previous} закончились кредиты. Выполнено переключение на {model}. Чтобы снова использовать эту модель, пополните кредиты и выберите её.",
@@ -183,6 +211,8 @@ export const messages = {
   "status.agent.browserPaying": "Отправка платежа…",
   "status.agent.browserReviewing": "Просмотр веб-страницы…",
   "status.agent.sharedComputerWaiting": "Ожидание {computer}. Если там появится запрос, разрешите действие там.",
+  "status.agent.nextStepWaiting": "Ожидание перед следующим шагом…",
+  "status.agent.thinkingAgain": "Размышляю…",
   "status.agent.memoriesSearching": "Поиск в памяти…",
   "status.agent.chatsSearching": "Поиск в прошлых чатах…",
   "status.agent.memoriesSearched": {
