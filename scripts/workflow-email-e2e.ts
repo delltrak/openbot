@@ -77,6 +77,7 @@ const emailTrigger = node("trigger", "trigger", 0, {
   files: "any",
 });
 const webhookTrigger = node("trigger", "trigger", 0, { trigger: "webhook" });
+const githubTrigger = node("github", "trigger", 0, { trigger: "github", repository: "acme/app", event: "comment" });
 
 let nextUid = 100;
 const arrivalOf = (
@@ -232,9 +233,12 @@ try {
     "the same email again, while its run is open, is not skipped",
     (await receive(workflows, repeated)) === "started",
   );
+  const waiting = async (workflowId: string) =>
+    (await runCauseEffect(workflows.queue({ workflowId, limit: 10 }))).items.map((entry) => entry.item);
   check(
-    "another email, while the run is open, is skipped",
-    (await receive(workflows, arrivalOf("order 44"))) === "skipped",
+    "another email, while the run is open, waits in line",
+    (await receive(workflows, arrivalOf("order 44"))) === "started" && (await waiting(support)).join() === "order 44",
+    await waiting(support),
   );
   check(
     "the repeated email made no second run",
@@ -243,7 +247,67 @@ try {
   const pending = (await runCauseEffect(workflows.runs({ workflowId: support, limit: 1 }))).runs[0];
   assert.ok(pending);
   await runCauseEffect(workflows.stopRun(pending.run.id));
+  const next = await newestRun(workflows, support, (detail) => detail.run.id !== pending.run.id);
+  check(
+    "the waiting email starts its run when the open run ends",
+    next.run.item === "order 44" && (await waiting(support)).length === 0,
+    next.run,
+  );
+  await runCauseEffect(workflows.setConcurrency({ workflowId: support, mode: "skip" }));
+  check(
+    "an email is skipped while a run is open when the user chose Skip",
+    (await receive(workflows, arrivalOf("order 45"))) === "skipped" && (await waiting(support)).length === 0,
+  );
+  await runCauseEffect(workflows.stopRun(next.run.id));
   await newestRun(workflows, support, ended);
+
+  const twoMailboxes = graphOf({ ...emailTrigger, fields: { ...emailTrigger.fields, text: "pair" } });
+  const pair = await workflowWith(workflows, "Two mailboxes", {
+    ...twoMailboxes,
+    nodes: [
+      ...twoMailboxes.nodes,
+      { ...emailTrigger, id: "other", fields: { ...emailTrigger.fields, connectionId: OTHER_MAILBOX, text: "pair" } },
+    ],
+    edges: [...twoMailboxes.edges, { id: "other-to-answer", from: "other", to: "answer", type: "text" }],
+  });
+  await receive(workflows, arrivalOf("pair 1"));
+  await receive(workflows, arrivalOf("pair 2", { accountId: OTHER_MAILBOX }));
+  check(
+    "an email of a second mailbox waits while a run of the first mailbox is open",
+    (await waiting(pair)).join() === "pair 2",
+    await waiting(pair),
+  );
+  const pairDetail = await runCauseEffect(workflows.get(pair));
+  await runCauseEffect(
+    workflows.saveGraph({
+      workflowId: pair,
+      baseRevision: pairDetail.revision,
+      graph: { ...pairDetail.graph, nodes: [...pairDetail.graph.nodes, githubTrigger] },
+    }),
+  );
+  check(
+    "a GitHub trigger that is added raises the limit, and the waiting email starts at once",
+    (await runCauseEffect(workflows.runs({ workflowId: pair, limit: 10 }))).runs.length === 2 &&
+      (await waiting(pair)).length === 0,
+    await waiting(pair),
+  );
+  await runCauseEffect(workflows.stopAllRuns(pair));
+
+  const withGitHub = graphOf({ ...emailTrigger, fields: { ...emailTrigger.fields, text: "mixed" } });
+  const mixed = await workflowWith(workflows, "Mixed", {
+    ...withGitHub,
+    nodes: [...withGitHub.nodes, githubTrigger],
+    edges: [...withGitHub.edges, { id: "github-to-answer", from: "github", to: "answer", type: "text" }],
+  });
+  await receive(workflows, arrivalOf("mixed 1"));
+  await receive(workflows, arrivalOf("mixed 2"));
+  const mixedRuns = (await runCauseEffect(workflows.runs({ workflowId: mixed, limit: 10 }))).runs;
+  check(
+    "emails of a workflow with a GitHub trigger run at the same time, and none is dropped",
+    mixedRuns.length === 2 && (await waiting(mixed)).length === 0,
+    mixedRuns.map((detail) => detail.run),
+  );
+  await runCauseEffect(workflows.stopAllRuns(mixed));
 
   const failures: [WorkflowEmailFailure, string][] = [
     ["email-off", sourceText("error.workflow.emailDisabled")],

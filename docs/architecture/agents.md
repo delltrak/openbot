@@ -1531,7 +1531,7 @@ a paused workflow.
   approval waits for the user; a rejection stops the run. An output shows a desktop notification or
   posts to a messaging place.
 - `WorkflowTriggers` (`workflow-triggers.ts`) gives schedule triggers to the routine timer as an
-  extra due source. An occurrence is skipped while the workflow has an open run, and missed
+  extra due source. An occurrence waits while the workflow has an open run, and missed
   occurrences become one run. A schedule trigger gives the next steps the run time in UTC and in
   the time zone of the trigger, the same "Local time of this run" line that a routine prompt has.
   A manual run of a schedule trigger gives its start time. A webhook trigger has a route of its own owner kind (`workflow`); see
@@ -1539,8 +1539,11 @@ a paused workflow.
 - A GitHub trigger starts a run for each event of the OpenBot GitHub App that matches it
   (`github-matching.ts`); see [Workflow GitHub triggers](events.md#workflow-github-triggers). A
   GitHub run blocks only its own issue or pull request: a second event for the same item waits, and
-  events for other items run at the same time. Schedule and webhook triggers keep one open run per
-  workflow. A GitHub output (`github-output.ts`) changes GitHub as the App's bot through
+  events for other items run at the same time, until the user chooses a rule in the run settings. The
+  rule "While a run is open" is one for each workflow (`concurrency_mode`): skip, wait in line, or run
+  at the same time up to a limit. While the user did not choose one (`concurrency_chosen` is 0), the
+  store computes it: wait in line, or up to 10 at the same time when the workflow has a GitHub trigger.
+  A schedule trigger then still keeps one open run. A GitHub output (`github-output.ts`) changes GitHub as the App's bot through
   `src/main/github-rest.ts`, with 10 actions. "Agent chooses" asks a model to choose labels or a
   person from the repository's own lists, and drops other values. `workflow_github_actions` keeps
   each change, so a restart does not post a comment, review or issue again. When a Discord mention
@@ -1555,9 +1558,9 @@ a paused workflow.
   `Precedence: auto_reply`) and other automatic mail from a mailbox of the same server, so two
   workflows cannot answer each other without end. The folder choice shows only the inbox and the
   folders that a sender rule of the Email page moves mail to, because the watcher sees only these.
-  Mail that arrives while OpenBot is off is not given. A workflow
-  keeps one open run: another email is skipped, and the same email (its `Message-ID`, or folder and
-  UID) starts no second run. The run payload is the email as data, not instructions, with at most
+  Mail that arrives while OpenBot is off is not given. While a run
+  is open, another email follows the rule of the workflow (by default it waits in line), and the same
+  email (its `Message-ID`, or folder and UID) starts no second run. The run payload is the email as data, not instructions, with at most
   `WORKFLOW_EMAIL_BODY_LIMIT` characters of text. An email output replies in the thread of the
   trigger email or sends a new email to the `To` addresses with a subject, and sends it or saves it as
   a draft. `To`, the subject and the message take `{{name}}` values, such as `{{from}}`. It uses the
