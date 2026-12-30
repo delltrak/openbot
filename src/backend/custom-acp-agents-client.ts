@@ -37,6 +37,7 @@ import {
 import { agentLaunchPath } from "./cli";
 import { causeHelpers } from "./effect-boundary";
 import { isDeniedWriteLine, WORKSPACE_ONLY_HINT, withWorkspaceOnlyHint } from "./process-confinement";
+import { ProcessLimitStartError } from "./process-limit-start";
 import {
   type AppServerNotification,
   type AppServerRequest,
@@ -380,9 +381,10 @@ export class CustomAcpAgentsClient extends EventEmitter<ClientEvents> implements
     config,
     tool,
     args,
+    startedAt,
   ) => {
     const held = this.#sessions.get(externalThreadId);
-    return held?.child.callRelayedMcpTool?.(held.sessionId, config, tool, args) ?? Effect.succeed(null);
+    return held?.child.callRelayedMcpTool?.(held.sessionId, config, tool, args, startedAt) ?? Effect.succeed(null);
   };
 
   readonly relaysMcpServer: NonNullable<AgentClient["relaysMcpServer"]> = (externalThreadId, config) => {
@@ -423,7 +425,7 @@ export class CustomAcpAgentsClient extends EventEmitter<ClientEvents> implements
 
   #flavorOf(agentId: string | null): AcpFlavor | undefined {
     const config = agentId ? this.#source().find((candidate) => candidate.id === agentId) : undefined;
-    return config ? customAgentFlavor(config.command) : undefined;
+    return config ? customAgentFlavor(config.command, config.args) : undefined;
   }
 
   readonly releaseThread = Effect.fn("CustomAcp.releaseThread")(function* (
@@ -818,7 +820,8 @@ export class CustomAcpAgentsClient extends EventEmitter<ClientEvents> implements
   }
 
   #redactError<E>(error: E): E | Error {
-    if (!(error instanceof Error) || error instanceof WindowsBlockedStartError) return error;
+    if (!(error instanceof Error)) return error;
+    if (error instanceof WindowsBlockedStartError || error instanceof ProcessLimitStartError) return error;
     const message = this.#redact(error.message);
     return message === error.message ? error : new Error(message);
   }
@@ -1031,6 +1034,7 @@ export class CustomAcpAgentsClient extends EventEmitter<ClientEvents> implements
     const known = matchingSourceKeys(reason);
     if (
       known.includes("error.provider.acpModelsTimedOut") ||
+      known.includes("error.provider.acpChatUnsupported") ||
       known.includes("error.provider.customAgentProgramMissing")
     )
       return reason;

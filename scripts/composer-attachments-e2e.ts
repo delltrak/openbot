@@ -153,6 +153,44 @@ await checkWorktreeApp("composer-attachments-e2e", { results }, async (page, out
   }
 
   const source = await freshDraft("Chief");
+  const droppedPath = resolve(out, "image.png");
+  writeFileSync(droppedPath, new Uint8Array(png));
+  const mouse = await page.context().newCDPSession(page);
+  async function dropImage(editor: Locator) {
+    const box = await editor.boundingBox();
+    assert(box);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const data = { items: [], files: [droppedPath], dragOperationsMask: 1 };
+    for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+      await mouse.send("Input.dispatchDragEvent", { type, x, y, data });
+    }
+    await page.getByRole("button", { name: "Remove image.png", exact: true }).waitFor();
+  }
+  const isFocused = (editor: Locator) => editor.evaluate((host) => host.ownerDocument.activeElement === host);
+  await source.blur();
+  await dropImage(source);
+  assert.equal(await isFocused(source), true);
+  await clearTestDraft(source);
+  await source.fill("ab");
+  await caretAtEnd(source);
+  await source.press("ArrowLeft");
+  await dropImage(source);
+  await page.keyboard.type("x");
+  assert.equal(await layout(source), "axb");
+  await clearTestDraft(source);
+  await page.getByRole("button", { name: "New thread", exact: true }).click();
+  const thread = page.getByRole("textbox", { name: "New thread with Chief", exact: true });
+  await thread.waitFor();
+  await thread.blur();
+  await dropImage(thread);
+  assert.equal(await isFocused(thread), true);
+  await clearTestDraft(thread);
+  await page.getByRole("tab", { name: "New thread", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Close tab", exact: true }).click();
+  await source.waitFor();
+  results.push("A dropped image puts the cursor in the message box of its chat and keeps a cursor that is there.");
+
   const draft = "Before  after";
   await source.fill(draft);
   const textCopy = await copy(source);

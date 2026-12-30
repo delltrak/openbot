@@ -29,6 +29,8 @@ export const messages = {
   "browser.panel.label": "דפדפן",
   "browser.empty.title": "פתיחת דף",
   "browser.empty.description": "הסוכן יכול לגלוש כאן בזמן שהוא עובד.",
+  "browser.pageStopped.title": "הדף הפסיק לפעול",
+  "browser.pageStopped.description": "יש לטעון מחדש את הדף כדי להמשיך.",
   "browser.address.label": "כתובת הדפדפן",
   "browser.address.placeholder": "חיפוש ב-Google או הזנת URL",
   "browser.tabs.label": "לשוניות הדפדפן",
@@ -64,6 +66,9 @@ export const messages = {
   "browser.window.openFailed": "OpenBot לא הצליח לפתוח את חלון הדפדפן.",
   "browser.popupBlocked.title": "חלון קופץ נחסם",
   "browser.popupBlocked.dismiss": "סגירת הודעת החלון הקופץ",
+  "browser.appLink.title": "האפליקציה לא נפתחה",
+  "browser.appLink.description":
+    "הדף הזה ניסה לפתוח אפליקציה, אבל הדפדפן של OpenBot לא יכול לפתוח אפליקציות. אם יש בדף אפשרות להמשיך בדפדפן, יש להשתמש בה. אחרת, יש להתחיל מחדש במכשיר שבו האפליקציה מותקנת.",
   "browser.liveView.label": "תצוגה חיה של הדף בשרת",
   "browser.liveView.connecting": "מתחבר לדף בשרת…",
   "browser.liveView.failed": "לא ניתן להציג את הדף הזה בשידור חי.",

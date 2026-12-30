@@ -6,12 +6,6 @@ const VALUE_LIMIT = 2048;
 
 const allowedSchema = z.array(z.string().min(1));
 
-function withinStoreLimit(keys: readonly string[]): string[] {
-  const kept = [...keys];
-  while (kept.length > 0 && JSON.stringify(kept).length > VALUE_LIMIT) kept.shift();
-  return kept;
-}
-
 function serverOf(entry: string): string {
   return entry.slice(0, entry.indexOf("\n"));
 }
@@ -20,16 +14,23 @@ function sameKeys(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-function decode(raw: string | null): string[] {
-  try {
-    const parsed = allowedSchema.safeParse(JSON.parse(raw ?? "[]"));
-    return parsed.success ? withinStoreLimit(parsed.data) : [];
-  } catch {
-    return [];
+export function createAlwaysAllowedStore(storageKey: string, droppedFirst: (entry: string) => boolean = () => false) {
+  function withinStoreLimit(keys: readonly string[]): string[] {
+    const kept = [...keys];
+    while (kept.length > 0 && JSON.stringify(kept).length > VALUE_LIMIT)
+      kept.splice(Math.max(kept.findIndex(droppedFirst), 0), 1);
+    return kept;
   }
-}
 
-export function createAlwaysAllowedStore(storageKey: string) {
+  function decode(raw: string | null): string[] {
+    try {
+      const parsed = allowedSchema.safeParse(JSON.parse(raw ?? "[]"));
+      return parsed.success ? withinStoreLimit(parsed.data) : [];
+    } catch {
+      return [];
+    }
+  }
+
   const useStore = create<{ keys: readonly string[] }>(() => ({ keys: [] }));
   let hydrated = false;
   let generation = 0;

@@ -19,6 +19,7 @@ import {
   cancelSignInRelay,
   completeSignInRelay,
   signInRelayStatus,
+  startEmailSignInRelay,
   startLinkSignInRelay,
   startMcpSignInRelay,
   startMcpSignInRelayWithReturn,
@@ -31,7 +32,6 @@ import { usesOpenBotCloudRedirect } from "./cloud-page";
 const POLL_MS = 1_000;
 
 interface RelayWait {
-  cancel: () => void;
   page: URL;
   view: McpSignInRelayPage;
   state: string | null;
@@ -41,6 +41,7 @@ interface RelayWait {
 export interface WebMcpRelay {
   signIn: (request: TeamApiRequest, config: McpServerConfig) => Promise<McpTestResult | null>;
   signInLink: (request: TeamApiRequest, agentId: string, url: string) => Promise<McpTestResult>;
+  signInEmail: (request: TeamApiRequest, key: string, address: string) => Promise<McpTestResult>;
   page: (url: string) => McpSignInRelayPage | null;
   open: (url: string) => void;
   paste: (url: string, address: string) => Promise<void>;
@@ -52,6 +53,7 @@ export function webMcpRelay(
   hostedReturn: () => boolean = () => false,
 ): WebMcpRelay {
   const waits = new Map<string, RelayWait>();
+  const cancels = new Map<string, () => void>();
   let channel: BroadcastChannel | null = null;
   const receiveReturn = (event: MessageEvent) => {
     const returned = decodeWebMcpSignInReturn(event.data);
@@ -79,7 +81,26 @@ export function webMcpRelay(
     chosen: string | null,
     hostOnly: H,
   ): Promise<McpTestResult | H> {
-    const { flowId } = await runTeamRequest(start);
+    let cancelled = false;
+    let cancelFlow: (() => void) | null = null;
+    const cancel = () => {
+      cancelled = true;
+      cancelFlow?.();
+    };
+    const forgetCancel = () => {
+      if (cancels.get(url) === cancel) cancels.delete(url);
+    };
+    cancels.set(url, cancel);
+    const { flowId } = await runTeamRequest(start).catch((error: unknown) => {
+      forgetCancel();
+      throw error;
+    });
+    cancelFlow = () => void runTeamRequest(cancelSignInRelay(request, flowId)).catch(() => undefined);
+    if (cancelled) {
+      cancelFlow();
+      forgetCancel();
+      throw new Error(sourceText("error.mcp.relayEnded"));
+    }
     const status = () => runTeamRequest(signInRelayStatus(request, flowId));
     let own: RelayWait | null = null;
     const forget = () => {
@@ -112,8 +133,7 @@ export function webMcpRelay(
       });
       const listening = mcpSignInReturnClient(page.searchParams.get("redirect_uri")) === "web";
       const view = { authorizeHost: page.host, url: relayPageUrl(page), listening, pasteable: true };
-      const cancel = () => void runTeamRequest(cancelSignInRelay(request, flowId)).catch(() => undefined);
-      own = { cancel, page, view, state: page.searchParams.get("state"), receive };
+      own = { page, view, state: page.searchParams.get("state"), receive };
       waits.set(url, own);
       listenForReturns();
       onPage(url, view);
@@ -137,6 +157,7 @@ export function webMcpRelay(
       throw error;
     } finally {
       forget();
+      forgetCancel();
       if (!waits.has(url)) onPage(url, null);
     }
   }
@@ -157,6 +178,11 @@ export function webMcpRelay(
         toolCount: 0,
         error: sourceText("error.backend.mcpSignInNotWebPage"),
       }),
+    signInEmail: (request, key, address) =>
+      follow(request, key, startEmailSignInRelay(request, { address }), null, {
+        toolCount: 0,
+        error: sourceText("error.backend.mcpSignInNotWebPage"),
+      }),
     page: (url) => waits.get(url)?.view ?? null,
     open: (url) => {
       const wait = waits.get(url);
@@ -170,7 +196,7 @@ export function webMcpRelay(
       wait.receive(query);
       return Promise.resolve();
     },
-    cancel: (url) => waits.get(url)?.cancel(),
+    cancel: (url) => cancels.get(url)?.(),
   };
 }
 

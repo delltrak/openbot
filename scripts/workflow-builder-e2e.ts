@@ -49,6 +49,8 @@ const OWNER = { username: "owner-user", password: "owner-password-123" };
 const MEMBER = { username: "member-user", password: "member-password-123" };
 const STEP_DEADLINE_MS = 30_000;
 const MODEL = "gpt-6-luna";
+const CALL_MARK = "E2E_CALL";
+const TEAMMATE_RESULT = "Result: the brief covers sales and weather.";
 
 const root = await mkdtemp(join(tmpdir(), "openbot-builder-e2e-"));
 const userData = join(root, "user-data");
@@ -65,6 +67,26 @@ mkdirSync(home, { recursive: true });
 
 const FAKE_CODEX = fakeCodexProgram({
   logPath: fakeLog,
+  callMark: CALL_MARK,
+  cases: String.raw`
+    case "turn/start": {
+      const text = inputText(message);
+      const turnId = startTurn(message);
+      const marked = markedCall(text);
+      if (marked) {
+        const { __tool, ...args } = marked;
+        return callTool(params.threadId, turnId, __tool, args);
+      }
+      const request = text.match(/recipientAgentIds \["([^"]+)"\], replyToMessageId "([^"]+)"/);
+      if (!request) return setTimeout(() => finish(params.threadId, turnId), 20);
+      return callTool(params.threadId, turnId, "send_message", {
+        recipientAgentIds: [request[1]],
+        replyToMessageId: request[2],
+        expectsReply: false,
+        text: "${TEAMMATE_RESULT}",
+      });
+    }
+`,
   onMessage:
     'if (message.method === "turn/start") log({ threadId: message.params.threadId, model: message.params.model ?? null, text: inputText(message) });',
 });
@@ -110,7 +132,20 @@ interface TurnLog {
   text: string;
 }
 
-const turnLogs = () => readJsonLines<TurnLog>(fakeLog);
+interface ToolLog {
+  turnId: string;
+  result: unknown;
+}
+
+const fakeLogs = () => readJsonLines<TurnLog | ToolLog>(fakeLog);
+const turnLogs = () => fakeLogs().filter((log): log is TurnLog => "text" in log);
+const toolResults = () =>
+  fakeLogs()
+    .filter((log): log is ToolLog => "result" in log)
+    .map((log) => JSON.stringify(log.result));
+
+const toolCall = (tool: string, args: DynamicRecord) =>
+  `${CALL_MARK} <<ARGS${JSON.stringify({ __tool: tool, ...args })}ARGS>>`;
 
 const notUsed = (): never => {
   throw new Error("Not used by this check.");
@@ -549,6 +584,75 @@ try {
     assert.equal(member.agentId, undefined, JSON.stringify(member));
     assert.ok(!mentionsBuilder(member), JSON.stringify(member));
     return { owner: owner.agentId, member: member.agentId ?? null };
+  });
+
+  await step("replies: an agent answers a request of the builder; the builder stays hidden from it", async () => {
+    const idle = () => waitFor("no running turn", () => agents.getRuntimeSnapshot().activeTurns.length === 0);
+    const helperCalls = async (tool: string, args: DynamicRecord) => {
+      await idle();
+      const before = toolResults().length;
+      await runCauseEffect(agents.sendMessage({ agentId: ids.helper, text: toolCall(tool, args) }));
+      return waitFor(`the result of ${tool}`, () => toolResults()[before]);
+    };
+    const refusal = sourceText("error.backend.agentIdUnknown", { id: WORKFLOW_BUILDER_AGENT_ID });
+    const toBuilder = { recipientAgentIds: [WORKFLOW_BUILDER_AGENT_ID], text: "Unasked note." };
+
+    const unasked = await helperCalls("send_message", toBuilder);
+    assert.ok(unasked.includes(refusal), unasked);
+
+    await idle();
+    const before = toolResults().length;
+    await builder(WORKFLOW_BUILDER_ROUTES.send, ownerToken, {
+      workflowId: ids.leads,
+      text: toolCall("send_message", { recipientAgentIds: [ids.helper], text: "Which topics does the brief cover?" }),
+    });
+    const answer = await waitFor("the reply of the agent", () => toolResults()[before + 1]);
+    assert.ok(!answer.includes(refusal), answer);
+    const received = await waitFor("the result in a builder turn", () =>
+      turnLogs().find((log) => log.text.includes(TEAMMATE_RESULT)),
+    );
+    await idle();
+    assert.equal(received.threadId, first.turn.threadId, "The result came to another builder thread.");
+    assert.equal(turnLogs().filter((log) => log.text.includes(TEAMMATE_RESULT)).length, 1);
+    assert.ok(JSON.stringify(agents.readTask(WORKFLOW_BUILDER_AGENT_ID, first.taskId)).includes(TEAMMATE_RESULT));
+
+    const requestId = received.text.match(/This replies to message: (\S+)/)?.[1];
+    assert.ok(requestId, received.text);
+    const later = await helperCalls("send_message", {
+      ...toBuilder,
+      text: "Later result.",
+      replyToMessageId: requestId,
+      expectsReply: false,
+    });
+    assert.ok(!later.includes(refusal), later);
+    const laterTurn = await waitFor("the later result in a builder turn", () =>
+      turnLogs().find((log) => log.text.includes("Later result.") && !log.text.includes(CALL_MARK)),
+    );
+    assert.equal(laterTurn.threadId, first.turn.threadId);
+
+    const other = await runCauseEffect(
+      agents.createAgentProfile({ name: "Other", description: "Other", avatarSeed: "other", avatarHue: null }),
+    );
+    const shared = await helperCalls("send_message", {
+      recipientAgentIds: [WORKFLOW_BUILDER_AGENT_ID, other.id],
+      text: "Shared result.",
+      replyToMessageId: requestId,
+      expectsReply: false,
+    });
+    assert.ok(shared.includes("Send the answer to the Workflow builder alone"), shared);
+    for (const agentId of [WORKFLOW_BUILDER_AGENT_ID, other.id])
+      assert.ok(!agents.listQueue(agentId).deliveries.some(({ text }) => text === "Shared result."), agentId);
+    await idle();
+    await runCauseEffect(agents.deleteAgent(other.id));
+
+    const newThread = await helperCalls("send_message", { ...toBuilder, newThreadTitle: "New work" });
+    assert.ok(newThread.includes(refusal), newThread);
+    const unaskedAgain = await helperCalls("send_message", toBuilder);
+    assert.ok(unaskedAgain.includes(refusal), unaskedAgain);
+    const listed = await helperCalls("list_agents", {});
+    assert.ok(listed.includes(ids.helper) && !listed.includes(WORKFLOW_BUILDER_AGENT_ID), listed);
+    await idle();
+    return { unasked, answer, later, shared, newThread, unaskedAgain };
   });
 
   await step("peers: other agents and the agent limit do not count the builder", async () => {

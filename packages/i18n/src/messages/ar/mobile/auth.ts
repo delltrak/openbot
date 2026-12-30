@@ -29,7 +29,6 @@ export const messages = {
   "mobile.auth.signIn.helpStep3": "3. اختر «إضافة هاتف» ← «نعم، تسجيل الدخول»، ثم امسح الرمز هنا.",
   "mobile.auth.signIn.helpEmail":
     "إذا كنت تستخدم OpenBot في متصفح أو على خادم، فاضغط على المتابعة بالبريد الإلكتروني. استخدم البريد الإلكتروني لحسابك في OpenBot.",
-  "mobile.auth.signIn.emailButton": "المتابعة بالبريد الإلكتروني",
   "mobile.auth.done.title": "تم الاتصال",
   "mobile.auth.done.body": "سجّلت الدخول.",
   "mobile.auth.email.title": "تسجيل الدخول بالبريد الإلكتروني",

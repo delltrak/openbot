@@ -44,6 +44,10 @@ export const messages = {
   "error.skill.recordDamaged":
     "O registro de instalação desta habilidade está danificado. Repare a habilidade ou remova-a.",
   "error.skill.installPathSymlink": "Caminhos de instalação de habilidades não podem conter links simbólicos.",
+  "error.skill.installPathLinked":
+    "O OpenBot não pode alterar esta habilidade, porque {path} na pasta do agente é um link. Se você não precisa do link, substitua-o por uma cópia dos arquivos para os quais ele aponta e tente novamente.",
+  "error.skill.agentFolderLinkBroken":
+    "O OpenBot não pode alterar esta habilidade, porque a pasta do agente é um link que não abre nenhuma pasta. Restaure a pasta para a qual ele aponta e tente novamente.",
   "error.skill.duplicateSlug": "Duas habilidades se chamam “{slug}”. Renomeie uma delas antes de publicar.",
   "error.skill.publishNeedsRepair": "{name} tem alterações locais ou precisa de reparo antes de ser publicada.",
   "error.skill.publishUntracked":
@@ -55,9 +59,13 @@ export const messages = {
     "A habilidade própria {slug} deste agente é uma revisão anterior desta habilidade. Substitua os arquivos dela por esta revisão e depois adicione a habilidade de novo.",
   "error.skill.managedSlug":
     "O OpenBot dá a cada agente sua própria habilidade {slug}. Dê outro nome a esta habilidade.",
+  "error.skill.managedReadOnly":
+    "A habilidade integrada {slug} é somente leitura. Para adicionar regras pessoais, abra Instruções nas configurações do agente.",
   "error.skill.templateMarkdownTooLarge": "{name}: o SKILL.md é maior que 64 KB. Encurte-o antes de publicar.",
   "error.skill.localNoRevisions": "A habilidade local ainda não tem revisões publicadas.",
   "error.skill.localNotFound": "Esta habilidade local não existe. Confira o ID dela na lista de habilidades locais.",
+  "error.skill.localIdNear":
+    "Nenhuma habilidade local tem o ID {id}. A habilidade {name} tem o ID {nearId}, quase igual. Se você quer essa habilidade, tente novamente com o ID dela.",
   "error.skill.localRevisionNotFound":
     "Esta habilidade local não tem a revisão {revision}. A revisão mais recente é {latest}.",
   "error.skill.localRevisionDamaged":

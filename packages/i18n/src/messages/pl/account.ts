@@ -68,6 +68,7 @@ export const messages = {
   "account.update.downloadingLabel": "Pobieranie aktualizacji, {percent}%",
   "account.update.restartingLabel": "Ponowne uruchamianie w celu aktualizacji",
   "account.update.retryLabel": "Ponów aktualizację. {reason}",
+  "account.update.manualDownloadLabel": "Pobierz OpenBot. {reason}",
   "account.update.restartLabel": "Uruchom ponownie, aby zaktualizować. Aktualizacja gotowa.",
   "account.update.downloadLabel": "Pobierz aktualizację. Dostępna nowa aktualizacja.",
   "account.update.available": "Dostępna nowa aktualizacja",

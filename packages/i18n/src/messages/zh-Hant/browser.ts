@@ -30,6 +30,8 @@ export const messages = {
   "browser.panel.label": "瀏覽器",
   "browser.empty.title": "開啟頁面",
   "browser.empty.description": "助手工作時可以在這裡瀏覽。",
+  "browser.pageStopped.title": "頁面已停止執行",
+  "browser.pageStopped.description": "重新載入頁面以繼續。",
   "browser.address.label": "瀏覽器位址列",
   "browser.address.placeholder": "在 Google 中搜尋或輸入網址",
   "browser.tabs.label": "瀏覽器的分頁",
@@ -63,6 +65,9 @@ export const messages = {
   "browser.window.openFailed": "OpenBot 無法開啟瀏覽器視窗。",
   "browser.popupBlocked.title": "彈出視窗已被攔截",
   "browser.popupBlocked.dismiss": "關閉彈出視窗訊息",
+  "browser.appLink.title": "應用未開啟",
+  "browser.appLink.description":
+    "此頁面嘗試開啟一個應用，但 OpenBot 瀏覽器無法開啟應用。如果頁面上有在瀏覽器中繼續的選項，請使用該選項。否則，請在裝有該應用的裝置上重新開始。",
   "browser.liveView.label": "伺服器上頁面的即時畫面",
   "browser.liveView.connecting": "伺服器上的頁面連線中…",
   "browser.liveView.failed": "無法即時顯示此頁面。",

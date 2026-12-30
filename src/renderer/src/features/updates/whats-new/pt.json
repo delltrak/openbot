@@ -1,5 +1,95 @@
 [
   {
+    "version": "0.98.0",
+    "date": "2026-12-30",
+    "notices": [
+      "Atualize o servidor em que você entrou para a versão 0.98.0 para usar os novos recursos e correções do servidor.",
+      "Se você compartilha um app com salas, uma lista compartilhada, um placar ou uma pesquisa, abra a janela de compartilhamento dele no App Studio e confira o tamanho do uso. No plano Grátis, essas partes pausam quando a pequena cota gratuita do mês acaba.",
+      "Se você tem uma licença Team, confira em Configurações › Faturamento se as pessoas certas têm uma licença. O OpenBot dá as licenças primeiro para você e depois para os membros dos seus servidores.",
+      "Se você usa Control+Space para outra ação, como o idioma do teclado, altere o atalho do Glide em Configurações › Glide."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Abra o Glide sobre qualquer app com Control+Space no Mac ou Ctrl+Space no Windows e Linux. Fale ou digite para receber respostas, desenhos na sua tela e ajuda com cliques e digitação.",
+          "Encontre apps que outras pessoas criaram no App Studio. Abra Explorar, use um app e faça sua própria versão quando o criador permitir.",
+          "Gerencie um app compartilhado em uma só janela. Copie o link, publique suas novas edições, escolha um tamanho de uso mensal ou pare de compartilhar.",
+          "Atribua licenças Team a pessoas por e-mail em Configurações › Faturamento. Você pode mover uma licença para outra pessoa e deixar outros membros gerenciarem as licenças.",
+          "Dite com o TinyASR, um pequeno modelo de voz para 65 idiomas que roda no seu computador. Novas instalações o usam por padrão, e você pode selecioná-lo em Configurações › Voz.",
+          "Dite em qualquer aplicativo neste computador com o Wisper. Ative-o em Configurações › Wisper, onde você também encontra a tecla para falar.",
+          "Conecte o Notion em Loja › Apps. Os agentes podem trabalhar com o Notion AI e responder a comentários e tarefas do Notion.",
+          "Permita que um agente em que você confia altere clientes do CRM sem aprovação. Escolha “Editar clientes” para o agente em Sugestões na página do CRM."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Os apps compartilhados do App Studio não expiram mais. Eles ficam online até você parar de compartilhá-los, excluir o app ou excluir sua conta.",
+          "O App Studio tem abas de novo, e cada app tem o seu próprio ícone. Os apps que você compartilha ficam em uma seção No ar, e o lado direito só abre enquanto o seu app está rodando.",
+          "A barra de páginas começa com menos botões. Selecione Mais para abrir todas as outras páginas, e fixe uma página para adicioná-la à barra.",
+          "Um fluxo de trabalho não envia mais um e-mail que contenha uma senha ou chave salva no OpenBot. Ele salva o e-mail em Rascunhos e avisa você do motivo.",
+          "O OpenBot inicia mais rápido, rola chats longos com mais fluidez e se conecta mais rápido a servidores em que você entrou. Ele também usa menos CPU e memória."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Um tópico longo volta a mostrar as respostas do agente depois que o OpenBot foi fechado enquanto o agente trabalhava. Nenhuma mensagem foi perdida.",
+          "Um e-mail enviado agora é salvo em Enviados quando a primeira tentativa falha. O OpenBot tenta de novo e nunca envia o e-mail uma segunda vez.",
+          "Um chat do ChatGPT não envia mais novamente as imagens de uma mensagem interrompida. Antes, a próxima resposta podia demorar muito ou nem chegar.",
+          "Quando o seu microfone para durante uma chamada de voz, o OpenBot o abre de novo e a chamada continua.",
+          "Um servidor em que você entrou se conecta de novo sozinho depois de um curto problema de rede. Antes, você precisava selecionar Repetir.",
+          "Os agentes voltam a abrir sites no navegador do OpenBot. Desde a versão 0.97.0, um agente com Uso do computador podia dizer que nenhum navegador estava disponível.",
+          "Em uma conversa por voz, digitação, cliques ou outros ruídos não fazem mais o OpenBot continuar ouvindo depois que você para de falar. Sua mensagem chega mais rápido ao agente."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.97.0",
+    "date": "2026-12-29",
+    "notices": [
+      "Atualize o servidor em que você entrou para a versão 0.97.0 para usar os novos recursos e correções do servidor.",
+      "Se você duplicou um agente com “Perguntar antes” antes desta versão, defina a cópia como “Perguntar antes” nas configurações dele em Permissões. Seus chats e arquivos existentes não são afetados."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Use mais de uma conta do OpenBot no app para desktop. Abra o menu do servidor no canto inferior esquerdo para trocar de conta ou adicionar uma.",
+          "Escreva para um servidor em que você entrou enquanto ele estiver offline. O OpenBot guarda suas mensagens e as envia em ordem quando o servidor voltar.",
+          "Veja todas as perguntas e aprovações pendentes em um só lugar. Selecione “Precisam de você” na barra lateral para responder pela lista ou abrir o chat.",
+          "Conecte caixas de entrada do Outlook.com, Hotmail, Live e Microsoft 365 no E-mail. Digite seu endereço, selecione Conectar e entre na página da Microsoft.",
+          "Organize os cartões do Painel em abas e adicione botões de ação aos cartões. Arraste um cartão para uma aba, pesquise em todas as abas ou peça a um agente para adicionar um botão.",
+          "Crie pesquisas e jogos multijogador no App Studio. Colete respostas de pesquisa em uma planilha, convide amigos com um código de sala ou aponte para qualquer parte de um app para alterá-la.",
+          "Os agentes podem delegar tarefas a outros provedores e modelos conectados. O progresso ao vivo e os logotipos dos provedores aparecem direto no chat.",
+          "Arraste a Dynamic Island para qualquer lugar de cada tela. Em um MacBook com notch, arraste-a para fora para deixá-la flutuando ou de volta perto do centro superior para encaixá-la.",
+          "Os agentes agora recebem o texto das mensagens de voz do WhatsApp usando o modelo de fala instalado. Você pode falar com um agente no WhatsApp em vez de digitar."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "O app para desktop agora instala atualizações automaticamente enquanto você está ausente e com o computador na tomada. Ele espera até que não haja trabalho aberto, e você pode desativar isso em Configurações › Atualizações.",
+          "Anexe até 50 arquivos em uma única mensagem. Antes, o limite era 10.",
+          "O OpenBot inicia mais rápido, carrega imagens do chat e miniaturas da Biblioteca mais rápido e usa menos CPU e memória durante sessões longas.",
+          "O Uso do computador agora pede que você ative a depuração remota do Chrome por conta própria em chrome://inspect/#remote-debugging para permitir que um agente use o seu Chrome conectado."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Duplicar um agente com “Perguntar antes” agora mantém “Perguntar antes” na cópia. Antes, a cópia começava com “Acesso total”.",
+          "As mensagens enviadas enquanto um agente trabalha agora ficam na ordem certa na parte inferior do chat em vez de aparecerem acima de relatórios anteriores de rotina.",
+          "As mensagens não se perdem mais quando um provedor recusa o login ou atinge o limite de um modelo gratuito. Elas aguardam na fila até você entrar ou escolher outro modelo.",
+          "As rotinas que falham repetidamente agora desaceleram e pausam com um aviso claro e um botão para corrigir a causa.",
+          "O texto comum não aparece mais ocultado quando uma senha ou chave de API salva tem de 1 a 3 caracteres."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.9",
     "date": "2026-12-27",
     "notices": ["Atualize o servidor em que você entrou para a versão 0.96.9 para usar as correções do servidor."],

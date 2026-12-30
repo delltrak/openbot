@@ -98,6 +98,8 @@ export const messages = {
     "Um arquivo de transferência deve ter menos de 64 GB e de 500.000 arquivos. Desative os arquivos do espaço de trabalho ou exporte menos agentes.",
   "error.import.transferHostUpdate":
     "Este servidor aceita arquivos de transferência com menos de 2 GB e de 50.000 arquivos. Atualize o servidor para enviar um arquivo maior.",
+  "error.import.transferCopyHistoryUnavailable":
+    "Um destes servidores não pode copiar o histórico de chats. Atualize o OpenBot nele ou desative “Histórico de chats”.",
   "error.import.transferMessagesHostUpdate":
     "Este servidor usa uma versão mais antiga do OpenBot que não consegue importar as mensagens de chats e canais. Para mantê-las, atualize o servidor antes de importar este arquivo.",
   "error.import.transferAgentInvalid": "O agente {number} no arquivo é inválido e por isso foi ignorado.",

@@ -64,6 +64,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "Kan niet kopiëren van de pagina.",
   "mobile.browser.notice.copyTooLarge": "De selectie is te lang om te kopiëren.",
   "mobile.browser.notice.clipboardEmpty": "Je klembord is leeg.",
+  "mobile.browser.appLink.title": "App niet geopend",
+  "mobile.browser.appLink.description":
+    "Deze pagina probeerde een app te openen, maar de OpenBot-browser kan geen apps openen. Kun je op de pagina doorgaan in de browser? Gebruik dan die optie. Begin anders opnieuw op een apparaat met de app.",
   "mobile.browser.notice.pasteFailed": "Kan je klembord niet lezen.",
   "mobile.browser.notice.handBackFailed": "Kan de browser niet teruggeven. Probeer opnieuw.",
   "mobile.browser.notice.navigateFailed": "De pagina reageert niet. Probeer opnieuw.",

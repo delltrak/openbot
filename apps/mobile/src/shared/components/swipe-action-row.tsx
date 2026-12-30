@@ -3,10 +3,11 @@ import { type PropsWithChildren, type ReactNode, useEffect, useState } from "rea
 import { Pressable, View } from "react-native";
 import { GestureDetector, type PanGesture } from "react-native-gesture-handler";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
-import Animated, { type SharedValue, useAnimatedStyle } from "react-native-reanimated";
+import Animated, { ReduceMotion, type SharedValue, useAnimatedStyle } from "react-native-reanimated";
 import { type MenuAction, MenuView } from "@/shared/components/menu-view";
 import { SWIPE_ACTION_WIDTH, useRowSwipe } from "@/shared/components/use-row-swipe";
 import { useReducedMotion } from "@/shared/lib/motion";
+import { PANEL_SPRING } from "@/shared/lib/motion-values";
 import { END_X } from "@/shared/lib/text-direction";
 
 interface SwipeLabel {
@@ -20,6 +21,7 @@ interface SwipeAction extends SwipeLabel {
   accessibilityLabel?: string;
   accessibilityHint?: string;
   blocked?: boolean;
+  leaves?: boolean;
   onCommit: (withHaptic: boolean) => void;
 }
 
@@ -29,6 +31,7 @@ interface SwipeMenu extends SwipeLabel {
   colorScheme: "light" | "dark";
 }
 
+const ROW_SPRING = { ...PANEL_SPRING, reduceMotion: ReduceMotion.System };
 const NO_ACTIONS: MenuAction[] = [];
 
 type SwipeOptions = { action: SwipeAction; menu?: SwipeMenu } | { action?: SwipeAction; menu: SwipeMenu };
@@ -147,7 +150,14 @@ export function SwipeActionRow({
 >) {
   const { action, menu } = options;
   const revealDistance = action && menu ? SWIPE_ACTION_WIDTH * 2 : SWIPE_ACTION_WIDTH;
-  const swipe = useRowSwipe(openingGesture, revealDistance, action?.onCommit, action?.blocked ?? false, dragGesture);
+  const swipe = useRowSwipe(
+    openingGesture,
+    revealDistance,
+    action?.onCommit,
+    action?.blocked ?? false,
+    action?.leaves ?? false,
+    dragGesture,
+  );
   const { revealed, close, touched } = swipe;
   useEffect(() => {
     if (touched) onTouched?.();
@@ -164,41 +174,44 @@ export function SwipeActionRow({
 
   return (
     <GestureDetector gesture={swipe.detectorGesture}>
-      <ReanimatedSwipeable
-        ref={swipe.swipeable}
-        enabled={!dormant && !swipe.pending}
-        containerStyle={{ backgroundColor: background, overflow: "hidden" }}
-        childrenContainerStyle={{ backgroundColor: background }}
-        dragOffsetFromLeft={!revealed && END_X === 1 ? backSwipeWidth : undefined}
-        dragOffsetFromRight={!revealed && END_X === -1 && backSwipeWidth ? -backSwipeWidth : undefined}
-        overshootRight={END_X === 1}
-        overshootLeft={END_X === -1}
-        rightThreshold={SWIPE_ACTION_WIDTH / 2}
-        leftThreshold={SWIPE_ACTION_WIDTH / 2}
-        simultaneousWith={swipe.gesture}
-        requireToFail={swipe.swipeRequires}
-        onSwipeableWillOpen={swipe.onWillOpen}
-        onSwipeableWillClose={swipe.onWillClose}
-        onSwipeableClose={swipe.onClose}
-        renderRightActions={END_X === 1 ? renderActions : undefined}
-        renderLeftActions={END_X === -1 ? renderActions : undefined}
-      >
-        <View
-          pointerEvents={revealed ? "none" : "auto"}
-          accessibilityElementsHidden={revealed}
-          importantForAccessibility={revealed ? "no-hide-descendants" : "auto"}
+      <Animated.View style={swipe.leaveStyle}>
+        <ReanimatedSwipeable
+          ref={swipe.swipeable}
+          animationOptions={ROW_SPRING}
+          enabled={!dormant && !swipe.pending}
+          containerStyle={{ backgroundColor: background, overflow: "hidden" }}
+          childrenContainerStyle={{ backgroundColor: background }}
+          dragOffsetFromLeft={!revealed && END_X === 1 ? backSwipeWidth : undefined}
+          dragOffsetFromRight={!revealed && END_X === -1 && backSwipeWidth ? -backSwipeWidth : undefined}
+          overshootRight={END_X === 1}
+          overshootLeft={END_X === -1}
+          rightThreshold={SWIPE_ACTION_WIDTH / 2}
+          leftThreshold={SWIPE_ACTION_WIDTH / 2}
+          simultaneousWith={swipe.gesture}
+          requireToFail={swipe.swipeRequires}
+          onSwipeableWillOpen={swipe.onWillOpen}
+          onSwipeableWillClose={swipe.onWillClose}
+          onSwipeableClose={swipe.onClose}
+          renderRightActions={END_X === 1 ? renderActions : undefined}
+          renderLeftActions={END_X === -1 ? renderActions : undefined}
         >
-          {children}
-        </View>
-        {revealed ? (
-          <Pressable
-            className="absolute inset-0"
-            accessibilityRole="button"
-            accessibilityLabel={closeLabel}
-            onPress={close}
-          />
-        ) : null}
-      </ReanimatedSwipeable>
+          <View
+            pointerEvents={revealed ? "none" : "auto"}
+            accessibilityElementsHidden={revealed}
+            importantForAccessibility={revealed ? "no-hide-descendants" : "auto"}
+          >
+            {children}
+          </View>
+          {revealed ? (
+            <Pressable
+              className="absolute inset-0"
+              accessibilityRole="button"
+              accessibilityLabel={closeLabel}
+              onPress={close}
+            />
+          ) : null}
+        </ReanimatedSwipeable>
+      </Animated.View>
     </GestureDetector>
   );
 }

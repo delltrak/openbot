@@ -1,10 +1,19 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chatVisualStandaloneUrl } from "@openbot/contracts/chat-visual";
+import {
+  CHAT_BACKDROP_MOTION_MESSAGE,
+  CHAT_BACKDROP_STATIC_PAUSE_STYLE,
+  CHAT_BACKDROP_STATIC_REST_STYLE,
+  chatBackdropFrameUrl,
+  chatBackdropStaticFrameUrl,
+  chatVisualAppTheme,
+  chatVisualStandaloneUrl,
+} from "@openbot/contracts/chat-visual";
 import { PAGE_FILE_LIMIT } from "@openbot/contracts/input-limits";
 import { afterEach, describe, expect, it } from "vitest";
 import { FilePreviewPages } from "./file-preview-pages";
+import { rendererOrigin } from "./trusted-renderer";
 
 const htmlText = "<main>Preview</main><script>showPreview()</script>";
 const html = new TextEncoder().encode(htmlText);
@@ -58,6 +67,38 @@ describe("workspace preview protocol", () => {
     expect(page).not.toContain('<style id="openbot-visual-base"');
     for (const query of ["?standalone=2", "?standalone=1&path=/private.html", "?standalone="])
       expect((await fetchPage(new URL(query, document))).status, query).toBe(404);
+  });
+
+  it("injects backdrop pause support only for valid backdrop query parameters", async () => {
+    const { publish, fetchPage } = previewFixture();
+    const document = publish();
+
+    const scripted = await fetchPage(new URL(chatBackdropFrameUrl(document.href, chatVisualAppTheme("dark"))));
+    expect(scripted.status).toBe(200);
+    expect(scripted.headers.get("content-security-policy")).toBe("sandbox allow-scripts allow-forms");
+    expect(await scripted.text()).toContain(CHAT_BACKDROP_MOTION_MESSAGE);
+
+    const staticStill = await fetchPage(new URL(chatBackdropStaticFrameUrl(document.href, "dark", true)));
+    expect(staticStill.status).toBe(200);
+    expect(staticStill.headers.get("content-security-policy")).toContain("sandbox;");
+    const staticStillText = await staticStill.text();
+    expect(staticStillText).toContain(CHAT_BACKDROP_STATIC_PAUSE_STYLE);
+    expect(staticStillText).not.toContain(CHAT_BACKDROP_MOTION_MESSAGE);
+
+    const staticActive = await fetchPage(new URL(chatBackdropStaticFrameUrl(document.href, "dark", false)));
+    expect(staticActive.status).toBe(200);
+    const staticActiveText = await staticActive.text();
+    expect(staticActiveText).toContain(CHAT_BACKDROP_STATIC_REST_STYLE);
+    expect(staticActiveText).not.toContain(CHAT_BACKDROP_STATIC_PAUSE_STYLE);
+
+    for (const query of [
+      "?backdrop=still",
+      "?backdrop=rest",
+      "?backdrop=bridge&path=/private.html",
+      "?static=1&backdrop=bridge",
+    ]) {
+      expect((await fetchPage(new URL(query, document))).status, query).toBe(404);
+    }
   });
 
   it("applies both the HTML size limit and the media type check before reserving space", async () => {
@@ -178,6 +219,31 @@ describe("workspace preview protocol", () => {
       expect((await pages.response(new Request(`${address}/style.css`, { method: "POST" }))).status).toBe(404);
       pages.release(address);
       expect((await pages.response(new Request(`${address}/style.css`))).status).toBe(404);
+    });
+
+    it("shows a neighbouring HTML file with the sandbox and remote content policy of the opened page (#43963)", async () => {
+      const pages = new FilePreviewPages();
+      const folder = await reviewFolder();
+      await writeFile(join(folder, "index.html"), htmlText);
+      await writeFile(join(folder, ".hidden.html"), htmlText);
+      await writeFile(join(folder, "large.html"), new Uint8Array(PAGE_FILE_LIMIT + 1));
+      await writeFile(join(root ?? "", "outside.html"), htmlText);
+      await symlink(join(root ?? "", "outside.html"), join(folder, "escape.html"));
+      const address = pages.add("text/html", html, pages.generation, folder) ?? "";
+      const open = (path: string) => pages.response(new Request(`${address}${path}`));
+      const policy = async (path: string) => (await open(path)).headers.get("Content-Security-Policy");
+
+      const scripted = await policy("");
+      const onlyInOpenBot = `frame-ancestors ${rendererOrigin()}`;
+      expect(await policy("/index.html")).toBe(`${scripted}, ${onlyInOpenBot}`);
+      expect(await (await open("/index.html")).text()).toContain(htmlText);
+      const withoutScripts = await policy("?static=1&appearance=dark");
+      expect(withoutScripts).not.toBe(scripted);
+      expect(await policy("/index.html")).toBe(`${withoutScripts}, ${onlyInOpenBot}`);
+      for (const path of ["/%2e%2e/outside.html", "/escape.html", "/.hidden.html", "/large.html", "/missing.html"])
+        expect((await open(path)).status, path).toBe(404);
+      pages.release(address);
+      expect((await open("/index.html")).status).toBe(404);
     });
 
     it("gives no files and no base to a page without a folder, or to a page with its own base address", async () => {

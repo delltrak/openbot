@@ -22,6 +22,7 @@ export const messages = {
   "error.workflow.handoffFailed": "OpenBot bu adımı ajanına gönderemedi.",
   "error.workflow.agentStepEnded": "Ajana giden mesaj, ajan yanıt vermeden kaldırıldı.",
   "error.workflow.agentStepStopped": "Ajan bu adımı yanıtlamadan durdu. Adımı yeniden çalıştırın.",
+  "error.workflow.questionClosed": "Bu adımın sorusu yanıtlanmadan kapandı. Adımı yeniden çalıştırın.",
   "error.workflow.conditionUnclear": "Model evet ya da hayır yanıtı vermedi.",
   "error.workflow.answerInvalid": "Yanıt bu adımın istediği alanları içermiyordu: {fields}. Adımı yeniden çalıştırın.",
   "error.workflow.answerSetup":
@@ -103,6 +104,10 @@ export const messages = {
   "error.workflow.emailRefused": "Posta sunucusu e-postayı reddetti. Adresleri ve e-postanın boyutunu kontrol edin.",
   "error.workflow.emailUncertain":
     "E-posta yolda durdu. Gönderilmiş olabilir. Yeniden denemeden önce Gönderilen klasörüne bakın.",
+  "error.workflow.emailSecretDraft":
+    "OpenBot e-postayı göndermedi, çünkü içinde kayıtlı bir parola veya anahtar var. E-posta Taslaklar klasöründe ve o yerde [redacted] yazıyor. Taslağı kontrol edip oradan gönderin.",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot e-postayı göndermedi, çünkü içinde kayıtlı bir parola veya anahtar var. Taslak da kaydedilemedi. Parolayı veya anahtarı iş akışından çıkarıp yeniden deneyin.",
   "error.workflow.emailDisabled":
     "Bu sunucuda e-posta kapalı. Bir sahip veya yönetici bunu sunucu ayarlarından açabilir.",
   "error.workflow.outputConnectionOff":

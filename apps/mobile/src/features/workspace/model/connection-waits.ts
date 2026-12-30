@@ -17,13 +17,17 @@ export function stoppedInBackground(error: unknown): error is Error {
   return error instanceof Error && error.message === sourceText("error.remote.appInBackground");
 }
 
-function stoppedBeforeSend(error: unknown): boolean {
+export function stoppedBeforeSend(error: unknown): boolean {
   return error instanceof Error && error.message === sourceText("error.remote.selectedServerOffline");
+}
+
+export function* retryEvery(delayMs: number): Generator<number> {
+  for (;;) yield delayMs;
 }
 
 export async function retryNotSent<T>(
   operation: () => Promise<T>,
-  delaysMs: readonly number[],
+  delaysMs: Iterable<number>,
   keepTrying: () => boolean = () => true,
 ): Promise<T> {
   for (const delay of delaysMs) {

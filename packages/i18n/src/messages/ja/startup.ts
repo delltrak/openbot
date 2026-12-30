@@ -13,24 +13,19 @@ export const messages = {
   "startup.archiveChangedDownload": "OpenBot をダウンロード",
   "startup.filesDamagedBody":
     "OpenBot の一部のファイルが破損しているか、見つかりません。\n\n修復するには、OpenBot をもう一度インストールしてください。ローカルのデータはそのまま残ります。",
-  "startup.newerDataUpdatingTitle": "OpenBot を更新しています",
-  "startup.newerDataUpdatingBody":
-    "新しいバージョンの OpenBot がデータを保存しました。OpenBot は最新バージョンをインストールしてから、もう一度開きます。\n\nローカルデータはリセットも上書きもされていません。",
   "startup.newerDataTitle": "最新の OpenBot をインストールしてください",
   "startup.newerDataBody":
     "新しいバージョンの OpenBot がデータを保存したため、このバージョン ({version}) では開けません。データを開くには最新バージョンをインストールしてください。\n\nローカルデータはリセットも上書きもされていません。",
   "startup.newerDataDownload": "OpenBot をダウンロード",
   "startup.newerDataGuide": "ガイドを開く",
   "startup.newerDataQuit": "終了",
-  "startup.newerDataLoopTitle": "最新の OpenBot が開きませんでした",
-  "startup.newerDataLoopBody":
-    "新しいバージョンの OpenBot がデータを保存したため、このバージョン ({version}) では開けません。OpenBot {loopVersion} は開く前に何度も続けて停止したため、再インストールしません。\n\n{loopVersion} より新しいバージョンが公開されたら、それをインストールしてください。サポートが必要な場合は、ガイドを開いてください。\n\nローカルデータはリセットも上書きもされていません。",
-  "startup.newerDataReleases": "リリースを表示",
+  "startup.missingDataTitle": "エージェントとチャットが見つかりません",
+  "startup.missingDataBody":
+    "このコンピュータには以前使用した OpenBot のエージェントフォルダがありますが、OpenBot のデータファイルがありません。続行すると、OpenBot はエージェントもチャットもない状態で起動します。エージェントフォルダは残ります。\n\nバックアップがある場合は、OpenBot を終了し、先に OpenBot のデータフォルダを復元してください。",
+  "startup.missingDataStart": "空の状態で開始",
   "startup.windowBlockedTitle": "OpenBot のウィンドウを開けませんでした",
   "startup.windowBlockedBody":
     "このコンピューターのセキュリティソフトが OpenBot のウィンドウを停止した可能性があります。最新バージョンの OpenBot をインストールしてから、もう一度起動してください。それでも開かない場合は、セキュリティソフトで OpenBot.exe を信頼するアプリケーションに追加してください。Windows セキュリティのスマート アプリ コントロールには、この設定はありません。\n\nローカルデータはリセットも上書きもされていません。",
-  "startup.windowBlockedUpdatingBody":
-    "このコンピューターのセキュリティソフトが OpenBot のウィンドウを停止した可能性があります。OpenBot は最新バージョンをインストールしてから、もう一度開きます。\n\nローカルデータはリセットも上書きもされていません。",
   "startup.recoveryWindowTitle": "OpenBot の復旧",
   "startup.recoveryTitle": "OpenBot を開けませんでした",
   "startup.recoveryBody": {
@@ -51,7 +46,10 @@ export const messages = {
   "startup.recoveryQuit": "終了",
   "startup.recoveryDiagnosticsSaved": "診断ファイルを保存しました。",
   "startup.recoveryActionFailed": "OpenBot はこの操作を実行できませんでした。",
-  "startup.databaseCheckTitle": "データベースを確認しています",
-  "startup.databaseCheckBody":
-    "OpenBot は起動前にデータを確認しています。データベースが大きい場合、数分かかることがあります。",
+  "startup.databaseTitle": "データを準備しています",
+  "startup.databaseBody": "完了すると OpenBot が自動的に開きます。",
+  "startup.databaseReading": "データを読み込んでいます",
+  "startup.databaseReadAmount": "{total} 中 {read}",
+  "startup.databaseUpdating": "このバージョンに合わせてデータを更新しています",
+  "startup.databaseChecking": "データに破損がないか確認しています",
 } as const satisfies PartialTranslation<typeof source>;

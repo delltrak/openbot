@@ -62,7 +62,7 @@ folders that the agent's provider reads come first. These readers get less:
   `skillsNotShown`. The skill review reads the first 200 of each folder. Both go into a model prompt.
 
 The `$` menu and the Skills list draw 200 rows and add 200 when the user scrolls near the end. A search
-in the `$` menu looks in all skills.
+in the `$` menu looks in all skills. The `@` list shows up to 3 skills when typed text matches a skill name.
 
 OpenBot does not show the home-directory folders in the Skills panel. They hold the host user's
 skills, which are the same for every agent, and each provider CLI changes its home-folder rules
@@ -145,7 +145,8 @@ lets the saved login fill, and a scheduled routine has nobody to answer a card (
 turn, a call that names a `loginId` never opens a card: when OpenBot skips the saved login for any
 reason, or its fill does not finish, the agent gets the reason at once and reports the sign-in (#16283).
 In a chat, a call with a `loginId` that `list_logins` does not show for the site also gets an error at once, with no
-card, because the agent can correct the id (#41419). A login of the OpenBot Vault that is for another site has a
+card, because the agent can correct the id (#41419). The same applies when the target is not a password field or a
+code field: the agent can correct the target, or call `submit_secret` without `loginId` to open the card (#44149). A login of the OpenBot Vault that is for another site has a
 correct id, so it opens the card.
 A reload can remove the form of a page from a one-time link, such as a password reset. On such a page the
 skip text tells the agent not to reload, but to call `submit_secret` without `loginId`, so that the user
@@ -156,11 +157,25 @@ A main-frame load that fails and shows an error page also ends it, when no frame
 A script can also write Cache Storage that a service worker serves as page code, also to a page that
 the worker claims after it loaded, so the origin stays tainted in that session. Thus, while a scripted
 page is open, no page of its origin in the same session fills. When it ends, a same-origin page of a
-connected popup or opener keeps that mark, each other open page of the origin must navigate before
-its own fill, and OpenBot clears the origin's Cache Storage and service workers. It deletes the service workers when
-no page of the origin loads, after at most 10 seconds, because a deleted worker fails the requests of a page that loads
-(#9981). A fill waits for the Cache Storage purge, and clears both again when no other page of
-the origin is open. A page whose navigation a service worker handled must reload once with `navigate direction=reload`.
+connected popup or opener keeps that mark, and each other open page of the origin must navigate before
+its own fill. OpenBot does not clear the site data at that time, because a site that works offline then
+loses its pages (#11293). Instead, a page of the origin that loads before the next clear gets the mark of
+a scripted page when a service worker of the origin ran since OpenBot started, because the worker can give it
+code of the script. A page that loads before the worker starts gets the mark when it starts.
+A network reload (`navigate direction=reload`, or Reload in the browser panel) ends the mark. When its response
+arrives, OpenBot clears Cache Storage and the service workers of the origin before the page starts, so the
+deletion cannot remove a worker that the new page registers. A reload that gets no response keeps the data.
+While another page of the origin loads, the service workers go later, after at most 10 seconds,
+because a deleted worker fails the requests of a page that loads (#9981). At the commit, OpenBot clears Cache
+Storage again, because the old page could write to it, and holds the responses of the origin until that is
+complete, for at most 5 seconds, so a new worker cannot start before it. When another worker of the origin than the deleted
+ones runs before that all the same, the page gets the mark again and needs one more reload.
+A fill on a page with no mark also clears the site data first, and waits for that. So a site with no
+service worker needs no reload. When a clear fails, the marks come back.
+`openbot-browser-state-v1.json` keeps the origins that are not clear or that an open page has a mark for, for each persistent session (`scriptedSites`, at most 500 per
+session), because Cache Storage stays on disk after a restart. Above the limit, OpenBot clears the site data
+of the oldest origin that is not open. An older release ignores and removes this list.
+A page whose navigation a service worker handled must reload once with `navigate direction=reload`.
 That reload uses `reloadIgnoringCache`, which skips the service worker, also when the page registered it
 again after the purge (#8017). A normal reload, a reload from `evaluate`, or opening the address again
 can go through the worker and refuse the fill again. Cookies, localStorage and
@@ -218,7 +233,12 @@ and not encrypted. A failed save leaves the form open. The agent gets only the n
 reads the file in its own command. Only the server owner or an admin can answer. The
 value is registered for log redaction when it is saved and at startup, and the stored block keeps no
 secret field value. `list_api_keys` and `remove_api_key` are the reverse actions, and deleting the agent
-deletes its folder. The form is refused in Slack, Discord and Telegram chats. For a key
+deletes its folder. The path is on the OpenBot server.
+The commands of an agent can run in a container or on another computer, for example with the Docker or
+SSH terminal of Hermes, and OpenBot cannot see that. `MISSING_KEY_FOLDER_RULE` tells the agent what to
+say then. It is in the tool guidance. Hermes gets the tools directly, without the guidance, so `withCatalogTools`
+adds it to the description of `list_api_keys` there. It is not in the catalog description, because
+`tool_search` indexes each word of that text (#45938). The form is refused in Slack, Discord and Telegram chats. For a key
 that the Vault already has, the answer there is `already_saved` with the path, not `saved`: nobody
 entered a value (#38487).
 
@@ -239,7 +259,9 @@ password. In a channel task, `save_api_key` saves only a value that the request 
 as a whole token of 8 or more characters, when this computer's user wrote that request
 (`ChannelService.localRequestHolds`, #6369), and only under a name that the agent has no key for
 yet: the agent also reads the lead's and the other members' words there. Otherwise, it tells the
-agent to call `request_api_key`, whose form works in a channel and can replace a key. They return no secret. `save_api_key` replaces a Vault key with the same name and deletes
+agent to call `request_api_key`, whose form works in a channel. For a key that the agent has
+already, the form opens only with `replace: true`; without it, the answer is `already_saved` with the path
+and `MISSING_KEY_FOLDER_RULE`, because the same path stays out of reach after a second save (#45938). They return no secret. `save_api_key` replaces a Vault key with the same name and deletes
 the calling agent's own key with that name, because the agent's own key wins in `list_api_keys`.
 Another agent's own key with that name stays and still wins for that agent. The value is in the provider's
 transcript because the agent sent it; OpenBot keeps no tool arguments in its trace. An agent cannot

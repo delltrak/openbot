@@ -12,6 +12,11 @@ export const messages = defineMessages("error.email", {
     "The provider did not accept the user name or the app password. Check both: a normal password does not work, and the user name under Server settings can be different from your email address.",
   "error.email.oauthOnly":
     "This provider accepts only its own sign-in, not a password. OpenBot cannot connect to it yet.",
+  "error.email.signInAgain": "Microsoft ended the sign-in to this mailbox. Sign in again on the Email page.",
+  "error.email.microsoftRefused":
+    "Microsoft did not open this mailbox. Choose the Microsoft account of this address, and check that IMAP is on in the Outlook settings. For a work or school account, ask your admin to turn on IMAP.",
+  "error.email.microsoftDeclined":
+    "The Microsoft sign-in did not finish. For a work or school account, an admin may have to approve OpenBot first.",
   "error.email.network":
     "OpenBot cannot connect to the mail server. Check the server name, the port and the internet connection.",
   "error.email.tls":

@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "Rifiuta",
   "prompt.approval.cut":
     "Questa scheda mostra solo l’inizio della richiesta, quindi offre solo Rifiuta. Se Consenti non appare a breve, aggiorna OpenBot sul server.",
+  "prompt.approval.loadingWhole": "Caricamento della richiesta completa…",
+  "prompt.approval.wholeFailed":
+    "OpenBot non è riuscito a caricare la richiesta completa. Potrebbe essere troppo lunga da mostrare. Riprova, oppure rifiutala e chiedi all'agente una richiesta più breve.",
+  "prompt.approval.wholeInChat":
+    "Questa scheda mostra solo l'inizio della richiesta, quindi puoi solo rifiutarla. Apri la chat dell'agente per caricare la richiesta completa.",
   "prompt.approval.skill.replaceTitle": "Sostituire la skill {skill} con la v{version}?",
   "prompt.approval.skill.removeTitle": "Rimuovere la skill {skill}?",
   "prompt.approval.skill.editsLost": "Le tue modifiche in {files} andranno perse.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot non è riuscito a finire di inserire la password o il codice. I campi potrebbero essere di nuovo vuoti. Digita di nuovo tutti i valori e completa ogni controllo sulla pagina. Termina l’accesso, poi ricarica la pagina del browser prima di scegliere «Ho finito». L’ispezione della pagina resta bloccata finché la pagina non viene ricaricata.",
   "prompt.browser.continuing": "{name} sta proseguendo.",
   "prompt.browser.cancelledBody": "Il passaggio nel browser è stato interrotto.",
+  "prompt.browser.pageStopped": "La pagina si è interrotta. Ricaricala per continuare.",
   "prompt.browser.pendingBody":
     "Apri la pagina per completare l’accesso, la verifica o il consenso. Poi lascia continuare {name}.",
   "prompt.browser.openPage": "Apri {title}",
   "prompt.browser.openFailed": "Impossibile aprire la pagina nella finestra principale. Riprova.",
+  "prompt.browser.inTask.title": "«{task}» richiede te nel browser",
+  "prompt.browser.inTask.open": "Apri attività",
   "prompt.browser.done": "Ho terminato",
   "prompt.browser.pageFallback": "Pagina web",
   "prompt.browser.hostFallback": "il browser",
@@ -108,6 +116,8 @@ export const messages = {
     other: "Questi {count} video costano {cost}. Hai {balance}.",
   },
   "prompt.creditsHold.mixedCost": "Queste immagini e questi video costano {cost}. Hai {balance}.",
+  "prompt.creditsHold.freeNotForModel": "I crediti gratuiti ({free}) non valgono per {model}.",
+  "prompt.creditsHold.freeNotForModels": "I crediti gratuiti ({free}) non valgono per questi modelli.",
   "prompt.creditsHold.agentsOffAdmin":
     "Gli agenti di questo server non possono usare i crediti. Attivalo per continuare.",
   "prompt.creditsHold.agentsOffMember":

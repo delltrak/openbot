@@ -107,6 +107,8 @@ export const messages = {
     "Een overdrachtsbestand moet kleiner zijn dan 64 GB en 500.000 bestanden. Zet werkruimtebestanden uit, of exporteer minder agents.",
   "error.import.transferHostUpdate":
     "Deze server accepteert overdrachtsbestanden kleiner dan 2 GB en 50.000 bestanden. Werk de server bij om een groter bestand te sturen.",
+  "error.import.transferCopyHistoryUnavailable":
+    "Een van deze servers kan geen chatgeschiedenis kopiëren. Werk OpenBot daar bij of zet ‘Chatgeschiedenis’ uit.",
   "error.import.transferMessagesHostUpdate":
     "Op deze server draait een oudere OpenBot-versie die geen chat- en kanaalberichten kan importeren. Werk de server bij voordat je dit bestand importeert om ze te behouden.",
   "error.import.transferAgentInvalid": "Agent {number} in het bestand is ongeldig, dus deze is overgeslagen.",

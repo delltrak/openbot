@@ -463,6 +463,9 @@ export const messages = {
   "workflow.github.alert.missing": "OpenBot не видит {repository} на GitHub.",
   "workflow.github.alert.readOnly": "OpenBot не может изменять задачи и пул-реквесты в {repository}.",
   "workflow.github.alert.eventsOff": "GitHub пока не присылает события из {repository}.",
+  "workflow.github.alert.hostRemoved": "Этот OpenBot удалён из вашего аккаунта, поэтому не получает события GitHub.",
+  "workflow.github.alert.reconnecting":
+    "События из {repository} сейчас не приходят. OpenBot сам пытается подключиться снова.",
   "workflow.github.alert.notReceiving":
     "OpenBot сейчас не получает события из {repository}. Новые события не запустят выполнение, пока соединение не восстановится.",
   "workflow.github.alert.noEvent": "Триггер не является событием GitHub. Выберите репозиторий и берите номер из входа.",
@@ -828,11 +831,6 @@ export const messages = {
   "workflow.canvas.deleteUndo.action": "Отменить",
   "workflow.canvas.deleteConfirm.title": "Удалить {name}?",
   "workflow.canvas.deleteConfirm.body": "Рабочий процесс и его запуски будут удалены для всех участников сервера.",
-  "workflow.canvas.none.lead": "Настройте шаги один раз.",
-  "workflow.canvas.none.title": "Пусть он {run}.",
-  "workflow.canvas.none.run": "работает",
-  "workflow.canvas.none.trigger": "Триггер запускает рабочий процесс.",
-  "workflow.canvas.none.handoff": "Каждый шаг передаёт результат следующему.",
   "workflow.builder.minimize": "Свернуть чат рабочего процесса",
   "workflow.builder.expand": "Развернуть чат рабочего процесса",
   "workflow.builder.title": "Чат рабочего процесса",

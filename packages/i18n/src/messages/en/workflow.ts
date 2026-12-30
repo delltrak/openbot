@@ -431,6 +431,9 @@ export const messages = defineMessages("workflow", {
   "workflow.github.alert.missing": "OpenBot cannot see {repository} on GitHub.",
   "workflow.github.alert.readOnly": "OpenBot cannot change issues and pull requests in {repository}.",
   "workflow.github.alert.eventsOff": "GitHub does not send events from {repository} yet.",
+  "workflow.github.alert.hostRemoved": "This OpenBot was removed from your account, so it gets no GitHub events.",
+  "workflow.github.alert.reconnecting":
+    "No events arrive from {repository} now. OpenBot tries to connect again by itself.",
   "workflow.github.alert.notReceiving":
     "OpenBot does not get events from {repository} now. New events do not start runs until it connects again.",
   "workflow.github.alert.noEvent":
@@ -774,11 +777,6 @@ export const messages = defineMessages("workflow", {
   "workflow.canvas.deleteUndo.action": "Undo",
   "workflow.canvas.deleteConfirm.title": "Delete {name}?",
   "workflow.canvas.deleteConfirm.body": "The workflow and its runs are deleted for each member of the server.",
-  "workflow.canvas.none.lead": "Set up the steps once.",
-  "workflow.canvas.none.title": "Let it {run}.",
-  "workflow.canvas.none.run": "run",
-  "workflow.canvas.none.trigger": "A trigger starts the workflow.",
-  "workflow.canvas.none.handoff": "Each step sends its result to the next.",
   "workflow.builder.minimize": "Minimize the workflow chat",
   "workflow.builder.expand": "Expand the workflow chat",
   "workflow.builder.title": "Workflow chat",

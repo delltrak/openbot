@@ -310,6 +310,8 @@ export const messages = {
   "routine.webhook.relayOffline": "호스트가 오프라인이에요. 연결될 때까지 이 엔드포인트로 보낸 요청은 실패해요.",
   "routine.webhook.hostRemoved":
     "이 OpenBot이 계정에서 삭제되어 이 엔드포인트가 더 이상 작동하지 않아요. 다시 연결해서 새 엔드포인트를 받고, 보내는 쪽에 알려 주세요.",
+  "routine.webhook.secretUnreadable":
+    "OpenBot이 이 루틴의 서명 시크릿을 읽을 수 없어서 모든 요청을 거부해요. 시크릿을 다시 생성하고, 새 시크릿을 보내는 쪽에 알려 주세요.",
   "routine.webhook.connectAgain": "다시 연결",
   "routine.webhook.connectAgainFailed": "이 OpenBot을 다시 연결하지 못했어요. 다시 시도하세요.",
   "routine.webhook.events": "이벤트",
@@ -351,6 +353,16 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "보낸 쪽 시크릿",
   "routine.webhook.senderSecretConfirm": "사용",
   "routine.webhook.senderSecretFailed": "보낸 쪽 시크릿을 저장하지 못했습니다.",
+  "routine.webhook.verifyNotion": "Notion 웹훅 확인",
+  "routine.webhook.notionTitle": "Notion 웹훅 확인",
+  "routine.webhook.notionWaiting":
+    "이 루틴의 엔드포인트로 Notion에서 웹훅 구독을 만드세요. OpenBot이 여기에서 Notion의 확인 토큰을 기다립니다.",
+  "routine.webhook.notionReady": "이 토큰을 Notion에 붙여넣어 확인을 완료하세요. OpenBot이 서명 비밀로 저장했습니다.",
+  "routine.webhook.notionToken": "확인 토큰",
+  "routine.webhook.notionCopyToken": "확인 토큰 복사",
+  "routine.webhook.notionFailed": "Notion 웹훅 확인을 시작하지 못했습니다.",
+  "routine.webhook.notionExpired": "확인 시간이 초과되었습니다. 다시 시작해 Notion을 기다리세요.",
+  "routine.webhook.notionRetry": "다시 시도",
   "routine.webhook.giveSecret": "{name}에게 서명 시크릿 전달",
   "routine.webhook.giveSecretTitle": "{name}에게 새 서명 시크릿을 전달할까요?",
   "routine.webhook.giveSecretDescription":
@@ -391,6 +403,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "초기화될 때까지 기다렸다가 실행",
   "routine.settings.limitPolicy.skip": "이번 실행 건너뛰기",
   "routine.settings.missedPolicy": "예약된 시간에 OpenBot이 닫혀 있었을 때",
+  "routine.settings.missedPolicyBusy": "예약된 시간에 OpenBot이 닫혀 있거나 작업 중이었을 때",
   "routine.settings.missedPolicy.skip": "이번 실행 건너뛰기",
   "routine.settings.missedPolicy.runOnce": "OpenBot을 열 때 한 번 실행",
   "routine.settings.runInThread": "별도 스레드에서 실행",

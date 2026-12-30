@@ -195,6 +195,15 @@ function threadKey(agentId: string, threadId: string): string {
   return `${agentId}\n${threadId}`;
 }
 
+const CHANNEL_WORKING: SidebarAgentState = { kind: "working" };
+
+export function sidebarChannelBadge(
+  channel: Pick<ChannelSummary, "activeTasks" | "unreadCount">,
+  wait?: SidebarChannelWait,
+): SidebarAgentState | undefined {
+  return wait ?? (channel.activeTasks > 0 ? CHANNEL_WORKING : sidebarUnreadBadge(channel.unreadCount));
+}
+
 export function sidebarUnreadBadge(unreadCount: number, wait?: SidebarAgentState): SidebarAgentState | undefined {
   return wait ?? (unreadCount > 0 ? { kind: "unread", count: Math.min(unreadCount, 99) } : undefined);
 }

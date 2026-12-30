@@ -98,6 +98,7 @@ function manager(
     decrypt?: () => string;
     encrypt?: () => Buffer;
     confirmSessionAtStart?: boolean;
+    keyringChanged?: (encrypted: Buffer) => boolean;
     keepsSessionInMemory?: boolean;
   } = {},
 ) {
@@ -106,6 +107,7 @@ function manager(
     storagePath,
     encrypt: options.encrypt ?? ((value) => Buffer.from(value)),
     decrypt: options.decrypt ?? ((value) => value.toString()),
+    ...(options.keyringChanged ? { keyringChanged: options.keyringChanged } : {}),
     ...(options.confirmSessionAtStart === undefined ? {} : { confirmSessionAtStart: options.confirmSessionAtStart }),
     ...(options.keepsSessionInMemory === undefined ? {} : { keepsSessionInMemory: options.keepsSessionInMemory }),
   });
@@ -193,6 +195,23 @@ try {
   const profileFile = JSON.parse(Buffer.from(storedWithProfile, "base64").toString());
   assert.equal(profileFile.sessionToken, SESSION_TOKEN);
   assert.equal(profileFile.user.email, "a@example.com", "the start must store the profile");
+
+  let canRead = false;
+  const recovering = manager({
+    decrypt: () => {
+      if (!canRead) throw new Error("Cannot open the saved session.");
+      return Buffer.from(storedWithProfile, "base64").toString();
+    },
+    keyringChanged: (encrypted) => encrypted.toString("base64") === storedWithProfile,
+  });
+  assert.deepEqual(await runCauseEffect(recovering.initialize()), { status: "signed_out", reason: "keyring_changed" });
+  assert.equal(recovering.hasUnreadableKeyringSession(), true);
+  assert.equal(await readFile(storagePath, "utf8"), storedWithProfile);
+  canRead = true;
+  results.keyringRetry = (await runCauseEffect(recovering.retry())).status;
+  assert.equal(results.keyringRetry, "signed_in");
+  assert.equal(recovering.hasUnreadableKeyringSession(), false);
+  await runCauseEffect(recovering.dispose());
 
   let failWrites = false;
   const failing = manager({

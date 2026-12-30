@@ -4,7 +4,6 @@ import type { messages as source } from "../../en/error/auth";
 
 export const messages = {
   "error.auth.serviceUnavailable": "OpenBot 無法連線帳戶服務。請檢查 API 是否在執行，然後重試。",
-  "error.auth.sessionTimeout": "OpenBot 未及時響應。請檢查網路連線，然後重試。",
   "error.auth.networkBlocked":
     "此網路上的防火牆或代理阻止了 OpenBot 訪問 {host}。請讓網路管理員允許 {host}，然後重試。",
   "error.auth.signInFirst": "請先登入你的 OpenBot 帳戶。",

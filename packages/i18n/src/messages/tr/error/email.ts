@@ -14,6 +14,12 @@ export const messages = {
     "Sağlayıcı kullanıcı adını veya uygulama şifresini kabul etmedi. İkisini de kontrol edin: normal şifre çalışmaz ve Sunucu ayarları altındaki kullanıcı adı e-posta adresinizden farklı olabilir.",
   "error.email.oauthOnly":
     "Bu sağlayıcı şifre değil, yalnızca kendi oturum açma yöntemini kabul ediyor. OpenBot henüz ona bağlanamıyor.",
+  "error.email.signInAgain":
+    "Microsoft bu posta kutusunun oturumunu sonlandırdı. E-posta sayfasında yeniden oturum açın.",
+  "error.email.microsoftRefused":
+    "Microsoft bu posta kutusunu açmadı. Bu adresin Microsoft hesabını seçin ve Outlook ayarlarında IMAP'nin açık olduğunu kontrol edin. İş veya okul hesabı için yöneticinizden IMAP'yi açmasını isteyin.",
+  "error.email.microsoftDeclined":
+    "Microsoft oturum açma işlemi tamamlanmadı. İş veya okul hesabı için önce bir yöneticinin OpenBot'u onaylaması gerekebilir.",
   "error.email.network":
     "OpenBot posta sunucusuna bağlanamıyor. Sunucu adını, bağlantı noktasını ve internet bağlantısını kontrol edin.",
   "error.email.tls":

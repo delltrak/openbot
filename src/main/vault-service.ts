@@ -1018,7 +1018,7 @@ export class VaultService {
 
   #requireReady(): void {
     if (this.#status === "unavailable") refuse("error.vault.unavailable");
-    if (this.#status === "unreadable") refuse("error.vault.unreadable");
+    if (this.#status === "unreadable") refuse("error.vault.closed");
   }
 
   readonly #change = Effect.fn("VaultService.change")(function* (
@@ -1026,7 +1026,7 @@ export class VaultService {
     change: (record: VaultRecord) => VaultRecord,
   ) {
     if (this.#status === "unavailable") return yield* vaultError("error.vault.unavailable");
-    if (this.#status === "unreadable") return yield* vaultError("error.vault.unreadable");
+    if (this.#status === "unreadable") return yield* vaultError("error.vault.closed");
     const before = this.#store.read();
     const next = yield* this.#store.update(change);
     if (next === before) return;

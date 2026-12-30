@@ -2,6 +2,8 @@ import type { PartialTranslation } from "../../../message";
 import type { messages as source } from "../../en/status/host";
 
 export const messages = {
+  "status.host.sessionRecovery":
+    "OpenBot tidak dapat membaca sesi yang tersimpan. Keyring asli mungkin terkunci atau tidak ditemukan. Pulihkan aksesnya dan mulai ulang server sebelum Anda masuk lagi atau mengatur ulang Brankas.",
   "status.host.registered": "OpenBot ini telah didaftarkan untuk akses WebRTC.",
   "status.host.keyRotated": "Kunci server berubah. Perangkat tidak perlu dipasangkan ulang.",
   "status.host.identityUpdated": "Identitas server diperbarui.",

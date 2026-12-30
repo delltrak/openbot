@@ -66,7 +66,6 @@ export const messages = defineMessages("mobile.app", {
     "OpenBot {version} is no longer supported. Update to {minimum} or newer to continue.",
   "mobile.app.update.notesFailed": "The release notes could not load.",
   "mobile.app.update.notesEmpty": "There are no release notes for this version yet.",
-  "mobile.app.update.fullChangelog": "Full changelog",
   "mobile.app.update.quickTitle": "Quick update ready",
   "mobile.app.update.restart": "Restart",
   "mobile.app.update.showAll": { one: "Show all {count}", other: "Show all {count}" },
@@ -91,4 +90,5 @@ export const messages = defineMessages("mobile.app", {
   "mobile.app.rate.feedbackThanks": "Thanks — we read every message.",
   "mobile.app.rate.openFailed": "Could not open the page.",
   "mobile.app.notification.unreadable": "You have a new notification. Open OpenBot to see it.",
+  "mobile.app.screenError.title": "This screen could not open",
 });

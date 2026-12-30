@@ -66,6 +66,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "無法從頁面複製內容。",
   "mobile.browser.notice.copyTooLarge": "所選內容太長，無法複製。",
   "mobile.browser.notice.clipboardEmpty": "剪貼簿為空。",
+  "mobile.browser.appLink.title": "應用未開啟",
+  "mobile.browser.appLink.description":
+    "此頁面嘗試開啟一個應用，但 OpenBot 瀏覽器無法開啟應用。如果頁面上有在瀏覽器中繼續的選項，請使用該選項。否則，請在裝有該應用的裝置上重新開始。",
   "mobile.browser.notice.pasteFailed": "無法讀取剪貼簿。",
   "mobile.browser.notice.handBackFailed": "無法交還瀏覽器。請重試。",
   "mobile.browser.notice.navigateFailed": "頁面沒有響應。請重試。",

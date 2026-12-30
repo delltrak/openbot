@@ -67,7 +67,6 @@ export const messages = {
     "OpenBot {version} non è più supportato. Aggiorna alla versione {minimum} o successiva per continuare.",
   "mobile.app.update.notesFailed": "Impossibile caricare le note di rilascio.",
   "mobile.app.update.notesEmpty": "Non ci sono ancora note per questa versione.",
-  "mobile.app.update.fullChangelog": "Changelog completo",
   "mobile.app.update.quickTitle": "Aggiornamento rapido pronto",
   "mobile.app.update.restart": "Riavvia",
   "mobile.app.update.showAll": { one: "Mostra tutte le {count}", other: "Mostra tutte le {count}" },
@@ -92,4 +91,5 @@ export const messages = {
   "mobile.app.rate.feedbackThanks": "Grazie, leggiamo ogni messaggio.",
   "mobile.app.rate.openFailed": "Impossibile aprire la pagina.",
   "mobile.app.notification.unreadable": "Hai una nuova notifica. Apri OpenBot per vederla.",
+  "mobile.app.screenError.title": "Impossibile aprire questa schermata",
 } as const satisfies PartialTranslation<typeof source>;

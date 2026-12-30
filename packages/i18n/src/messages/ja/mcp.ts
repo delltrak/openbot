@@ -25,6 +25,7 @@ export const messages = {
   "mcp.local.docs": "セットアップガイド",
   "mcp.signIn.description":
     "{name} アカウントにサインインしてください。OpenBot はそのアカウントで使えるツールを取得し、パスワードは取得しません。",
+  "mcp.signIn.preparing": "サインインを準備中…",
   "mcp.signIn.waiting": "ブラウザーを待機中…",
   "mcp.signIn.continue": "{name} に進む",
   "mcp.signIn.connectAgain": "再接続",
@@ -158,6 +159,10 @@ export const messages = {
     "ブラウザーが OpenBot に戻らない場合は、表示されているアドレスをコピーしてここに貼り付けてください。",
   "mcp.signIn.relayPasteRequired":
     "OpenBot はブラウザーからサインインを自動で受け取れません。完了したら、ブラウザーに表示されたアドレスをコピーしてここに貼り付けてください。",
+  "mcp.signIn.relayStepAllow": "サインインしてアクセスを許可します。",
+  "mcp.signIn.relayStepNotLoaded": "最後のページは読み込まれません。これは正常です。",
+  "mcp.signIn.relayStepCopy": "アドレスバーをクリックし、アドレス全体をコピーします。",
+  "mcp.signIn.relayStepPaste": "OpenBot に戻り、下にアドレスを貼り付けます。",
   "mcp.signIn.relayAddress": "ブラウザーのアドレス",
   "mcp.signIn.relaySend": "送信",
   "mcp.panel.callbackUrlRelayed":

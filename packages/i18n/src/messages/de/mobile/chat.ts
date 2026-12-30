@@ -9,6 +9,8 @@ export const messages = {
   "mobile.chat.dictation.tryAgain": "Versuche es erneut.",
   "mobile.chat.dictation.microphoneUnavailable":
     "Das Mikrofon konnte nicht gestartet werden. Möglicherweise wird es von einem Anruf oder einer anderen App verwendet. Beende den Anruf oder die App und versuche es erneut.",
+  "mobile.chat.dictation.microphoneDidNotStart":
+    "Das Mikrofon ist nicht gestartet. Schließe andere Apps, die das Mikrofon verwenden oder den Ton dieses Telefons verändern, und versuche es erneut. Wenn das nicht hilft, starte das Telefon neu.",
   "mobile.chat.dictation.unavailable": "Diktat ist nicht verfügbar",
   "mobile.chat.dictation.languageUnsupported": "Die Spracherkennung unterstützt deine Sprache nicht.",
   "mobile.chat.dictation.serviceUnavailable":
@@ -283,8 +285,14 @@ export const messages = {
   "mobile.chat.liveVoice.offline":
     "Der Server ist nicht verbunden. Das Gespräch geht weiter, sobald er wieder verbunden ist.",
   "mobile.chat.liveVoice.speakFailed": "Die Antwort konnte nicht vorgelesen werden.",
+  "mobile.chat.liveVoice.speakerDidNotStart":
+    "Der Lautsprecher ist nicht gestartet. Schließe andere Apps, die Ton auf diesem Telefon abspielen oder verändern, und versuche es erneut. Wenn das nicht hilft, starte das Telefon neu.",
   "mobile.chat.liveVoice.voiceNotReady": "Wähle eine Antwortstimme unter Einstellungen > Stimme.",
   "mobile.chat.liveVoice.voiceMissingTitle": "Die Antwortstimme ist nicht bereit",
+  "mobile.chat.liveVoice.languageTitle": "Falsche Sprache?",
+  "mobile.chat.liveVoice.languageBody":
+    "Wenn die Live-Sprache deine Worte in der falschen Sprache geschrieben hat, wähle die Sprache, die du sprichst. Dein nächster Anruf rechnet dann damit.",
+  "mobile.chat.liveVoice.languageAction": "Sprache wählen",
   "mobile.chat.liveVoice.voiceModelMissing":
     "Um ein Sprachgespräch zu starten, lade das Sprachmodell unter Einstellungen > Stimme herunter.",
   "mobile.chat.liveVoice.languageUnsupported":
@@ -293,6 +301,8 @@ export const messages = {
   "mobile.chat.liveVoice.elevenLabsPermission":
     "Dem ElevenLabs-Schlüssel fehlt eine Berechtigung. Prüfe sie unter Einstellungen > Stimme.",
   "mobile.chat.liveVoice.networkNeeded": "ElevenLabs braucht eine Netzwerkverbindung.",
+  "mobile.chat.liveVoice.elevenLabsTimeout":
+    "ElevenLabs hat nicht geantwortet. Prüfe deine Verbindung und versuche es erneut.",
   "mobile.chat.liveVoice.voiceServerFailed":
     "Dein Sprachserver konnte die Antwort nicht vorlesen. Prüfe ihn unter Einstellungen > Sprache.",
   "mobile.chat.liveVoice.gptUnsupported":
@@ -440,6 +450,7 @@ export const messages = {
   },
   "mobile.chat.message.oneFile": "Eine Datei",
   "mobile.chat.message.text": "Nachrichtentext",
+  "mobile.chat.message.showFull": "Ganze Nachricht",
   "mobile.chat.message.addReaction": "Reaktion hinzufügen",
   "mobile.chat.message.react": "Mit {emoji} reagieren",
   "mobile.chat.message.moreEmoji": "Weitere Emojis",
@@ -478,7 +489,6 @@ export const messages = {
   "mobile.chat.imageGallery.shareFailed": "Bilder konnten nicht geteilt werden",
   "mobile.chat.imageGallery.shareNeedsUpdate": "Zum Teilen mehrerer Bilder wird die neueste Version der App benötigt.",
   "mobile.chat.fileGallery.count": { one: "{count} Datei", other: "{count} Dateien" },
-  "mobile.chat.fileGallery.seeAll": { one: "Alle {count} Datei ansehen", other: "Alle {count} Dateien ansehen" },
   "mobile.chat.fileGallery.position": "{current} von {total}",
   "mobile.chat.fileGallery.options": "Dateioptionen",
   "mobile.chat.fileGallery.downloadAll": "Alle laden",
@@ -656,6 +666,7 @@ export const messages = {
   "mobile.chat.activity.thinking": "Denkt nach…",
   "mobile.chat.activity.starting": "{provider} wird gestartet…",
   "mobile.chat.activity.waitingForProvider": "Warte auf {provider}…",
+  "mobile.chat.activity.backgroundWork": "Warte auf Hintergrundarbeit…",
   "mobile.chat.providerSilent": {
     one: "{provider} hat seit {count} Minute nichts gesendet.",
     other: "{provider} hat seit {count} Minuten nichts gesendet.",
@@ -716,6 +727,10 @@ export const messages = {
   "mobile.chat.queue.repliesEnded": "Anfragen beendet",
   "mobile.chat.queue.providerRestart": "Wartet auf den Neustart von {provider}",
   "mobile.chat.queue.signIn": "Wartet auf die Anmeldung bei {provider}",
+  "mobile.chat.queue.serverBusy": "Wartet auf freien Speicher auf dem Host",
+  "mobile.chat.queue.turnLimit": "Wartet auf einen freien Thread auf dem Host",
+  "mobile.chat.queue.agentBusy": "Wartet auf andere Arbeit dieses Agenten",
+  "mobile.chat.queue.oneTurn": "Wartet auf den anderen Turn des Agenten",
   "mobile.chat.queue.usageLimit": "Nutzungslimit erreicht",
   "mobile.chat.queue.usageLimitResets": "Nutzungslimit erreicht · Wird am {time} zurückgesetzt",
   "mobile.chat.providerSignIn.title": "{provider} ist nicht angemeldet",
@@ -724,6 +739,7 @@ export const messages = {
   "mobile.chat.queue.replyState.working": "In Arbeit",
   "mobile.chat.queue.replyState.replied": "Beantwortet",
   "mobile.chat.queue.replyState.failed": "Fehlgeschlagen",
+  "mobile.chat.queue.replyState.interrupted": "Unterbrochen",
   "mobile.chat.queue.repliesReadNext": "{name} liest als Nächstes die Antworten.",
   "mobile.chat.queue.repliesWaitForAll": "{name} liest die Antworten, wenn alle Teammitglieder fertig sind.",
   "mobile.chat.queue.repliesHide": "Diese Liste ausblenden",
@@ -844,12 +860,17 @@ export const messages = {
   "mobile.chat.healthRequest.share": "Einmal teilen",
   "mobile.chat.healthRequest.save": "Einmal speichern",
   "mobile.chat.healthRequest.alwaysAllow": "Immer erlauben",
+  "mobile.chat.healthRequest.alwaysAllowRoutine": "Diese Routine immer erlauben",
   "mobile.chat.healthRequest.decline": "Nicht teilen",
   "mobile.chat.healthRequest.declineSave": "Nicht speichern",
   "mobile.chat.healthRequest.alwaysAllowedRead":
     "Dieser Agent liest deine Daten aus Apple Health ohne Nachfrage, während du die App nutzt.",
   "mobile.chat.healthRequest.alwaysAllowedWrite":
     "Dieser Agent speichert ohne Nachfrage in Apple Health, während du die App nutzt.",
+  "mobile.chat.healthRequest.alwaysAllowedRoutineRead":
+    "Diese Routine liest deine Daten aus Apple Health ohne Nachfrage, während dieser Chat geöffnet ist.",
+  "mobile.chat.healthRequest.alwaysAllowedRoutineWrite":
+    "Diese Routine speichert ohne Nachfrage in Apple Health, während dieser Chat geöffnet ist.",
   "mobile.chat.healthRequest.askEveryTime": "Jedes Mal fragen",
   "mobile.chat.healthRequest.reading": "Apple Health wird gelesen …",
   "mobile.chat.healthRequest.loading": "Apple-Health-Anfrage wird geladen …",

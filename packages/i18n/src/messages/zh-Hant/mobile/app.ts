@@ -67,7 +67,6 @@ export const messages = {
   "mobile.app.update.requiredBody": "OpenBot {version} 已不再受支援。請更新到 {minimum} 或更高版本以繼續使用。",
   "mobile.app.update.notesFailed": "無法載入版本說明。",
   "mobile.app.update.notesEmpty": "此版本暫無版本說明。",
-  "mobile.app.update.fullChangelog": "完整更新日誌",
   "mobile.app.update.quickTitle": "快速更新已就緒",
   "mobile.app.update.restart": "重新啟動",
   "mobile.app.update.showAll": { other: "顯示全部 {count} 項" },
@@ -92,4 +91,5 @@ export const messages = {
   "mobile.app.rate.feedbackThanks": "謝謝，我們會閱讀每一條訊息。",
   "mobile.app.rate.openFailed": "無法開啟頁面。",
   "mobile.app.notification.unreadable": "你有一條新通知。開啟 OpenBot 檢視。",
+  "mobile.app.screenError.title": "無法開啟此螢幕",
 } as const satisfies PartialTranslation<typeof source>;

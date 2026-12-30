@@ -102,6 +102,24 @@ document.querySelector("button.bg-btn-primary").addEventListener("click", (event
   box.value = "";
 });
 </script></body></html>`;
+const X_REPLY_WINDOW_FIXTURE = `<!doctype html><html><head><meta charset="utf-8"><title>X</title></head><body>
+<main>
+<article data-testid="tweet"><div data-testid="User-Name"><div>Fay</div><div>@fay</div></div>
+<a href="/x-fixture/fay/status/2124944836277260701"><time datetime="2026-11-23T10:00:00.000Z">Nov 23</time></a>
+<div data-testid="tweetText">Tea beats coffee, see the chart.</div>
+<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/tea.jpg" alt=""></div></article>
+<article data-testid="tweet"><div data-testid="User-Name"><div>Gus</div><div>@gus</div></div>
+<a href="/x-fixture/gus/status/2124944836277260702"><time datetime="2026-11-23T10:00:00.000Z">Nov 23</time></a>
+<div data-testid="tweetText">Gus thinks this is nonsense.</div>
+<div data-testid="tweetPhoto"><img src="https://pbs.twimg.com/media/gus.jpg" alt=""></div></article>
+</main>
+<div role="dialog">
+<article data-testid="tweet"><div data-testid="User-Name"><div>Fay</div><div>@fay</div></div>
+<time datetime="2026-11-23T10:00:00.000Z">Nov 23</time>
+<div data-testid="tweetText">Tea beats coffee, see the chart. <span>https://</span><br>pic.x.com/AbCdEf</div></article>
+<div data-testid="tweetTextarea_0" role="textbox" contenteditable="true" style="min-height:40px;border:1px solid #ccc"></div>
+<div><button type="button" data-testid="replyComposerSubmit" style="border-radius:999px;padding:8px 16px">Reply</button></div>
+</div></body></html>`;
 const servedRules: XPageRules = {
   mention: X_PAGE_RULES_DEFAULT.mention,
   selectors: {
@@ -124,6 +142,8 @@ const xServer = Bun.serve({
       return new Response(SHARE_FIXTURE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     if (url.pathname.startsWith("/x-fixture/redesign/"))
       return new Response(X_REDESIGN_FIXTURE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    if (url.pathname === "/x-fixture/compose/post")
+      return new Response(X_REPLY_WINDOW_FIXTURE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     if (url.pathname.startsWith("/x-fixture/"))
       return new Response(X_FIXTURE, { headers: { "Content-Type": "text/html; charset=utf-8" } });
     return new Response("Not found", { status: 404 });
@@ -203,6 +223,7 @@ interface Report {
     postedByUserClick: boolean;
     queueEmptyAfterSend: boolean;
     redesign?: { posted: boolean; postedByUserClick: boolean; messageComplete: boolean };
+    replyWindowMessageComplete?: boolean;
     panelStayed?: boolean;
   };
   create?: {
@@ -217,8 +238,7 @@ interface Report {
   sharedTabs?: {
     switchOnByDefault: boolean;
     turnedOff: boolean;
-    ungroupedBeforeUse: boolean;
-    inOpenBotGroup: boolean;
+    ungroupedAfterUse: boolean;
     askShown: boolean;
     buttonClicked: boolean;
     siteStored: boolean;
@@ -690,7 +710,6 @@ try {
     () => readStored(presenceKey),
     presenceSharedSince(turnedOnAt),
   );
-  const ungroupedBeforeUse = (await fixtureGroup()) === "null";
   await shot(page, "6b-home-shared");
   await toHome(page);
   await agentButton.click();
@@ -702,8 +721,7 @@ try {
   await shot(page, "6b-approval-card");
   await always.click();
   await shareFixture.waitForFunction(() => document.body.dataset.clicked !== undefined, null, { timeout: 180_000 });
-  const group = await waitFor(host.page, "the page is in the OpenBot group", fixtureGroup, (value) => value !== "null");
-  const inOpenBotGroup = JSON.parse(group).title === "OpenBot";
+  const ungroupedAfterUse = (await fixtureGroup()) === "null";
   const site = new URL(xBase).origin;
   const siteStored = JSON.parse(await readStored(sitesKey))?.[site] === "always";
   await waitFor(
@@ -729,8 +747,7 @@ try {
   report.sharedTabs = {
     switchOnByDefault,
     turnedOff,
-    ungroupedBeforeUse,
-    inOpenBotGroup,
+    ungroupedAfterUse,
     askShown: true,
     buttonClicked: true,
     siteStored,
@@ -738,8 +755,7 @@ try {
   };
   assert.ok(switchOnByDefault, "The sharing switch is off before any choice was saved.");
   assert.ok(turnedOff, "The sharing switch did not save off.");
-  assert.ok(ungroupedBeforeUse, "The page joined the OpenBot group before an agent used it.");
-  assert.ok(inOpenBotGroup, "The page that the agent used is not in the OpenBot group.");
+  assert.ok(ungroupedAfterUse, "The person's own page joined a tab group when the agent used it.");
   assert.ok(siteStored, "Always for this site did not store the site.");
   assert.ok(siteRevoked, "Remove did not forget the site.");
   await shareFixture.close();
@@ -914,6 +930,37 @@ try {
   assert.ok(
     redesignMessageComplete,
     `The X agent message from the redesigned page is not complete: ${redesignSent.text}`,
+  );
+
+  const windowQuestion = `Is the reply window claim true? ${run}`;
+  const windowTasksBefore = await taskIds(xAgentId);
+  await xPage.goto(`${xBase}/x-fixture/compose/post`);
+  await replyBox.click();
+  await xPage.keyboard.type(`@OpenBot_ ${windowQuestion}`);
+  await xPage.locator('[data-testid="replyComposerSubmit"][data-openbot-x-reply="armed"]').waitFor({ timeout: 60_000 });
+  await reply.click();
+  const windowTask = await newTask(xAgentId, windowTasksBefore, "The X agent has a thread for the reply window");
+  const windowThread = await waitFor(
+    host.page,
+    "the reply window thread has the post",
+    (): Promise<ConversationSnapshot> =>
+      host.page.evaluate((value) => window.openbot.agent.readTask(value), { agentId: xAgentId, taskId: windowTask.id }),
+    (snapshot) => snapshot.messages.some((entry) => entry.author === "user" && entry.text.includes(windowQuestion)),
+  );
+  const windowSent = windowThread.messages.find(
+    (entry) => entry.author === "user" && entry.text.includes(windowQuestion),
+  );
+  assert.ok(windowSent);
+  const replyWindowMessageComplete =
+    windowSent.text.includes("Tea beats coffee") &&
+    windowSent.text.includes("https://pbs.twimg.com/media/tea.jpg") &&
+    windowSent.text.includes(`${xBase}/x-fixture/fay/status/2124944836277260701`) &&
+    !windowSent.text.includes("https://pbs.twimg.com/media/gus.jpg") &&
+    !windowSent.text.includes("Gus thinks");
+  report.x = { ...report.x, replyWindowMessageComplete };
+  assert.ok(
+    replyWindowMessageComplete,
+    `The X agent message from the reply window is not complete: ${windowSent.text}`,
   );
   await waitFor(host.page, "the queue of posts is empty", outbox, (count) => count === 0);
   await xPage.close();

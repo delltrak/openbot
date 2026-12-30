@@ -151,6 +151,8 @@ export const messages = {
     "에이전트가 컨텍스트를 압축하는 동안 연결이 끊겨 작업이 멈췄어요. 인터넷 연결을 확인한 다음 메시지를 보내 계속해 주세요.",
   "error.agent.compactionConnectionLostAddress":
     "에이전트가 컨텍스트를 압축하는 동안 연결이 끊겨 작업이 멈췄어요. 인터넷 연결을 확인해 주세요. {provider} 설정의 변수에 있는 {variable}가 모델 서비스의 API 주소(보통 /v1로 끝남)인지도 확인해 주세요. 그런 다음 메시지를 보내 주세요.",
+  "error.agent.offlineRunsAgain":
+    "이 컴퓨터가 인터넷에 연결되어 있지 않아 {provider}이(가) 답할 수 없었어요. 연결이 돌아오면 메시지를 다시 실행해요.",
   "error.agent.compactionLoopStopped":
     "{provider}이(가) 컨텍스트를 계속 압축했지만 매번 너무 가득 차 있어 계속할 수 없어서 OpenBot이 이 턴을 중지했습니다. 더 큰 컨텍스트 창을 가진 모델을 선택하세요. 사용자나 에이전트가 {provider}의 압축 시점을 바꿨다면 그 변경을 되돌리세요.",
   "error.agent.compactionLoopFreshSession":
@@ -240,6 +242,7 @@ export const messages = {
     "{detail}\n\n이어받은 백업 모델이 없어요. 지금 사용할 수 있는 모델이 없어요. 에이전트 설정에서 백업 모델을 확인하세요.",
   "error.agent.taskLimitLocalOnly": "작업 한도는 에이전트를 실행하는 컴퓨터에서만 설정할 수 있어요.",
   "error.agent.localScriptsOff": "이 에이전트는 로컬 스크립트를 허용하지 않아요.",
+  "error.agent.localScriptsViewOnly": "이 에이전트는 로컬 스크립트에 이름, 아바타, 상태 보기만 허용해요.",
   "error.agent.localScriptsRateLimited":
     "지난 1시간 동안 로컬 스크립트가 이 에이전트에게 메시지 또는 루틴 요청을 {limit}건 보냈어요. 나중에 다시 시도해 주세요.",
   "error.agent.automationOff": "이 에이전트는 로컬 스크립트가 루틴을 실행하도록 허용하지 않아요.",
@@ -308,6 +311,8 @@ export const messages = {
     "해당 영역이 하나의 디스플레이 안에 있지 않아요. list_capture_sources에서 가져온 한 디스플레이 범위 안의 데스크톱 포인트를 사용하세요.",
   "error.agent.screenCapturePermissionMissing":
     "OpenBot에 화면 녹화 권한이 없어요. 사용자에게 시스템 설정 > 개인정보 보호 및 보안 > 화면 및 시스템 오디오 녹화를 열어 OpenBot을 켠 다음, OpenBot을 종료했다가 다시 열도록 요청하세요.",
+  "error.agent.screenPermissionForUser":
+    "시스템 설정에서 OpenBot의 화면 기록을 허용하세요. 그런 다음 OpenBot을 종료하고 다시 여세요.",
   "error.agent.screenCaptureListPermission":
     "OpenBot에 아직 화면 녹화 권한이 없어서 창 목록을 가져올 수 없어요. 디스플레이를 캡처하려면 target screen으로 capture_screen을 호출하세요. 사용자가 먼저 캡처를 승인하고, 그다음 macOS가 사용자에게 권한을 요청할 수 있어요.",
   "error.agent.screenCaptureEmptyWindows":
@@ -324,4 +329,8 @@ export const messages = {
   "error.agent.retryWorksAgain": "에이전트가 다시 작업 중입니다. 메시지를 다시 보내지 않았습니다.",
   "error.agent.retryModelUnavailable": "지금은 이 에이전트에서 이 모델을 사용할 수 없습니다.",
   "error.agent.memorySourceAccount": "먼저 이 에이전트의 메모리 앱에 로그인하세요.",
+  "error.agent.subagentTimedOut": "하위 에이전트 시간이 초과됐어요.",
+  "error.agent.subagentStartFailed": "하위 에이전트 스레드를 시작하지 못했어요.",
+  "error.agent.subagentDisconnected": "하위 에이전트 제공자 연결이 끊어졌어요.",
+  "error.agent.subagentFailed": "하위 에이전트가 실패했어요.",
 } as const satisfies PartialTranslation<typeof source>;

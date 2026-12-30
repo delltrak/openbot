@@ -140,6 +140,8 @@ export const messages = {
     "החיבור נפסק בזמן שהסוכן כיווץ את ההקשר שלו, ולכן המשימה נעצרה. יש לבדוק את חיבור האינטרנט ולשלוח הודעה כדי להמשיך.",
   "error.agent.compactionConnectionLostAddress":
     "החיבור נפסק בזמן שהסוכן כיווץ את ההקשר שלו, ולכן המשימה נעצרה. יש לבדוק את חיבור האינטרנט. יש לוודא גם ש-{variable} תחת משתנים בהגדרות של {provider} הוא כתובת ה-API של שירות המודלים שלך, ולרוב היא מסתיימת ב-/v1. לאחר מכן יש לשלוח הודעה.",
+  "error.agent.offlineRunsAgain":
+    "{provider} לא הצליח להשיב כי אין למחשב הזה חיבור לאינטרנט. ההודעה תופעל שוב כשהחיבור יחזור.",
   "error.agent.compactionLoopStopped":
     "{provider} דחס את ההקשר שוב ושוב, ובכל פעם הוא נשאר מלא מדי כדי להמשיך, ולכן OpenBot עצר את התור הזה. בחר מודל עם חלון הקשר גדול יותר. אם אתה או הסוכן שיניתם מתי {provider} דוחס, בטל את השינוי.",
   "error.agent.compactionLoopFreshSession":
@@ -227,6 +229,7 @@ export const messages = {
     "{detail}\n\nאף מודל גיבוי לא המשיך את העבודה: אף אחד מהם לא זמין עכשיו. בדקו את „מודלי גיבוי” בהגדרות הסוכן.",
   "error.agent.taskLimitLocalOnly": "אפשר להגדיר את מגבלת המשימות רק במחשב שמריץ את הסוכן.",
   "error.agent.localScriptsOff": "הסוכן הזה אינו מאפשר סקריפטים מקומיים.",
+  "error.agent.localScriptsViewOnly": "הסוכן הזה מאפשר לסקריפטים מקומיים לראות רק את השם, התמונה והמצב שלו.",
   "error.agent.localScriptsRateLimited":
     "סקריפטים מקומיים שלחו לסוכן הזה {limit} הודעות או בקשות שגרה בשעה האחרונה. יש לנסות שוב מאוחר יותר.",
   "error.agent.automationOff": "הסוכן הזה אינו מאפשר לסקריפטים מקומיים להריץ את השגרות שלו.",
@@ -292,6 +295,8 @@ export const messages = {
     "האזור אינו בתוך תצוגה אחת. יש להשתמש בנקודות שולחן עבודה בתוך גבולות תצוגה אחת מתוך list_capture_sources.",
   "error.agent.screenCapturePermissionMissing":
     "ל-OpenBot אין הרשאת Screen Recording. יש לבקש מהמשתמש לפתוח את System Settings > Privacy & Security > Screen & System Audio Recording, להפעיל את OpenBot, ואז לצאת מ-OpenBot ולפתוח אותו שוב.",
+  "error.agent.screenPermissionForUser":
+    "בהגדרות המערכת, אפשרו ל־OpenBot להקליט את המסך. לאחר מכן סגרו את OpenBot ופתחו אותו שוב.",
   "error.agent.screenCaptureListPermission":
     "ל-OpenBot עדיין אין הרשאת Screen Recording, ולכן הוא לא יכול להציג את רשימת החלונות. כדי לצלם תצוגה, יש לקרוא ל-capture_screen עם target screen. המשתמש מאשר קודם את הצילום, ואז macOS עשוי לבקש מהמשתמש את ההרשאה.",
   "error.agent.screenCaptureEmptyWindows":
@@ -308,4 +313,8 @@ export const messages = {
   "error.agent.retryWorksAgain": "הסוכן שוב עובד. ההודעה לא נשלחה שוב.",
   "error.agent.retryModelUnavailable": "המודל הזה לא זמין עכשיו לסוכן הזה.",
   "error.agent.memorySourceAccount": "יש להתחבר קודם לאפליקציית הזיכרון עבור הסוכן הזה.",
+  "error.agent.subagentTimedOut": "פג הזמן הקצוב של תת-הסוכן.",
+  "error.agent.subagentStartFailed": "הפעלת השרשור של תת-הסוכן נכשלה.",
+  "error.agent.subagentDisconnected": "הספק של תת-הסוכן התנתק.",
+  "error.agent.subagentFailed": "תת-הסוכן נכשל.",
 } as const satisfies PartialTranslation<typeof source>;

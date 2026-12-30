@@ -61,6 +61,13 @@ because turns and messages also send these events. When the account service answ
 `webhook_route_conflict` (the ID is revoked or belongs to another host or account), the backend gives
 the routine a new route ID, keeps the secret, and registers the new ID. The URL changes.
 
+A host that was removed from the account and registered again has no routes there. The account
+service then issues a webhook ticket with an empty route list. `SignalIngress` does not accept this
+as a success: it asks for a sync of all routes and tries the ticket again with a backoff. When the
+account service refuses the host credential, the ingress registers the host again one time, also when
+only webhook routes use the socket. A `host_removed` answer sets the `removed` field of the event
+status, and the routine shows "Connect again".
+
 A routine delete, a change to `schedule`, and an agent or channel delete all call
 `revokeRoutineWebhooks`. It writes the route ID to `projection_webhook_route_revocations` and removes
 the trigger row in the same transaction. `syncRoutes` drains the queue: the account service marks
@@ -163,6 +170,15 @@ asks the account service for a GitHub route ticket that names the repositories o
 triggers, and the `ingress` socket sends it to Signal. The account service checks the repositories
 with the host's GitHub sign-in; D1 keeps none of them. Signal gives each event to every host that
 watches its repository, and the host answers with `github-delivery-result`.
+
+The route needs a host credential. While a GitHub trigger is active, `SignalIngress` asks
+`WebhookRelay.repairHost` to register the host before it opens the socket when the credential is
+missing, and once more after a `host_unauthorized` answer. It is an automatic register, so a removed
+host stays removed. The GitHub catalog then has `hostRemoved`, and the trigger shows **Connect again**
+on that computer (`events:connect-again`). A later refusal in the same run gives `hostRefused`: OpenBot does not replace the credential again, so two
+copies of one server do not take it from each other, and the trigger shows the general warning with
+**Connect again**. For other faults the catalog has `reconnecting`. The fields are optional: older
+clients drop them and show the general warning.
 
 `Workflows.receiveGitHub` records each delivery in `workflow_github_deliveries`, without the body,
 the newest 50 per trigger (`WORKFLOW_GITHUB_DELIVERY_LIMIT`). A delivery ID that is there already
@@ -316,6 +332,20 @@ owner or admin changes a Slack node (`route-workflows.ts`).
   `eventId` or `event_id` as the delivery ID when it matches `WEBHOOK_DELIVERY_ID_PATTERN`, so a
   sender retry is a duplicate. The event type is the first string of `type`, `eventType`,
   `event_type` or `event`, else `webhook`, and `data` is the complete body. nginx logs no request to a token path.
+- Signal also accepts Notion webhooks (`format: "notion"`), signed with `X-Notion-Signature`
+  (`sha256=<HMAC-SHA256(verification_token, rawBody)>`) on `POST /v1/webhooks/<routeId>`, and tiny
+  unsigned `{"verification_token": "..."}` handshake requests (relayed with `signature: "notion-verify"`).
+  Signal forwards `x-notion-signature` on ingress hops and relays `notion` only to a host whose hello lists
+  `notion` in `webhookFormats`. On the host, `HostEventsService` refuses `notion-verify` with `401` unless
+  an administrator armed verification for that routine within the last 5 minutes via
+  `POST /v1/admin/events/routines/notion-verify` (gated on `events-v1` and advertised to clients via the
+  optional `notionVerify: true` field on `POST /v1/admin/events/status`, because protocol 10 capability
+  lists are at their 256-name limit). When armed, the host
+  registers the token for redaction, saves it encrypted as the routine's signing secret, stops accepting
+  further handshakes, and returns the token on admin polls until verification is cancelled, the secret
+  changes, or 5 minutes pass after capture. Signed Notion
+  events deduplicate by Notion's `id` field, read `timestamp` as `occurredAt`, and pass the full Notion
+  body as `data`. On `url-token` routes, a `verification_token` body is never forwarded to an agent.
 - Released schedule-only routine views do not show webhook routines. Their delete and test routes
   answer "routine gone" for a webhook routine, because they have no administrator check. Only a
   schedule routine writes a conversation event.

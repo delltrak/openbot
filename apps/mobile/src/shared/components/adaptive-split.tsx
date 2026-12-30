@@ -1,10 +1,19 @@
 import { isRunningInExpoGo } from "expo";
 import { useThemeColor } from "heroui-native/hooks";
-import { createContext, type ReactNode, use, useEffect, useMemo, useRef, useState } from "react";
-import { type AccessibilityActionEvent, StyleSheet, useWindowDimensions, View } from "react-native";
+import {
+  createContext,
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { type AccessibilityActionEvent, Dimensions, type ScaledSize, StyleSheet, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
-  Easing,
   Extrapolation,
   interpolate,
   LayoutAnimationConfig,
@@ -12,11 +21,13 @@ import Animated, {
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { ReservedRegionsProvider, useReservedRegions } from "react-native-reserved-regions";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
+import { EASE_OUT, PANEL_SPRING } from "@/shared/lib/motion-values";
 import { isAndroid } from "@/shared/lib/platform";
 import { type SplitPaneMode, setSplitPanePreference, useSplitPanePreference } from "@/shared/lib/split-pane-preference";
 import { END_X } from "@/shared/lib/text-direction";
@@ -30,7 +41,37 @@ const DETAIL_MIN_WIDTH = 380;
 const PANE_RAIL_WIDTH = 76;
 const HANDLE_WIDTH = 24;
 const RESIZE_STEP = 40;
-const PANE_EASE = Easing.bezier(0.23, 1, 0.32, 1);
+
+const windowWidthListeners = new Set<() => void>();
+let windowWidthSubscription: ReturnType<typeof Dimensions.addEventListener> | null = null;
+let currentWindowWidth = Dimensions.get("window").width;
+
+function subscribeWindowWidth(listener: () => void): () => void {
+  if (windowWidthListeners.size === 0) {
+    currentWindowWidth = Dimensions.get("window").width;
+    windowWidthSubscription = Dimensions.addEventListener("change", ({ window }: { window: ScaledSize }) => {
+      if (window.width === currentWindowWidth) return;
+      currentWindowWidth = window.width;
+      for (const notify of windowWidthListeners) notify();
+    });
+  }
+  windowWidthListeners.add(listener);
+  return () => {
+    windowWidthListeners.delete(listener);
+    if (windowWidthListeners.size === 0) {
+      windowWidthSubscription?.remove();
+      windowWidthSubscription = null;
+    }
+  };
+}
+
+function getWindowWidth(): number {
+  return windowWidthListeners.size > 0 ? currentWindowWidth : Dimensions.get("window").width;
+}
+
+function useWindowWidth(): number {
+  return useSyncExternalStore(subscribeWindowWidth, getWindowWidth, getWindowWidth);
+}
 
 export interface SplitLayout {
   mode: SplitPaneMode;
@@ -41,7 +82,11 @@ export interface SplitLayout {
 }
 
 const SplitLayoutContext = createContext<SplitLayout | null>(null);
-const SplitPaneMotionContext = createContext<{ shownWidth: SharedValue<number>; railWidth: number } | null>(null);
+const SplitPaneMotionContext = createContext<{
+  shownWidth: SharedValue<number>;
+  railWidth: number;
+  bothLayersMounted: boolean;
+} | null>(null);
 const ColumnWidthContext = createContext<number | null>(null);
 
 export function useSplitLayout(): SplitLayout | null {
@@ -49,8 +94,9 @@ export function useSplitLayout(): SplitLayout | null {
 }
 
 export function useColumnWidth(): number {
-  const { width } = useWindowDimensions();
-  return use(ColumnWidthContext) ?? width;
+  const columnWidth = use(ColumnWidthContext);
+  const width = useWindowWidth();
+  return columnWidth ?? width;
 }
 
 interface Fold {
@@ -113,7 +159,7 @@ function SplitColumns({
   children,
   fold,
 }: SplitColumnsProps & { fold: Fold | null }) {
-  const { width } = useWindowDimensions();
+  const width = useWindowWidth();
   const windowInsets = useSafeAreaInsets();
   const preference = useSplitPanePreference();
   const [releasedKey, setReleasedKey] = useState<string | null>(null);
@@ -131,23 +177,68 @@ function SplitColumns({
   const shownWidth = useSharedValue(paneWidth);
   const dragStart = useSharedValue(0);
   const dragging = useSharedValue(false);
+  const dragToken = useSharedValue(0);
+  const dragSettled = useSharedValue(true);
+  const activeDragToken = useRef(0);
+  const modeAnimToken = useRef(0);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const [dragActive, setDragActive] = useState(false);
+  const [settledMode, setSettledMode] = useState<SplitPaneMode>(mode);
   const lastPreference = useRef(preference);
   const lastCompactHeld = useRef(compactHeld);
   const settledOnUI = useRef<number | null>(null);
+
+  const beginDrag = useCallback((token: number) => {
+    activeDragToken.current = token;
+    setDragActive(true);
+  }, []);
+
+  const endDrag = useCallback((token: number) => {
+    if (activeDragToken.current !== token) return;
+    setDragActive(false);
+    setSettledMode(modeRef.current);
+  }, []);
+
+  const finishModeAnim = useCallback((token: number, targetMode: SplitPaneMode) => {
+    if (modeAnimToken.current !== token) return;
+    setSettledMode(targetMode);
+  }, []);
+
   useEffect(() => {
-    if (!splitShown) return;
+    if (!splitShown) {
+      activeDragToken.current = -1;
+      modeAnimToken.current += 1;
+      setDragActive(false);
+      setSettledMode(mode);
+      return;
+    }
     const chosen = lastPreference.current !== preference || lastCompactHeld.current !== compactHeld;
     lastPreference.current = preference;
     lastCompactHeld.current = compactHeld;
     const animating = settledOnUI.current === paneWidth;
     settledOnUI.current = null;
-    if (chosen && animating) return;
+    if (chosen && animating) {
+      setSettledMode(mode);
+      return;
+    }
+    activeDragToken.current = -1;
+    setDragActive(false);
+    if (!chosen) {
+      modeAnimToken.current += 1;
+      shownWidth.set(paneWidth);
+      setSettledMode(mode);
+      return;
+    }
+    const token = modeAnimToken.current + 1;
+    modeAnimToken.current = token;
     shownWidth.set(
-      chosen
-        ? withTiming(paneWidth, { duration: 280, easing: PANE_EASE, reduceMotion: ReduceMotion.System })
-        : paneWidth,
+      withTiming(paneWidth, { duration: 280, easing: EASE_OUT, reduceMotion: ReduceMotion.System }, (finished) => {
+        "worklet";
+        if (finished) scheduleOnRN(finishModeAnim, token, mode);
+      }),
     );
-  }, [splitShown, paneWidth, preference, compactHeld, shownWidth]);
+  }, [splitShown, paneWidth, mode, preference, compactHeld, shownWidth, finishModeAnim]);
 
   const choose = (change: { mode?: SplitPaneMode; width?: number | null }) => {
     if (compactHeld && change.mode === "list") setReleasedKey(compactKey);
@@ -166,8 +257,12 @@ function SplitColumns({
     .activeOffsetX([-6, 6])
     .onStart(() => {
       "worklet";
+      const token = dragToken.get() + 1;
+      dragToken.set(token);
+      dragSettled.set(false);
       dragStart.set(shownWidth.get());
       dragging.set(true);
+      scheduleOnRN(beginDrag, token);
     })
     .onUpdate((event) => {
       "worklet";
@@ -175,6 +270,8 @@ function SplitColumns({
     })
     .onEnd((event) => {
       "worklet";
+      const token = dragToken.get();
+      dragSettled.set(true);
       const released = shownWidth.get() + event.velocityX * END_X * 0.08;
       const next = modeAt(released, railWidth);
       const nextWidth =
@@ -182,9 +279,30 @@ function SplitColumns({
           ? Math.round(Math.min(limit, Math.max(PANE_MIN_WIDTH, released)))
           : draggedWidth;
       const target = next === "rail" ? railWidth : (foldX ?? nextWidth ?? listWidth);
-      shownWidth.set(withTiming(target, { duration: 280, easing: PANE_EASE, reduceMotion: ReduceMotion.System }));
+      shownWidth.set(
+        withSpring(
+          target,
+          {
+            ...PANEL_SPRING,
+            velocity: event.velocityX * END_X,
+            reduceMotion: ReduceMotion.System,
+          },
+          (finished) => {
+            "worklet";
+            if (finished && dragToken.get() === token) scheduleOnRN(endDrag, token);
+          },
+        ),
+      );
       dragging.set(false);
       scheduleOnRN(commit, next, nextWidth, target);
+    })
+    .onFinalize(() => {
+      "worklet";
+      dragging.set(false);
+      if (!dragSettled.get()) {
+        dragSettled.set(true);
+        scheduleOnRN(endDrag, dragToken.get());
+      }
     });
 
   const onResizeAction = (event: AccessibilityActionEvent) => {
@@ -207,7 +325,11 @@ function SplitColumns({
   const grabberStyle = useAnimatedStyle(() => ({
     opacity: withTiming(dragging.get() ? 1 : 0, { duration: 160, reduceMotion: ReduceMotion.System }),
   }));
-  const motion = useMemo(() => ({ shownWidth, railWidth }), [shownWidth, railWidth]);
+  const bothLayersMounted = dragActive || settledMode !== mode;
+  const motion = useMemo(
+    () => ({ shownWidth, railWidth, bothLayersMounted }),
+    [shownWidth, railWidth, bothLayersMounted],
+  );
   const splitValue = useMemo(
     () => (splitShown ? { mode, paneWidth, listWidth, foldWidth, detailWidth: width - paneWidth - foldWidth } : null),
     [splitShown, mode, paneWidth, listWidth, foldWidth, width],
@@ -284,6 +406,7 @@ export function SplitPaneLayers({ list, rail }: { list: ReactNode; rail: ReactNo
   });
   if (!split || !motion) return list;
   const listShown = split.mode === "list";
+  const mountRail = !listShown || motion.bothLayersMounted;
   return (
     <View style={styles.column}>
       <Animated.View
@@ -294,14 +417,16 @@ export function SplitPaneLayers({ list, rail }: { list: ReactNode; rail: ReactNo
       >
         <ColumnWidthContext value={split.listWidth}>{list}</ColumnWidthContext>
       </Animated.View>
-      <Animated.View
-        style={[styles.layer, { width: railWidth }, railStyle]}
-        pointerEvents={listShown ? "none" : "auto"}
-        accessibilityElementsHidden={listShown}
-        importantForAccessibility={listShown ? "no-hide-descendants" : "auto"}
-      >
-        <ColumnWidthContext value={railWidth}>{rail}</ColumnWidthContext>
-      </Animated.View>
+      {mountRail ? (
+        <Animated.View
+          style={[styles.layer, { width: railWidth }, railStyle]}
+          pointerEvents={listShown ? "none" : "auto"}
+          accessibilityElementsHidden={listShown}
+          importantForAccessibility={listShown ? "no-hide-descendants" : "auto"}
+        >
+          <ColumnWidthContext value={railWidth}>{rail}</ColumnWidthContext>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }

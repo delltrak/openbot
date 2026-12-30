@@ -606,9 +606,9 @@ async function measure() {
     tokenHash(MEMBER_TOKEN),
   );
   await seed(
-    `INSERT INTO licenses(stripe_subscription_id, user_id, stripe_customer_id, users, currency, status, current_period_end, updated_at)
-     VALUES ('sub_owner', 'owner', 'cus_owner', 1000, 'eur', 'active', ?, 1)`,
-    NOW + 30 * DAY_MS,
+    `INSERT INTO server_member_limits(server_id, owner_user_id, member_limit, created_at, updated_at)
+     VALUES (?, 'owner', 100, 1, 1)`,
+    HOST_ID,
   );
   await seed(
     `INSERT INTO credit_ledger(entry_id, user_id, server_id, amount_tenths, kind, actor_user_id, reference, created_at)
@@ -1490,12 +1490,12 @@ async function measure() {
   const known = await routeWake("T-known");
   const knownHome = isDynamicRecord(known.body.home) ? known.body.home : {};
   check(
-    "a route wake for a linked route reads only a replica",
+    "a route wake for a linked route makes one read, on a replica",
     known.status === 200 &&
       known.body.hostId === HOST_ID &&
       known.body.state === "sleeping" &&
       knownHome.id === "b" &&
-      known.statements.length === 3 &&
+      known.statements.length === 1 &&
       known.statements.every((entry) => entry.instance === "replica"),
     { status: known.status, body: known.body, statements: known.statements.map(describe) },
   );

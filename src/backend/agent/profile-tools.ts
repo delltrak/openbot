@@ -41,23 +41,22 @@ const AVATAR_HUE_NAMES = {
   280: "violet",
   320: "magenta",
 } as const satisfies Record<AvatarHue, string>;
-const AVATAR_HUE_CHOICES = `${AVATAR_HUES.map((hue) => `${hue} ${AVATAR_HUE_NAMES[hue]}`).join(", ")}, or null for automatic`;
+export const AVATAR_HUE_CHOICES = AVATAR_HUES.map((hue) => `${hue} ${AVATAR_HUE_NAMES[hue]}`).join(", ");
 
 const profileFields = {
   name: z.string().trim().min(1).max(INPUT_LIMITS.agentName),
   title: z.string().max(INPUT_LIMITS.agentTitle),
-  description: z
-    .string()
-    .max(INPUT_LIMITS.agentDescription)
-    .describe(`A short summary of the agent's work, at most ${INPUT_LIMITS.agentDescription} characters.`),
+  description: z.string().max(INPUT_LIMITS.agentDescription),
   avatarSeed: z.string().regex(AVATAR_SEED_PATTERN, "Invalid avatar seed."),
   avatarHue: z
     .number()
     .int()
-    .refine(isAvatarHue, `Invalid avatar hue. Use the nearest of ${AVATAR_HUE_CHOICES}.`)
+    .refine(isAvatarHue, `Invalid avatar hue. Use the nearest of ${AVATAR_HUE_CHOICES}, or null for automatic.`)
     .nullable()
-    .describe(`Color, only ${AVATAR_HUE_CHOICES}. Else use the nearest.`),
+    .describe(`${AVATAR_HUES.join("/")} or null.`),
 };
+
+const providerAccountId = z.string().refine(isProviderAccountId, "Use an account id from list_models.");
 
 export const createAgentToolSchema = z
   .object({
@@ -66,45 +65,22 @@ export const createAgentToolSchema = z
     avatarSeed: profileFields.avatarSeed.optional(),
     avatarHue: profileFields.avatarHue.optional(),
     initialMessage: z.string().trim().min(1).max(INPUT_LIMITS.messageText),
-    provider: z
-      .enum(AGENT_PROVIDERS)
-      .describe("Omit provider and model for your provider, model and account. See list_models.")
+    provider: z.enum(AGENT_PROVIDERS).describe("From list_models; omit for yours.").optional(),
+    model: z.string().trim().min(1).max(INPUT_LIMITS.modelName).describe("From list_models.").optional(),
+    reasoningEffort: z.enum(AGENT_REASONING_EFFORTS).describe("From list_models.").optional(),
+    providerAccountId: providerAccountId
+      .describe("Account id from list_models; omit for yours with your model, else provider sign-in/pool.")
       .optional(),
-    model: z
-      .string()
-      .trim()
-      .min(1)
-      .max(INPUT_LIMITS.modelName)
-      .describe("Model id from list_models. Omit it with a provider to use that provider's default model.")
-      .optional(),
-    reasoningEffort: z
-      .enum(AGENT_REASONING_EFFORTS)
-      .describe(
-        "Effort from list_models. Omit for your effort if the new agent gets your model, else the model default.",
-      )
-      .optional(),
-    folders: agentFoldersArgument
-      .describe(
-        "Absolute paths of folders on the computer that runs OpenBot that the new agent can change. The owner approves them on a card.",
-      )
-      .optional(),
+    folders: agentFoldersArgument.describe("Extra writable host folder paths (owner approves).").optional(),
   })
   .strict();
 
 export const listModelsToolSchema = z
   .object({
-    provider: z.enum(AGENT_PROVIDERS).describe("Show only the models of this provider.").optional(),
-    query: z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
-      .describe("Words that a model id or name contains. Searches all models.")
-      .optional(),
+    provider: z.enum(AGENT_PROVIDERS).optional(),
+    query: z.string().trim().min(1).max(200).describe("Filter all models by id/name.").optional(),
   })
   .strict();
-
-const providerAccountId = z.string().refine(isProviderAccountId, "Use an account id from list_models.");
 
 const backupModelFields = {
   provider: z.string().refine(isAgentProvider, "Use a provider from list_models."),
@@ -120,18 +96,15 @@ const backupModelsFields = {
 const backupModelToolSchema = z
   .object({
     ...backupModelFields,
-    model: backupModelFields.model.describe("Model id from list_models."),
-    reasoningEffort: backupModelFields.reasoningEffort.describe("Omit for the agent's effort.").optional(),
+    reasoningEffort: backupModelFields.reasoningEffort.optional(),
   })
   .strict();
 
 const backupModelsToolSchema = z
   .object({
-    automatic: backupModelsFields.automatic.describe(
-      "true: on a usage limit or early provider error, move to the first ready model. false: ask in the chat.",
-    ),
+    automatic: backupModelsFields.automatic.describe("true: auto-switch on limit/error; false: ask."),
     order: z.array(backupModelToolSchema).max(AGENT_BACKUP_MODEL_LIMIT),
-    switchAtPercentLeft: backupModelsFields.switchAtPercentLeft.describe("0: at limit. Omit to keep.").optional(),
+    switchAtPercentLeft: backupModelsFields.switchAtPercentLeft.describe("0=at limit.").optional(),
   })
   .strict();
 
@@ -158,39 +131,20 @@ export const updateProfileToolSchema = z
       .trim()
       .min(1)
       .max(INPUT_LIMITS.path)
-      .describe(
-        "Local PNG, JPEG, or WebP image up to 512 KB, absolute or relative to your workspace. It replaces the generated face; never use it for a color. Not with avatarSeed.",
-      )
+      .describe("Local PNG/JPEG/WebP <=512 KB; not with avatarSeed.")
       .optional(),
-    provider: z
-      .enum(AGENT_PROVIDERS)
-      .describe("New provider for the agent. Pass a model with it, or omit the model to use the provider's default.")
-      .optional(),
-    model: z.string().trim().min(1).max(INPUT_LIMITS.modelName).describe("New model id from list_models.").optional(),
-    reasoningEffort: z
-      .enum(AGENT_REASONING_EFFORTS)
-      .describe("New effort from list_models. Omit to keep it if the model supports it, else the model default.")
-      .optional(),
+    provider: z.enum(AGENT_PROVIDERS).describe("From list_models.").optional(),
+    model: z.string().trim().min(1).max(INPUT_LIMITS.modelName).describe("From list_models.").optional(),
+    reasoningEffort: z.enum(AGENT_REASONING_EFFORTS).describe("From list_models.").optional(),
     providerAccountId: providerAccountId
       .nullable()
-      .describe(
-        "Account id from list_models ('default' is the provider's own sign-in), or null for it (also after a provider change). A runtime change during work waits as pendingRuntime for the next turn. With pooled accounts, a named account stays until a limit; null gives it to the pool.",
-      )
+      .describe("Account id from list_models ('default' or null for provider sign-in/pool).")
       .optional(),
-    providerAccountEmail: z.string().trim().describe("Or the email from the user.").optional(),
-    backupModels: backupModelsToolSchema
-      .nullable()
-      .describe("Replaces them. null removes them: the agent asks in the chat.")
-      .optional(),
-    access: z
-      .enum(AGENT_ACCESS_MODES)
-      .describe("workspace limits the agent to writing in its workspace. Only the user can set full.")
-      .optional(),
-    computerUse: z
-      .boolean()
-      .describe("false turns Computer Use off for the agent. Only the user can turn it on.")
-      .optional(),
-    notifications: z.boolean().describe("Whether the user gets notifications for the agent.").optional(),
+    providerAccountEmail: z.string().trim().optional(),
+    backupModels: backupModelsToolSchema.nullable().describe("Replaces list; null removes.").optional(),
+    access: z.enum(AGENT_ACCESS_MODES).describe("workspace restricts writes; only user can set full.").optional(),
+    computerUse: z.boolean().describe("false disables; only user can enable.").optional(),
+    notifications: z.boolean().optional(),
   })
   .strict();
 
@@ -223,10 +177,76 @@ export const readAgentToolSchema = z
       .trim()
       .min(1)
       .max(INPUT_LIMITS.identifier)
-      .describe("Stable id from list_agents. Omit it to read your own agent.")
+      .describe("From list_agents; omit for self.")
       .optional(),
   })
   .strict();
+
+const advertisedAvatarHue = z
+  .number()
+  .int()
+  .nullable()
+  .optional()
+  .describe(`${AVATAR_HUES.join("/")} or null.`);
+const advertisedBackupModels = z
+  .object({
+    automatic: z.boolean(),
+    order: z.array(z.object({ provider: z.string(), model: z.string() }).catchall(z.unknown())),
+    switchAtPercentLeft: z.number().int().optional(),
+  })
+  .nullable()
+  .describe(
+    "Replaces list ({automatic,order:[{provider,model,providerAccountId?,reasoningEffort?}],switchAtPercentLeft?}); null removes.",
+  );
+
+export const advertisedCreateAgentToolSchema = z.strictObject({
+  name: z.string(),
+  title: z.string().optional(),
+  description: z.string(),
+  avatarSeed: z.string().optional(),
+  avatarHue: advertisedAvatarHue,
+  initialMessage: z.string(),
+  provider: z.string().optional().describe("From list_models; omit for yours."),
+  model: z.string().optional().describe("From list_models."),
+  reasoningEffort: z.string().optional().describe("From list_models."),
+  providerAccountId: z.string().optional().describe("Account id from list_models."),
+  folders: z.array(z.string()).optional().describe("Extra writable host folders (owner approves)."),
+});
+
+export const advertisedListModelsToolSchema = z.strictObject({
+  provider: z.string().optional(),
+  query: z.string().optional().describe("Filter all models by id/name."),
+});
+
+export const advertisedUpdateProfileToolSchema = z.strictObject({
+  agentId: z.string(),
+  name: z.string().optional(),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  avatarSeed: z.string().optional(),
+  avatarHue: advertisedAvatarHue,
+  avatarPath: z.string().optional().describe("Local PNG/JPEG/WebP <=512 KB; not with avatarSeed."),
+  provider: z.string().optional().describe("From list_models."),
+  model: z.string().optional().describe("From list_models."),
+  reasoningEffort: z.string().optional().describe("From list_models."),
+  providerAccountId: z.string().nullable().optional().describe("Account id, 'default', or null."),
+  providerAccountEmail: z.string().optional(),
+  backupModels: advertisedBackupModels.optional(),
+  access: z.enum(AGENT_ACCESS_MODES).optional().describe("workspace only; user sets full."),
+  computerUse: z.boolean().optional().describe("false disables; user enables."),
+  notifications: z.boolean().optional(),
+});
+
+export const advertisedUpdateAgentsToolSchema = z.strictObject({
+  agentIds: z.array(z.string()).describe("Ids from list_agents."),
+  provider: z.string().optional().describe("From list_models."),
+  model: z.string().optional().describe("From list_models."),
+  reasoningEffort: z.string().optional().describe("From list_models."),
+  backupModels: advertisedBackupModels.optional(),
+  access: z.enum(AGENT_ACCESS_MODES).optional(),
+  computerUse: z.boolean().optional(),
+  notifications: z.boolean().optional(),
+});
 
 export const PROFILE_TOOL_NAMES: ReadonlySet<string> = new Set([
   "list_models",

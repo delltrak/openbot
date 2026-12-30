@@ -431,6 +431,10 @@ export const messages = {
   "workflow.github.alert.missing": "OpenBot kann {repository} auf GitHub nicht sehen.",
   "workflow.github.alert.readOnly": "OpenBot kann Issues und Pull Requests in {repository} nicht ändern.",
   "workflow.github.alert.eventsOff": "GitHub sendet noch keine Ereignisse aus {repository}.",
+  "workflow.github.alert.hostRemoved":
+    "Dieser OpenBot wurde aus deinem Konto entfernt und empfängt keine GitHub-Ereignisse.",
+  "workflow.github.alert.reconnecting":
+    "Gerade kommen keine Ereignisse aus {repository} an. OpenBot verbindet sich von selbst neu.",
   "workflow.github.alert.notReceiving":
     "OpenBot empfängt gerade keine Ereignisse aus {repository}. Neue Ereignisse starten keine Läufe, bis die Verbindung wieder steht.",
   "workflow.github.alert.noEvent":
@@ -781,11 +785,6 @@ export const messages = {
   "workflow.canvas.deleteUndo.action": "Rückgängig",
   "workflow.canvas.deleteConfirm.title": "{name} löschen?",
   "workflow.canvas.deleteConfirm.body": "Der Workflow und seine Läufe werden für jedes Mitglied des Servers gelöscht.",
-  "workflow.canvas.none.lead": "Richte die Schritte einmal ein.",
-  "workflow.canvas.none.title": "Lass ihn {run}.",
-  "workflow.canvas.none.run": "laufen",
-  "workflow.canvas.none.trigger": "Ein Auslöser startet den Workflow.",
-  "workflow.canvas.none.handoff": "Jeder Schritt gibt sein Ergebnis an den nächsten weiter.",
   "workflow.builder.minimize": "Workflow-Chat minimieren",
   "workflow.builder.expand": "Workflow-Chat erweitern",
   "workflow.builder.title": "Workflow-Chat",

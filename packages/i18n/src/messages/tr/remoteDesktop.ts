@@ -81,7 +81,7 @@ export const messages = {
   "remoteDesktop.host.startedBody": "{name} şu anda bu bilgisayarı kontrol ediyor.",
   "remoteDesktop.host.publishedForPhoneTitle": "Telefonunuz bu bilgisayarı kullanabilir",
   "remoteDesktop.host.publishedForPhoneBody":
-    "OpenBot bu bilgisayarı hesabınızdaki telefon için yayımladı. Durdurmak için Sunucu ayarları > Üyeler bölümünde Bu sunucuyu yayımla seçeneğini kapatın.",
+    "OpenBot bu bilgisayarı hesabınızdaki telefon için yayımladı. Durdurmak için Sunucunun ayarları > Katılımcılar bölümünde “Bu sunucuyu yayınla” seçeneğini kapatın.",
   "remoteDesktop.host.trayTooltip": "OpenBot: uzaktan kontrol açık",
   "remoteDesktop.host.trayControlledBy": "{name} bu bilgisayarı kontrol ediyor",
   "remoteDesktop.host.stopAll": "Tüm uzaktan kontrolü durdur",

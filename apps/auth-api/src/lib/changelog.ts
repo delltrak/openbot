@@ -56,6 +56,7 @@ export interface ChangelogView {
   platform: ChangelogPlatform;
   month: string | null;
   monthPlatforms: ChangelogPlatform[];
+  latestAnchor: string | null;
   index: ChangelogReleaseSummary[];
   releases: ChangelogRelease[];
 }

@@ -154,7 +154,9 @@ export const messages = {
   "email.rules.noMatch": "Tidak ada aturan yang cocok dengan “{query}”",
   "email.toast.undo": "Urungkan",
   "email.toast.moved": "Dipindahkan ke {folder}",
+  "email.toast.archiving": "Mengarsipkan…",
   "email.toast.archived": "Diarsipkan",
+  "email.toast.archiveFailed": "Tidak dapat mengarsipkan pesan.",
   "email.toast.deleted": "{name} dihapus",
   "email.toast.senderTo": "Email dari {name} masuk ke {folder}",
   "email.toast.senderInbox": "Email dari {name} tetap di Kotak masuk",
@@ -210,6 +212,13 @@ export const messages = {
   "email.compose.senderReplaced": "Dikirim dari {address}",
   "email.compose.senderReplacedHint":
     "Gmail tidak memakai {alias}. Di Gmail, periksa apakah alamat itu sudah ditambahkan dan diverifikasi di Setelan > Akun > Kirim email sebagai.",
+  "email.compose.notInSent": "Tidak tersimpan di Terkirim",
+  "email.compose.notInSentHint":
+    "Email Anda ke {recipient} sudah terkirim. Jangan kirim lagi. OpenBot tidak dapat menyimpan salinan di Terkirim.",
+  "email.compose.notInSentCopyHint":
+    "Email Anda ke {recipient} sudah terkirim. Jangan kirim lagi. OpenBot tidak dapat menyimpan salinan di Terkirim. Salinannya ada di Arsip.",
+  "email.compose.notInSentDraftHint":
+    "Email Anda ke {recipient} sudah terkirim. Jangan kirim lagi. OpenBot tidak dapat menyimpan salinan di Terkirim. Draf terakhir yang tersimpan ada di Arsip.",
   "email.compose.failed": "Email tidak dapat dikirim.",
   "email.compose.tooManyRecipients": "Gunakan maksimal {limit} alamat di Kepada, Cc, dan Bcc.",
   "email.compose.invalidRecipients": "Perbaiki alamat berwarna merah.",
@@ -285,10 +294,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "Kata sandi",
   "email.connect.appPassword": "Kata sandi aplikasi",
-  "email.connect.found": "Pengaturan untuk {provider} ditemukan.",
-  "email.connect.foundServer": "Pengaturan server ditemukan.",
   "email.connect.notFound": "OpenBot tidak menemukan pengaturan server. Masukkan di bawah.",
-  "email.connect.appPasswordNeeded": "Akun ini memerlukan kata sandi aplikasi.",
   "email.connect.appPasswordLink": "Buat kata sandi aplikasi",
   "email.connect.servers": "Pengaturan server",
   "email.connect.username": "Nama pengguna",
@@ -313,4 +319,12 @@ export const messages = {
     "OpenBot tidak dapat menemukan email ini. Email sudah dihapus atau ada di kotak surat yang tidak dapat Anda lihat.",
   "email.link.openFailed": "Email tidak dapat dibuka.",
   "email.link.noServer": "Anda bukan anggota server OpenBot tempat email ini berada.",
+  "email.signIn.failed": "Proses masuk dengan Microsoft gagal. Coba lagi.",
+  "email.signIn.ended": "Microsoft mengakhiri sesi masuk ke {address}. OpenBot tidak dapat mengambil email baru.",
+  "email.signIn.again": "Masuk lagi",
+  "email.signIn.waiting": "Menunggu browser Anda",
+  "email.signIn.onPage": "Masukkan di halaman Microsoft",
+  "email.signIn.openAgain": "Buka lagi",
+  "email.signIn.open": "Buka halaman",
+  "email.signIn.notBack": "Browser tidak kembali?",
 } as const satisfies PartialTranslation<typeof source>;

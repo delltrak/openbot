@@ -9,6 +9,8 @@ export const messages = {
   "mobile.chat.dictation.tryAgain": "Spróbuj ponownie.",
   "mobile.chat.dictation.microphoneUnavailable":
     "Nie udało się uruchomić mikrofonu. Być może używa go połączenie lub inna aplikacja. Zakończ je i spróbuj ponownie.",
+  "mobile.chat.dictation.microphoneDidNotStart":
+    "Mikrofon się nie uruchomił. Zamknij inne aplikacje, które używają mikrofonu lub zmieniają dźwięk tego telefonu, a potem spróbuj ponownie. Jeśli to nie pomoże, uruchom telefon ponownie.",
   "mobile.chat.dictation.unavailable": "Dyktowanie jest niedostępne",
   "mobile.chat.dictation.languageUnsupported": "Rozpoznawanie mowy nie obsługuje twojego języka.",
   "mobile.chat.dictation.serviceUnavailable": "Rozpoznawanie mowy jest wyłączone lub niedostępne na tym urządzeniu.",
@@ -357,8 +359,14 @@ export const messages = {
   "mobile.chat.liveVoice.notSent": "Wiadomość nie została wysłana. Powiedz to jeszcze raz.",
   "mobile.chat.liveVoice.offline": "Serwer nie jest połączony. Rozmowa będzie kontynuowana po ponownym połączeniu.",
   "mobile.chat.liveVoice.speakFailed": "Nie udało się odczytać odpowiedzi na głos.",
+  "mobile.chat.liveVoice.speakerDidNotStart":
+    "Głośnik się nie uruchomił. Zamknij inne aplikacje, które odtwarzają lub zmieniają dźwięk tego telefonu, a potem spróbuj ponownie. Jeśli to nie pomoże, uruchom telefon ponownie.",
   "mobile.chat.liveVoice.voiceNotReady": "Wybierz głos odpowiedzi w Ustawienia > Głos.",
   "mobile.chat.liveVoice.voiceMissingTitle": "Głos odpowiedzi nie jest gotowy",
+  "mobile.chat.liveVoice.languageTitle": "Zły język?",
+  "mobile.chat.liveVoice.languageBody":
+    "Jeśli głos na żywo zapisał Twoje słowa w złym języku, wybierz język, w którym mówisz. Następna rozmowa będzie się go spodziewać.",
+  "mobile.chat.liveVoice.languageAction": "Wybierz język",
   "mobile.chat.liveVoice.voiceModelMissing": "Aby rozpocząć rozmowę głosową, pobierz model głosu w Ustawienia > Głos.",
   "mobile.chat.liveVoice.languageUnsupported":
     "Supertonic 3 nie czyta tego języka. Wybierz inny głos odpowiedzi w Ustawienia > Głos.",
@@ -366,6 +374,7 @@ export const messages = {
   "mobile.chat.liveVoice.elevenLabsPermission":
     "Kluczowi ElevenLabs brakuje uprawnienia. Sprawdź je w Ustawienia > Głos.",
   "mobile.chat.liveVoice.networkNeeded": "ElevenLabs wymaga połączenia z siecią.",
+  "mobile.chat.liveVoice.elevenLabsTimeout": "ElevenLabs nie odpowiedział. Sprawdź połączenie i spróbuj ponownie.",
   "mobile.chat.liveVoice.voiceServerFailed":
     "Serwer głosowy nie mógł odczytać odpowiedzi. Sprawdź go w Ustawienia > Głos.",
   "mobile.chat.liveVoice.gptUnsupported":
@@ -513,6 +522,7 @@ export const messages = {
   },
   "mobile.chat.message.oneFile": "Jeden plik",
   "mobile.chat.message.text": "Treść wiadomości",
+  "mobile.chat.message.showFull": "Pokaż całą wiadomość",
   "mobile.chat.message.addReaction": "Dodaj reakcję",
   "mobile.chat.message.react": "Zareaguj: {emoji}",
   "mobile.chat.message.moreEmoji": "Więcej emoji",
@@ -559,12 +569,6 @@ export const messages = {
     few: "{count} pliki",
     many: "{count} plików",
     other: "{count} pliku",
-  },
-  "mobile.chat.fileGallery.seeAll": {
-    one: "Zobacz {count} plik",
-    few: "Zobacz wszystkie {count} pliki",
-    many: "Zobacz wszystkie {count} plików",
-    other: "Zobacz wszystkie {count} pliku",
   },
   "mobile.chat.fileGallery.position": "{current} z {total}",
   "mobile.chat.fileGallery.options": "Opcje plików",
@@ -762,6 +766,7 @@ export const messages = {
   "mobile.chat.activity.thinking": "Myśli…",
   "mobile.chat.activity.starting": "Uruchamianie {provider}…",
   "mobile.chat.activity.waitingForProvider": "Czeka na {provider}…",
+  "mobile.chat.activity.backgroundWork": "Czekam na pracę w tle…",
   "mobile.chat.providerSilent": {
     one: "Czas bez aktualizacji od {provider}: {count} minuta.",
     few: "Czas bez aktualizacji od {provider}: {count} minuty.",
@@ -830,6 +835,10 @@ export const messages = {
   "mobile.chat.queue.repliesEnded": "Prośby zakończone",
   "mobile.chat.queue.providerRestart": "Oczekiwanie na ponowne uruchomienie {provider}",
   "mobile.chat.queue.signIn": "Oczekiwanie na zalogowanie do {provider}",
+  "mobile.chat.queue.serverBusy": "Oczekiwanie na wolną pamięć na hoście",
+  "mobile.chat.queue.turnLimit": "Oczekiwanie na wolny wątek na hoście",
+  "mobile.chat.queue.agentBusy": "Oczekiwanie na inną pracę tego agenta",
+  "mobile.chat.queue.oneTurn": "Oczekiwanie na inną turę agenta",
   "mobile.chat.queue.usageLimit": "Osiągnięto limit użycia",
   "mobile.chat.queue.usageLimitResets": "Osiągnięto limit użycia · Reset {time}",
   "mobile.chat.providerSignIn.title": "{provider} nie jest zalogowany",
@@ -838,6 +847,7 @@ export const messages = {
   "mobile.chat.queue.replyState.working": "Pracuje",
   "mobile.chat.queue.replyState.replied": "Odpowiedziano",
   "mobile.chat.queue.replyState.failed": "Błąd",
+  "mobile.chat.queue.replyState.interrupted": "Przerwano",
   "mobile.chat.queue.repliesReadNext": "{name} przeczyta odpowiedzi w następnej kolejności.",
   "mobile.chat.queue.repliesWaitForAll": "{name} przeczyta odpowiedzi, gdy wszyscy członkowie zespołu skończą.",
   "mobile.chat.queue.repliesHide": "Ukryj tę listę",
@@ -966,12 +976,17 @@ export const messages = {
   "mobile.chat.healthRequest.share": "Udostępnij raz",
   "mobile.chat.healthRequest.save": "Zapisz raz",
   "mobile.chat.healthRequest.alwaysAllow": "Zawsze zezwalaj",
+  "mobile.chat.healthRequest.alwaysAllowRoutine": "Zawsze zezwalaj tej rutynie",
   "mobile.chat.healthRequest.decline": "Nie udostępniaj",
   "mobile.chat.healthRequest.declineSave": "Nie zapisuj",
   "mobile.chat.healthRequest.alwaysAllowedRead":
     "Ten agent odczytuje Twoje dane z aplikacji Zdrowie bez pytania, gdy używasz aplikacji.",
   "mobile.chat.healthRequest.alwaysAllowedWrite":
     "Ten agent zapisuje dane w aplikacji Zdrowie bez pytania, gdy używasz aplikacji.",
+  "mobile.chat.healthRequest.alwaysAllowedRoutineRead":
+    "Ta rutyna odczytuje Twoje dane z aplikacji Zdrowie bez pytania, gdy ten czat jest otwarty.",
+  "mobile.chat.healthRequest.alwaysAllowedRoutineWrite":
+    "Ta rutyna zapisuje dane w aplikacji Zdrowie bez pytania, gdy ten czat jest otwarty.",
   "mobile.chat.healthRequest.askEveryTime": "Pytaj za każdym razem",
   "mobile.chat.healthRequest.reading": "Odczyt z aplikacji Zdrowie…",
   "mobile.chat.healthRequest.loading": "Wczytywanie prośby aplikacji Zdrowie…",

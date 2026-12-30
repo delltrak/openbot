@@ -555,6 +555,8 @@ async function runLiveViewScenario(browser: BrowserHost): Promise<void> {
   }
 }
 
+const UNMARKED_PICTURE_BODY = `const box = document.querySelector('#captcha-box'); box.id = 'box'; const picture = new Image(300, 200); picture.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#0f0"/></svg>'); picture.style.cssText = 'position:absolute;left:0;top:0'; box.prepend(picture); const answer = document.createElement('input'); answer.name = 'captcha'; answer.style.cssText = 'position:absolute;left:200px;top:420px'; document.body.append(answer);`;
+
 const CAPTCHA_PAGE_VARIANTS = {
   separate: { visible: true, body: "" },
   "password-text": { visible: false, body: "document.querySelector('#puzzle').append(value);" },
@@ -573,6 +575,15 @@ const CAPTCHA_PAGE_VARIANTS = {
   "vendor-name-in-address": {
     visible: false,
     body: "const frame = document.createElement('iframe'); frame.src = 'https://login.openbot.test/frame-form?next=hcaptcha.com/recaptcha/api2/'; frame.style.cssText = 'position:absolute;left:220px;top:220px;width:60px;height:40px'; document.body.append(frame);",
+  },
+  "picture-beside-field": { visible: true, body: UNMARKED_PICTURE_BODY },
+  "password-text-on-picture": {
+    visible: false,
+    body: `${UNMARKED_PICTURE_BODY} document.querySelector('#puzzle').append(value);`,
+  },
+  "drawn-box-beside-icon": {
+    visible: true,
+    body: `document.querySelector('#captcha-box').style.backgroundImage = 'linear-gradient(#0f0, #0f0)'; const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); icon.style.cssText = 'position:absolute;left:310px;top:420px;width:40px;height:40px'; const answer = document.createElement('input'); answer.name = 'captcha'; answer.style.cssText = 'position:absolute;left:360px;top:420px'; document.body.append(icon, answer);`,
   },
   "no-captcha": { visible: false, body: "document.querySelector('#captcha-box').remove();" },
 } as const;
@@ -621,6 +632,12 @@ async function runCaptchaAfterPasswordScenario(browser: BrowserHost): Promise<vo
         (result) => (result.success ? result : null),
         () => null,
       );
+      const refusal = await runCauseEffect(
+        browser.handleDynamicTool(params("screenshot", { tabId: tab.id, ref: "1:main:1" })),
+      ).then(
+        (result) => JSON.stringify(result.contentItems),
+        (error: unknown) => String(error),
+      );
       const full = await runCauseEffect(browser.screenshot(tab.id)).then(
         () => true,
         () => false,
@@ -650,6 +667,7 @@ async function runCaptchaAfterPasswordScenario(browser: BrowserHost): Promise<vo
       }
       const ok =
         !full &&
+        (!visible || refusal.includes("call screenshot without a ref")) &&
         (visible
           ? shot !== null && size?.width === 300 && size.height === 200 && outside === 0 && solved
           : shot === null);
@@ -756,6 +774,135 @@ async function runStayedCodeScenario(browser: BrowserHost): Promise<void> {
   } finally {
     await runCauseEffect(browser.close(tab.id));
   }
+}
+
+const DOWNLOAD_PASSWORD = "Fixture p@ss!word+7301";
+const DOWNLOAD_CODE = "730164";
+const STATEMENT_START = "statement ";
+const STATEMENT_END = "complete";
+
+function slowStatement(): ReadableStream<Uint8Array> {
+  const text = new TextEncoder();
+  return new ReadableStream({
+    async start(controller) {
+      controller.enqueue(text.encode(STATEMENT_START));
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      controller.enqueue(text.encode(STATEMENT_END));
+      controller.close();
+    },
+  });
+}
+
+function downloadAfterSecretPage(url: URL): string {
+  const name = JSON.stringify(url.searchParams.get("name"));
+  const leaves = url.searchParams.has("leaves");
+  const field =
+    url.searchParams.get("method") === "otp" ? 'autocomplete="one-time-code" inputmode="numeric"' : 'type="password"';
+  return `<!doctype html><body>
+    <label>Document secret<input id="secret" ${field}></label>
+    <button id="open" type="button" onclick="openDocument()">Open</button>
+    <button type="button" onclick="save('later')">Download again</button><p id="answer"></p>
+    <script>
+    function save(tag) {
+      const link = document.createElement('a');
+      link.download = ${name} + '-' + tag + '.pdf';
+      link.href = URL.createObjectURL(new Blob(['${STATEMENT_START}${STATEMENT_END}'], { type: 'application/pdf' }));
+      link.click();
+      document.querySelector('#answer').textContent = 'Download completed';
+    }
+    function openDocument() {
+      if (!${leaves}) return save('first');
+      const link = document.createElement('a');
+      link.href = '/slow-statement?name=' + encodeURIComponent(${name} + '-' + document.querySelector('#secret').value + '.pdf');
+      link.click();
+      setTimeout(() => { location.href = '/complete'; }, 500);
+    }
+    </script></body>`;
+}
+
+async function runDownloadScenario(browser: BrowserHost, downloadsRoot: string): Promise<void> {
+  const texts: string[] = [];
+  const cases = await Promise.all(
+    (
+      [
+        { name: "password", method: "password", leaves: false },
+        { name: "code", method: "otp", leaves: false },
+        { name: "password-in-name", method: "password", leaves: true },
+        { name: "code-in-name", method: "otp", leaves: true },
+      ] as const
+    ).map(async ({ name, method, leaves }) => {
+      const address = `https://authentication.openbot.test/download-after-secret?name=${name}&method=${method}${leaves ? "&leaves" : ""}`;
+      const tab = await runCauseEffect(browser.open(address, "secret-thread", "secret-agent"));
+      try {
+        const handoff = await runCauseEffect(
+          browser.prepareSecret(
+            secretCall("submit_secret", `download-${name}`, {
+              tabId: tab.id,
+              method,
+              ...(method === "otp" ? { digits: 6 } : {}),
+              targets: [{ kind: "css", selector: "#secret" }],
+              submission: "click",
+              submitTarget: { kind: "css", selector: "#open" },
+            }),
+          ),
+        );
+        await runCauseEffect(handoff.submit(method === "otp" ? DOWNLOAD_CODE : DOWNLOAD_PASSWORD, false));
+        const readUntilComplete = async (count: number) => {
+          const deadline = Date.now() + 8_000;
+          const paths = () => [
+            ...new Set(
+              texts.flatMap((text) =>
+                text.startsWith(`Browser download in tab ${tab.id}: Download complete`)
+                  ? [...text.matchAll(/saved at (.+\.pdf) \(/gu)].map((match) => match[1] ?? "")
+                  : [],
+              ),
+            ),
+          ];
+          for (;;) {
+            const result = await runCauseEffect(
+              browser.handleDynamicTool(
+                secretCall("snapshot", `download-read-${name}-${texts.length}`, { tabId: tab.id, image: "never" }),
+              ),
+            );
+            for (const item of result.contentItems) if (item.type === "inputText") texts.push(...item.text.split("\n"));
+            if (paths().length >= count || Date.now() > deadline) return paths();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        };
+        let paths = await readUntilComplete(1);
+        if (!leaves) {
+          const page = await runCauseEffect(browser.snapshot(tab.id));
+          const again = page.elements.find((element) => element.name === "Download again");
+          if (!again) throw new Error("The page has no second download button.");
+          await runCauseEffect(browser.act(tab.id, page.revision, { type: "click", ref: again.ref }));
+          paths = await readUntilComplete(2);
+        }
+        const contents = await Promise.all(paths.map((path) => readFile(path, "utf8").catch(() => "")));
+        const seen = [...texts, ...(await readdir(downloadsRoot).catch(() => []))].join("\n");
+        return {
+          name,
+          reported: paths.length,
+          expected: leaves ? 1 : 2,
+          whole: contents.every((content) => content === `${STATEMENT_START}${STATEMENT_END}`),
+          namedAsSuggested: paths.every((path) => path.startsWith(join(downloadsRoot, `${name}-`))),
+          secretSeen: [DOWNLOAD_PASSWORD, "p_ss_word_7301", "p@ss", DOWNLOAD_CODE].some((form) => seen.includes(form)),
+          leaves,
+        };
+      } finally {
+        await runCauseEffect(browser.close(tab.id));
+      }
+    }),
+  );
+  const passed = cases.every(
+    (item) =>
+      item.reported === item.expected && item.whole && !item.secretSeen && item.namedAsSuggested === !item.leaves,
+  );
+  await writeJsonReport(".openbot-build/browser-secret-downloads.json", {
+    status: passed ? "passed" : "issues_found",
+    cases,
+  });
+  if (!passed)
+    throw new Error(`A download after a secure fill was lost or showed the secret: ${JSON.stringify(cases)}`);
 }
 
 const RECORDED_PASSWORD = "fixture-recorded-password-551873";
@@ -1010,6 +1157,178 @@ const SECOND_FACTOR_FIELDS = [
   ],
 ] as const;
 
+const APP_CODE_TEXT = "Enter the code from your authenticator app.";
+
+function digitBoxes(attributes: (index: number) => string = () => 'type="text"', count = 6): string {
+  return `<div>${Array.from({ length: count }, (_, index) => `<span><input id="box-${index}" ${attributes(index)}></span>`).join("")}</div>`;
+}
+
+const numberedBoxes = digitBoxes((index) => `type="text" maxlength="1" aria-label="Digit ${index + 1} of 6"`);
+
+const DIGIT_BOX_PAGES = [
+  [
+    "unlabeled-dialog",
+    `<form><input name="email"><input type="password"></form><div role="dialog"><p>Ingresa los seis dígitos que genera tu app de autenticación de dos factores</p>${digitBoxes()}<button>Continuar</button></div>`,
+    true,
+  ],
+  ["numbered", `<form><h1>Verify</h1><p>${APP_CODE_TEXT}</p>${numberedBoxes}</form>`, true],
+  [
+    "security-code",
+    `<div><h1>Enter security code</h1><p>${APP_CODE_TEXT}</p>${digitBoxes((index) => `type="tel" maxlength="1" aria-label="Security code digit ${index + 1}."`)}</div>`,
+    true,
+  ],
+  [
+    "number-inputs",
+    `<div><h2>Verificatie</h2><p>Vul hier de 6-cijferige verificatiecode in uit je authenticator-app</p>${digitBoxes(() => 'type="number"')}<button>Stuur code per e-mail</button></div>`,
+    true,
+  ],
+  ["two-factor-text", `<div><p>2FA ativado, insira o código</p>${digitBoxes(() => 'maxlength="1"')}</div>`, true],
+  ["paste-size", `<form><p>${APP_CODE_TEXT}</p>${digitBoxes(() => 'maxlength="6"')}</form>`, true],
+  ["trust-device", `<form><p>${APP_CODE_TEXT}</p>${numberedBoxes}<input type="checkbox"></form>`, true],
+  ["no-text", `<form><h1>Verify</h1>${numberedBoxes}</form>`, false],
+  [
+    "emailed",
+    `<form><p>We emailed you a code.</p>${numberedBoxes}<a href="#">Use an authenticator app</a></form>`,
+    false,
+  ],
+  [
+    "emailed-app-button",
+    `<form><p>Enter the code we sent you.</p>${numberedBoxes}<button>Use your authenticator app</button></form>`,
+    false,
+  ],
+  [
+    "emailed-outside",
+    `<main><p>We emailed you a code.</p><section><p>Two-step verification, or ${APP_CODE_TEXT}</p>${numberedBoxes}</section></main>`,
+    false,
+  ],
+  [
+    "two-factor-resend",
+    `<form><h2>Two-factor authentication</h2>${numberedBoxes}<button>Resend SMS</button></form>`,
+    false,
+  ],
+  [
+    "called",
+    `<form><p>We called your phone with a code. You can also use your authenticator app.</p>${numberedBoxes}</form>`,
+    false,
+  ],
+  [
+    "called-outside",
+    `<main><p>We called you with a code.</p><section><p>${APP_CODE_TEXT}</p>${numberedBoxes}</section></main>`,
+    false,
+  ],
+  [
+    "phone-tab",
+    `<div><div role="tablist"><button role="tab" aria-selected="true">Phone</button><button role="tab" aria-selected="false">Authenticator app</button></div><p>Enter the code.</p>${numberedBoxes}</div>`,
+    false,
+  ],
+  [
+    "unnamed-tab",
+    `<div><div role="tablist"><button role="tab" aria-selected="true">Code</button><button role="tab" aria-selected="false">Authenticator app</button></div><p>Enter the code.</p>${numberedBoxes}</div>`,
+    false,
+  ],
+  [
+    "app-tab",
+    `<div><div role="tablist"><button role="tab" aria-selected="true">Authenticator app</button><button role="tab" aria-selected="false">Phone</button></div><p>Enter the code.</p>${numberedBoxes}</div>`,
+    true,
+  ],
+  ["app-on-phone", `<form><p>Open the authenticator app on your phone.</p>${numberedBoxes}</form>`, true],
+  [
+    "resend-app",
+    `<form><h2>Two-factor authentication</h2><p>Enter the 6-digit code. You can also use your authenticator app.</p>${numberedBoxes}<button>Resend SMS</button></form>`,
+    false,
+  ],
+  [
+    "translated-recovery",
+    `<form><p>Kein Zugriff auf Google Authenticator? Geben Sie einen Wiederherstellungscode ein.</p>${numberedBoxes}</form>`,
+    false,
+  ],
+  [
+    "backup-outside",
+    `<main><h1>Enter a backup code</h1><section><p>Can't use your authenticator app?</p>${numberedBoxes}</section></main>`,
+    false,
+  ],
+  [
+    "support-phone",
+    `<div><form><p>${APP_CODE_TEXT}</p>${numberedBoxes}</form><footer>Need help? Call 1-800-555-0100</footer></div>`,
+    true,
+  ],
+  ["code-changes", `<form><p>${APP_CODE_TEXT} It shows a new code every 30 seconds.</p>${numberedBoxes}</form>`, true],
+  [
+    "translated-app-on-phone",
+    `<form><p>Öffnen Sie die Authenticator-App auf Ihrem Telefon.</p>${numberedBoxes}</form>`,
+    true,
+  ],
+  [
+    "translated-app-name-de",
+    `<form><p>Öffnen Sie die Authentifizierungs-App auf Ihrem Telefon.</p>${numberedBoxes}</form>`,
+    true,
+  ],
+  [
+    "translated-app-name-es",
+    `<form><p>Abre la aplicación de autenticación en tu teléfono.</p>${numberedBoxes}</form>`,
+    true,
+  ],
+  [
+    "translated-app-recovery",
+    `<form><p>Ohne Authentifizierungs-App? Geben Sie einen Wiederherstellungscode ein.</p>${numberedBoxes}</form>`,
+    false,
+  ],
+  ["alternatively", `<form><p>${APP_CODE_TEXT} Alternatively, use a security key.</p>${numberedBoxes}</form>`, true],
+  ["app-new-code", `<form><p>Open your authenticator app to get a new code.</p>${numberedBoxes}</form>`, true],
+  ["new-code-button", `<form><p>${APP_CODE_TEXT}</p>${numberedBoxes}<button>Get a new code</button></form>`, false],
+  [
+    "translated-backup",
+    `<form><p>Google Authenticator indisponible ? Saisissez un code de secours.</p>${numberedBoxes}</form>`,
+    false,
+  ],
+  ["on-phone-app", `<form><p>On your phone, open your authenticator app.</p>${numberedBoxes}</form>`, true],
+  ["backup", `<form><p>No authenticator app? Enter a backup code.</p>${numberedBoxes}</form>`, false],
+  ["pin", `<form><p>Enter your PIN. You can also use your authenticator app.</p>${numberedBoxes}</form>`, false],
+  [
+    "backup-names",
+    `<form><p>${APP_CODE_TEXT}</p>${digitBoxes((index) => `maxlength="1" name="backup-${index}"`)}</form>`,
+    false,
+  ],
+  ["other-input", `<form><p>${APP_CODE_TEXT}</p>${numberedBoxes}<input name="pet"></form>`, false],
+  ["long-inputs", `<form><p>${APP_CODE_TEXT}</p>${digitBoxes(() => 'maxlength="40"')}</form>`, false],
+  ["more-boxes", `<form><p>${APP_CODE_TEXT}</p>${digitBoxes(() => 'maxlength="1"', 8)}</form>`, false],
+] as const;
+
+async function runDigitBoxScenario(browser: BrowserHost): Promise<void> {
+  const results: CodeFieldResult[] = [];
+  const code = "604213";
+  for (const [index, [id, , expected]] of DIGIT_BOX_PAGES.entries()) {
+    const tab = await runCauseEffect(
+      browser.open(`https://authentication.openbot.test/digit-boxes?page=${index}`, "secret-thread", "secret-agent"),
+    );
+    try {
+      const contents = await presentedContentsAt(tab.url);
+      const handoff = await runCauseEffect(
+        browser.prepareSecret(
+          secretCall("submit_secret", `digit-boxes-${id}`, {
+            tabId: tab.id,
+            method: "authenticator",
+            targets: Array.from({ length: 6 }, (_, box) => ({ kind: "css", selector: `#box-${box}` })),
+            submission: "on_input",
+          }),
+        ),
+      );
+      results.push({ id, expected, fillable: handoff.vaultFillable });
+      if (!handoff.vaultFillable) {
+        handoff.cancel();
+        continue;
+      }
+      const outcome = await runCauseEffect(handoff.submit(code, true));
+      const path = new URL(contents.getURL()).pathname;
+      if (outcome !== "submitted" || path !== "/digits-accepted")
+        throw new Error(`The code did not reach the boxes of ${id}: ${outcome} at ${path}.`);
+    } finally {
+      await runCauseEffect(browser.close(tab.id));
+    }
+  }
+  await reportCodeFields("digit-boxes", results);
+}
+
 async function runTranslatedCodeFieldScenario(browser: BrowserHost): Promise<void> {
   const fields = await fillableCodeFields(
     browser,
@@ -1236,6 +1555,15 @@ export async function runSecretHandoffScenario(
         { headers: { "Content-Type": "text/html" } },
       );
     if (url.hostname !== "authentication.openbot.test") return new Response("Not found", { status: 404 });
+    if (url.pathname === "/download-after-secret")
+      return new Response(downloadAfterSecretPage(url), { headers: { "Content-Type": "text/html" } });
+    if (url.pathname === "/slow-statement")
+      return new Response(slowStatement(), {
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(url.searchParams.get("name") ?? "")}`,
+        },
+      });
     if (url.pathname === "/hash-sign-in")
       return new Response(hashSignInPage(url), { headers: { "Content-Type": "text/html" } });
     if (url.pathname === "/captcha-after-password")
@@ -1359,6 +1687,19 @@ export async function runSecretHandoffScenario(
         { headers: { "Content-Type": "text/html; charset=utf-8" } },
       );
     }
+    if (url.pathname === "/digit-boxes") {
+      const html = DIGIT_BOX_PAGES[Number(url.searchParams.get("page"))]?.[1] ?? "";
+      return new Response(
+        `<!doctype html><meta charset="utf-8"><body><main>${html}</main><script>
+        const boxes = [...document.querySelectorAll('[id^="box-"]')];
+        document.addEventListener('input', (event) => {
+          boxes[boxes.indexOf(event.target) + 1]?.focus();
+          if (boxes.map((box) => box.value).join('') === '604213') location.href = '/digits-accepted';
+        });
+        </script></body>`,
+        { headers: { "Content-Type": "text/html; charset=utf-8" } },
+      );
+    }
     if (url.pathname === "/signup")
       return new Response(
         `<!doctype html><body>
@@ -1455,12 +1796,14 @@ export async function runSecretHandoffScenario(
     if (runs("captcha")) {
       await runTranslatedCodeFieldScenario(browser);
       await runSecondFactorFieldScenario(browser);
+      await runDigitBoxScenario(browser);
       await runStayedCodeScenario(browser);
       await runLetterCodeScenario(browser);
       await runCaptchaAfterPasswordScenario(browser);
     }
     if (downloadsRoot && runs("recording")) await runRecordingScenario(browser, downloadsRoot);
     if (runs("passcode")) await runPasscodeSignsInCase(browser);
+    if (downloadsRoot && runs("downloads")) await runDownloadScenario(browser, downloadsRoot);
     if (runs("stuck-submit")) await runStuckSubmitScenario(browser);
     if (runs("sign-in-pages")) {
       await runLiveViewScenario(browser);
@@ -2160,10 +2503,18 @@ export async function runSecretHandoffScenario(
       await runCauseEffect(browser.close(stuckTab.id));
     }
     const lostResults: Record<string, { passed: boolean; [detail: string]: boolean | number | string }> = {};
-    for (const ending of ["after-fill", "after-fill-online", "during-fill"] as const) {
+    for (const ending of [
+      "after-fill",
+      "after-fill-online",
+      "during-fill",
+      "fragment-after-fill",
+      "fragment-after-fill-online",
+    ] as const) {
       lostPageOffline = false;
+      const fragment = ending.startsWith("fragment-") ? "#/sign-up" : "";
+      const staysOffline = ending.endsWith("after-fill");
       const lostTab = await runCauseEffect(
-        browser.open("https://authentication.openbot.test/lost", "secret-thread", "secret-agent"),
+        browser.open(`https://authentication.openbot.test/lost${fragment}`, "secret-thread", "secret-agent"),
       );
       try {
         const lostContents = contentsAt(lostTab.url);
@@ -2185,7 +2536,7 @@ export async function runSecretHandoffScenario(
         if (ending !== "during-fill") {
           await runCauseEffect(handoff.submit("fixture-password-118204", true)).catch(() => undefined);
           protectedAfterFill = title() === "Secure authentication";
-          lostPageOffline = ending === "after-fill";
+          lostPageOffline = staysOffline;
           await runCauseEffect(browser.beginTakeover(lostTab.id));
           browser.endTakeover(lostTab.id, true);
           const recovered = browser.takeoverRecovery(lostTab.id);
@@ -2206,6 +2557,7 @@ export async function runSecretHandoffScenario(
         while (title() === "Secure authentication" && Date.now() < deadline)
           await new Promise((resolve) => setTimeout(resolve, 50));
         const released = title() !== "Secure authentication";
+        const address = lostContents.getURL();
         const snapshotWorks = await runCauseEffect(browser.snapshot(lostTab.id)).then(
           () => true,
           () => false,
@@ -2221,12 +2573,14 @@ export async function runSecretHandoffScenario(
           ending === "during-fill" ||
           (protectedAfterFill === true &&
             recovery?.agentSnapshotAtOnce === true &&
-            recovery.cleared === (ending === "after-fill"));
+            recovery.cleared === staysOffline &&
+            address === (staysOffline ? "about:blank" : lostTab.url));
         lostResults[ending] = {
           passed: released && snapshotWorks && closed === true && recoveryPassed,
           protectedAfterFill,
           recoveryCleared: recovery === undefined ? "none" : recovery.cleared,
           agentSnapshotAtOnce: recovery?.agentSnapshotAtOnce ?? "none",
+          address,
           reloadAttempts: lostPageLoads - loadsBefore,
           released,
           snapshotWorks,
@@ -2237,6 +2591,7 @@ export async function runSecretHandoffScenario(
       }
     }
     lostPageOffline = false;
+    await runFragmentAddressViewCase(browser);
     const heldTab = await runCauseEffect(
       browser.open("https://authentication.openbot.test/lost", "secret-thread", "secret-agent"),
     );
@@ -2295,6 +2650,80 @@ export async function runSecretHandoffScenario(
   } finally {
     protocol.unhandle("https");
   }
+}
+
+async function runFragmentAddressViewCase(browser: BrowserHost): Promise<void> {
+  const results: Record<string, { passed: boolean; [detail: string]: boolean | number | string }> = {};
+  for (const [name, path] of [
+    ["failed-entry", "/lost"],
+    ["page-shows-password", "/stuck"],
+  ] as const) {
+    const tab = await runCauseEffect(
+      browser.open(`https://authentication.openbot.test${path}#/sign-up`, "secret-thread", "secret-agent"),
+    );
+    try {
+      const contents = contentsAt(tab.url);
+      const secret = "fixture-fragment-password-7315";
+      const handoff = await runCauseEffect(
+        browser.prepareSecret(
+          secretCall("submit_secret", `fragment-${name}`, {
+            tabId: tab.id,
+            method: "password",
+            targets: [{ kind: "css", selector: "#password" }],
+            submission: "on_input",
+          }),
+        ),
+      );
+      if (name === "failed-entry")
+        await contents.executeJavaScript("document.querySelector('#password').id = 'rendered-again'", true);
+      const submission = await runCauseEffect(handoff.submit(secret, false)).catch(() => "failed" as const);
+      let documents = 0;
+      contents.on("did-navigate", (_event, url) => {
+        if (url === tab.url) documents += 1;
+      });
+      await runCauseEffect(browser.beginTakeover(tab.id));
+      const view = await runCauseEffect(browser.startView(tab.id, () => {})).then(
+        async (stop) => {
+          await runCauseEffect(stop());
+          return "shown";
+        },
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+      const password = await contents.executeJavaScript("document.querySelector('#password')?.value ?? null", true);
+      browser.endTakeover(tab.id);
+      const recovery = browser.takeoverRecovery(tab.id);
+      if (recovery) await runCauseEffect(recovery);
+      const snapshot = await runCauseEffect(browser.snapshot(tab.id));
+      const canGoBack = browser.listTabs().find((item) => item.id === tab.id)?.canGoBack === true;
+      results[name] = {
+        passed:
+          submission === (name === "failed-entry" ? "failed" : "submitted") &&
+          view === "shown" &&
+          documents === 1 &&
+          password === "" &&
+          snapshot.url === tab.url &&
+          snapshot.elements.length > 0 &&
+          !JSON.stringify(snapshot).includes(secret) &&
+          !canGoBack,
+        submission,
+        view,
+        documents,
+        formIsEmpty: password === "",
+        addressAfterCancel: snapshot.url,
+        elementsAfterCancel: snapshot.elements.length,
+        canGoBack,
+      };
+    } finally {
+      await runCauseEffect(browser.close(tab.id));
+    }
+  }
+  const report = {
+    status: Object.values(results).every((result) => result.passed) ? "passed" : "issues_found",
+    ...results,
+  };
+  await writeJsonReport(".openbot-build/browser-secret-fragment-address.json", report);
+  if (report.status !== "passed")
+    throw new Error(`A sign-in page with a # in its address did not load again: ${JSON.stringify(report)}`);
 }
 
 async function runResendPasswordCase(browser: BrowserHost, leaks: () => number): Promise<void> {

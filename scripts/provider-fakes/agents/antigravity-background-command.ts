@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type AcpPeer, type AcpRequest, logEntry, promptText, serveFakeAcpAgent } from "../acp-agent";
+import {
+  type AcpParams,
+  type AcpPeer,
+  type AcpRequest,
+  logEntry,
+  mcpRequest,
+  promptText,
+  serveFakeAcpAgent,
+} from "../acp-agent";
 
 const BACKUP_MODEL = "gemini-backup";
 const MODELS = {
@@ -17,6 +25,8 @@ const SECOND_COMMAND = "tool-linger-2";
 const LATER_THAN_POLL_MS = 2_300;
 const ownReply = process.env.FAKE_OWN_REPLY === "1";
 const silentWake = process.env.FAKE_SILENT_WAKE === "1";
+const reportsEnd = process.env.FAKE_UNREPORTED_END !== "1";
+const stepAfterReply = process.env.FAKE_STEP_AFTER_REPLY === "1";
 const holdsPrompt = process.env.FAKE_HOLD_PROMPT === "1";
 const chatFiles = process.env.FAKE_CHAT_FILES ?? "";
 const usageBefore = process.env.FAKE_USAGE_BEFORE ?? "";
@@ -27,6 +37,7 @@ let replies = 0;
 const heldPrompts = new Map<string, AcpRequest>();
 const followedSessions = new Map<string, AcpPeer>();
 const backupSessions = new Set<string>();
+const sessionServers = new Map<string, AcpParams["mcpServers"]>();
 
 const flag = (name: string) => process.argv.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? "";
 
@@ -92,21 +103,33 @@ function takeSignal(sessionId: string, name: string): boolean {
   return true;
 }
 
+function runLateStep(peer: AcpPeer, sessionId: string, toolCallId = "tool-late"): void {
+  peer.update(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title: "cat notes.txt",
+    kind: "execute",
+    status: "in_progress",
+    rawInput: { CommandLine: "cat notes.txt" },
+  });
+  peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+}
+
+function replyInSteps(peer: AcpPeer, sessionId: string): void {
+  for (const [index, text] of ["I check the orders.", "The orders are read.", "All 12 orders are paid."].entries()) {
+    sayResponse(peer, sessionId, text);
+    runLateStep(peer, sessionId, `tool-reply-${index}`);
+  }
+  endResponse(peer, sessionId);
+}
+
 function followHeldCommand(peer: AcpPeer, sessionId: string): void {
   const poll = setInterval(() => {
     if (takeSignal(sessionId, "status")) {
       sayResponse(peer, sessionId, "\n\nThe command still runs.");
     }
     if (takeSignal(sessionId, "step")) {
-      peer.update(sessionId, {
-        sessionUpdate: "tool_call",
-        toolCallId: "tool-late",
-        title: "cat notes.txt",
-        kind: "execute",
-        status: "in_progress",
-        rawInput: { CommandLine: "cat notes.txt" },
-      });
-      peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-late", status: "completed" });
+      runLateStep(peer, sessionId);
       sayResponse(peer, sessionId, "One more fact.");
     }
     if (takeSignal(sessionId, "answer")) {
@@ -143,6 +166,10 @@ function followHeldCommand(peer: AcpPeer, sessionId: string): void {
       if (heldPrompts.has(sessionId)) sayResponse(peer, sessionId, "\n\nThe command finished by itself.");
       else peer.say(sessionId, "\n\nThe command finished by itself.");
     }
+    if (stepAfterReply) {
+      runLateStep(peer, sessionId);
+      endResponse(peer, sessionId);
+    }
     const held = heldPrompts.get(sessionId);
     heldPrompts.delete(sessionId);
     if (held && failed) peer.fail(held, { code: -32603, message: "The follow-up failed." });
@@ -159,6 +186,71 @@ function startCommand(peer: AcpPeer, sessionId: string, toolCallId: string): voi
     status: "in_progress",
     rawInput: { CommandLine: "ffprobe -" },
   });
+}
+
+const SELF_WAKE_TOOLS = {
+  subagent: { title: "Run invoke_subagent", rawInput: { Prompt: "Read.", Role: "Reader", TypeName: "self" } },
+  timer: { title: "Run schedule", rawInput: { DurationSeconds: "900" } },
+  daemon: { title: "Run schedule", rawInput: { CronExpression: "*/5 * * * *", IsDaemon: true } },
+};
+
+function runSelfWakeTool(peer: AcpPeer, sessionId: string, tool: keyof typeof SELF_WAKE_TOOLS): void {
+  const toolCallId = `tool-${tool}`;
+  peer.update(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    ...SELF_WAKE_TOOLS[tool],
+    kind: "other",
+    status: "in_progress",
+  });
+  if (tool !== "daemon") peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+}
+
+function selfWakeTool(text: string): keyof typeof SELF_WAKE_TOOLS | null {
+  const word = text.split(/\s/u).at(-1);
+  return word === "subagent" || word === "timer" || word === "daemon" ? word : null;
+}
+
+interface OpenBotCall {
+  name: string;
+  arguments: { text?: string; name?: string; arguments?: { text: string } };
+}
+
+async function callOpenBot(peer: AcpPeer, sessionId: string, call: OpenBotCall): Promise<void> {
+  const server = sessionServers.get(sessionId)?.find(({ name }) => name === "openbot");
+  if (!server) return;
+  const toolCallId = `tool-openbot-${randomUUID()}`;
+  peer.update(sessionId, {
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title: `openbot/${call.name}`,
+    kind: "other",
+    status: "in_progress",
+  });
+  await mcpRequest(server, "initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "antigravity", version: "1.0.0" },
+  });
+  await mcpRequest(server, "tools/call", call);
+  peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId, status: "completed" });
+}
+
+async function endQuietly(peer: AcpPeer, sessionId: string, answers: boolean): Promise<void> {
+  await callOpenBot(peer, sessionId, { name: "routine_no_update", arguments: {} });
+  logEntry({ event: "no-update", sessionId });
+  if (answers) sayResponse(peer, sessionId, "[[no-update]]");
+}
+
+const RESULT_WORDS: ReadonlySet<string> = new Set(["result-blank", "result-silent", "result-refused"]);
+
+async function postResult(peer: AcpPeer, sessionId: string, word: string): Promise<void> {
+  const result = { text: word };
+  const direct = { name: "channel_result", arguments: result };
+  const wrapped = { name: "tool_call", arguments: { name: "openbot.channel_result", arguments: result } };
+  await callOpenBot(peer, sessionId, word === "result-silent" ? direct : wrapped);
+  logEntry({ event: "result", sessionId });
+  if (word !== "result-silent") sayResponse(peer, sessionId, "\n");
 }
 
 function promptWhileHeld(request: AcpRequest, peer: AcpPeer, sessionId: string, text: string): void {
@@ -178,8 +270,11 @@ function promptWhileHeld(request: AcpRequest, peer: AcpPeer, sessionId: string, 
   }
   heldPrompts.set(sessionId, request);
   if (held) answerPrompt(peer, held);
+  const quiet = word === "quiet" || word === "quiet-silent";
   if (followedSessions.has(sessionId)) {
     if (word === "slowly") return;
+    if (word === "steps") return void replyInSteps(peer, sessionId);
+    if (quiet) return void endQuietly(peer, sessionId, word === "quiet");
     if (word === "stream") {
       setTimeout(() => peer.say(sessionId, "The long "), LATER_THAN_POLL_MS);
       return;
@@ -201,7 +296,9 @@ function promptWhileHeld(request: AcpRequest, peer: AcpPeer, sessionId: string, 
   }
   followedSessions.set(sessionId, peer);
   startCommand(peer, sessionId, COMMAND);
-  sayResponse(peer, sessionId, "The report is ready.");
+  if (quiet) void endQuietly(peer, sessionId, word === "quiet");
+  else if (word && RESULT_WORDS.has(word)) void postResult(peer, sessionId, word);
+  else sayResponse(peer, sessionId, "The report is ready.");
   followHeldCommand(peer, sessionId);
 }
 
@@ -222,6 +319,7 @@ serveFakeAcpAgent(
     "session/new": (request, peer) => {
       opened += 1;
       const sessionId = chatFiles ? randomUUID() : `agy-${process.pid}-${opened}`;
+      sessionServers.set(sessionId, request.params.mcpServers);
       sessions.set(sessionId, {
         cwd: request.params.cwd ?? "",
         updatedAt: Date.now(),
@@ -273,14 +371,28 @@ serveFakeAcpAgent(
       }
       if (holdsPrompt) return promptWhileHeld(request, peer, sessionId, text);
       const session = sessions.get(sessionId);
-      if (text.endsWith("linger") && session) {
+      const wakeTool = selfWakeTool(text);
+      if (wakeTool) {
+        runSelfWakeTool(peer, sessionId, wakeTool);
+        peer.say(sessionId, "The report is ready.");
+      } else if (text.endsWith("result-blank") && session) {
+        session.commandAt = Date.now();
+        session.finished = false;
+        startCommand(peer, sessionId, COMMAND);
+        void postResult(peer, sessionId, "result-blank").then(() => answerPrompt(peer, request));
+        return;
+      } else if (text.endsWith("linger") && session) {
         session.commandAt = Date.now();
         session.finished = false;
         startCommand(peer, sessionId, COMMAND);
         peer.say(sessionId, "The report is ready.");
         peer.update(sessionId, { sessionUpdate: "usage_update", used: 100, size: 1000 });
+        if (stepAfterReply) runLateStep(peer, sessionId);
+      } else if (text.endsWith("steps")) {
+        replyInSteps(peer, sessionId);
       } else if (text.includes("<openbot_background_wake>") && finishedCommand(sessionId)) {
-        peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: COMMAND, status: "completed" });
+        if (reportsEnd)
+          peer.update(sessionId, { sessionUpdate: "tool_call_update", toolCallId: COMMAND, status: "completed" });
         if (!silentWake) peer.say(sessionId, "The command finished.");
       } else if (text.endsWith("status") && session?.commandAt) {
         session.commandAt = null;
@@ -295,6 +407,7 @@ serveFakeAcpAgent(
     onNotification: (method, params) => {
       const sessionId = params.sessionId ?? "";
       const held = heldPrompts.get(sessionId);
+      if (method === "session/cancel") logEntry({ event: "cancel", sessionId });
       if (method !== "session/cancel" || !held) return;
       heldPrompts.delete(sessionId);
       followedSessions.get(sessionId)?.reply(held, { stopReason: "cancelled" });

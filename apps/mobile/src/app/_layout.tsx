@@ -68,7 +68,7 @@ import {
 import { supportLog } from "@/features/support/model/support-log";
 import { installSupportLog } from "@/features/support/model/support-log-capture";
 import { loadVoice } from "@/features/voice/model/load-voice";
-import { installWatch, resetWatch } from "@/features/watch/watch-native";
+import { installWatch, onWatchVoiceLaunch, resetWatch } from "@/features/watch/watch-native";
 import { resetWidgets } from "@/features/widgets/widget-sync";
 import { AppLoadingOverlayProvider, useAppLoadingOverlay } from "@/shared/components/app-loading-overlay";
 import { useBloubColors } from "@/shared/components/bloub-stage/bloub-look";
@@ -80,6 +80,7 @@ import { headerFontOptions, navigationFonts } from "@/shared/lib/app-font";
 import { nativeSplash } from "@/shared/lib/native-splash";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
 import { queryClient } from "@/shared/lib/query-client";
+import { installStorageCleanup } from "@/shared/lib/storage-cleanup";
 import { currentText, useText } from "@/shared/lib/text";
 import { untilForeground } from "@/shared/lib/until-foreground";
 import { SplashContentReadyContext, useSplashGate } from "@/shared/lib/use-splash-gate";
@@ -89,6 +90,7 @@ export const unstable_settings = {
 };
 
 installSupportLog();
+installStorageCleanup();
 installQuickActions();
 installShortcuts();
 installAssistant();
@@ -289,7 +291,7 @@ export default function RootLayout() {
         if (readable) void loadSettings();
       });
     });
-    const stopCarLaunch = onCarPlayConnected(() => {
+    const loadWithoutScreen = () => {
       if (started) return;
       if (isAndroid) {
         void loadSettings();
@@ -299,10 +301,13 @@ export default function RootLayout() {
         if (readable) void loadSettings();
         else loadVoice();
       });
-    });
+    };
+    const stopCarLaunch = onCarPlayConnected(loadWithoutScreen);
+    const stopWatchLaunch = onWatchVoiceLaunch(loadWithoutScreen);
     return () => {
       stopShortcutLaunch();
       stopCarLaunch();
+      stopWatchLaunch();
     };
   }, []);
 

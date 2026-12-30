@@ -125,6 +125,15 @@ const BLOCK_REPLIES: Readonly<Record<string, readonly string[]>> = {
   BLOCK_INDENTED: ["    bun install", `\n\n${CODE_BLOCK}\n\n    bun install`],
 };
 
+const FOOTER_ANSWER = `${BLOCK_ANSWER}\n\n⚠️ File-mutation verifier: 1 file edit(s) FAILED this turn.`;
+const RESENT_REPLIES: Readonly<Record<string, readonly string[]>> = {
+  CHUNKS: ["\nThe answer ", "is ", "42.", `\n\n${FOOTER_ANSWER}`],
+  ONE_CHUNK: [`\n${BLOCK_ANSWER}`, `\n\n${FOOTER_ANSWER}`],
+  SHORT: ["ha", " ha"],
+  HEADING: ["Plan A", "\n\nPlan A is ready."],
+  MORE_TEXT: ["The answer ", "is ", "42.", "\n\nSend it on Monday."],
+};
+
 const internalError = (details: string): AcpError => ({ code: -32603, message: "Internal error", data: { details } });
 const REFUSALS = new Map<string, AcpError>([
   ["STARTING", internalError("Gateway starting: deadline")],
@@ -149,7 +158,7 @@ serveFakeAcpAgent(
     initialize: (request, peer) =>
       peer.reply(request, {
         protocolVersion: 1,
-        agentInfo: { name: "hermes", version: "0.23.3" },
+        agentInfo: { name: process.env.FAKE_AGENT_NAME ?? "hermes", version: "0.23.3" },
         agentCapabilities: { loadSession: true },
       }),
     "session/new": (request, peer) => {
@@ -218,6 +227,22 @@ serveFakeAcpAgent(
         const messageId = `m-${block}-${Date.now()}`;
         for (const text of BLOCK_REPLIES[block] ?? [])
           peer.update(sessionId, { sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } });
+        peer.reply(request, { stopReason: "end_turn" });
+        return;
+      }
+      const [resent, ids] =
+        words
+          .find((word) => word.startsWith("RESENT:"))
+          ?.split(":")
+          .slice(1) ?? [];
+      if (resent) {
+        const messageId = ids === "NO_ID" ? {} : { messageId: `m-${resent}-${Date.now()}` };
+        for (const text of RESENT_REPLIES[resent] ?? [])
+          peer.update(sessionId, {
+            sessionUpdate: "agent_message_chunk",
+            ...messageId,
+            content: { type: "text", text },
+          });
         peer.reply(request, { stopReason: "end_turn" });
         return;
       }

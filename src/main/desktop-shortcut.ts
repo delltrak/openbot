@@ -11,7 +11,7 @@ const DARWIN_O_EXLOCK = 0x20;
 
 export interface DesktopShortcutOptions {
   shortcuts: Pick<GlobalShortcut, "register" | "unregister" | "isRegistered">;
-  heldByAnotherApp: (shortcut: GlobalShortcutKey) => boolean;
+  shortcutInUse: (shortcut: GlobalShortcutKey) => boolean;
 }
 
 function acceleratorFor(shortcut: GlobalShortcutKey): string {
@@ -25,6 +25,7 @@ function acceleratorFor(shortcut: GlobalShortcutKey): string {
 }
 
 interface RegisteredShortcut {
+  shortcut: GlobalShortcutKey;
   accelerator: string;
   lock: number | null;
 }
@@ -70,7 +71,7 @@ export class DesktopShortcut {
     try {
       if (this.#options.shortcuts.isRegistered(accelerator)) return "taken";
       if (process.platform === "darwin") lock = reserveMacShortcut(accelerator);
-      if (this.#options.heldByAnotherApp(shortcut)) return "taken";
+      if (this.#options.shortcutInUse(shortcut)) return "taken";
       registered = this.#options.shortcuts.register(accelerator, this.#activate);
       if (!registered) return "taken";
     } catch (error) {
@@ -81,8 +82,18 @@ export class DesktopShortcut {
     } finally {
       if (!registered && lock !== null) closeSync(lock);
     }
-    this.#replaceShortcut({ accelerator, lock });
+    this.#replaceShortcut({ shortcut, accelerator, lock });
     return "on";
+  }
+
+  releaseIfHeldByAnotherApp(): boolean {
+    const current = this.#registered;
+    if (process.platform !== "darwin" || !current) return false;
+    const { shortcuts, shortcutInUse } = this.#options;
+    shortcuts.unregister(current.accelerator);
+    if (!shortcutInUse(current.shortcut) && shortcuts.register(current.accelerator, this.#activate)) return false;
+    this.#replaceShortcut(null);
+    return true;
   }
 
   #replaceShortcut(next: RegisteredShortcut | null): void {

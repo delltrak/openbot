@@ -28,6 +28,8 @@ export const browserCall = <A>(operation: (signal: AbortSignal) => Promise<A>) =
 export const browserSync = <A>(operation: () => A) => Effect.try({ try: operation, catch: browserFailure });
 
 export const SUBMIT_BUTTON_NOT_READY = "Authentication submit button is not ready.";
+export const SIGN_IN_QUESTION_CANCELLED =
+  "The page asked a question during sign-in. Nobody answered it in 5 seconds, so OpenBot pressed Cancel.";
 const KEPT_VALUE_FAILURE = "Authentication field did not keep the value.";
 const KEPT_VALUE_DETAIL = / The field accepts at most \d+ characters\./u;
 
@@ -44,6 +46,7 @@ const SECURE_INPUT_FAILURES: readonly SecureInputFailure[] = [
   fixedFailure("Authentication target changed."),
   fixedFailure(SUBMIT_BUTTON_NOT_READY),
   fixedFailure(KEPT_VALUE_FAILURE),
+  fixedFailure(SIGN_IN_QUESTION_CANCELLED),
   fixedFailure("Authentication submission timed out."),
   fixedFailure("Authentication page reload timed out."),
   fixedFailure(sourceText("error.backend.authExpired")),

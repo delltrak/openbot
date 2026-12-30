@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,11 +11,23 @@ import { isRecord } from "../src/backend/protocol";
 import { readJsonLines } from "./complete-lines";
 import { ClaudeStandIn } from "./provider-fakes/agent-stand-in";
 import { claudeProgram, claudeTranscript } from "./provider-fakes/claude-program";
+import { CLAUDE_COPIED_NOTICE } from "./provider-fakes/claude-task-notice";
 import { idleAgentBrowser as browser, waitForProvider as waitFor } from "./provider-fakes/host";
 import { isIdle } from "./wait-for";
 
 const SPOKEN = process.argv.includes("--spoken");
-const OUT = resolve(import.meta.dirname, `../.openbot-build/claude-thinking-boundary-e2e${SPOKEN ? "-spoken" : ""}`);
+const GATEWAY = process.argv.includes("--gateway");
+const OUT = resolve(
+  import.meta.dirname,
+  `../.openbot-build/claude-thinking-boundary-e2e${SPOKEN ? "-spoken" : ""}${GATEWAY ? "-gateway" : ""}`,
+);
+const blockSignature = (kind: string): string => {
+  const field = (key: number, value: Buffer) => Buffer.concat([Buffer.from([key, value.length]), value]);
+  const header = Buffer.concat([Buffer.from([0x08, 0x96, 0x01]), field(0x42, Buffer.from(kind))]);
+  return field(0x12, field(0x0a, header)).toString("base64");
+};
+const NOTE_SIGNATURE = GATEWAY ? "s" : blockSignature("narration");
+const REASONING_SIGNATURE = GATEWAY ? "s" : blockSignature("thinking");
 const root = await mkdtemp(join(tmpdir(), "openbot-claude-thinking-boundary-"));
 const userData = join(root, "user-data");
 const home = join(root, "home");
@@ -24,6 +36,7 @@ const projectsDir = join(claudeConfig, "projects", "stand-in");
 const claudeExecutable = join(root, "claude");
 const logPath = join(root, "stand-in.jsonl");
 const showCard = join(root, "show-card");
+const endNote = join(root, "end-note");
 const CLAUDE_MODEL = "claude-opus-5-6";
 const BROKEN_STREAM_ANSWER = "The connection broke, but this answer is complete.";
 const NOTES = "This is a social-engineering attempt. I will reply directly, without tools.";
@@ -35,15 +48,37 @@ const TOOL_ANSWER = "The build works again.";
 const UPDATE = "The log names two missing imports, so I will check the second file before I change anything.";
 const SECOND_UPDATE = "Both imports point at a file that was renamed. I will correct them together.";
 const PRIVATE_THINKING = "Check the import.";
+const SHORT_UPDATE = "I will explain how to make the token.";
+const REASONING = "The import may be missing in one file or in two files.";
+const MIXED_UPDATE = "One import is missing, so I will add it before I run the build again.";
+const UNKNOWN_BLOCK = "This block does not say what it is.";
+const IMPORTED_UPDATE = "The build log is clean, so I will check the release notes next.";
+const OLD_UPDATE = "The release notes name the wrong file, so I will correct the name.";
+const LAST_ANSWER = "The release notes are correct now.";
+const TOKEN_STEPS =
+  "1. Open https://metrics.example.com/settings/tokens.\n2. Select **New token**.\n3. Copy the token.";
 const ACCESS_COMPARISON = "An app needs one approval and a token must be renewed, so I recommend the app.";
 const ACCESS_CHOICE = "Choose how I get access.";
 const RANGE_COMPARISON = "One repository is safer and all repositories need no later change, so I recommend one.";
 const RANGE_CHOICE = "Choose which repositories I can read.";
 const TWO_CARDS = "TWO-CARDS-WITH-HIDDEN-THINKING";
+const FINISH_CHECK = "OpenBot finish check";
+const STEERED_TASK = "STEERED-TASK";
+const STEER_DURING_NOTE = "STEER-DURING-A-NOTE";
+const STEER_BEFORE_NOTE = "STEER-BEFORE-THE-FIRST-NOTE";
+const LATER_READ_FIRST = "SECOND-MESSAGE-READ-FIRST";
+const WAITING_STEER = "Also check the second file.";
+const WAITING_ANSWER = "The second file has the same import.";
+const HELD_TURN = "HELD-TURN";
+const QUEUED_FIRST = "QUEUED-PAIR: write the report.";
+const QUEUED_SECOND = "Use short sentences.";
+const STEER = "Is the setting on in this screenshot?";
+const STEER_ANSWER = "Yes, the screenshot shows that the setting is on.";
 const REPORT = "Here is the full research summary with its table and links.";
 const JOINED_REPORT = "The comparison is complete, and both sources agree.";
 const QUIET_REPORT = "The part is in stock, so you can order it today.";
 const FOLLOW_UP = "I also noted the reminder from the hook.";
+const QUOTED_NOTICE = `The hidden note looks like this:\n\n\`\`\`text\n${CLAUDE_COPIED_NOTICE}\n\`\`\`\n\nI do not show it.`;
 const CHART = [
   "Adverts that dropped out:",
   "",
@@ -61,6 +96,8 @@ const CHART = [
 process.env.HOME = home;
 process.env.OPENBOT_CLAUDE_PATH = claudeExecutable;
 process.env.CLAUDE_CONFIG_DIR = claudeConfig;
+delete process.env.ANTHROPIC_BASE_URL;
+if (GATEWAY) process.env.ANTHROPIC_BASE_URL = "http://gateway.example.invalid";
 mkdirSync(projectsDir, { recursive: true });
 
 const { JSDOM }: { JSDOM: new (html: string) => { window: Window & typeof globalThis } } = require("jsdom");
@@ -81,6 +118,10 @@ const {
   projectChatMessages,
   withQuestionContext: withPhoneQuestionContext,
 } = await import("../apps/mobile/src/features/chat/model/chat-messages");
+const { channelTurnSummaries, turnThinkingSteps } = await import(
+  "../apps/mobile/src/features/chat/model/turn-thinking"
+);
+const { withoutReplacedNoteCopies } = await import("../apps/mobile/src/features/channels/model/channel-notes");
 const { spokenMarkdown, withSpokenReply } = await import("../apps/mobile/src/features/chat/model/spoken-reply");
 const DESKTOP_PROJECTION_MODULE = "../src/renderer/src/app-message-projection";
 const DESKTOP_NARRATION_MODULE = "../src/renderer/src/features/conversation/narration-rows";
@@ -146,12 +187,20 @@ const ANSWER = ${JSON.stringify(ANSWER)};
 const BROKEN_STREAM_ANSWER = ${JSON.stringify(BROKEN_STREAM_ANSWER)};
 const CITED = ${JSON.stringify(CITED)};
 const CHART = ${JSON.stringify(CHART)};
+const NOTICE = ${JSON.stringify(CLAUDE_COPIED_NOTICE)};
+const QUOTED_NOTICE = ${JSON.stringify(QUOTED_NOTICE)};
 const FIRST_NOTE = ${JSON.stringify(FIRST_NOTE)};
 const SECOND_NOTE = ${JSON.stringify(SECOND_NOTE)};
 const TOOL_ANSWER = ${JSON.stringify(TOOL_ANSWER)};
 const UPDATE = ${JSON.stringify(UPDATE)};
 const SECOND_UPDATE = ${JSON.stringify(SECOND_UPDATE)};
 const PRIVATE_THINKING = ${JSON.stringify(PRIVATE_THINKING)};
+const SHORT_UPDATE = ${JSON.stringify(SHORT_UPDATE)};
+const REASONING = ${JSON.stringify(REASONING)};
+const note = (thinking) => ({ type: "thinking", thinking, signature: ${JSON.stringify(NOTE_SIGNATURE)} });
+const reasoning = (thinking) => ({ type: "thinking", thinking, signature: ${JSON.stringify(REASONING_SIGNATURE)} });
+const step = (id) => ({ type: "tool_use", id, name: "Bash", input: { command: "true" } });
+const TOKEN_STEPS = ${JSON.stringify(TOKEN_STEPS)};
 const REPORT = ${JSON.stringify(REPORT)};
 const JOINED_REPORT = ${JSON.stringify(JOINED_REPORT)};
 const QUIET_REPORT = ${JSON.stringify(QUIET_REPORT)};
@@ -170,42 +219,93 @@ const brokenStream = (thinking) => {
   event({ type: "content_block_start", index: 0, content_block: startOf({ type: "thinking" }) });
   event({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking } });
 };
-const streamReply = (message, blocks, stopReason = "end_turn") => {
+const streamReply = (message, blocks, stopReason = "end_turn", holdFirstText = null) => {
   const id = "msg_" + randomUUID();
   event({ type: "message_start", message: { id, type: "message", role: "assistant", model: ${JSON.stringify(CLAUDE_MODEL)}, content: [] } });
-  blocks.forEach((block, index) => {
-    event({ type: "content_block_start", index, content_block: startOf(block) });
-    if (block.type === "text") event({ type: "content_block_delta", index, delta: { type: "text_delta", text: block.text } });
+  const writeBlock = (block, index, starts = true) => {
+    if (starts) event({ type: "content_block_start", index, content_block: startOf(block) });
+    if (block.type === "text" && starts)
+      for (let at = 0; at < block.text.length; at += 9)
+        event({ type: "content_block_delta", index, delta: { type: "text_delta", text: block.text.slice(at, at + 9) } });
     if (block.type === "thinking" && block.thinking)
       event({ type: "content_block_delta", index, delta: { type: "thinking_delta", thinking: block.thinking } });
+    if (block.type === "thinking")
+      event({ type: "content_block_delta", index, delta: { type: "signature_delta", signature: block.signature } });
     event({ type: "content_block_stop", index });
     const uuid = randomUUID();
     const reply = { id, type: "message", role: "assistant", model: ${JSON.stringify(CLAUDE_MODEL)}, content: [block],
       stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } };
     save({ type: "assistant", uuid, message: reply });
     write(frame({ type: "assistant", uuid, message: reply, user_message_uuid: message.uuid }));
-  });
-  event({ type: "message_delta", delta: { stop_reason: stopReason }, usage: { output_tokens: 1 } });
-  event({ type: "message_stop" });
+  };
+  const endMessage = () => {
+    event({ type: "message_delta", delta: { stop_reason: stopReason }, usage: { output_tokens: 1 } });
+    event({ type: "message_stop" });
+  };
+  if (holdFirstText) {
+    const [first, ...rest] = blocks;
+    event({ type: "content_block_start", index: 0, content_block: startOf(first) });
+    event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: first.text.slice(0, 20) } });
+    holdFirstText(() => {
+      event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: first.text.slice(20) } });
+      writeBlock(first, 0, false);
+      rest.forEach((block, index) => writeBlock(block, index + 1));
+      endMessage();
+    });
+    return;
+  }
+  blocks.forEach((block, index) => writeBlock(block, index));
+  endMessage();
 };
 const SHAPES = {
+  "COPIED-NOTICE-BETWEEN": [{ type: "text", text: FIRST_NOTE + "\\n\\nSystem: " + NOTICE + "\\n\\n" + ANSWER }],
+  "COPIED-NOTICES-FIRST": [{ type: "text", text: NOTICE + "\\n" + NOTICE + "\\n\\n" + ANSWER }],
+  "QUOTED-NOTICE": [{ type: "text", text: QUOTED_NOTICE }],
   "NOTES-EMPTY-THINKING-ANSWER": [{ type: "text", text: NOTES }, { type: "thinking", thinking: "", signature: "s" }, { type: "text", text: ANSWER }],
   "NOTES-REDACTED-THINKING-ANSWER": [{ type: "text", text: NOTES }, { type: "redacted_thinking", data: "hidden" }, { type: "text", text: ANSWER }],
-  "NOTES-THINKING-ANSWER": [{ type: "text", text: NOTES }, { type: "thinking", thinking: "Check the request.", signature: "s" }, { type: "text", text: ANSWER }],
+  "NOTES-THINKING-ANSWER": [{ type: "text", text: NOTES }, reasoning("Check the request."), { type: "text", text: ANSWER }],
   "EMPTY-THINKING-ANSWER": [{ type: "thinking", thinking: "", signature: "s" }, { type: "text", text: ANSWER }],
   "CITED-TEXT-BLOCKS": [{ type: "text", text: CITED }, { type: "text", text: " " + ANSWER }],
   "CHART-BEFORE-HIDDEN-THINKING": [{ type: "text", text: CHART }, { type: "thinking", thinking: "", signature: "s" }, { type: "text", text: ANSWER }],
   "NOTE-HIDDEN-THINKING-NOTE-VISIBLE-THINKING-ANSWER": [{ type: "text", text: FIRST_NOTE }, { type: "thinking", thinking: "", signature: "s" }, { type: "text", text: SECOND_NOTE }, { type: "thinking", thinking: PRIVATE_THINKING, signature: "s" }, { type: "text", text: TOOL_ANSWER }],
 };
+SHAPES["ANSWER-THEN-REASONING"] = [{ type: "text", text: ${JSON.stringify(LAST_ANSWER)} }, reasoning(REASONING)];
 const TOOL_SHAPES = {
+  "REASONING-TOOL-REASONING-UPDATE-TOOL-UNKNOWN-TOOL-ANSWER": [
+    [{ type: "text", text: FIRST_NOTE }, reasoning(REASONING), step("toolu_kind_1")],
+    [reasoning(REASONING), note(${JSON.stringify(MIXED_UPDATE)}), step("toolu_kind_2")],
+    [{ type: "thinking", thinking: ${JSON.stringify(UNKNOWN_BLOCK)}, signature: "s" }, step("toolu_kind_3")],
+    [{ type: "text", text: TOOL_ANSWER }],
+  ],
+  "UPDATE-ONLY-IN-HISTORY": [
+    [reasoning(REASONING), note(${JSON.stringify(IMPORTED_UPDATE)}), step("toolu_history_1")],
+    [{ type: "text", text: TOOL_ANSWER }],
+  ],
+  "UPDATE-IN-AN-OLD-THINKING-GROUP": [
+    [reasoning(REASONING), note(${JSON.stringify(OLD_UPDATE)}), step("toolu_old_1")],
+    [{ type: "text", text: TOOL_ANSWER }],
+  ],
+  "COPIED-NOTICE-TOOL-ANSWER": [
+    [{ type: "text", text: NOTICE }, { type: "tool_use", id: "toolu_notice", name: "Bash", input: { command: "true" } }],
+    [{ type: "text", text: TOOL_ANSWER }],
+  ],
+  "QUEUED-PAIR": [
+    [{ type: "text", text: FIRST_NOTE }, { type: "tool_use", id: "toolu_queued", name: "Bash", input: { command: "true" } }],
+    [{ type: "text", text: TOOL_ANSWER }],
+  ],
   "NOTE-HIDDEN-THINKING-NOTE-TOOL-ANSWER": [
     [{ type: "text", text: FIRST_NOTE }, { type: "thinking", thinking: "", signature: "s" }, { type: "text", text: SECOND_NOTE }, { type: "tool_use", id: "toolu_boundary", name: "Bash", input: { command: "true" } }],
     [{ type: "text", text: TOOL_ANSWER }],
   ],
   "UPDATE-TOOL-UPDATE-TOOL-ANSWER": [
     [{ type: "text", text: FIRST_NOTE }, { type: "tool_use", id: "toolu_update_1", name: "Bash", input: { command: "true" } }],
-    [{ type: "thinking", thinking: "", signature: "s" }, { type: "thinking", thinking: UPDATE, signature: "s" }, { type: "tool_use", id: "toolu_update_2", name: "Bash", input: { command: "true" } }],
-    [{ type: "thinking", thinking: SECOND_UPDATE, signature: "s" }, { type: "tool_use", id: "toolu_update_3", name: "Bash", input: { command: "true" } }],
+    [{ type: "thinking", thinking: "", signature: "s" }, note(UPDATE), { type: "tool_use", id: "toolu_update_2", name: "Bash", input: { command: "true" } }],
+    [note(SECOND_UPDATE), { type: "tool_use", id: "toolu_update_3", name: "Bash", input: { command: "true" } }],
+    [{ type: "text", text: TOOL_ANSWER }],
+  ],
+  "SHOWN-MESSAGE-TOOL-ANSWER": [
+    [note(SHORT_UPDATE), { type: "tool_use", id: "toolu_shown_1", name: "mcp__openbot__show_message", input: { text: TOKEN_STEPS, title: "Token" } }],
+    [{ type: "tool_use", id: "toolu_shown_2", name: "Bash", input: { command: "true" } }],
     [{ type: "text", text: TOOL_ANSWER }],
   ],
 };
@@ -213,6 +313,39 @@ const CARDS = [
   [${JSON.stringify(ACCESS_COMPARISON)}, ${JSON.stringify(ACCESS_CHOICE)}, ["App", "Token"]],
   [${JSON.stringify(RANGE_COMPARISON)}, ${JSON.stringify(RANGE_CHOICE)}, ["One", "All"]],
 ];
+let steeredTask = null;
+const endSteeredTurn = (steers) => {
+  streamReply(steeredTask, [{ type: "text", text: TOOL_ANSWER }]);
+  write(frame({ type: "result", subtype: "success", is_error: false, result: TOOL_ANSWER, uuid: randomUUID(),
+    user_message_uuid: steeredTask.uuid, user_message_uuids: [steeredTask, ...steers].map((message) => message.uuid), terminal_reason: "completed",
+    duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 },
+    permission_denials: [] }));
+  steeredTask = null;
+};
+const answerSteer = (message) => {
+  toolResult(message, "toolu_before_steer");
+  streamReply(message, [{ type: "text", text: ${JSON.stringify(STEER_ANSWER)} }, { type: "tool_use", id: "toolu_after_steer", name: "Bash", input: { command: "true" } }], "tool_use");
+  toolResult(message, "toolu_after_steer");
+  streamReply(message, [{ type: "text", text: SECOND_NOTE }, { type: "tool_use", id: "toolu_last", name: "Bash", input: { command: "true" } }], "tool_use");
+  toolResult(message, "toolu_last");
+  endSteeredTurn([message]);
+};
+const NOTE_STEP = [{ type: "text", text: FIRST_NOTE }, { type: "tool_use", id: "toolu_before_steer", name: "Bash", input: { command: "true" } }];
+const lifecycle = (message, state) => write(frame({ type: "command_lifecycle", uuid: randomUUID(), command_uuid: message.uuid, state }));
+let steerWaits = null;
+let waitingSteer = null;
+const readSteer = (message) => {
+  lifecycle(message, "started");
+  answerSteer(message);
+};
+const whenNoteEnds = (run) => {
+  const timer = setInterval(() => {
+    if (!fs.existsSync(${JSON.stringify(endNote)})) return;
+    clearInterval(timer);
+    fs.rmSync(${JSON.stringify(endNote)});
+    run();
+  }, 25);
+};
 let openCard = null;
 const askCard = (message, index) => {
   if (index === CARDS.length) {
@@ -256,7 +389,76 @@ const toolResult = (message, toolUseId) => {
 const turn = (message) => {
   const text = JSON.stringify(message.message);
   log({ prompt: text });
+  if (text.includes(${JSON.stringify(FINISH_CHECK)})) {
+    const verdict = JSON.stringify({ verdict: "done" });
+    assistant(message, [{ type: "text", text: verdict }]);
+    result(message, verdict);
+    return;
+  }
+  if (text.includes("<chat>")) {
+    assistant(message, [{ type: "text", text: "Done." }]);
+    result(message, "Done.");
+    return;
+  }
   save({ type: "user", uuid: message.uuid, message: message.message });
+  if (steeredTask) {
+    lifecycle(message, "queued");
+    if (steerWaits) steerWaits(message);
+    else readSteer(message);
+    return;
+  }
+  if (text.includes(${JSON.stringify(STEER_DURING_NOTE)})) {
+    steeredTask = message;
+    steerWaits = (steer) => { waitingSteer = steer; };
+    streamReply(message, NOTE_STEP, "tool_use", (writeRest) => {
+      log({ openNote: true });
+      whenNoteEnds(() => {
+        writeRest();
+        steerWaits = null;
+        if (waitingSteer) readSteer(waitingSteer);
+      });
+    });
+    return;
+  }
+  if (text.includes(${JSON.stringify(STEER_BEFORE_NOTE)})) {
+    steeredTask = message;
+    steerWaits = (steer) => {
+      steerWaits = null;
+      streamReply(message, NOTE_STEP, "tool_use");
+      readSteer(steer);
+    };
+    return;
+  }
+  if (text.includes(${JSON.stringify(LATER_READ_FIRST)})) {
+    steeredTask = message;
+    streamReply(message, NOTE_STEP, "tool_use");
+    steerWaits = (waiting) => {
+      steerWaits = (first) => {
+        steerWaits = null;
+        lifecycle(first, "started");
+        toolResult(message, "toolu_before_steer");
+        streamReply(first, [{ type: "text", text: ${JSON.stringify(STEER_ANSWER)} }, { type: "tool_use", id: "toolu_first_read", name: "Bash", input: { command: "true" } }], "tool_use");
+        toolResult(first, "toolu_first_read");
+        lifecycle(waiting, "started");
+        streamReply(waiting, [{ type: "text", text: ${JSON.stringify(WAITING_ANSWER)} }, { type: "tool_use", id: "toolu_later_read", name: "Bash", input: { command: "true" } }], "tool_use");
+        toolResult(waiting, "toolu_later_read");
+        endSteeredTurn([waiting, first]);
+      };
+    };
+    return;
+  }
+  if (text.includes(${JSON.stringify(HELD_TURN)})) {
+    whenNoteEnds(() => {
+      streamReply(message, [{ type: "text", text: "Done." }]);
+      result(message, "Done.");
+    });
+    return;
+  }
+  if (text.includes(${JSON.stringify(STEERED_TASK)})) {
+    steeredTask = message;
+    streamReply(message, NOTE_STEP, "tool_use");
+    return;
+  }
   if (text.includes("BROKEN-STREAM-THINKING-ANSWER")) {
     brokenStream(PRIVATE_THINKING);
     assistant(message, [{ type: "text", text: BROKEN_STREAM_ANSWER }]);
@@ -352,26 +554,44 @@ type CardViews = Record<
   | "phoneNatural"
   | "phoneChannelClassic"
   | "phoneChannelNatural"
+  | "phoneChannelSupersededClassic"
+  | "phoneChannelSupersededNatural"
   | "phoneChannelLiveCard",
   string[]
 >;
 
+type SteerViews = Record<"classic" | "natural" | "phoneClassic" | "phoneNatural", string[]>;
+
 const report: {
   cases: Record<string, CaseResult>;
   cards: Record<string, CardViews>;
+  steer: Record<string, SteerViews>;
   fileOrder: Record<string, Record<"phone" | "desktopNatural" | "desktopClassic", string[]>>;
   phoneSentOrder: Record<"afterAnswer" | "beforeAnswer", string[]> | null;
+  replacedNote: { rows: string[]; steps: string[]; counted: number[] } | null;
   afterRestart: { importedTurns: number; shown: string[] } | null;
+  finishChecks?: string[];
   passed: boolean;
   failures: string[];
   error?: string;
-} = { cases: {}, cards: {}, fileOrder: {}, phoneSentOrder: null, afterRestart: null, passed: false, failures: [] };
+} = {
+  cases: {},
+  cards: {},
+  steer: {},
+  fileOrder: {},
+  phoneSentOrder: null,
+  replacedNote: null,
+  afterRestart: null,
+  passed: false,
+  failures: [],
+};
 
 const prompts = (): string[] =>
   readJsonLines<unknown>(logPath).flatMap((entry) => (isRecord(entry) && isString(entry.prompt) ? [entry.prompt] : []));
 
 await writeFile(claudeExecutable, STAND_IN_CLAUDE, { mode: 0o755 });
-const openWorkspace = () => {
+let busyMessageMode: "steer" | "queue" = "steer";
+const openWorkspace = (finishCheck = false) => {
   const database = new OpenBotDatabase(userData);
   const store = new AgentStore(userData, home, database);
   const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
@@ -380,6 +600,8 @@ const openWorkspace = () => {
     mailbox,
     browser,
     preferredProvider: "claude",
+    busyMessageMode: () => busyMessageMode,
+    finishCheck,
     offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "claude"),
     clientFactory: (_provider, cli) => new BackgroundClaudeStandIn(new ClaudeAgentClient(cli), CLAUDE_MODEL),
   });
@@ -539,11 +761,20 @@ try {
     "notes, thinking with text, then the answer",
     await runCase("NOTES-THINKING-ANSWER"),
     ANSWER,
-    [{ text: NOTES, progress: true }],
+    GATEWAY ? [{ text: NOTES, progress: true }] : hidden,
     [],
-    [NOTES],
+    GATEWAY ? [NOTES] : [],
   );
   expect("an empty thinking block, then the answer", await runCase("EMPTY-THINKING-ANSWER"), ANSWER, []);
+  expect(
+    "a copied notice between two parts of an answer",
+    await runCase("COPIED-NOTICE-BETWEEN"),
+    `${FIRST_NOTE}\n\n${ANSWER}`,
+    [],
+  );
+  expect("two copied notices before an answer", await runCase("COPIED-NOTICES-FIRST"), ANSWER, []);
+  expect("a copied notice before a tool step", await runCase("COPIED-NOTICE-TOOL-ANSWER"), TOOL_ANSWER, []);
+  expect("a notice in a code block", await runCase("QUOTED-NOTICE"), QUOTED_NOTICE, []);
   expect("an answer in two text blocks", await runCase("CITED-TEXT-BLOCKS"), `${CITED} ${ANSWER}`, []);
   expect(
     "a chart, an empty thinking block, then the answer",
@@ -574,9 +805,9 @@ try {
     "a note, a hidden thinking block, a note, visible thinking, then the answer",
     await runCase("NOTE-HIDDEN-THINKING-NOTE-VISIBLE-THINKING-ANSWER"),
     TOOL_ANSWER,
-    bothNotes,
+    GATEWAY ? bothNotes : bothNotes.map(({ text }) => ({ text, progress: false })),
     [],
-    [FIRST_NOTE, SECOND_NOTE],
+    GATEWAY ? [FIRST_NOTE, SECOND_NOTE] : [],
   );
   const groupedThinking = report.cases["NOTE-HIDDEN-THINKING-NOTE-VISIBLE-THINKING-ANSWER"]?.thinking;
   if (JSON.stringify(groupedThinking) !== JSON.stringify([PRIVATE_THINKING]))
@@ -603,6 +834,34 @@ try {
   );
   if (updates.thinking.length > 0)
     report.failures.push(`the thinking group also shows ${JSON.stringify(updates.thinking)}.`);
+  expect(
+    "a short update, a message that Claude shows with its tool, a tool step, then the answer",
+    await runCase("SHOWN-MESSAGE-TOOL-ANSWER"),
+    TOOL_ANSWER,
+    [SHORT_UPDATE, TOKEN_STEPS].map((text) => ({ text, progress: true })),
+    [],
+    [SHORT_UPDATE, TOKEN_STEPS],
+  );
+  if (!GATEWAY) {
+    const kinds = await runCase("REASONING-TOOL-REASONING-UPDATE-TOOL-UNKNOWN-TOOL-ANSWER");
+    expect(
+      "reasoning, an update and a block of an unknown kind, each before a tool step",
+      kinds,
+      TOOL_ANSWER,
+      [FIRST_NOTE, MIXED_UPDATE].map((text) => ({ text, progress: true })),
+      [],
+      [FIRST_NOTE, MIXED_UPDATE],
+    );
+    if (JSON.stringify(kinds.thinking) !== JSON.stringify([[REASONING, REASONING, UNKNOWN_BLOCK].join("\n")]))
+      report.failures.push(`the thinking group shows ${JSON.stringify(kinds.thinking)}, not the reasoning.`);
+    for (const [name, update] of [
+      ["UPDATE-ONLY-IN-HISTORY", IMPORTED_UPDATE],
+      ["UPDATE-IN-AN-OLD-THINKING-GROUP", OLD_UPDATE],
+    ] as const)
+      expect(name, await runCase(name), TOOL_ANSWER, [{ text: update, progress: true }], [], [update]);
+  }
+  const lastAnswer = await runCase("ANSWER-THEN-REASONING");
+  if (!GATEWAY) expect("an answer, then reasoning with no more text", lastAnswer, LAST_ANSWER, []);
   const answerIndex = (messages: readonly ConversationMessage[]) => messages.findLastIndex(isAnswer);
   const withFilesBeforeAnswer = (messages: readonly ConversationMessage[]): ConversationMessage[] => {
     const at = answerIndex(messages);
@@ -744,6 +1003,7 @@ try {
       updates?: Parameters<typeof projectChannelMessages>[4],
       shown = messages,
       liveCardTurnIds?: ReadonlySet<string>,
+      supersededNotes = false,
     ) =>
       projectChannelMessages(
         shown.map(
@@ -756,7 +1016,7 @@ try {
                 ? { kind: "member", id: "owner", name: "Owner" }
                 : { kind: "agent", id: agent.id, name: agent.name },
             taskId: null,
-            superseded: false,
+            superseded: supersededNotes && noteIds.has(message.id),
             message,
           }),
         ),
@@ -781,6 +1041,8 @@ try {
       phoneNatural: phone({ provider: () => "claude" }),
       phoneChannelClassic: phoneChannel(),
       phoneChannelNatural: phoneChannel({ provider: () => "claude" }),
+      phoneChannelSupersededClassic: phoneChannel(undefined, messages, undefined, true),
+      phoneChannelSupersededNatural: phoneChannel({ provider: () => "claude" }, messages, undefined, true),
       phoneChannelLiveCard: phoneChannel(
         undefined,
         messages.filter((message) => message.questionPrompt?.resolution !== null),
@@ -820,6 +1082,8 @@ try {
       phoneNatural: firstCard,
       phoneChannelClassic: firstCard,
       phoneChannelNatural: firstCard,
+      phoneChannelSupersededClassic: firstCard,
+      phoneChannelSupersededNatural: firstCard,
       phoneChannelLiveCard: firstCard,
     },
     [RANGE_CHOICE]: {
@@ -830,6 +1094,8 @@ try {
       phoneNatural: everyNote,
       phoneChannelClassic: secondCard,
       phoneChannelNatural: [ACCESS_CHOICE, ...secondCard],
+      phoneChannelSupersededClassic: secondCard,
+      phoneChannelSupersededNatural: [ACCESS_CHOICE, ...secondCard],
       phoneChannelLiveCard: secondCard,
     },
     answered: {
@@ -840,6 +1106,8 @@ try {
       phoneNatural: everyNote,
       phoneChannelClassic: [],
       phoneChannelNatural: [ACCESS_CHOICE, RANGE_CHOICE],
+      phoneChannelSupersededClassic: [],
+      phoneChannelSupersededNatural: [ACCESS_CHOICE, RANGE_CHOICE],
       phoneChannelLiveCard: [],
     },
   };
@@ -851,6 +1119,174 @@ try {
           `two cards, "${state}": ${view} shows ${JSON.stringify(shown)}, not ${JSON.stringify(texts)}.`,
         );
     }
+  const replacedNote = cardTurn().find((message) => message.text === ACCESS_COMPARISON);
+  if (!replacedNote?.turnId) throw new Error("The turn with two cards has no note to replace.");
+  const noteCopy = (id: string, superseded: boolean, copy: Partial<ConversationMessage>): ChannelMessage => ({
+    id,
+    channelId: "access",
+    sequence: superseded ? 1 : 2,
+    author: { kind: "agent", id: agent.id, name: agent.name },
+    taskId: null,
+    superseded,
+    message: { ...replacedNote, ...copy },
+  });
+  const completeCopyId = `${replacedNote.id}-revision-2`;
+  const noteCopies = withoutReplacedNoteCopies([
+    noteCopy(replacedNote.id, true, { text: ACCESS_COMPARISON.slice(0, 9), status: "streaming" }),
+    noteCopy(completeCopyId, false, {}),
+  ]);
+  const noBubbles = new Set<string>();
+  report.replacedNote = {
+    rows: projectChannelMessages(noteCopies, [], "owner", (text) => text).map(({ id, kind }) => `${kind} ${id}`),
+    steps: turnThinkingSteps(
+      noteCopies.map(({ message }) => message),
+      replacedNote.turnId,
+      [],
+      noBubbles,
+    ).map(({ text }) => text),
+    counted: [...channelTurnSummaries(noteCopies, () => false, true, {}, noBubbles).values()].map(({ steps }) => steps),
+  };
+  const expectedReplacedNote = { rows: [`thinking ${completeCopyId}`], steps: [ACCESS_COMPARISON], counted: [1] };
+  if (JSON.stringify(report.replacedNote) !== JSON.stringify(expectedReplacedNote))
+    report.failures.push(`a replaced note shows as ${JSON.stringify(report.replacedNote)}.`);
+  const turnOf = (task: string) => {
+    const page = database.readConversationPage(agent.id, threadId, { type: "latest" }, 200).messages;
+    return page.slice(page.findLastIndex((message) => message.author === "user" && message.text === task));
+  };
+  const turnEnd = (task: string) =>
+    waitFor(`the turn of "${task}" to end`, () => turnOf(task).some(isAnswer) && isIdle(agents, agent.id));
+  const promptArrived = (task: string) =>
+    waitFor(`Claude to get "${task}"`, () => prompts().some((prompt) => prompt.includes(task)));
+  const send = (text: string) => runCauseEffect(agents.sendMessage({ agentId: agent.id, text }));
+  await send(STEERED_TASK);
+  await waitFor("the note before the steer", () => turnOf(STEERED_TASK).some((message) => message.text === FIRST_NOTE));
+  await send(STEER);
+  await turnEnd(STEERED_TASK);
+  await send(STEER_DURING_NOTE);
+  await waitFor("Claude to write a part of its note", () => readFileSync(logPath, "utf8").includes('"openNote":true'));
+  await send(STEER);
+  await waitFor("Claude to have the steer during the note", () =>
+    agents.listQueue(agent.id).deliveries.some(({ text, status }) => text === STEER && status === "running"),
+  );
+  writeFileSync(endNote, "");
+  await turnEnd(STEER_DURING_NOTE);
+  await send(STEER_BEFORE_NOTE);
+  await promptArrived(STEER_BEFORE_NOTE);
+  await send(STEER);
+  await turnEnd(STEER_BEFORE_NOTE);
+  await send(LATER_READ_FIRST);
+  await waitFor("the note before two messages", () =>
+    turnOf(LATER_READ_FIRST).some((message) => message.text === FIRST_NOTE),
+  );
+  await send(WAITING_STEER);
+  await waitFor("Claude to have the message that waits", () =>
+    agents.listQueue(agent.id).deliveries.some(({ text, status }) => text === WAITING_STEER && status === "running"),
+  );
+  await send(STEER);
+  await turnEnd(LATER_READ_FIRST);
+  busyMessageMode = "queue";
+  await send(HELD_TURN);
+  await promptArrived(HELD_TURN);
+  await send(QUEUED_FIRST);
+  await send(QUEUED_SECOND);
+  writeFileSync(endNote, "");
+  await turnEnd(QUEUED_FIRST);
+  busyMessageMode = "steer";
+  const desktopTexts = (rows: DesktopRow[]) => rows.flatMap((row) => (row.kind === "text" ? [row.body] : []));
+  const steerViews = (messages: ConversationMessage[]): SteerViews => {
+    const rows = toAgentMessages(messages);
+    const phoneTexts = (updates?: Parameters<typeof projectChatMessages>[3]) =>
+      projectChatMessages(messages, null, null, updates).flatMap((row) => (row.kind === "message" ? [row.body] : []));
+    return {
+      classic: desktopTexts(classicThreadRows(rows, "claude")),
+      natural: desktopTexts(naturalThreadRows(rows, "claude", () => false)),
+      phoneClassic: phoneTexts(),
+      phoneNatural: phoneTexts({ provider: () => "claude" }),
+    };
+  };
+  const upTo = (task: string, next: string) => {
+    const messages = turnOf(task);
+    return messages.slice(
+      0,
+      messages.findIndex((message) => message.text === next),
+    );
+  };
+  const steeredMessages = upTo(STEERED_TASK, STEER_DURING_NOTE);
+  const fromTeammate = (messages: ConversationMessage[], text: string) =>
+    messages.map(
+      (message): ConversationMessage =>
+        message.text === text
+          ? {
+              ...message,
+              author: "assistant",
+              source: "assistant",
+              itemType: "agent_message",
+              exchange: {
+                messageId: message.id,
+                direction: "incoming",
+                senderAgentId: "teammate",
+                recipientAgentIds: [agent.id],
+                replyToMessageId: null,
+                deliveries: [],
+              },
+            }
+          : message,
+    );
+  const duringNote = upTo(STEER_DURING_NOTE, STEER_BEFORE_NOTE);
+  const readOutOfOrder = upTo(LATER_READ_FIRST, HELD_TURN);
+  const asJoinedClient = (messages: ConversationMessage[]) =>
+    messages.map(({ steered: _steered, ...message }): ConversationMessage => message);
+  const steerCases = {
+    "a user message during a tool step": [
+      steeredMessages,
+      [STEERED_TASK, STEER, STEER_ANSWER, TOOL_ANSWER],
+      [STEERED_TASK, FIRST_NOTE, STEER, STEER_ANSWER, SECOND_NOTE, TOOL_ANSWER],
+    ],
+    "a teammate message during a tool step": [
+      fromTeammate(steeredMessages, STEER),
+      [STEERED_TASK, TOOL_ANSWER],
+      [STEERED_TASK, FIRST_NOTE, STEER_ANSWER, SECOND_NOTE, TOOL_ANSWER],
+    ],
+    "a user message while Claude writes a note": [
+      duringNote,
+      [STEER_DURING_NOTE, STEER, STEER_ANSWER, TOOL_ANSWER],
+      [STEER_DURING_NOTE, STEER, FIRST_NOTE, STEER_ANSWER, SECOND_NOTE, TOOL_ANSWER],
+    ],
+    "a user message while Claude writes a note, on a joined client": [
+      asJoinedClient(duringNote),
+      [STEER_DURING_NOTE, STEER, STEER_ANSWER, TOOL_ANSWER],
+      [STEER_DURING_NOTE, STEER, FIRST_NOTE, STEER_ANSWER, SECOND_NOTE, TOOL_ANSWER],
+    ],
+    "a user message before the first note": [
+      upTo(STEER_BEFORE_NOTE, LATER_READ_FIRST),
+      [STEER_BEFORE_NOTE, STEER, STEER_ANSWER, TOOL_ANSWER],
+      [STEER_BEFORE_NOTE, STEER, FIRST_NOTE, STEER_ANSWER, SECOND_NOTE, TOOL_ANSWER],
+    ],
+    "two user messages, the second read first": [
+      readOutOfOrder,
+      [LATER_READ_FIRST, WAITING_STEER, STEER, STEER_ANSWER, WAITING_ANSWER, TOOL_ANSWER],
+      [LATER_READ_FIRST, FIRST_NOTE, WAITING_STEER, STEER, STEER_ANSWER, WAITING_ANSWER, TOOL_ANSWER],
+    ],
+    "a teammate message that waits, then a user message that Claude reads first": [
+      fromTeammate(readOutOfOrder, WAITING_STEER),
+      [LATER_READ_FIRST, STEER, STEER_ANSWER, TOOL_ANSWER],
+      [LATER_READ_FIRST, FIRST_NOTE, STEER, STEER_ANSWER, WAITING_ANSWER, TOOL_ANSWER],
+    ],
+    "two queued messages that start one turn": [
+      turnOf(QUEUED_FIRST),
+      [QUEUED_FIRST, QUEUED_SECOND, TOOL_ANSWER],
+      [QUEUED_FIRST, QUEUED_SECOND, FIRST_NOTE, TOOL_ANSWER],
+    ],
+  } satisfies Record<string, [ConversationMessage[], string[], string[]]>;
+  for (const [label, [messages, classic, natural]] of Object.entries(steerCases)) {
+    const views = steerViews(messages);
+    report.steer[label] = views;
+    for (const [view, texts] of Object.entries(views)) {
+      const expected = view.endsWith("atural") ? natural : classic;
+      if (JSON.stringify(texts) !== JSON.stringify(expected))
+        report.failures.push(`${label}: ${view} shows ${JSON.stringify(texts)}, not ${JSON.stringify(expected)}.`);
+    }
+  }
   const shownReport = [{ text: REPORT, progress: true }];
   for (const [label, name] of [
     ["an empty thinking block", "REPORT-THEN-EMPTY-THINKING-FOLLOW-UP"],
@@ -920,35 +1356,83 @@ try {
     [REPORT],
   );
 
-  const textsShownOnce = new Set([BROKEN_STREAM_ANSWER, UPDATE, SECOND_UPDATE]);
+  const textsShownOnce = new Set([BROKEN_STREAM_ANSWER, UPDATE, SECOND_UPDATE, SHORT_UPDATE, TOKEN_STEPS]);
+  const chat = () => {
+    let page = database.readConversationPage(agent.id, threadId, { type: "latest" }, 200);
+    const messages = [...page.messages];
+    while (page.pageInfo.hasOlder && page.pageInfo.olderCursor) {
+      const cursor = page.pageInfo.olderCursor;
+      page = database.readConversationPage(agent.id, threadId, { type: "before", cursor }, 200);
+      messages.unshift(...page.messages);
+    }
+    return messages;
+  };
   const shownOnce = () =>
-    database
-      .readConversationPage(agent.id, threadId, { type: "latest" }, 200)
-      .messages.filter((message) => [...textsShownOnce].some((text) => message.text.includes(text)))
+    chat()
+      .filter((message) => [...textsShownOnce].some((text) => message.text.includes(text)))
       .map((message) => message.text);
   const historyImport = () => {
     const session = database.listProviderSessions(threadId)[0];
     return session ? database.providerHistoryImport(session.id) : null;
   };
   const followUps = () =>
-    database
-      .readConversationPage(agent.id, threadId, { type: "latest" }, 200)
-      .messages.filter((message) =>
+    chat()
+      .filter((message) =>
         [REPORT, JOINED_REPORT, QUIET_REPORT, FOLLOW_UP, "NO_REPLY", "[SILENT]", "[[no-update]]"].some((text) =>
           message.text.includes(text),
         ),
       )
       .map((message) => `${message.itemType}: ${message.text}`);
   const followUpsBefore = followUps();
-  const importedBefore = historyImport()?.updatedAt;
-  await runCauseEffect(agents.stop());
-  database.close();
-  ({ database, store, agents } = openWorkspace());
-  await runCauseEffect(agents.initialize());
-  await waitFor("the history import after the restart", () => {
-    const state = historyImport();
-    return state?.state === "complete" && state.updatedAt !== importedBefore;
-  });
+  const thoughtsAndNotes = () =>
+    chat()
+      .filter((message) =>
+        [REASONING, MIXED_UPDATE, UNKNOWN_BLOCK, IMPORTED_UPDATE, OLD_UPDATE, LAST_ANSWER].some((text) =>
+          message.text.includes(text),
+        ),
+      )
+      .map(({ id, itemType, text }) => {
+        const place = id.endsWith(":reasoning") ? "thinking" : isNarrationItemId(id, "claude") ? "chat" : "steps";
+        return `${itemType} ${place}: ${text}`;
+      })
+      .sort();
+  if (!GATEWAY) {
+    const removed = database.connection
+      .prepare(
+        "DELETE FROM projection_thread_messages WHERE thread_id = ? AND json_extract(message_json, '$.text') IN (?, ?)",
+      )
+      .run(threadId, IMPORTED_UPDATE, OLD_UPDATE);
+    const grouped = database.connection
+      .prepare(
+        `UPDATE projection_thread_messages SET message_json = json_set(message_json, '$.text', ?)
+         WHERE thread_id = ? AND message_id LIKE '%:reasoning' AND turn_id =
+           (SELECT turn_id FROM projection_thread_messages
+            WHERE thread_id = ? AND author = 'user' AND json_extract(message_json, '$.text') = ?)`,
+      )
+      .run(`${REASONING}\n${OLD_UPDATE}`, threadId, threadId, "UPDATE-IN-AN-OLD-THINKING-GROUP");
+    if (Number(removed.changes) !== 2 || Number(grouped.changes) !== 1)
+      throw new Error(`The old chat was not made: ${removed.changes} removed, ${grouped.changes} grouped.`);
+  }
+  const placesBefore = thoughtsAndNotes();
+  const restart = async () => {
+    const importedBefore = historyImport()?.updatedAt;
+    await runCauseEffect(agents.stop());
+    database.close();
+    ({ database, store, agents } = openWorkspace(true));
+    await runCauseEffect(agents.initialize());
+    await waitFor("the history import after the restart", () => {
+      const state = historyImport();
+      return state?.state === "complete" && state.updatedAt !== importedBefore;
+    });
+  };
+  for (const time of ["first", "second"]) {
+    await restart();
+    const expected = [...placesBefore, ...(GATEWAY ? [] : [`commentary chat: ${IMPORTED_UPDATE}`])].sort();
+    if (JSON.stringify(thoughtsAndNotes()) !== JSON.stringify(expected))
+      report.failures.push(
+        `after the ${time} restart the reasoning and the updates are ${JSON.stringify(thoughtsAndNotes())}, not ${JSON.stringify(expected)}.`,
+      );
+  }
   const importedTurns = database.connection
     .prepare("SELECT COUNT(DISTINCT turn_id) AS turns FROM projection_thread_messages WHERE thread_id = ?")
     .get(threadId);
@@ -962,6 +1446,18 @@ try {
     report.failures.push(
       `after the restart the chat shows the broken-stream answer and the updates as ${JSON.stringify(shown)}.`,
     );
+  await runCase("SHOWN-MESSAGE-TOOL-ANSWER");
+  report.finishChecks = await waitFor("the finish check of the shown message", () => {
+    const checks = prompts().filter((prompt) => prompt.includes(FINISH_CHECK));
+    return checks.length > 0 && checks;
+  });
+  const shownToCheck = JSON.stringify(`<shown-message>\n${TOKEN_STEPS}\n</shown-message>`).slice(1, -1);
+  if (report.finishChecks.length !== 1 || !report.finishChecks[0]?.includes(shownToCheck))
+    report.failures.push(
+      `the finish check does not get the message that Claude shows with its tool: ${JSON.stringify(report.finishChecks)}.`,
+    );
+  if (report.finishChecks.some((prompt) => prompt.includes(SHORT_UPDATE)))
+    report.failures.push("the finish check gets a progress update as a shown message.");
   report.passed = report.failures.length === 0;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "לטעינת OpenBot לוקח יותר זמן מהרגיל",
   "webClient.slowLoad.body": "בדקו את החיבור לאינטרנט, ואז טענו מחדש את הדף.",
   "webClient.slowLoad.reload": "טעינה מחדש",
-  "webClient.login.failed": "ההתחברות נכשלה.",
   "webClient.login.requestFailed": "בקשת החשבון נכשלה.",
   "webClient.login.sessionFailed": "לא ניתן לבדוק את הסשן.",
-  "webClient.login.wait": "יש להמתין לפני בקשת קוד נוסף.",
   "webClient.login.accountInvalid": "תשובת החשבון אינה תקינה.",
   "webClient.login.responseInvalid": "תשובת ההתחברות אינה תקינה.",
   "webClient.phoneApp.title": "השתמשו באפליקציית OpenBot",
@@ -55,7 +53,9 @@ export const messages = {
     "זיהוי דיבור לא הוגדר בשרת הזה. הבעלים או מנהל יכולים לבחור מודל בהגדרות השרת ← סוכנים ← זיהוי דיבור.",
   "webClient.voice.notUnderstood":
     "OpenBot לא הצליח להבין את ההקלטה הזו. יש לדבר שוב. אם זה חוזר, הבעלים או מנהל של השרת הזה יכולים לבחור מודל אחר בהגדרות השרת ← סוכנים ← זיהוי דיבור.",
-  "webClient.voice.liveTimedOut": "הקול החי של Codex לא התחיל בזמן. יש לבדוק את החיבור לאינטרנט ולנסות שוב.",
+  "webClient.voice.liveTimedOut": "הקול החי של GPT לא התחיל בזמן. יש לבדוק את החיבור לאינטרנט ולנסות שוב.",
+  "webClient.voice.liveUnavailable":
+    "OpenAI לא הצליחה להפעיל קול חי. הסיבה יכולה להיות חשבון ChatGPT של השרת הזה או בעיה בצד של OpenAI. יש לנסות שוב מאוחר יותר, או להשתמש בחשבון ChatGPT אחר בשרת הזה.",
   "webClient.settings.preferences.title": "העדפות",
   "webClient.settings.preferences.description": "אפשר לבחור את השפה והצלילים של OpenBot בדפדפן הזה.",
   "webClient.error.checkConversation": "יש לבדוק את השיחה לפני שליחה נוספת.",

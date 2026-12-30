@@ -5,6 +5,7 @@ import { Cause, Effect, Exit, Fiber, Option, Result, Schema } from "effect";
 import type { AgentApiKeys } from "../agent-api-keys";
 import type { AgentClient, AgentProvider } from "../agent-client";
 import type { AgentStore } from "../agent-store";
+import type { BrowserTabCloseReason } from "../browser-host";
 import type { ChannelService } from "../channel-service";
 import { isDamagedDatabaseCode } from "../database/database-check-worker";
 import type { IndexRepairResult } from "../database/index-repair";
@@ -18,6 +19,11 @@ import type { ConversationRuntime } from "./conversation-runtime";
 import type { DrainScheduler } from "./drain-scheduler";
 import type { DuplicationGate } from "./duplication-gate";
 import type { HostedSiteCoordinator } from "./hosted-site-coordinator";
+import {
+  deleteOpenCodeSessionOutput,
+  type OpenCodeSessionOutput,
+  readOpenCodeSessionOutput,
+} from "./opencode-output-files";
 import {
   deleteSessionHistoryFiles,
   type SessionHistory,
@@ -84,6 +90,7 @@ const PROVIDER_STEP_WAIT_MS = 15_000;
 
 export class AgentRemoval {
   readonly #deleting = new Set<string>();
+  readonly #askingAgentIds = new Map<string, ReadonlySet<string>>();
   readonly #store: AgentStore;
   readonly #mailbox: MailboxStore;
   readonly #conversation: ConversationRuntime;
@@ -233,20 +240,26 @@ export class AgentRemoval {
   ) {
     const outcomes: SessionHistoryOutcome[] = [];
     const clients = new Map<AgentProvider, AgentClient | null>();
+    const deletedOutput: OpenCodeSessionOutput[] = [];
     for (const session of sessions.filter((candidate) => !sessionHistoryInFiles(candidate.provider))) {
       if (!clients.has(session.provider))
         clients.set(session.provider, yield* this.#hooks.sessionHistoryClient(session.provider));
       const client = clients.get(session.provider);
+      const output = client && session.provider === "opencode" ? readOpenCodeSessionOutput(session) : [];
       const outcome = client?.deleteSessionHistory
         ? yield* Effect.result(client.deleteSessionHistory(session.externalSessionId))
         : null;
       const code = outcome && Result.isFailure(outcome) ? removalErrorCode(outcome.failure).code : undefined;
-      outcomes.push({
-        provider: session.provider,
-        deleted: outcome !== null && Result.isSuccess(outcome) && outcome.success,
-        ...(code ? { code } : {}),
-      });
+      const deleted = outcome !== null && Result.isSuccess(outcome) && outcome.success;
+      if (deleted) deletedOutput.push(...output);
+      outcomes.push({ provider: session.provider, deleted, ...(code ? { code } : {}) });
     }
+    const keptOutput = yield* Effect.promise(() => deleteOpenCodeSessionOutput(deletedOutput));
+    if (keptOutput > 0)
+      this.#logger.warn("Some command output of a deleted agent or chat stays on this computer.", {
+        provider: "opencode",
+        files: keptOutput,
+      });
     outcomes.push(
       ...(yield* deleteSessionHistoryFiles(sessions.filter((session) => sessionHistoryInFiles(session.provider)))),
     );
@@ -269,7 +282,8 @@ export class AgentRemoval {
       }));
     const archive = Effect.forEach(
       chats,
-      ({ agentId, sessions }) => this.#threads.archiveDeletedChat(sessions, this.#hooks.chatClient(agentId, "codex")),
+      ({ agentId, sessions }) =>
+        this.#threads.archiveLastCodexSession(sessions, this.#hooks.chatClient(agentId, "codex")),
       { discard: true },
     );
     yield* this.#providerStep(
@@ -399,6 +413,13 @@ export class AgentRemoval {
         stage = "tasks";
         yield* this.#hooks.deleteTasks(agent.id);
         stage = "mailbox";
+        this.#askingAgentIds.set(
+          agent.id,
+          new Set([
+            ...(this.#askingAgentIds.get(agent.id) ?? []),
+            ...this.#mailbox.senderAgentIdsForRecipient(agent.id),
+          ]),
+        );
         const removedWork = yield* this.#mailbox
           .deleteAgentData(agent.id, this.#channels.store.allContextThreads())
           .pipe(toAgentRemovalFailed);
@@ -455,6 +476,11 @@ export class AgentRemoval {
       ),
     );
     yield* Effect.sync(() => {
+      if (Exit.isSuccess(removal)) {
+        const askingAgentIds = [...(this.#askingAgentIds.get(agent.id) ?? [])];
+        this.#askingAgentIds.delete(agent.id);
+        this.#refreshQueues(askingAgentIds.filter((id) => this.#store.has(id)));
+      }
       for (const { agentId, taskId } of threadsWithoutAnswer) this.#hooks.taskAnswerLost(agentId, taskId);
     });
     const removedHistory = Exit.isSuccess(removal)
@@ -515,6 +541,7 @@ export class AgentRemoval {
   readonly closeBrowserTabs = Effect.fn("AgentRemoval.closeBrowserTabs")(function* (
     this: AgentRemoval,
     agent: Pick<AgentSummary, "id" | "threadId">,
+    reason?: BrowserTabCloseReason,
   ) {
     const owned = this.#browser
       .listTabs()
@@ -525,7 +552,7 @@ export class AgentRemoval {
       );
     let closed = 0;
     for (const tab of owned) {
-      const result = yield* Effect.result(this.#browser.close(tab.id).pipe(toAgentRemovalFailed));
+      const result = yield* Effect.result(this.#browser.close(tab.id, reason).pipe(toAgentRemovalFailed));
       if (Result.isSuccess(result)) closed += 1;
       else this.#logger.warn("Could not close an agent's browser tab.", removalErrorCode(result.failure));
     }

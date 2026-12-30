@@ -7,7 +7,6 @@ import { SidebarChromeExtensionCard } from "@openbot/ui/features/sidebar/Sidebar
 import { SidebarCommunityCard } from "@openbot/ui/features/sidebar/SidebarCommunityCard";
 import { SidebarMachineCard } from "@openbot/ui/features/sidebar/SidebarMachineCard";
 import { SidebarMobileAppCard } from "@openbot/ui/features/sidebar/SidebarMobileAppCard";
-import { SidebarPromoDeck } from "@openbot/ui/features/sidebar/SidebarPromoDeck";
 import { SidebarStorageCard } from "@openbot/ui/features/sidebar/SidebarStorageCard";
 import { normalizeSidebarPinnedItems, type SidebarPinnedItem } from "@openbot/ui/features/sidebar/sidebar-pins";
 import {
@@ -332,28 +331,6 @@ export const ChromeExtensionCard: Story = {
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };
 
-export const PromoDeck: Story = {
-  args: {
-    footer: (
-      <SidebarPromoDeck
-        cards={[
-          {
-            id: "chrome-extension",
-            label: "Your agents, in Chrome",
-            content: () => <SidebarChromeExtensionCard agents={STORY_AGENTS} onAdd={fn()} onDismiss={fn()} />,
-          },
-          {
-            id: "mobile-app",
-            label: "Your agents, in your pocket",
-            content: () => <SidebarMobileAppCard agents={STORY_AGENTS} onInstall={fn()} onDismiss={fn()} />,
-          },
-        ]}
-      />
-    ),
-  },
-  decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
-};
-
 export const CommunityCard: Story = {
   args: { footer: <SidebarCommunityCard onJoinDiscord={fn()} onFollowX={fn()} onDismiss={fn()} /> },
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
@@ -495,6 +472,23 @@ export const AgentTiles: Story = {
     agentStates: {},
     agentMoods: {},
     pinnedItems: [],
+  },
+  decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
+};
+
+export const ChannelStates: Story = {
+  args: {
+    channels: storyChannels.map((channel) => ({
+      ...channel,
+      activeTasks: [1, 4, 6, 13].includes(channel.members.length) ? 1 : 0,
+      unreadCount: [2, 4].includes(channel.members.length) ? 4 : 0,
+    })),
+    channelWaits: { "channel-13": { kind: "waiting", reason: "question", detail: "Which plan do you want?" } },
+    pinnedItems: [
+      { kind: "channel", id: "channel-6" },
+      { kind: "channel", id: "channel-13" },
+      { kind: "channel", id: "channel-2" },
+    ],
   },
   decorators: [(Story) => <div style={{ width: "280px", height: "100vh" }}>{Story()}</div>],
 };

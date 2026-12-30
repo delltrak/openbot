@@ -43,6 +43,10 @@ export const messages = {
   "error.skill.lockInvalid": "La voce della skill installata non è valida. È stata lasciata invariata.",
   "error.skill.recordDamaged": "Il record di installazione di questa skill è danneggiato. Ripara la skill o rimuovila.",
   "error.skill.installPathSymlink": "Nei percorsi di installazione delle skill non sono ammessi link simbolici.",
+  "error.skill.installPathLinked":
+    "OpenBot non può modificare questa skill, perché {path} nella cartella dell’agente è un collegamento. Se il collegamento non ti serve, sostituiscilo con una copia dei file a cui punta, poi riprova.",
+  "error.skill.agentFolderLinkBroken":
+    "OpenBot non può modificare questa skill, perché la cartella dell’agente è un collegamento che non apre nessuna cartella. Ripristina la cartella a cui punta, poi riprova.",
   "error.skill.duplicateSlug": "Due skill si chiamano «{slug}». Rinomina una delle due prima di pubblicare.",
   "error.skill.publishNeedsRepair": "Prima di pubblicare, {name} richiede una riparazione oppure ha modifiche locali.",
   "error.skill.publishUntracked":
@@ -53,9 +57,13 @@ export const messages = {
   "error.skill.ownCopyOlder":
     "La skill {slug} di questo agente è una revisione precedente di questa skill. Sostituisci i suoi file con questa revisione, poi aggiungi di nuovo la skill.",
   "error.skill.managedSlug": "OpenBot dà a ogni agente la propria skill {slug}. Dai un altro nome a questa skill.",
+  "error.skill.managedReadOnly":
+    "La skill integrata {slug} è di sola lettura. Per aggiungere regole personali, apri Istruzioni nelle impostazioni dell’agente.",
   "error.skill.templateMarkdownTooLarge": "{name}: SKILL.md supera 64 KB. Accorcialo prima di pubblicare.",
   "error.skill.localNoRevisions": "La skill locale non ha alcuna revisione pubblicata.",
   "error.skill.localNotFound": "Questa skill locale non esiste. Controlla il suo ID nell’elenco delle skill locali.",
+  "error.skill.localIdNear":
+    "Nessuna skill locale ha l’ID {id}. La skill {name} ha l’ID {nearId}, quasi uguale. Se intendi quella skill, riprova con il suo ID.",
   "error.skill.localRevisionNotFound":
     "Questa skill locale non ha la revisione {revision}. La sua ultima revisione è {latest}.",
   "error.skill.localRevisionDamaged":

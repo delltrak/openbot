@@ -2,8 +2,11 @@ import {
   type AgentPromptResolution,
   answeredPromptResolution,
   type RespondToPromptInput,
+  takesMoreChoices,
+  takesTypedAnswer,
 } from "@openbot/contracts/ipc";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { showWarningAlert } from "@/features/analytics/failure-reports";
 import type { ChatMessage } from "@/features/chat/model/chat-messages";
 import { healthRequestOf, waitsForHealthRequest } from "@/features/chat/model/health-request";
 import {
@@ -18,7 +21,7 @@ import {
   secretQuestionsLast,
   typedAnswer,
 } from "@/features/chat/model/question-prompt";
-import { RefusedActionError } from "@/features/workspace/model/pending-approvals";
+import { InactiveRequestError, RefusedActionError } from "@/features/workspace/model/pending-approvals";
 import { haptics } from "@/shared/lib/haptics";
 import { currentText } from "@/shared/lib/text";
 
@@ -55,6 +58,10 @@ function initialState(scope: string): PromptState {
   };
 }
 
+function typedAnswerKey(scope: string, questionId: string): string {
+  return `${scope}\n${questionId}`;
+}
+
 export function useQuestionPrompt(
   serverId: string,
   agentId: string,
@@ -73,6 +80,7 @@ export function useQuestionPrompt(
     setState(state);
   }
   const submitting = useRef(new Set<string>());
+  const typedAnswers = useRef(new Map<string, string>());
   const unsentPreview = useRef<{ scope: string; text: string } | undefined>(undefined);
   useEffect(() => {
     const unsent = unsentPreview.current;
@@ -105,6 +113,8 @@ export function useQuestionPrompt(
           .map((option) => option.label)
           .filter((label) => state.picks[question.id]?.includes(label))
       : [];
+    const choicesFull = Boolean(question && !takesMoreChoices(question, picked.length, state.replyInChat));
+    const replyInactive = Boolean(question && !state.replyInChat && !takesTypedAnswer(question, picked.length));
     const apiKeyScope = apiKeyForm && {
       question: apiKeyForm.scope,
       chosen: state.answers[apiKeyForm.scope.id]?.[0] ?? apiKeyForm.defaultScope,
@@ -143,6 +153,16 @@ export function useQuestionPrompt(
       }
     }
 
+    function returnTypedAnswers(answers: Record<string, string[]>): void {
+      const typed = questions.flatMap(({ id }) => {
+        const key = typedAnswerKey(scope, id);
+        const text = answers[id] && typedAnswers.current.get(key);
+        typedAnswers.current.delete(key);
+        return text ? [text] : [];
+      });
+      if (typed.length > 0) onUnsentPreview?.(typed.join("\n"));
+    }
+
     async function submit(answers: Record<string, string[]>): Promise<boolean> {
       if (disabled || !prompt || submitting.current.has(scope)) return false;
       return send(answers).then(
@@ -152,16 +172,24 @@ export function useQuestionPrompt(
         },
         (error: unknown) => {
           void haptics.notification("error");
+          if (error instanceof InactiveRequestError) {
+            showWarningAlert("turn", currentText().t("mobile.chat.approval.inactiveTitle"), error.message);
+            returnTypedAnswers(answers);
+            return false;
+          }
           update(error instanceof RefusedActionError ? { refusal: error.message } : { failedAnswers: answers });
           return false;
         },
       );
     }
 
-    async function answer(values: string[]): Promise<boolean> {
+    async function answer(values: string[], typed?: string): Promise<boolean> {
       if (disabled || !question || !prompt || submitting.current.has(scope)) return false;
       if (apiKeyForm && values.length === 0) return submit({});
       const answers = { ...state.answers, ...apiKeyScopeAnswer, [question.id]: values };
+      const typedKey = typedAnswerKey(scope, question.id);
+      if (typed) typedAnswers.current.set(typedKey, typed);
+      else typedAnswers.current.delete(typedKey);
       const next = nextUnansweredQuestion(questions, answers, index);
       update({
         answers,
@@ -186,14 +214,15 @@ export function useQuestionPrompt(
 
     function togglePick(label: string): void {
       if (disabled || !question?.multiSelect) return;
-      void haptics.selection();
       const current = state.picks[question.id] ?? [];
+      if (choicesFull && !current.includes(label)) return;
+      void haptics.selection();
       const picks = current.includes(label) ? current.filter((item) => item !== label) : [...current, label];
       update({ picks: { ...state.picks, [question.id]: picks }, failedAnswers: null, refusal: null });
     }
 
     function answerText(text: string): Promise<boolean> {
-      return answer([...picked, question ? typedAnswer(question, text, currentText().sourceText) : text]);
+      return answer([...picked, question ? typedAnswer(question, text, currentText().sourceText) : text], text);
     }
 
     return {
@@ -221,7 +250,7 @@ export function useQuestionPrompt(
       replyInChat: state.replyInChat,
       replyRestored: state.replyRestored,
       setReplyInChat: (replyInChat: boolean) => {
-        if (disabled) return;
+        if (disabled || replyInactive) return;
         void haptics.selection();
         update({ replyInChat, replyRestored: false });
       },
@@ -233,6 +262,8 @@ export function useQuestionPrompt(
       apiKeyScope,
       chooseApiKeyScope,
       picked,
+      choicesFull,
+      replyInactive,
       togglePick,
       answer,
       answerText,
@@ -254,6 +285,7 @@ export function useQuestionPrompt(
     locked,
     prompt,
     respond,
+    onUnsentPreview,
     agentId,
     automaticAnswer,
     buttonsOnly,

@@ -89,11 +89,11 @@
   transform: translateX(var(--page-slide-distance));
 }
 
-:dir(rtl) .question-prompt-page[data-pos="prev"] {
+.question-prompt-page:dir(rtl)[data-pos="prev"] {
   transform: translateX(var(--page-slide-distance));
 }
 
-:dir(rtl) .question-prompt-page[data-pos="next"] {
+.question-prompt-page:dir(rtl)[data-pos="next"] {
   transform: translateX(calc(-1 * var(--page-slide-distance)));
 }
 
@@ -146,7 +146,12 @@
   color: var(--openbot-text-primary);
 }
 
-.question-prompt-detail {
+.question-prompt-detail.ui-block-subtitle,
+.question-prompt-detail .question-prompt-body {
+  color: var(--openbot-text-secondary);
+}
+
+p.question-prompt-detail {
   white-space: pre-line;
 }
 

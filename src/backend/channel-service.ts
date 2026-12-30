@@ -114,7 +114,8 @@ export interface ChannelHooks {
   endStarts?(deliveryIds: readonly string[]): Effect.Effect<void, ChannelOperationError> | undefined;
   interrupt(agentId: string, turnId: string, threadId: string): Effect.Effect<void, ChannelOperationError>;
   settleUnconfirmedStart?(deliveryId: string): Effect.Effect<void>;
-  fromChrome?(deliveryId: string, personIds: ReadonlySet<string>): void;
+  turnSettled?(turnId: string): boolean;
+  fromChrome?(deliveryId: string, personIds: ReadonlySet<string>, chrome: string): void;
   steeredByOther?(deliveryId: string, personId: string): void;
   busy(agentId: string, channelId: string): boolean;
   channelTurnLimit?(agentId: string): number;
@@ -345,6 +346,8 @@ export class ChannelService {
   readonly #providerTurns = new Set<string>();
   readonly #steeringAssignments = new Set<string>();
   readonly #lateTurns = new Map<string, string>();
+  readonly #unreadMessages = new Map<string, Set<string>>();
+  readonly #stoppedFollowUps = new Map<string, readonly string[]>();
   readonly #changedTurns = new Set<string>();
   readonly #replacementQuestions = new Map<string, Set<string>>();
   readonly #deletedChannels = new Set<string>();
@@ -359,7 +362,7 @@ export class ChannelService {
   readonly #resumedDeliveries = new Set<string>();
   readonly #heldStartTasks = new Map<string, Set<string>>();
   readonly #startNoticeTimers = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
-  readonly #chromeMessages = new Map<string, { memberId: string; owners: Map<string, string> }>();
+  readonly #chromeMessages = new Map<string, { memberId: string; chrome: string; owners: Map<string, string> }>();
 
   constructor(
     database: OpenBotDatabase,
@@ -386,7 +389,7 @@ export class ChannelService {
       command: ChannelCommand,
       actor: ChannelActor,
       beforeApply?: (command: ChannelCommand) => ChannelCommand | null,
-      fromChrome = false,
+      fromChrome: string | null = null,
     ) => {
       const operation = channelSync(() => (beforeApply ? beforeApply(command) : command)).pipe(
         Effect.flatMap((pending) =>
@@ -938,7 +941,7 @@ export class ChannelService {
     command: ChannelServiceCommand,
     actor: ChannelActor,
     notes: ChannelMessage[] = [],
-    fromChrome = false,
+    fromChrome: string | null = null,
   ): Effect.fn.Return<Channel, ChannelOperationError> {
     const operationId = `${actor.id}:${command.operationId}`;
     const receipt = yield* channelSync(() => this.store.database.commandResult(`channels:${operationId}`));
@@ -1080,7 +1083,7 @@ export class ChannelService {
       const recipientAgentId = command.recipientAgentId;
       if (recipientAgentId) yield* channelSync(() => this.requireMember(channel, recipientAgentId));
       const id = randomUUID();
-      if (fromChrome) this.#noteChromeMessage(id, actor.id);
+      if (fromChrome) this.#noteChromeMessage(id, actor.id, fromChrome);
       const committed = command.attachmentDraftIds.length
         ? yield* this.mailbox
             .commitChannelAttachments({
@@ -1103,7 +1106,8 @@ export class ChannelService {
         const text = committed?.text ?? command.text;
         const open = allTasks.filter((candidate) => !terminal(candidate));
         const eligible = this.eligibleMembers(current).filter((agentId) => !unusableBy(actor, agentId));
-        const recipients = this.#recipients(eligible, text, command.recipientAgentId);
+        const named = this.#recipients(eligible, text, command.recipientAgentId);
+        const recipients = named.length ? named : answerAuthor(referenced).filter((id) => eligible.includes(id));
         const addressed = (agentId: string) =>
           recipients.length
             ? recipients.every((recipient) => recipient === agentId)
@@ -2559,8 +2563,17 @@ export class ChannelService {
   page(channelId: string, before?: number): ChannelPage {
     const page = this.store.shownPage(channelId, before);
     if (before !== undefined) return page;
-    const waits = this.taskWaits(channelId, page.tasks);
-    const startingTaskIds = this.startingTaskIds(channelId, page.tasks);
+    if (!page.tasks.some((task) => task.state === "running" || task.state === "queued")) {
+      if (this.hooks.queueHold) this.#heldStartTasks.delete(channelId);
+      return page;
+    }
+    const activeAssignments = this.store.assignmentsInStates(channelId, ACTIVE_ASSIGNMENT_STATES);
+    const startingAssignments = activeAssignments.filter((assignment) => assignment.state === "starting");
+    const byId = new Map(page.tasks.map((task) => [task.id, task]));
+    let heldStarts: Map<string, ChannelTaskWait> | undefined;
+    const readHeldStarts = () => (heldStarts ??= this.#heldStarts(channelId, startingAssignments, byId));
+    const waits = this.#taskWaits(channelId, page.tasks, activeAssignments, page.channel, byId, readHeldStarts);
+    const startingTaskIds = this.#startingTaskIds(page.tasks, startingAssignments, readHeldStarts);
     return {
       ...page,
       ...(waits.length ? { waits } : {}),
@@ -2569,13 +2582,28 @@ export class ChannelService {
   }
 
   startingTaskIds(channelId: string, tasks: readonly ChannelTask[]): string[] {
-    const starting = new Set(
-      this.store.assignmentsInStates(channelId, ["starting"]).map((assignment) => assignment.taskId),
+    if (!tasks.some((task) => task.state === "queued")) {
+      if (this.hooks.queueHold) this.#heldStartTasks.delete(channelId);
+      return [];
+    }
+    const startingAssignments = this.store.assignmentsInStates(channelId, ["starting"]);
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    return this.#startingTaskIds(tasks, startingAssignments, () =>
+      this.#heldStarts(channelId, startingAssignments, byId),
     );
+  }
+
+  #startingTaskIds(
+    tasks: readonly ChannelTask[],
+    startingAssignments: readonly ChannelAssignment[],
+    readHeldStarts: () => Map<string, ChannelTaskWait>,
+  ): string[] {
+    const held = readHeldStarts();
+    if (startingAssignments.length === 0) return [];
+    const starting = new Set(startingAssignments.map((assignment) => assignment.taskId));
     const stoppedRoots = new Set(
       tasks.filter((task) => STOPPED_TASK_STATES.includes(task.state)).map((task) => task.id),
     );
-    const held = this.#heldStarts(channelId, tasks);
     return tasks.flatMap((task) =>
       task.state === "queued" &&
       task.ownerAgentId &&
@@ -2588,14 +2616,17 @@ export class ChannelService {
     );
   }
 
-  #heldStarts(channelId: string, tasks: readonly ChannelTask[]): Map<string, ChannelTaskWait> {
+  #heldStarts(
+    channelId: string,
+    startingAssignments: readonly ChannelAssignment[],
+    byId: ReadonlyMap<string, ChannelTask>,
+  ): Map<string, ChannelTaskWait> {
     const held = new Map<string, ChannelTaskWait>();
     const queueHold = this.hooks.queueHold;
     if (!queueHold) return held;
-    const byId = new Map(tasks.map((task) => [task.id, task]));
     const now = Date.now();
     let nextNotice: number | null = null;
-    for (const assignment of this.store.assignmentsInStates(channelId, ["starting"])) {
+    for (const assignment of startingAssignments) {
       const task = byId.get(assignment.taskId);
       const { agentId, deliveryId } = assignment;
       if (task?.state !== "queued" || task.ownerAgentId !== agentId || !deliveryId) continue;
@@ -2682,6 +2713,15 @@ export class ChannelService {
     return !task || this.#answersPerson(task);
   }
 
+  personWaitsFor(deliveryId: string): boolean {
+    const assignment = this.store.assignmentForDelivery(deliveryId);
+    const task = assignment && this.store.task(assignment.channelId, assignment.taskId);
+    if (!task) return true;
+    return [task, this.store.task(task.channelId, task.rootTaskId)].some(
+      (item) => item && requestPerson(this.store.message(item.channelId, item.requestMessageId)) !== null,
+    );
+  }
+
   #answersPerson(task: ChannelTask): boolean {
     const request = this.store.message(task.channelId, task.requestMessageId);
     return (task.parentTaskId === null || request?.taskId === task.id) && requestPerson(request) !== null;
@@ -2694,63 +2734,111 @@ export class ChannelService {
   }
 
   taskWaits(channelId: string, tasks: readonly ChannelTask[]): ChannelTaskWait[] {
+    if (!tasks.some((task) => task.state === "running" || task.state === "queued")) return [];
     const assignments = this.store.assignmentsInStates(channelId, ACTIVE_ASSIGNMENT_STATES);
-    let active: ChannelAssignment[] | undefined;
-    const parallelLimit = channelParallelLimit(this.store.get(channelId));
+    const startingAssignments = assignments.filter((assignment) => assignment.state === "starting");
     const byId = new Map(tasks.map((task) => [task.id, task]));
-    let stored: Map<string, ChannelTask> | undefined;
     let heldStarts: Map<string, ChannelTaskWait> | undefined;
+    return this.#taskWaits(channelId, tasks, assignments, this.store.get(channelId), byId, () => {
+      heldStarts ??= this.#heldStarts(channelId, startingAssignments, byId);
+      return heldStarts;
+    });
+  }
+
+  #taskWaits(
+    channelId: string,
+    tasks: readonly ChannelTask[],
+    assignments: readonly ChannelAssignment[],
+    channel: Channel,
+    byId: ReadonlyMap<string, ChannelTask>,
+    readHeldStarts: () => Map<string, ChannelTaskWait>,
+  ): ChannelTaskWait[] {
+    let active: ChannelAssignment[] | undefined;
+    const parallelLimit = channelParallelLimit(channel);
+    const assignmentTaskIds = new Set<string>();
+    const assignmentAgentIds = new Set<string>();
+    const runningTurnByTaskAgent = new Map<string, string | null>();
+    for (const assignment of assignments) {
+      assignmentTaskIds.add(assignment.taskId);
+      assignmentAgentIds.add(assignment.agentId);
+      const key = `${assignment.taskId}\0${assignment.agentId}`;
+      if (!runningTurnByTaskAgent.has(key)) runningTurnByTaskAgent.set(key, assignment.turnId);
+    }
+    let stored: Map<string, ChannelTask> | undefined;
     const dependencySettled = (id: string): boolean => {
       let dependency = byId.get(id);
       if (!dependency) {
-        stored ??= new Map(this.store.tasks(channelId).map((task) => [task.id, task]));
+        if (!stored) {
+          const missingIds = new Set<string>();
+          for (const task of tasks) {
+            if (task.state !== "queued") continue;
+            for (const depId of task.dependencies) if (!byId.has(depId)) missingIds.add(depId);
+          }
+          stored = new Map(this.store.tasksById(channelId, [...missingIds]).map((task) => [task.id, task]));
+        }
         dependency = stored.get(id);
       }
       return Boolean(dependency && settled(dependency));
     };
+    const elsewhereBusyByAgent = new Map<string, { channelId: string; channelName: string } | null>();
+    const elsewhereBusy = (agentId: string): { channelId: string; channelName: string } | null => {
+      const cached = elsewhereBusyByAgent.get(agentId);
+      if (cached !== undefined) return cached;
+      const elsewhere = this.store
+        .agentWork(agentId, ACTIVE_ASSIGNMENT_STATES)
+        .filter((item) => item.channel.id !== channelId);
+      const busyIn = elsewhere[0];
+      const result =
+        busyIn && new Set(elsewhere.map((item) => item.channel.id)).size >= this.#channelTurnLimit(agentId)
+          ? {
+              channelId: this.store.parentId(busyIn.channel.id),
+              channelName: this.store.channelName(busyIn.channel.id),
+            }
+          : null;
+      elsewhereBusyByAgent.set(agentId, result);
+      return result;
+    };
+    let workingAgentIds: string[] | undefined;
     return tasks.flatMap((task): ChannelTaskWait[] => {
       const agentId = task.ownerAgentId;
       if (task.state === "running" && agentId) {
-        const turnId = assignments.find((item) => item.taskId === task.id && item.agentId === agentId)?.turnId;
+        const turnId = runningTurnByTaskAgent.get(`${task.id}\0${agentId}`);
         const service = turnId ? this.hooks.silentService?.(turnId) : null;
         return service ? [{ taskId: task.id, agentId, reason: "service-silent", service }] : [];
       }
       if (task.state !== "queued" || !agentId || this.hooks.usageLimited?.(agentId)) return [];
       const root = byId.get(task.rootTaskId);
       if (stopped(root)) return [];
-      if (assignments.some((assignment) => assignment.taskId === task.id)) {
-        heldStarts ??= this.#heldStarts(channelId, tasks);
-        const held = heldStarts.get(task.id);
+      if (assignmentTaskIds.has(task.id)) {
+        const held = readHeldStarts().get(task.id);
         return held ? [held] : [];
       }
       if (task.dependencies.some((id) => !dependencySettled(id))) return [];
-      if (assignments.some((assignment) => assignment.agentId === agentId)) {
-        const here = this.store.get(channelId);
-        return [{ taskId: task.id, agentId, reason: "agent-busy", channelId: here.id, channelName: here.name }];
+      if (assignmentAgentIds.has(agentId)) {
+        return [{ taskId: task.id, agentId, reason: "agent-busy", channelId: channel.id, channelName: channel.name }];
       }
-      const elsewhere = this.store
-        .agentWork(agentId, ACTIVE_ASSIGNMENT_STATES)
-        .filter((item) => item.channel.id !== channelId);
-      const busyIn = elsewhere[0];
-      if (busyIn && new Set(elsewhere.map((item) => item.channel.id)).size >= this.#channelTurnLimit(agentId))
+      const busyElsewhere = elsewhereBusy(agentId);
+      if (busyElsewhere)
         return [
           {
             taskId: task.id,
             agentId,
             reason: "agent-busy",
-            channelId: this.store.parentId(busyIn.channel.id),
-            channelName: this.store.channelName(busyIn.channel.id),
+            channelId: busyElsewhere.channelId,
+            channelName: busyElsewhere.channelName,
           },
         ];
-      if (assignments.length >= parallelLimit)
+      if (assignments.length >= parallelLimit) {
+        workingAgentIds ??= [...new Set(assignments.map((assignment) => assignment.agentId))];
         return [
           {
             taskId: task.id,
             agentId,
             reason: "channel-full",
-            workingAgentIds: [...new Set(assignments.map((assignment) => assignment.agentId))],
+            workingAgentIds: [...workingAgentIds],
           },
         ];
+      }
       if (this.hooks.busy(agentId, channelId)) return [{ taskId: task.id, agentId, reason: "agent-working" }];
       if (!task.resources.some(reserves)) return [];
       active ??= this.store.allAssignmentsInStates(ACTIVE_ASSIGNMENT_STATES);
@@ -3394,13 +3482,14 @@ export class ChannelService {
     if (event.type === "turn-completed") {
       this.#openTurns.delete(event.turnId);
       this.#providerTurns.delete(event.turnId);
+      const lateAssignmentId = this.#lateTurns.get(event.turnId);
       this.#lateTurns.delete(event.turnId);
       const channelId = this.store.channelForThread(event.threadId);
       if (!channelId) {
         this.#dispatchEvent(this.wake());
         return false;
       }
-      this.#dispatchEvent(this.complete(channelId, event.turnId, event.status));
+      this.#dispatchEvent(this.complete(channelId, event.turnId, event.status, lateAssignmentId));
       this.#summarizeAhead(channelId);
       return true;
     }
@@ -3745,14 +3834,110 @@ export class ChannelService {
     return true;
   }
 
-  private complete(channelId: string, turnId: string, status: string): Effect.Effect<void, ChannelOperationError> {
+  messagesUnread(
+    agentId: string,
+    threadId: string,
+    turnId: string,
+    messageIds: readonly string[],
+  ): Effect.Effect<void, ChannelOperationError> {
+    return Effect.gen({ self: this }, function* () {
+      const channelId = yield* channelSync(() => this.store.channelForThread(threadId));
+      if (!channelId) return;
+      this.#unreadMessages.set(turnId, new Set([...(this.#unreadMessages.get(turnId) ?? []), ...messageIds]));
+      if (!(yield* channelSync(() => this.#resendUnread(channelId, agentId, turnId)))) return;
+      this.publish(channelId);
+      yield* this.wake(channelId);
+    });
+  }
+
+  followUpStopped(turnId: string, messageIds: readonly string[]): void {
+    this.#stoppedFollowUps.set(turnId, messageIds);
+  }
+
+  #resendUnread(channelId: string, agentId: string, turnId: string): boolean {
+    const unread = this.#unreadMessages.get(turnId);
+    if (!unread) return false;
+    const assignment = this.store.turnAssignment(channelId, agentId, turnId);
+    if (assignment && activeAssignment(assignment)) return false;
+    this.#unreadMessages.delete(turnId);
+    const messages = assignment ? this.#joinedMessages(assignment, [...unread]) : [];
+    if (!messages.length) return false;
+    const resent = messages.map((message) => ({
+      message,
+      task: this.newTask(channelId, message.id, message.message.text, agentId),
+    }));
+    this.store.update(this.store.get(channelId), {
+      tasks: resent.map(({ task }) => task),
+      messages: movedMessages(assignment, resent),
+    });
+    logger.info("The agent did not read a message that joined its channel work, so the message is a new request.", {
+      channelId,
+      agentId,
+      messages: messages.length,
+    });
+    return true;
+  }
+
+  #stopFollowUp(channelId: string, turnId: string, assignmentId: string, messageIds: readonly string[]): ChannelTask[] {
+    const assignment = this.store.assignment(channelId, assignmentId);
+    if (!assignment || this.#postedResult(assignment, turnId)) return [];
+    const stopped = this.#joinedMessages(assignment, [...messageIds]).map((message) => ({
+      message,
+      task: failedTask(
+        this.newTask(channelId, message.id, message.message.text, assignment.agentId),
+        sourceText("error.agent.answerCutOff"),
+      ),
+    }));
+    if (!stopped.length) return [];
+    const tasks = stopped.map(({ task }) => task);
+    this.store.update(this.store.get(channelId), {
+      tasks,
+      messages: movedMessages(assignment, stopped),
+    });
+    return tasks;
+  }
+
+  #postedResult(assignment: ChannelAssignment, turnId: string): boolean {
+    const { channelId } = assignment;
+    return (
+      this.store.message(channelId, channelResultId(assignment))?.message.turnId === turnId ||
+      this.store.message(channelId, lateResultId(assignment, turnId)) !== null
+    );
+  }
+
+  #joinedMessages(assignment: ChannelAssignment, messageIds: string[]): ChannelMessage[] {
+    const { channelId, taskId, taskRevision } = assignment;
+    const task = this.store.task(channelId, taskId);
+    if (task?.state !== "completed" || task.revision !== taskRevision || this.store.get(channelId).archived) return [];
+    return this.store
+      .messagesById(channelId, messageIds)
+      .filter((message) => task.sourceMessageIds.includes(message.id) && message.author.kind === "member")
+      .sort((left, right) => left.sequence - right.sequence);
+  }
+
+  private complete(
+    channelId: string,
+    turnId: string,
+    status: string,
+    lateAssignmentId?: string,
+  ): Effect.Effect<void, ChannelOperationError> {
     return Effect.gen({ self: this }, function* () {
       const assignment = (yield* channelSync(() =>
         this.store.assignmentsInStates(channelId, ACTIVE_ASSIGNMENT_STATES),
       )).find((item) => item.turnId === turnId);
       this.#changedTurns.delete(turnId);
       this.#replacementQuestions.delete(turnId);
-      if (!assignment) return yield* this.wake();
+      const followUps = this.#stoppedFollowUps.get(turnId) ?? [];
+      this.#stoppedFollowUps.delete(turnId);
+      if (!assignment) {
+        const stopped =
+          status === "failed" && lateAssignmentId !== undefined
+            ? yield* channelSync(() => this.#stopFollowUp(channelId, turnId, lateAssignmentId, followUps))
+            : [];
+        if (stopped.length) this.publish(channelId);
+        for (const task of stopped) this.#reportFailure(task);
+        return yield* this.wake();
+      }
       if (assignment.pendingRevision !== null && this.#steeringAssignments.has(assignment.id)) {
         yield* channelSync(() =>
           this.store.update(this.store.get(channelId), { assignments: [{ ...assignment, pendingOutcome: status }] }),
@@ -3818,6 +4003,7 @@ export class ChannelService {
           tasks: updated,
         }),
       );
+      yield* channelSync(() => this.#resendUnread(channelId, assignment.agentId, turnId));
       this.resolveAssignmentTerminal(assignment.id);
       this.publish(channelId);
       this.#reportFailure(updated.find((item) => item.id === task.id));
@@ -4111,10 +4297,7 @@ export class ChannelService {
     const tasks = yield* channelSync(() => this.store.tasks(channelId));
     const task = tasks.find((item) => item.id === assignment.taskId);
     if (!task) return null;
-    const result = yield* channelSync(() => this.store.message(channelId, channelResultId(assignment)));
-    const posted =
-      result?.message.turnId === turnId ||
-      (yield* channelSync(() => this.store.message(channelId, lateResultId(assignment, turnId)))) !== null;
+    const posted = yield* channelSync(() => this.#postedResult(assignment, turnId));
     logger.warn("A channel tool was refused in a turn after the task completed.", { channelId, agentId, tool });
     const reason = posted
       ? "Your channel task is complete, and your result is in the shared chat. End your turn now with no more text."
@@ -4807,8 +4990,8 @@ export class ChannelService {
     return `- ${task.id}, ${this.memberName(task.ownerAgentId ?? "")}: ${line(task.instruction)} Failed: ${line(task.error ?? "")}`;
   }
 
-  #noteChromeMessage(messageId: string, memberId: string): void {
-    this.#chromeMessages.set(messageId, { memberId, owners: new Map() });
+  #noteChromeMessage(messageId: string, memberId: string, chrome: string): void {
+    this.#chromeMessages.set(messageId, { memberId, chrome, owners: new Map() });
     for (const oldest of this.#chromeMessages.keys()) {
       if (this.#chromeMessages.size <= CHROME_MESSAGE_LIMIT) break;
       this.#chromeMessages.delete(oldest);
@@ -4822,7 +5005,7 @@ export class ChannelService {
     const owner = mark.owners.get(task.id) ?? agentId;
     if (owner !== agentId) return;
     mark.owners.set(task.id, agentId);
-    this.hooks.fromChrome?.(deliveryId, this.#taskPeople(task).add(mark.memberId));
+    this.hooks.fromChrome?.(deliveryId, this.#taskPeople(task).add(mark.memberId), mark.chrome);
   }
 
   #taskPeople(task: ChannelTask): Set<string> {
@@ -4984,6 +5167,7 @@ export class ChannelService {
         }
       }
       if (assignment.turnId) {
+        if (yield* this.#settleEndedTurn(assignment)) continue;
         const terminal = this.#deletedChannels.has(channelId)
           ? this.waitForAssignmentTerminal(channelId, assignment.id)
           : null;
@@ -5054,6 +5238,28 @@ export class ChannelService {
       return !holdsWaitingTask || (!terminal(task) && !stopped(task));
     });
     return continuesOtherTask ? null : { id, threadId };
+  }
+
+  settleEndedDelivery(deliveryId: string): Effect.Effect<void, ChannelOperationError> {
+    return channelSync(() => this.store.assignmentForDelivery(deliveryId)).pipe(
+      Effect.flatMap((assignment) =>
+        assignment && activeAssignment(assignment) ? Effect.asVoid(this.#settleEndedTurn(assignment)) : Effect.void,
+      ),
+    );
+  }
+
+  #settleEndedTurn(assignment: ChannelAssignment): Effect.Effect<boolean, ChannelOperationError> {
+    const turnId = assignment.turnId;
+    const delivery = assignment.deliveryId ? this.mailbox.getDelivery(assignment.deliveryId)?.delivery : undefined;
+    const status = delivery?.status;
+    if (
+      !turnId ||
+      delivery?.turnId !== turnId ||
+      (status !== "completed" && status !== "failed" && status !== "interrupted") ||
+      !this.hooks.turnSettled?.(turnId)
+    )
+      return Effect.succeed(false);
+    return this.complete(assignment.channelId, turnId, status).pipe(Effect.as(true));
   }
 
   private requireMember(channel: Channel, agentId: string): void {
@@ -5495,6 +5701,15 @@ function releasedParent(tasks: readonly ChannelTask[], task: ChannelTask, state:
   return [{ ...parent, state: "queued", revision: parent.revision + 1 }];
 }
 
+function movedMessages(
+  assignment: ChannelAssignment | null,
+  moves: ReadonlyArray<{ message: ChannelMessage; task: ChannelTask }>,
+): ChannelMessage[] {
+  return moves
+    .filter(({ message }) => message.taskId === assignment?.taskId)
+    .map(({ message, task }) => ({ ...message, taskId: task.id }));
+}
+
 function lateResultId(assignment: ChannelAssignment, turnId: string): string {
   return `${channelResultId(assignment)}-late-${turnId}`;
 }
@@ -5564,6 +5779,12 @@ function unusableBy(actor: ChannelActor, agentId: string | null): boolean {
 function mayStopWorkOf(actor: ChannelActor, channel: Channel, agentId: string): boolean {
   if (actor.unusableAgentIds === undefined) return true;
   return !unusableBy(actor, agentId) && channel.members.some((member) => member.agentId === agentId);
+}
+
+function answerAuthor(quoted: ChannelMessage | null | undefined): string[] {
+  return quoted?.taskId && quoted.author.kind === "agent" && quoted.message.author === "assistant"
+    ? [quoted.author.id]
+    : [];
 }
 
 function workForRecipient(

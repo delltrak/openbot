@@ -652,8 +652,8 @@ export function codeSignInFromAddressPaste(provider: AgentProviderId, platform: 
   return provider === "antigravity" && platform === "darwin";
 }
 
-export function browserSignInOnThisComputer(provider: AgentProviderId, platform: string): boolean {
-  return provider !== "antigravity" || platform !== "win32";
+export function browserSignInOnThisComputer(provider: AgentProviderId, platform: string | undefined): boolean {
+  return provider !== "antigravity" || platform === "darwin" || platform === "linux";
 }
 
 export const CUSTOM_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/;

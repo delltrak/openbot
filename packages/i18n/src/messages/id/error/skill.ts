@@ -43,6 +43,10 @@ export const messages = {
   "error.skill.lockInvalid": "Catatan keahlian yang terinstal tidak valid dan dibiarkan tanpa perubahan.",
   "error.skill.recordDamaged": "Catatan instalasi keahlian ini rusak. Perbaiki atau hapus instalasi keahlian ini.",
   "error.skill.installPathSymlink": "Jalur instalasi keahlian tidak boleh berisi tautan simbolis.",
+  "error.skill.installPathLinked":
+    "OpenBot tidak dapat mengubah keahlian ini karena {path} di folder agen adalah tautan. Jika Anda tidak memerlukan tautan itu, ganti dengan salinan file yang ditujunya, lalu coba lagi.",
+  "error.skill.agentFolderLinkBroken":
+    "OpenBot tidak dapat mengubah keahlian ini karena folder agen adalah tautan yang tidak membuka folder apa pun. Pulihkan folder yang ditujunya, lalu coba lagi.",
   "error.skill.duplicateSlug": "Dua keahlian bernama “{slug}”. Ganti nama salah satunya sebelum memublikasikan.",
   "error.skill.publishNeedsRepair": "{name} memiliki perubahan lokal atau perlu diperbaiki sebelum dipublikasikan.",
   "error.skill.publishUntracked":
@@ -54,10 +58,14 @@ export const messages = {
     "Keahlian {slug} milik agen ini adalah revisi lama dari keahlian ini. Ganti filenya dengan revisi ini, lalu tambahkan keahlian ini lagi.",
   "error.skill.managedSlug":
     "OpenBot memberi setiap agen keahlian {slug} sendiri. Gunakan nama lain untuk keahlian ini.",
+  "error.skill.managedReadOnly":
+    "Keahlian bawaan {slug} hanya dapat dibaca. Untuk menambahkan aturan pribadi, buka Instruksi di pengaturan agen.",
   "error.skill.templateMarkdownTooLarge":
     "{name}: ukuran SKILL.md melebihi 64 KB. Persingkat isinya sebelum memublikasikan.",
   "error.skill.localNoRevisions": "Keahlian lokal belum memiliki revisi yang dipublikasikan.",
   "error.skill.localNotFound": "Keahlian lokal ini tidak ada. Periksa ID-nya di daftar keahlian lokal.",
+  "error.skill.localIdNear":
+    "Tidak ada keahlian lokal dengan ID {id}. Keahlian {name} memiliki ID {nearId} yang hampir sama. Jika itu keahlian yang Anda maksud, coba lagi dengan ID keahlian tersebut.",
   "error.skill.localRevisionNotFound":
     "Keahlian lokal ini tidak memiliki revisi {revision}. Revisi terbaru adalah {latest}.",
   "error.skill.localRevisionDamaged":

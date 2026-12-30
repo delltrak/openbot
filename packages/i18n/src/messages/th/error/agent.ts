@@ -131,6 +131,8 @@ export const messages = {
     "การเชื่อมต่อหยุดลงระหว่างที่เอเจนต์ย่อบริบท งานจึงหยุด ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตของคุณ แล้วส่งข้อความเพื่อดำเนินการต่อ",
   "error.agent.compactionConnectionLostAddress":
     "การเชื่อมต่อหยุดลงระหว่างที่เอเจนต์ย่อบริบท งานจึงหยุด ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตของคุณ และตรวจสอบด้วยว่า {variable} ในส่วนตัวแปรของการตั้งค่า {provider} เป็นที่อยู่ API ของบริการโมเดลของคุณ ซึ่งมักลงท้ายด้วย /v1 แล้วส่งข้อความ",
+  "error.agent.offlineRunsAgain":
+    "{provider} ตอบกลับไม่ได้เพราะคอมพิวเตอร์เครื่องนี้ไม่ได้เชื่อมต่ออินเทอร์เน็ต ข้อความจะทำงานอีกครั้งเมื่อการเชื่อมต่อกลับมา",
   "error.agent.compactionLoopStopped":
     "{provider} ย่อบริบทซ้ำแล้วซ้ำอีก และทุกครั้งบริบทยังเต็มเกินกว่าจะทำงานต่อได้ OpenBot จึงหยุดรอบนี้ เลือกโมเดลที่มีหน้าต่างบริบทใหญ่กว่า หากคุณหรือเอเจนต์ได้เปลี่ยนเวลาที่ {provider} ย่อบริบท ให้เลิกทำการเปลี่ยนแปลงนั้น",
   "error.agent.compactionLoopFreshSession":
@@ -214,6 +216,7 @@ export const messages = {
     "{detail}\n\nไม่มีโมเดลสำรองมาทำงานแทน เพราะตอนนี้ไม่มีโมเดลใดพร้อมใช้งาน ตรวจสอบโมเดลสำรองในการตั้งค่าเอเจนต์",
   "error.agent.taskLimitLocalOnly": "ตั้งค่าขีดจำกัดงานได้เฉพาะบนคอมพิวเตอร์ที่เรียกใช้เอเจนต์เท่านั้น",
   "error.agent.localScriptsOff": "เอเจนต์นี้ไม่อนุญาตสคริปต์ในเครื่อง",
+  "error.agent.localScriptsViewOnly": "เอเจนต์นี้อนุญาตให้สคริปต์ในเครื่องดูชื่อ อวาตาร์ และสถานะเท่านั้น",
   "error.agent.localScriptsRateLimited":
     "สคริปต์ในเครื่องส่งคำขอข้อความหรืองานประจำถึงเอเจนต์นี้ {limit} ครั้งในชั่วโมงที่ผ่านมา ลองอีกครั้งภายหลัง",
   "error.agent.automationOff": "เอเจนต์นี้ไม่อนุญาตให้สคริปต์ในเครื่องเรียกใช้งานประจำของเอเจนต์",
@@ -276,6 +279,7 @@ export const messages = {
     "พื้นที่ไม่ได้อยู่ภายในจอแสดงผลเดียว ใช้จุดบนเดสก์ท็อปภายในขอบเขตของจอแสดงผลเดียวจาก list_capture_sources",
   "error.agent.screenCapturePermissionMissing":
     "OpenBot ไม่มีสิทธิ์บันทึกหน้าจอ ขอให้ผู้ใช้เปิด System Settings > Privacy & Security > Screen & System Audio Recording แล้วเปิด OpenBot จากนั้นออกและเปิด OpenBot อีกครั้ง",
+  "error.agent.screenPermissionForUser": "อนุญาตให้ OpenBot บันทึกหน้าจอในการตั้งค่าระบบ จากนั้นปิด OpenBot แล้วเปิดใหม่",
   "error.agent.screenCaptureListPermission":
     "OpenBot ยังไม่มีสิทธิ์บันทึกหน้าจอ จึงแสดงรายการหน้าต่างไม่ได้ หากต้องการจับภาพจอแสดงผล ให้เรียก capture_screen ด้วย target screen ผู้ใช้จะอนุมัติการจับภาพก่อน แล้ว macOS อาจขอสิทธิ์จากผู้ใช้",
   "error.agent.screenCaptureEmptyWindows":
@@ -291,4 +295,8 @@ export const messages = {
   "error.agent.retryWorksAgain": "เอเจนต์กลับมาทำงานแล้ว ไม่ได้ส่งข้อความซ้ำ",
   "error.agent.retryModelUnavailable": "โมเดลนี้ใช้กับเอเจนต์นี้ไม่ได้ในตอนนี้",
   "error.agent.memorySourceAccount": "ลงชื่อเข้าใช้แอปความจำสำหรับเอเจนต์นี้ก่อน",
+  "error.agent.subagentTimedOut": "เอเจนต์ย่อยหมดเวลาแล้ว",
+  "error.agent.subagentStartFailed": "เริ่มเธรดของเอเจนต์ย่อยไม่สำเร็จ",
+  "error.agent.subagentDisconnected": "ผู้ให้บริการของเอเจนต์ย่อยขาดการเชื่อมต่อ",
+  "error.agent.subagentFailed": "เอเจนต์ย่อยทำงานล้มเหลว",
 } as const satisfies PartialTranslation<typeof source>;

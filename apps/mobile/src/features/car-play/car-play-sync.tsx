@@ -138,6 +138,7 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
   const watchRef = useRef<ReadyWatchSnapshot | null>(null);
   const requested = useRef(new Set<string>());
   const syncPicturesRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const scheduleSendRef = useRef<() => void>(() => undefined);
 
   const setFlow = useCallback((next: CarFlow | null) => {
     flowRef.current = next;
@@ -145,8 +146,11 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
   }, []);
 
   const agentOf = useCallback(
-    (serverId: string, agentId: string) => agents.find((agent) => agent.serverId === serverId && agent.id === agentId),
-    [agents],
+    (serverId: string, agentId: string) =>
+      actions.agentRecords.seeded()
+        ? actions.agentRecords.get(serverId, agentId)
+        : agents.find((agent) => agent.serverId === serverId && agent.id === agentId),
+    [actions, agents],
   );
   const agentOfRef = useRef(agentOf);
   agentOfRef.current = agentOf;
@@ -162,9 +166,10 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
   const speakingId = speaking?.id;
 
   const build = useCallback(() => {
+    const snapshotAgents = actions.agentRecords.seeded() ? actions.agentRecords.all() : agents;
     const watch = buildWatchSnapshot({
       servers,
-      agents,
+      agents: snapshotAgents,
       hidden: (serverId) => preferences[serverId]?.hidden ?? [],
       hiddenChannels: (serverId) => preferences[serverId]?.hiddenChannels ?? [],
       pins: (serverId) => {
@@ -223,10 +228,9 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
     agentOf,
   ]);
   const buildRef = useRef(build);
-  buildRef.current = build;
 
   const send = useCallback(() => {
-    const snapshot = build();
+    const snapshot = buildRef.current();
     if (!snapshot) return;
     sendCarSnapshot(snapshot);
     const listed = new Map<string, MobileAgent>();
@@ -250,7 +254,7 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
       .join("\u001f");
     syncPicturesRef.current = () => syncCarPictures([...listed.values()], [...voiced.values()]);
     setPictureKey(looks);
-  }, [build]);
+  }, []);
 
   useEffect(() => {
     if (!pictureKey) return;
@@ -301,16 +305,24 @@ function CarPlaySession({ servers, serversReady, agents, preferences }: Workspac
         send();
       }, SEND_DELAY_MS);
     };
+    scheduleSendRef.current = schedule;
     schedule();
     const unsubscribe = liveState.subscribeKeys(WATCH_SNAPSHOT_LIVE_KEYS, schedule);
+    const unsubscribeAgents = actions.agentRecords.subscribeAll(schedule);
     const channelUnsubscribes = servers.map((server) => actions.channelStore.subscribe(server.id, schedule));
     return () => {
       stopped = true;
       unsubscribe();
+      unsubscribeAgents();
       for (const stop of channelUnsubscribes) stop();
       if (timer) clearTimeout(timer);
     };
   }, [serversReady, servers, liveState, actions, send]);
+
+  useEffect(() => {
+    buildRef.current = build;
+    scheduleSendRef.current();
+  }, [build]);
 
   useEffect(() => {
     if (!serversReady) return;

@@ -40,6 +40,12 @@ export function heldCallLimitMs(provider: AgentProviderId | undefined, openCodeV
   return major >= 2 ? LONG_HELD_CALL_MS : NO_HELD_CALL_MS;
 }
 
+const HELD_CALL_MARGIN_MS = 15_000;
+
+export function heldCallAnswerMs(limitMs: number): number {
+  return limitMs - Math.min(HELD_CALL_MARGIN_MS, limitMs / 6);
+}
+
 function versionParts(version: string): number[] | null {
   const match = /^(\d+)\.(\d+)\.(\d+)$/u.exec(version.trim());
   return match ? match.slice(1).map(Number) : null;

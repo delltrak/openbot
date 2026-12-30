@@ -3259,19 +3259,17 @@ try {
     return `closed with ${code}`;
   });
 
-  const refresh = async (): Promise<string> => {
+  const refresh = async (): Promise<{ username: string; resumeToken: string }> => {
     const before = ingress.frames.length;
     ingress.socket.send(JSON.stringify({ type: "turn-refresh", version: 1, connectionId: null }));
-    const answer = JSON.parse(
-      await ingress.next(
-        (frame) => ingress.frames.indexOf(frame) >= before && frame.includes('"type":"ready"'),
-        "ready after turn-refresh",
-      ),
-    );
+    const readyFrame = () => ingress.frames.slice(before).find((frame) => frame.includes('"type":"ready"'));
+    await ingress.next(() => readyFrame() !== undefined, "ready after turn-refresh");
+    const answer = JSON.parse(readyFrame() ?? "");
     const usernames: unknown[] = (answer.iceServers ?? []).map((server: { username?: unknown }) => server.username);
     const username = usernames.find((value) => typeof value === "string");
     expect(typeof username === "string", `ready: ${JSON.stringify(answer).slice(0, 200)}`);
-    return username;
+    expect(typeof answer.resumeToken === "string", "The ready frame has no resume token.");
+    return { username, resumeToken: answer.resumeToken };
   };
   const firstRefresh = await refresh();
 
@@ -3289,11 +3287,18 @@ try {
     return `closed with ${code} and an authentication_required error`;
   });
 
-  await check("A second turn-refresh soon after the first gets the same TURN credentials", async () => {
-    const second = await refresh();
-    expect(second !== "" && firstRefresh === second, "Signal made new TURN credentials for each turn-refresh.");
-    return "both answers have the same TURN username";
-  });
+  await check(
+    "A second turn-refresh soon after the first gets the same TURN credentials and resume token",
+    async () => {
+      const second = await refresh();
+      expect(
+        second.username !== "" && firstRefresh.username === second.username,
+        "Signal made new TURN credentials for each turn-refresh.",
+      );
+      expect(firstRefresh.resumeToken === second.resumeToken, "Signal made a new resume token for each turn-refresh.");
+      return "both answers have the same TURN username and the same resume token";
+    },
+  );
 
   await check(
     "After the clock skew margin, only tickets and route tickets issued before the Signal start are checked",

@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "OpenBot ใช้เวลานานกว่าปกติ",
   "webClient.slowLoad.body": "ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต แล้วโหลดหน้าใหม่",
   "webClient.slowLoad.reload": "โหลดหน้าใหม่",
-  "webClient.login.failed": "ลงชื่อเข้าใช้ไม่สำเร็จ",
   "webClient.login.requestFailed": "คำขอบัญชีไม่สำเร็จ",
   "webClient.login.sessionFailed": "ไม่สามารถตรวจสอบเซสชันนี้ได้",
-  "webClient.login.wait": "รอสักครู่ก่อนขอรหัสใหม่",
   "webClient.login.accountInvalid": "การตอบกลับของบัญชีไม่ถูกต้อง",
   "webClient.login.responseInvalid": "การตอบกลับของการลงชื่อเข้าใช้ไม่ถูกต้อง",
   "webClient.phoneApp.title": "ใช้แอป OpenBot",
@@ -60,7 +58,9 @@ export const messages = {
     "เซิร์ฟเวอร์นี้ยังไม่ได้ตั้งค่าการรู้จำเสียงพูด เจ้าของหรือผู้ดูแลเลือกโมเดลได้ใน การตั้งค่าเซิร์ฟเวอร์ → เอเจนต์ → การรู้จำเสียงพูด",
   "webClient.voice.notUnderstood":
     "OpenBot ฟังการบันทึกนี้ไม่เข้าใจ พูดอีกครั้ง หากเกิดขึ้นซ้ำ เจ้าของหรือผู้ดูแลเซิร์ฟเวอร์นี้เลือกโมเดลอื่นได้ใน การตั้งค่าเซิร์ฟเวอร์ → เอเจนต์ → การรู้จำเสียงพูด",
-  "webClient.voice.liveTimedOut": "เสียงสดของ Codex เริ่มไม่ทันเวลา ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองอีกครั้ง",
+  "webClient.voice.liveTimedOut": "เสียงสดของ GPT เริ่มไม่ทันเวลา ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองอีกครั้ง",
+  "webClient.voice.liveUnavailable":
+    "OpenAI เริ่มเสียงสดไม่สำเร็จ สาเหตุอาจเป็นบัญชี ChatGPT ของเซิร์ฟเวอร์นี้หรือปัญหาที่ฝั่ง OpenAI ลองอีกครั้งในภายหลัง หรือใช้บัญชี ChatGPT อื่นบนเซิร์ฟเวอร์นี้",
   "webClient.settings.preferences.title": "การกำหนดลักษณะ",
   "webClient.settings.preferences.description": "เลือกภาษาและเสียงของ OpenBot ในเบราว์เซอร์นี้",
   "webClient.error.checkConversation": "ตรวจสอบบทสนทนาก่อนส่งอีกครั้ง",

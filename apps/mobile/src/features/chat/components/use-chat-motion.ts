@@ -1,6 +1,6 @@
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
 import type { AnchoredEndSpaceConfig, LegendListRef } from "@legendapp/list/react-native";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, type LayoutChangeEvent, type NativeScrollEvent, type ViewInstance } from "react-native";
 import { useKeyboardHandler } from "react-native-keyboard-controller";
 import {
@@ -15,8 +15,9 @@ import {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { perfMarks } from "@/features/screen-metrics/perf-marks";
-import { clearChartTooltips } from "@/shared/components/chart-view";
+import { clearChartTooltips } from "@/shared/components/chart-tooltips";
 import { useReducedMotion } from "@/shared/lib/motion";
+import { MOTION_MS } from "@/shared/lib/motion-values";
 import { chatContentIsVisible } from "../model/chat-layout";
 import { useRowGlide } from "./use-row-glide";
 
@@ -42,6 +43,8 @@ const ARRIVAL_MEASURE_FRAMES = 30;
 const ARRIVAL_SETTLED_FRAMES = 2;
 const ARRIVAL_SCROLL_MS = 450;
 const ARRIVAL_REST_MS = 100;
+const FOLD_SCROLL_MS = 450;
+const UNFOLDED_SHARE = 0.5;
 const ARRIVAL_GLIDES = 1;
 const FOCUS_SETTLED_MS = 300;
 const FIRST_COMPOSER_HEIGHT = 98;
@@ -101,15 +104,16 @@ export function useChatMotion(
     {
       onStart: (event) => {
         "worklet";
+        const gestureMovesKeyboard = event.duration < 0;
         if (event.height > 0) {
           cancelAnimation(keyboardHeight);
           cancelAnimation(keyboardProgress);
           keyboardDismissed.set(false);
           if (keyboardFreeze.get()) scheduleOnRN(releaseSendFreeze);
-        } else {
+        } else if (!gestureMovesKeyboard) {
           keyboardDismissed.set(true);
           const timing = {
-            duration: Math.max(0, event.duration),
+            duration: event.duration,
             easing: Easing.out(Easing.cubic),
             reduceMotion: ReduceMotion.System,
           };
@@ -566,6 +570,40 @@ export function useChatMotion(
     setPinnedToLatest(true);
     scrollToLatest();
   }, [scrollToLatest]);
+  const foldTaps = useRef(0);
+  const showUnfolded = useCallback(
+    async (foldHeight: RefObject<number>) => {
+      foldTaps.current += 1;
+      const startTaps = foldTaps.current;
+      const startDrags = drags.current;
+      await new Promise((resolve) => setTimeout(resolve, MOTION_MS.open));
+      if (drags.current !== startDrags || foldTaps.current !== startTaps) return;
+      const room = visibleRoom();
+      const shown = Math.min(foldHeight.current, room * UNFOLDED_SHARE);
+      const offset = measurements.current.content - foldHeight.current + shown - header - room;
+      if (offset - scrollOffset.get() <= LANDED_DISTANCE) return;
+      void listRef.current?.scrollToOffset({ offset, animated: !reducedMotion });
+    },
+    [header, reducedMotion, scrollOffset, visibleRoom],
+  );
+  const settleBeforeFold = useCallback(
+    async (foldHeight: number) => {
+      foldTaps.current += 1;
+      holdPosition();
+      const list = listRef.current;
+      if (!list) return;
+      const state = list.getState();
+      const { lastUserId: tailId } = current.current;
+      const tailTop = tailId === null ? undefined : state.positionByKey(tailId);
+      const tailAtTop = tailTop === undefined ? 0 : tailTop + state.startOffset - header;
+      const endAtBottom = measurements.current.content - foldHeight - header - visibleRoom();
+      const foldedEnd = Math.max(0, tailAtTop, endAtBottom);
+      if (scrollOffset.get() - foldedEnd <= LANDED_DISTANCE) return;
+      const scroll = list.scrollToOffset({ offset: foldedEnd, animated: !reducedMotion });
+      await Promise.race([scroll, new Promise((resolve) => setTimeout(resolve, FOLD_SCROLL_MS))]);
+    },
+    [header, holdPosition, reducedMotion, scrollOffset, visibleRoom],
+  );
   const glideToEnd = useCallback(
     (animated: boolean, startDrags: number) => {
       const interrupted = () => drags.current !== startDrags || pending.current !== null || !followLatest.current;
@@ -762,6 +800,8 @@ export function useChatMotion(
       cancelSend,
       scrollToLatest,
       pinToLatest,
+      showUnfolded,
+      settleBeforeFold,
       followArrival,
       jumpToRow,
       arriveAtRow,
@@ -816,6 +856,8 @@ export function useChatMotion(
       cancelSend,
       scrollToLatest,
       pinToLatest,
+      showUnfolded,
+      settleBeforeFold,
       followArrival,
       jumpToRow,
       arriveAtRow,

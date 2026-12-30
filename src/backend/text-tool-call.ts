@@ -74,7 +74,7 @@ function withoutClosingMarks(line: string): string {
   return line.slice(0, end);
 }
 
-function endsReply(before: string, gap: string, tagCount: number): boolean {
+export function endsReply(before: string, gap: string, tagCount: number): boolean {
   if (before === "") return true;
   const line = before.slice(before.lastIndexOf("\n") + 1).trim();
   const said = withoutClosingMarks(line);

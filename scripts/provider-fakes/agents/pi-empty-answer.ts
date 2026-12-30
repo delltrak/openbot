@@ -64,7 +64,7 @@ function fullSession(name: string): void {
     if (name.startsWith("STEP")) toolStep();
     assistant([], name.endsWith("STOPPED") ? "stop" : "length");
   }
-  if (name === "BUSY")
+  if (name.endsWith("BUSY"))
     failCompaction("overflow", "Context overflow recovery failed: Summarization failed: 429 Provider returned error");
   else if (name === "RETRIED")
     failCompaction(

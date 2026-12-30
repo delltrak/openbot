@@ -1,3 +1,4 @@
+import { type AgentProviderRef, isAgentProviderRef } from "./agent-providers";
 import { isBoundedString, isIdentifier, isNullableBoundedString } from "./ipc-bounded-values";
 import { isDynamicRecord, isOneOf } from "./runtime-values";
 
@@ -27,6 +28,7 @@ export interface ConversationSubagentStep {
 export interface ConversationSubagent {
   id: string;
   title: string;
+  provider?: AgentProviderRef;
   agentType: string | null;
   prompt: string | null;
   status: ConversationSubagentStatus;
@@ -55,6 +57,7 @@ function isConversationSubagent(value: unknown): value is ConversationSubagent {
     isDynamicRecord(value) &&
     isIdentifier(value.id) &&
     isBoundedString(value.title, CONVERSATION_SUBAGENT_TITLE_LIMIT) &&
+    (value.provider === undefined || isAgentProviderRef(value.provider)) &&
     isNullableBoundedString(value.agentType, AGENT_TYPE_LIMIT) &&
     isNullableBoundedString(value.prompt, PROMPT_LIMIT) &&
     isOneOf(CONVERSATION_SUBAGENT_STATUSES, value.status) &&
@@ -87,6 +90,7 @@ export function clampConversationSubagents(subagents: readonly ConversationSubag
     result.push({
       id: subagent.id,
       title: clampText(subagent.title, CONVERSATION_SUBAGENT_TITLE_LIMIT),
+      ...(subagent.provider && isAgentProviderRef(subagent.provider) ? { provider: subagent.provider } : {}),
       agentType: nullableText(subagent.agentType, AGENT_TYPE_LIMIT),
       prompt: nullableText(subagent.prompt, PROMPT_LIMIT, false),
       status: subagent.status,

@@ -162,6 +162,8 @@ export const messages = {
     "La conexión se detuvo mientras el agente compactaba su contexto, así que la tarea se detuvo. Comprueba tu conexión a internet y envía un mensaje para continuar.",
   "error.agent.compactionConnectionLostAddress":
     "La conexión se detuvo mientras el agente compactaba su contexto, así que la tarea se detuvo. Comprueba tu conexión a internet y que {variable}, en Variables de los ajustes de {provider}, sea la dirección API de tu servicio de modelos (suele terminar en /v1). Luego envía un mensaje.",
+  "error.agent.offlineRunsAgain":
+    "{provider} no pudo responder porque este equipo no tiene conexión a internet. El mensaje se ejecuta de nuevo cuando vuelva la conexión.",
   "error.agent.compactionLoopStopped":
     "{provider} compactó el contexto una y otra vez, y cada vez quedó demasiado lleno para continuar, así que OpenBot detuvo este turno. Elige un modelo con una ventana de contexto más grande. Si tú o el agente cambiasteis cuándo compacta {provider}, deshaz ese cambio.",
   "error.agent.compactionLoopFreshSession":
@@ -254,6 +256,8 @@ export const messages = {
     "{detail}\n\nNingún modelo de respaldo tomó el relevo: ninguno está disponible ahora. Revisa Modelos de respaldo en los ajustes del agente.",
   "error.agent.taskLimitLocalOnly": "El límite de tareas solo se puede configurar en el equipo que ejecuta el agente.",
   "error.agent.localScriptsOff": "Este agente no permite scripts locales.",
+  "error.agent.localScriptsViewOnly":
+    "Este agente solo permite que los scripts locales vean su nombre, avatar y estado.",
   "error.agent.localScriptsRateLimited":
     "Los scripts locales enviaron {limit} solicitudes de mensajes o rutinas a este agente en la última hora. Inténtalo más tarde.",
   "error.agent.automationOff": "Este agente no permite que los scripts locales ejecuten sus rutinas.",
@@ -311,6 +315,8 @@ export const messages = {
     "La región no está dentro de una sola pantalla. Usa puntos del escritorio dentro de los límites de una pantalla de list_capture_sources.",
   "error.agent.screenCapturePermissionMissing":
     "OpenBot no tiene el permiso de grabación de pantalla. Pide al usuario que abra Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla y audio del sistema, active OpenBot y después cierre OpenBot y vuelva a abrirlo.",
+  "error.agent.screenPermissionForUser":
+    "Permite que OpenBot grabe la pantalla en Ajustes del Sistema. Luego cierra OpenBot y vuelve a abrirlo.",
   "error.agent.screenCaptureListPermission":
     "OpenBot todavía no tiene el permiso de grabación de pantalla, así que no puede listar las ventanas. Para capturar una pantalla, llama a capture_screen con target screen. El usuario aprueba primero la captura y después macOS puede pedirle el permiso.",
   "error.agent.screenCaptureEmptyWindows":
@@ -328,4 +334,8 @@ export const messages = {
   "error.agent.retryWorksAgain": "El agente vuelve a trabajar. El mensaje no se envió de nuevo.",
   "error.agent.retryModelUnavailable": "Este modelo no está disponible ahora para este agente.",
   "error.agent.memorySourceAccount": "Primero inicia sesión en la app de memoria para este agente.",
+  "error.agent.subagentTimedOut": "Se agotó el tiempo del subagente.",
+  "error.agent.subagentStartFailed": "No se pudo iniciar el hilo del subagente.",
+  "error.agent.subagentDisconnected": "Se desconectó el proveedor del subagente.",
+  "error.agent.subagentFailed": "El subagente falló.",
 } as const satisfies PartialTranslation<typeof source>;

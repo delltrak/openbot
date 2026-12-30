@@ -1954,6 +1954,48 @@ try {
     pass(`${label} copy: no shared skill is added`, (await runCauseEffect(destination.library.list())).length === 0);
   }
 
+  const chatCopyFile = join(root, "copy-with-chats.zip");
+  const chatCopyExport = await runCauseEffect(
+    source.transfer.prepareExport(
+      { agentIds: [writer.id, editor.id], includeFiles: true, includeSettings: true, includeHistory: true },
+      undefined,
+      undefined,
+      { sharedSkills: false },
+    ),
+  );
+  await runCauseEffect(chatCopyExport.write(chatCopyFile));
+  await runCauseEffect(source.transfer.keepCopiedSettings(chatCopyFile));
+  for (const [label, destination, path, expected] of [
+    ["with chat history", profile("copied-with-chats"), chatCopyFile, true],
+    ["without chat history", copied, copyFile, false],
+  ] as const) {
+    if (expected) {
+      await runCauseEffect(destination.agents.initialize());
+      const copyPreview = await runCauseEffect(destination.transfer.stage(path));
+      await runCauseEffect(
+        destination.transfer.apply({
+          token: copyPreview.token,
+          keys: copyPreview.agents.map((agent) => agent.key),
+          includeSettings: true,
+        }),
+      );
+    }
+    const copiedWriter = destination.agents.listAgents().find((agent) => agent.name === "Writer");
+    const newsroom = destination.agents.channels.store.list("local").find((channel) => channel.name === "Newsroom");
+    assert.ok(copiedWriter && newsroom, `The copy ${label} has no Writer or no Newsroom.`);
+    const chats = destination.agents.readTransferHistory(copiedWriter.id).flatMap((thread) => thread.messages);
+    pass(
+      `copy ${label}: the chat ${expected ? "arrives" : "is empty"}`,
+      chats.some((message) => message.text === `Remember: ${HISTORY_MARK}.`) === expected,
+    );
+    pass(
+      `copy ${label}: the channel messages ${expected ? "arrive" : "stay behind"}`,
+      destination.agents.channels.store
+        .messages(newsroom.id)
+        .some((entry) => entry.message.text === "Plan the front page.") === expected,
+    );
+  }
+
   report.passed = true;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

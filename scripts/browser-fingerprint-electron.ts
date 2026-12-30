@@ -73,6 +73,7 @@ const values: {
   keys?: Array<Pick<z.infer<typeof pageEventSchema>, "key" | "code" | "keyCode" | "shift">>;
   hiddenClick?: ClickValues;
   shownClick?: ClickValues;
+  passkeys?: Record<string, string>;
   webgl?: {
     real: Array<[string, string] | null>;
     tab: Array<[string, string] | null>;
@@ -112,6 +113,36 @@ const PRINT_PAGE = `<!doctype html><meta charset="utf-8"><title>print</title>
   view.addEventListener("beforeprint", () => { window.__printEvents += 1; });
   window.__printResults.push(String(view.print()));
 </script>`;
+
+const PASSKEY_REQUESTS = `(async () => {
+  const credential = (transports) => ({ type: "public-key", id: new Uint8Array(16).fill(1), transports });
+  const ask = async (publicKey, { mediation, cancelledFirst = false } = {}) => {
+    const cancel = new AbortController();
+    if (cancelledFirst) cancel.abort();
+    const answer = navigator.credentials
+      .get({ publicKey: { challenge: new Uint8Array(32), ...publicKey }, mediation, signal: cancel.signal })
+      .then(() => "signed in", (error) => error.name);
+    cancel.abort();
+    return answer;
+  };
+  const allow = (...lists) => ({ allowCredentials: lists.map(credential) });
+  return {
+    noList: await ask({}),
+    emptyList: await ask({ allowCredentials: [] }),
+    thisDeviceOrPhone: await ask(allow(["internal", "hybrid"])),
+    missingTransports: await ask(allow(undefined)),
+    emptyTransports: await ask(allow([])),
+    mixedTransports: await ask(allow(["usb", "internal", "hybrid"])),
+    mixedCredentials: await ask(allow(["usb"], ["internal"])),
+    keyAndUnlabelledCredential: await ask(allow(["usb"], undefined)),
+    mixedHints: await ask({ hints: ["security-key", "hybrid"] }),
+    deviceHintFirst: await ask({ hints: ["client-device", "security-key"] }),
+    securityKeys: await ask(allow(["usb"], ["nfc", "ble"])),
+    securityKeyHint: await ask({ hints: ["security-key"] }),
+    autofill: await ask({}, { mediation: "conditional" }),
+    cancelledFirst: await ask({}, { cancelledFirst: true }),
+  };
+})()`;
 
 const LOCATION_PAGE = `<!doctype html><meta charset="utf-8"><title>location</title><button id="locate">Use my location</button>
 <script>
@@ -637,6 +668,77 @@ async function main(): Promise<void> {
       await runCauseEffect(host.close(tab.id));
     }
 
+    if (process.platform !== "win32") {
+      const url = `http://localhost:${fixturePort}/passkey-wait`;
+      const tab = await runCauseEffect(host.open(url, THREAD_ID, "fixture-agent"));
+      const waiting = webContents.getAllWebContents().find((item) => item.getURL() === url);
+      assert(waiting, "Missing the passkey wait page.");
+      const waitSchema = z.object({ answer: z.string(), waitedMs: z.number() });
+      const waits = await page(
+        waiting,
+        `(async () => {
+          const frame = document.body.appendChild(document.createElement("iframe")).contentWindow;
+          const wait = async (request) => {
+            const started = performance.now();
+            const answer = await request.then((credential) => credential.type, (error) => error.name);
+            return { answer, waitedMs: performance.now() - started };
+          };
+          const key = { type: "public-key", id: new Uint8Array(16).fill(1), transports: ["usb"] };
+          const [signIn, creation] = await Promise.all([
+            wait(navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32), allowCredentials: [key] } })),
+            wait(frame.navigator.credentials.create({ publicKey: {
+              challenge: new Uint8Array(32), rp: { id: "localhost", name: "fixture" },
+              user: { id: new Uint8Array(8), name: "fixture", displayName: "fixture" },
+              pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+            } })),
+          ]);
+          return { signIn, creation };
+        })()`,
+        z.object({ signIn: waitSchema, creation: waitSchema }),
+      );
+      for (const { answer, waitedMs } of Object.values(waits)) {
+        assert.equal(answer, "NotAllowedError");
+        assert(waitedMs > 29_000 && waitedMs < 45_000, `The passkey request ended after ${waitedMs} ms.`);
+      }
+      recordCases("unanswered-passkey-requests-end-after-30-seconds");
+
+      waiting.debugger.attach("1.3");
+      await waiting.debugger.sendCommand("WebAuthn.enable");
+      await waiting.debugger.sendCommand("WebAuthn.addVirtualAuthenticator", {
+        options: { protocol: "ctap2", transport: "usb", automaticPresenceSimulation: true },
+      });
+      const keyAnswers = await page(
+        waiting,
+        `(async () => {
+          const created = await navigator.credentials.create(Object.freeze({ publicKey: {
+            challenge: new Uint8Array(32), rp: { id: "localhost", name: "fixture" },
+            user: { id: new Uint8Array(8), name: "fixture", displayName: "fixture" },
+            pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          }, signal: new AbortController().signal }));
+          const key = { type: "public-key", id: created.rawId, transports: ["usb"] };
+          const ask = (options) => navigator.credentials
+            .get({ publicKey: { challenge: new Uint8Array(32), allowCredentials: [key] }, ...options })
+            .then((credential) => credential.type, (error) => error.name);
+          return {
+            created: created.type,
+            signedIn: await ask({}),
+            stoppedByPage: await ask({ signal: AbortSignal.abort(new DOMException("", "DataError")) }),
+            wrongSignal: await ask({ signal: null }),
+          };
+        })()`,
+        z.record(z.string(), z.string()),
+      );
+      assert.deepEqual(keyAnswers, {
+        created: "public-key",
+        signedIn: "public-key",
+        stoppedByPage: "DataError",
+        wrongSignal: "TypeError",
+      });
+      recordCases("security-key-answers-before-the-passkey-limit");
+      waiting.debugger.detach();
+      await runCauseEffect(host.close(tab.id));
+    }
+
     {
       await call("evaluate", {
         tabId,
@@ -668,6 +770,34 @@ async function main(): Promise<void> {
         "The evaluate error does not hold the page's message.",
       );
       recordCases("agent-evaluate-reports-page-errors");
+    }
+
+    {
+      const passkeyTab = await runCauseEffect(
+        host.open(`http://localhost:${fixturePort}/passkey`, THREAD_ID, "fixture-agent"),
+      );
+      const passkeyContents = webContents.getAllWebContents().find((item) => item.getURL() === passkeyTab.url);
+      assert(passkeyContents, "Missing passkey contents.");
+      const answers = await page(passkeyContents, PASSKEY_REQUESTS, z.record(z.string(), z.string()));
+      values.passkeys = answers;
+      const refused = process.platform === "win32" ? "AbortError" : "NotAllowedError";
+      assert.deepEqual(answers, {
+        noList: refused,
+        emptyList: refused,
+        thisDeviceOrPhone: refused,
+        missingTransports: refused,
+        emptyTransports: refused,
+        mixedTransports: refused,
+        mixedCredentials: refused,
+        keyAndUnlabelledCredential: refused,
+        mixedHints: refused,
+        deviceHintFirst: refused,
+        securityKeys: "AbortError",
+        securityKeyHint: "AbortError",
+        autofill: "AbortError",
+        cancelledFirst: "AbortError",
+      });
+      recordCases("passkey-requests-wait-only-for-a-security-key");
     }
 
     {

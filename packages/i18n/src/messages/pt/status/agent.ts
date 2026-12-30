@@ -6,6 +6,11 @@ export const messages = {
   "status.agent.followUpsFailedReason": "Uma verificação do GitHub falhou no último commit.",
   "status.agent.followUpsMeetingReason": "Com {people}",
   "status.agent.mcpToolApproval": "Usar o app {app}: {tool}",
+  "status.agent.choiceLimit": {
+    one: "Escolha apenas {count}.",
+    many: "Escolha até {count}.",
+    other: "Escolha até {count}.",
+  },
   "status.agent.mcpConsentAllowOnce": "Permitir uma vez",
   "status.agent.mcpConsentAllowOnceDetail": "Permitir esta solicitação de {name}.",
   "status.agent.mcpConsentAllowAlways": "Sempre permitir",
@@ -36,6 +41,7 @@ export const messages = {
     "Pulada: a última execução espera capacidade livre no computador que executa o OpenBot",
   "status.agent.routineSkippedRunWaitsProvider": "Pulada: a última execução espera o provedor iniciar",
   "status.agent.routineSkippedUsageLimit": "Pulada: o limite de uso foi atingido",
+  "status.agent.routineSkippedTooLate": "Pulada: o próximo horário chegou antes que esta execução pudesse começar",
   "status.agent.routineSkippedNotRunning": "Pulada: o OpenBot não estava em execução",
   "status.agent.routineSkippedFailures":
     "Pulada: as últimas execuções falharam, então o OpenBot executa esta rotina com menos frequência",
@@ -83,6 +89,8 @@ export const messages = {
   "status.agent.modelSwitchedForNoAnswer": "{previous} encerrou o turno sem resposta. O modelo mudou para {model}.",
   "status.agent.modelSwitchedForSpentBalance":
     "{previous} ficou sem créditos. Trocado para {model}. Para usá-lo de novo, adicione créditos e depois selecione-o.",
+  "status.agent.modelSwitchedForSpentKey":
+    "Sua chave de API do Gemini salva não tem mais créditos. Mudou para {model}. A chave é usada no lugar do seu plano do Google. Adicione créditos à chave ou remova a chave em Configurações para usar seu plano do Google. Depois selecione {previous} de novo.",
   "status.agent.modelSwitchedForDisabledAccount":
     "O Google desativou esta conta do Google para o Gemini. Trocado para {model}. Para pedir ao Google que reative a conta: {link}",
   "status.agent.modelSwitchedForNoLicense":
@@ -107,6 +115,8 @@ export const messages = {
   "status.agent.creditMediaChannel":
     "O resultado aparece no canal {channel}, e cada membro deste servidor que lê o canal pode vê-lo.",
   "status.agent.creditsHoldBalance": "Isso usa {credits} créditos, e o saldo é de {balance} créditos.",
+  "status.agent.creditsHoldPaidOnly":
+    "Isso usa {credits} créditos, e o saldo é de {balance} créditos. Os créditos grátis ({free}) não valem para {model}.",
   "status.agent.creditsHoldAgentsOff": "Os agentes deste servidor não podem usar créditos.",
   "status.agent.screenCapturePermissionNext":
     "Depois, o macOS pode pedir que você permita a Gravação de Tela para o OpenBot.",
@@ -197,6 +207,8 @@ export const messages = {
   "status.agent.meetStepOpen": "Abrindo a reunião.",
   "status.agent.meetStepName": "Inserindo o nome de convidado {guest}.",
   "status.agent.meetStepRequest": "Solicitando acesso ao Google Meet como {guest}.",
+  "status.agent.meetRefused":
+    "O Google Meet recusou o convidado sem informar o motivo. Selecione “Reconnect” para tentar novamente.",
   "status.agent.meetNotStarted": "A chamada do Google Meet não começou. Tente novamente em alguns minutos.",
   "status.agent.meetStoppedAt": "O Google Meet parou nesta etapa: {detail}",
   "status.agent.meetStoppedWaiting": "O Google Meet parou enquanto {guest} aguardava para participar.",
@@ -263,6 +275,7 @@ export const messages = {
   "status.agent.teammateAnswered": "{name} respondeu a esta pergunta.",
   "status.agent.uiBlockClosedByMessage": "Fechado por uma nova mensagem",
   "status.agent.emailClosedByMessage": "O e-mail não foi enviado. Fechado por uma nova mensagem.",
+  "status.agent.emailNotSent": "O OpenBot não enviou este e-mail. {reason}",
   "status.agent.vaultPasswordNotSaved": "Senha não salva no Vault: {name}",
   "status.agent.apiKeyScope.label": "Salvar para",
   "status.agent.apiKeyScope.vault": "Todos os agentes (Vault)",
@@ -277,6 +290,9 @@ export const messages = {
   "status.agent.health.submit": "Enviar",
   "status.agent.health.shared": "Dados de saúde compartilhados",
   "status.agent.health.saved": "Salvo no Saúde",
+  "status.agent.health.lateDenied": "Sem permissão no Saúde: {entries}",
+  "status.agent.health.lateFailed": "Não salvo no Saúde: {entries}",
+  "status.agent.health.lateTyped": "Digitei uma resposta no cartão. Peça-a neste chat.",
   "status.agent.nextStepContinues": "O agente parou antes da próxima etapa. Ele continua ({current} de {limit}).",
   "status.agent.planContinues": "O plano tem etapas abertas. O agente continua ({current} de {limit}).",
   "status.agent.planStopped": "O agente parou com etapas abertas no plano. Envie uma mensagem para continuar.",
@@ -322,6 +338,12 @@ export const messages = {
   "status.agent.gmailSend.cancel": "Não enviar",
   "status.agent.gmailSend.sendAlways": "Enviar e não perguntar de novo",
   "status.agent.gmailSend.automaticTitle": "Enviando este e-mail",
+  "status.agent.emailSend.signature": "Assinatura",
+  "status.agent.emailSend.noSignature": "Nenhuma. Esta caixa de correio não tem uma assinatura padrão.",
+  "status.agent.emailSend.signatureUnread": "Nenhuma. O OpenBot não conseguiu ler as assinaturas.",
+  "status.agent.emailSend.original": "Mensagem original",
+  "status.agent.emailSend.originalNewPeople": "Não incluída. Um destinatário não está no e-mail original.",
+  "status.agent.emailSend.originalTooLong": "Não incluída. Não há espaço suficiente.",
   "status.agent.questionLateSkipped": "Ignorei esta pergunta.",
   "status.agent.channelAssignedTo": "Atribuído a {name}.",
   "status.agent.channelContinuedWith": "{name} continua o trabalho existente.",

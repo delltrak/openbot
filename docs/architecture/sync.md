@@ -147,6 +147,14 @@ interface SyncHostLog<Viewer> {
    but makes progress stays open. The client connects again and subscribes with its versions, so
    it gets only the diff. A barrier sends the held changes before its answer.
 
+The WebRTC host peer has its own queue of events for each phone, desktop or browser
+(`src/main/team-webrtc-host-peer.ts`). A `sync-*` frame goes before the live text (`conversation-delta`,
+`agent-task-conversation-delta`) that waits at the end of that queue, and stays behind all other events and
+earlier sync frames. So the text of other agents does not delay a barrier or a chat page on a slow link. A client can
+get text after a page that already has it, and skips it by its revision. Do not join waiting text events: a page
+read between two joined parts would show the first part two times. The `events` channel holds at most 64 KiB in the
+WebRTC buffer, because frames in that buffer cannot change their order.
+
 The host collections read the row key directly from the encoded wire row (`id`, `agentId` for
 `conversation-reads.v1`, `snapshot` for a snapshot) and check it with `isSyncKey`. The message logs
 read `id`, and a channel row takes its order from `sequence`, which must be an integer. The host

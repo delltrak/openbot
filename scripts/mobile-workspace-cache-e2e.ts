@@ -205,6 +205,7 @@ interface SplitRead {
   agents: { id: string }[];
   drawer: { memberCount?: number; signalHome?: unknown } | null;
   channels: unknown[] | null;
+  remoteChatContent?: boolean | null;
   syncCollections?: ReadonlyMap<string, readonly SeedEntry[]>;
   readPages(
     onPage?: (
@@ -346,6 +347,7 @@ function workspaceValue(agentCount = AGENTS) {
     sidebar: null,
     conversations,
     capabilities: ["chat-channels"],
+    remoteChatContent: true,
     drawer: { memberCount: 3, signalHome: SIGNAL_HOME },
     channels: { channels, pages },
   };
@@ -728,6 +730,25 @@ await check("the drawer snapshot keeps the Signal server settings and drops a da
   assert.deepEqual(reread?.drawer, { memberCount: 3 });
   assert.equal(await currentCache.write(SERVER_ID, value), true);
   return read.drawer;
+});
+
+await check("the remote content setting stays over a restart, and an unknown one stays unknown", async () => {
+  const settingAfterRestart = async () =>
+    (await required(current.createWorkspaceCache(SCOPE)).read(SERVER_ID))?.remoteChatContent;
+  const withoutSetting = Object.fromEntries(Object.entries(value).filter(([key]) => key !== "remoteChatContent"));
+  for (const [name, remoteChatContent, expected] of [
+    ["on", true, true],
+    ["off", false, false],
+    ["unknown", null, null],
+    ["damaged", "yes", null],
+  ] as const) {
+    assert.equal(await currentCache.write(SERVER_ID, { ...value, remoteChatContent }), true);
+    assert.equal(await settingAfterRestart(), expected, name);
+  }
+  await currentCache.remove(SERVER_ID);
+  assert.equal(await releasedCache.write(SERVER_ID, withoutSetting), true);
+  assert.equal(await settingAfterRestart(), null, "released copy");
+  assert.equal(await currentCache.write(SERVER_ID, value), true);
 });
 
 await check("the code without TextDecoder reads the same page files", async () => {

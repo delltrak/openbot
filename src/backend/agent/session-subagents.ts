@@ -1,3 +1,4 @@
+import type { AgentProviderRef } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import type { AcpSubagentStart } from "../copilot-session-events";
 import { getString, isRecord } from "../protocol";
@@ -35,6 +36,7 @@ export class SessionSubagents {
   constructor(
     private readonly state: SubagentState,
     private readonly sessionId: string,
+    private readonly provider: AgentProviderRef = "copilot",
   ) {}
 
   runsInBackground(agentId: string): boolean {
@@ -98,6 +100,7 @@ export class SessionSubagents {
     const change = startSubagent(this.state, turn.id, {
       id: this.#id(start.agentId),
       title: start.title,
+      provider: this.provider,
       agentType: start.agentType,
       prompt: (promptKey === null ? null : this.#prompts.get(promptKey)) ?? null,
       status: "running",

@@ -547,6 +547,14 @@ export function RoutineEditor({
   const agentSecretSupported = useMobileWorkspaceSelector((current) =>
     current.canGiveWebhookSecretToAgent(agent.serverId),
   );
+  const queryScope = useQueryScope();
+  const eventStatusQuery = useQuery({
+    queryKey: ["event-status", ...queryScope, agent.serverId],
+    queryFn: () => workspace.getEventStatus(agent.serverId),
+    enabled: eventsSupported && Boolean(webhookRoutine),
+    staleTime: 60_000,
+  });
+  const notionWebhookSupported = eventStatusQuery.data?.notionVerify === true;
   const savedMissedPolicy = routine?.missedPolicy ?? "skip";
   const missedPolicy = edits.missedPolicy ?? savedMissedPolicy;
   const setMissedPolicy = (missedPolicy: RoutineMissedPolicy) => setEdits((current) => ({ ...current, missedPolicy }));
@@ -806,6 +814,7 @@ export function RoutineEditor({
         <RoutineWebhookTrigger
           header={triggerPicker}
           url={savedWebhook ? savedWebhook.trigger.url : undefined}
+          secretUnreadable={savedWebhook?.trigger.secretUnreadable === true && givenTo === null}
           secret={secret?.secret ?? null}
           urlToken={secret?.urlToken}
           eventType={eventType}
@@ -826,6 +835,21 @@ export function RoutineEditor({
                     setGivenTo(null);
                     setSecret(rotated);
                   })
+              : undefined
+          }
+          onVerifyNotionWebhook={
+            webhookRoutine && eventsSupported && notionWebhookSupported
+              ? async (action) => {
+                  const result = await workspace.verifyNotionEventRoutineWebhook(
+                    { id: webhookRoutine.id, owner: eventOwner, action },
+                    agent.serverId,
+                  );
+                  if (result.state === "ready") {
+                    setGivenTo(null);
+                    setSecret(null);
+                  }
+                  return result;
+                }
               : undefined
           }
           agentSecret={
@@ -857,7 +881,13 @@ export function RoutineEditor({
         </Typography.Paragraph>
       ) : null}
       {missedRuns && trigger === "schedule" ? (
-        <SettingsSection title={t("mobile.agent.record.missedPolicy")}>
+        <SettingsSection
+          title={t(
+            port || scheduleDraft.kind === "once"
+              ? "mobile.agent.record.missedPolicy"
+              : "mobile.agent.record.missedPolicyBusy",
+          )}
+        >
           {(["skip", "run-once"] as const).map((choice) => (
             <SettingsRow
               key={choice}

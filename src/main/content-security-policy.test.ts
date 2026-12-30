@@ -19,9 +19,12 @@ describe("buildContentSecurityPolicy", () => {
     expect(policy).not.toContain("wss://*.openbot.run");
   });
 
-  it.each([true, false])("allows loopback viewer frames when packaged=%s", (packaged) => {
+  it.each([true, false])("allows only local app frames when packaged=%s", (packaged) => {
     const directives = buildContentSecurityPolicy(packaged).split("; ");
-    expect(directives.find((directive) => directive.startsWith("frame-src "))).toBe(FRAME_SRC);
+    const frameSrc = directives.find((directive) => directive.startsWith("frame-src "));
+    expect(frameSrc).toBe(packaged ? FRAME_SRC : `${FRAME_SRC} http://*.openbot.localhost:*`);
+    expect(frameSrc).not.toContain("openbot.run");
+    expect(frameSrc).not.toContain("openbot.site");
     expect(directives.find((directive) => directive.startsWith("script-src "))).toBe("script-src 'self'");
   });
 

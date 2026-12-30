@@ -97,6 +97,8 @@ export const messages = {
     "이전 파일은 64 GB 이하, 파일 500,000개 이하여야 해요. 워크스페이스 파일을 끄거나 에이전트를 더 적게 내보내 주세요.",
   "error.import.transferHostUpdate":
     "이 서버는 2 GB 이하, 파일 50,000개 이하의 이전 파일만 받아요. 더 큰 파일을 보내려면 서버를 업데이트해 주세요.",
+  "error.import.transferCopyHistoryUnavailable":
+    "이 서버 중 하나는 채팅 기록을 복사할 수 없어요. 해당 서버의 OpenBot을 업데이트하거나 ‘채팅 기록’을 끄세요.",
   "error.import.transferMessagesHostUpdate":
     "이 서버의 OpenBot은 이전 버전이라 채팅과 채널 메시지를 가져올 수 없어요. 메시지를 유지하려면 이 파일을 가져오기 전에 서버를 업데이트해 주세요.",
   "error.import.transferAgentInvalid": "파일의 에이전트 {number}이(가) 올바르지 않아서 건너뛰었어요.",

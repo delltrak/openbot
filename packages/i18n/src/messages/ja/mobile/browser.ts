@@ -64,6 +64,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "ページからコピーできませんでした。",
   "mobile.browser.notice.copyTooLarge": "選択範囲が長すぎてコピーできません。",
   "mobile.browser.notice.clipboardEmpty": "クリップボードが空です。",
+  "mobile.browser.appLink.title": "アプリは開かれませんでした",
+  "mobile.browser.appLink.description":
+    "このページはアプリを開こうとしましたが、OpenBot のブラウザではアプリを開けません。ページにブラウザで続ける方法があれば、それを使ってください。ない場合は、そのアプリがあるデバイスで最初からやり直してください。",
   "mobile.browser.notice.pasteFailed": "クリップボードを読み取れませんでした。",
   "mobile.browser.notice.handBackFailed": "ブラウザーを戻せませんでした。もう一度お試しください。",
   "mobile.browser.notice.navigateFailed": "ページが応答しませんでした。もう一度お試しください。",

@@ -67,7 +67,6 @@ export const messages = {
     "OpenBot {version} はサポートが終了しました。続けるには {minimum} 以降にアップデートしてください。",
   "mobile.app.update.notesFailed": "リリースノートを読み込めませんでした。",
   "mobile.app.update.notesEmpty": "このバージョンのリリースノートはまだありません。",
-  "mobile.app.update.fullChangelog": "すべての変更履歴",
   "mobile.app.update.quickTitle": "クイックアップデートの準備ができました",
   "mobile.app.update.restart": "再起動",
   "mobile.app.update.showAll": { other: "{count} 件をすべて表示" },
@@ -92,4 +91,5 @@ export const messages = {
   "mobile.app.rate.feedbackThanks": "ありがとうございます。すべてのメッセージを読んでいます。",
   "mobile.app.rate.openFailed": "ページを開けませんでした。",
   "mobile.app.notification.unreadable": "新しい通知があります。OpenBot を開いて確認してください。",
+  "mobile.app.screenError.title": "この画面を開けませんでした",
 } as const satisfies PartialTranslation<typeof source>;

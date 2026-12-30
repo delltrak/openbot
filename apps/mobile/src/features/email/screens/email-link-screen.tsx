@@ -47,17 +47,18 @@ function EmailLinkContent({ request }: { request?: string }) {
 
 function LinkedEmail({ link, url }: { link: EmailLink; url: string }) {
   const { t } = useText();
-  const { servers, serverDirectoryState, selectServer, knownServerChecks } = useMobileWorkspace();
+  const { servers, activeServer, serverDirectoryState, selectServer, knownServerChecks } = useMobileWorkspace();
   const access = useEmailAccess(link.serverId);
   const [failed, setFailed] = useState(false);
   const server = servers.find((item) => item.id === link.serverId);
   const known = server !== undefined;
+  const alreadyOpen = activeServer.id === link.serverId && activeServer.state === "online";
   const selected = useRef(false);
   useEffect(() => {
     if (!known || selected.current) return;
     selected.current = true;
-    selectServer(link.serverId);
-  }, [known, link.serverId, selectServer]);
+    if (!alreadyOpen) selectServer(link.serverId);
+  }, [known, alreadyOpen, link.serverId, selectServer]);
   const unreachable = server
     ? server.state === "offline" || server.state === "error"
     : serverDirectoryState !== "loading";

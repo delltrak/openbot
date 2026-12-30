@@ -67,6 +67,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "Non è stato possibile copiare dalla pagina.",
   "mobile.browser.notice.copyTooLarge": "La selezione supera la lunghezza copiabile.",
   "mobile.browser.notice.clipboardEmpty": "Gli appunti sono vuoti.",
+  "mobile.browser.appLink.title": "App non aperta",
+  "mobile.browser.appLink.description":
+    "Questa pagina ha provato ad aprire un’app, ma il browser di OpenBot non può aprire app. Se la pagina permette di continuare nel browser, usa quell’opzione. Altrimenti, ricomincia su un dispositivo che ha l’app.",
   "mobile.browser.notice.pasteFailed": "Non è stato possibile leggere i tuoi appunti.",
   "mobile.browser.notice.handBackFailed": "Non è stato possibile restituire il browser. Riprova.",
   "mobile.browser.notice.navigateFailed": "La pagina non risponde. Riprova.",

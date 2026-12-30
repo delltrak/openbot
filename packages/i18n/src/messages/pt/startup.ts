@@ -13,24 +13,19 @@ export const messages = {
   "startup.archiveChangedDownload": "Baixar OpenBot",
   "startup.filesDamagedBody":
     "Alguns arquivos do OpenBot estão danificados ou faltando.\n\nPara reparar, instale o OpenBot novamente. Seus dados locais são mantidos.",
-  "startup.newerDataUpdatingTitle": "Atualizando o OpenBot",
-  "startup.newerDataUpdatingBody":
-    "Uma versão mais recente do OpenBot salvou seus dados. O OpenBot instala a versão mais recente e depois abre de novo.\n\nSeus dados locais não foram redefinidos nem substituídos.",
   "startup.newerDataTitle": "Instale o OpenBot mais recente",
   "startup.newerDataBody":
     "Uma versão mais recente do OpenBot salvou seus dados, e esta versão ({version}) não consegue abri-los. Instale a versão mais recente para abrir seus dados.\n\nSeus dados locais não foram redefinidos nem substituídos.",
   "startup.newerDataDownload": "Baixar OpenBot",
   "startup.newerDataGuide": "Abrir guia",
   "startup.newerDataQuit": "Sair",
-  "startup.newerDataLoopTitle": "A versão mais recente do OpenBot não abriu",
-  "startup.newerDataLoopBody":
-    "Uma versão mais recente do OpenBot salvou seus dados, e esta versão ({version}) não consegue abri-los. O OpenBot {loopVersion} parou antes de abrir várias vezes seguidas, então ele não será instalado de novo.\n\nInstale uma versão mais recente que a {loopVersion} quando houver uma disponível. Para obter ajuda, abra o guia.\n\nSeus dados locais não foram redefinidos nem substituídos.",
-  "startup.newerDataReleases": "Ver versões",
+  "startup.missingDataTitle": "O OpenBot não encontra seus agentes e chats",
+  "startup.missingDataBody":
+    "Este computador tem pastas de agentes de um uso anterior do OpenBot, mas o arquivo de dados do OpenBot está ausente. Se você continuar, o OpenBot será iniciado sem agentes e sem chats. As pastas dos agentes permanecem.\n\nSe você tiver um backup, saia do OpenBot e restaure primeiro a pasta de dados do OpenBot.",
+  "startup.missingDataStart": "Iniciar vazio",
   "startup.windowBlockedTitle": "O OpenBot não conseguiu abrir a janela",
   "startup.windowBlockedBody":
     "Um software de segurança neste computador provavelmente parou a janela do OpenBot. Instale a versão mais recente do OpenBot e abra-o de novo. Se o OpenBot ainda não abrir, adicione o OpenBot.exe como aplicativo confiável no seu software de segurança. O Controle Inteligente de Aplicativos da Segurança do Windows não tem uma configuração para isso.\n\nSeus dados locais não foram redefinidos nem substituídos.",
-  "startup.windowBlockedUpdatingBody":
-    "Um software de segurança neste computador provavelmente parou a janela do OpenBot. O OpenBot instala a versão mais recente e depois abre de novo.\n\nSeus dados locais não foram redefinidos nem substituídos.",
   "startup.recoveryWindowTitle": "Recuperação do OpenBot",
   "startup.recoveryTitle": "O OpenBot não abriu",
   "startup.recoveryBody": {
@@ -52,7 +47,10 @@ export const messages = {
   "startup.recoveryQuit": "Sair",
   "startup.recoveryDiagnosticsSaved": "O arquivo de diagnóstico foi salvo.",
   "startup.recoveryActionFailed": "O OpenBot não conseguiu fazer esta ação.",
-  "startup.databaseCheckTitle": "Verificando o banco de dados",
-  "startup.databaseCheckBody":
-    "O OpenBot verifica seus dados antes de abrir. Com um banco de dados grande, isso pode levar alguns minutos.",
+  "startup.databaseTitle": "Preparando seus dados",
+  "startup.databaseBody": "O OpenBot abre sozinho quando terminar.",
+  "startup.databaseReading": "Lendo seus dados",
+  "startup.databaseReadAmount": "{read} de {total}",
+  "startup.databaseUpdating": "Atualizando seus dados para esta versão",
+  "startup.databaseChecking": "Verificando se há danos nos seus dados",
 } as const satisfies PartialTranslation<typeof source>;

@@ -76,6 +76,8 @@ interface Report {
   changeAfterIdleStop?: ModelChange;
   changeAfterExit?: ModelChange;
   otherModelAnswered?: { pausedRoutineActive: boolean | undefined };
+  exitWake?: { sends: Sent[]; readyBeforeAnswer: boolean; statuses: string[] };
+  failedExitWake?: { send: Sent; status: string | null; error: string | null };
   failedWake?: { send: Sent; status: string | null; error: string | null };
   afterFailure?: { send: Sent; stored: boolean };
   error?: string;
@@ -137,7 +139,7 @@ const server = createServer((request, response) => {
     token: "token",
     sessionId: "session",
     sessionExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-    fromChrome: false,
+    fromChrome: null,
     sentMessage: () => {},
     agentLevel: () => "manage",
     json: reply,
@@ -342,6 +344,46 @@ try {
   if (afterExit.savedBeforeStart) report.failures.push("A model change did not wait for an OpenCode that had exited.");
   if (afterExit.error || afterExit.provider !== "opencode")
     report.failures.push("A message during the start of OpenCode lost the model change.");
+
+  const exitTexts = ["After exit one.", "After exit two.", "After exit three."];
+  const readyCount = async () => (await fakeLines()).filter((line) => line.event === "ready").length;
+  await post(agent.id, "Before exit.", "client-before-exit");
+  await waitForProvider("the message before the exit to end", () => idle(agent.id));
+  setFlag("go", false);
+  setFlag("hold", true);
+  await endOpenCode();
+  const readyBeforeExitSends = await readyCount();
+  const exitSends: Sent[] = [];
+  for (const text of exitTexts) exitSends.push(await post(agent.id, text, text.replaceAll(/\W/gu, "-")));
+  const readyBeforeExitAnswer = (await readyCount()) > readyBeforeExitSends;
+  setFlag("go", true);
+  await waitForProvider("the messages after the exit to end", () => idle(agent.id));
+  report.exitWake = {
+    sends: exitSends,
+    readyBeforeAnswer: readyBeforeExitAnswer,
+    statuses: exitTexts.flatMap((text) => deliveries(agent.id, text).map((item) => item.status)),
+  };
+  if (!exitSends.every((sent) => sent.status === 202) || readyBeforeExitAnswer)
+    report.failures.push("A send after OpenCode exited did not return before OpenCode was ready.");
+  if (report.exitWake.statuses.join() !== "completed,completed,completed")
+    report.failures.push("A message sent after OpenCode exited did not complete once.");
+
+  setFlag("go", false);
+  setFlag("fail", true);
+  await endOpenCode();
+  const failedExitSend = await post(agent.id, "Failed exit.", "client-failed-exit");
+  setFlag("go", true);
+  const failedExit = await waitForProvider("the failed start after the exit to fail the message", async () =>
+    deliveries(agent.id, "Failed exit.").find((item) => item.status === "failed"),
+  );
+  report.failedExitWake = { send: failedExitSend, status: failedExit.status, error: failedExit.error ?? null };
+  if (failedExitSend.status !== 202 || !failedExit.error)
+    report.failures.push("A failed start after the exit left the message with no error.");
+  setFlag("fail", false);
+  await waitForProvider("OpenCode to come back", async () => {
+    await post(agent.id, "Back again.", "client-back");
+    return idle(agent.id) && deliveries(agent.id, "Back again.").some((item) => item.status === "completed");
+  });
 
   await idleStop();
   setFlag("hold", false);

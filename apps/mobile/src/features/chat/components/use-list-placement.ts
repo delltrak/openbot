@@ -12,6 +12,7 @@ interface PlacementInput {
   focusIndex: number;
   readerMoved: boolean;
   showsArrivals: boolean;
+  detached: boolean;
 }
 
 interface Placement {
@@ -28,7 +29,9 @@ interface Drawn extends PlacementInput {
 }
 
 function arrivalOf(drawn: Drawn, next: PlacementInput) {
-  return next.showsArrivals && drawn.rows !== next.rows ? firstAddedRow(drawn.rows, next.rows) : null;
+  return next.showsArrivals && !drawn.detached && drawn.rows !== next.rows
+    ? firstAddedRow(drawn.rows, next.rows)
+    : null;
 }
 
 function arrivalShowsFocus(drawn: Drawn, next: PlacementInput): boolean {

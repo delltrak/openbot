@@ -1632,6 +1632,64 @@ try {
     },
   );
 
+  await step(
+    "A sync change passes the live text that waits on a slow link, and the event numbers have no gap",
+    async () => {
+      const gate = Promise.withResolvers<void>();
+      const resetsBefore = resets();
+      const threadId = agentStore.ensureThreadIdNow(agentId);
+      const revision = database.readConversationRevision(agentId, threadId);
+      const room = randomUUID();
+      const waiting = 200;
+      loopback.hostEvents.length = 0;
+      loopback.recordHostEvents = true;
+      loopback.eventGate = gate.promise;
+      try {
+        for (let index = 0; index < waiting; index += 1)
+          hostService.emit("event", {
+            type: "conversation-delta",
+            agentId,
+            threadId,
+            turnId: "slow-link-turn",
+            messageId: "slow-link-reply",
+            delta: `word${index} `,
+            createdAt: new Date(baseTime).toISOString(),
+            revision: revision + index + 1,
+          });
+        await createChannel("Room on a slow link", room);
+        await waitForQueuedEvents();
+      } finally {
+        loopback.eventGate = null;
+        gate.resolve();
+      }
+      await until(client, () => (client.sync.channels.values(serverId)?.some(({ id }) => id === room) ? true : null));
+      await until(client, () =>
+        loopback.hostEvents.filter(({ type }) => type === "event").length > waiting ? true : null,
+      );
+      loopback.recordHostEvents = false;
+      const events = loopback.hostEvents.flatMap((frame) =>
+        frame.type === "event" ? [{ sequence: frame.sequence, text: JSON.stringify(frame.payload) }] : [],
+      );
+      const syncAt = events.findIndex(({ text }) => text.includes(room) && text.includes('"sync-changes"'));
+      const deltas = events.flatMap(({ text }, place) =>
+        text.includes('"conversation-delta"') ? [{ place, text }] : [],
+      );
+      const passed = deltas.filter(({ place }) => place > syncAt).length;
+      assert.ok(syncAt >= 0, "The channel change did not reach the client.");
+      assert.ok(passed > waiting / 2, `Only ${passed} of ${waiting} waiting text events came after the sync change.`);
+      assert.ok(
+        deltas.every(({ text }, index) => text.includes(`"word${index} "`)),
+        "The live text changed its order.",
+      );
+      assert.ok(
+        events.every(({ sequence }, index) => index === 0 || sequence === (events[index - 1]?.sequence ?? 0) + 1),
+        "The event numbers have a gap.",
+      );
+      assert.equal(resets(), resetsBefore, "The new order caused an event reset.");
+      return { waiting, passed, events: events.length };
+    },
+  );
+
   await step("A queue overflow during event reset triggers another sync", async () => {
     const receipt = Promise.withResolvers<void>();
     const before = resets();

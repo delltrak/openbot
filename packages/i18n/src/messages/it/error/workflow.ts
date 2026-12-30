@@ -24,6 +24,8 @@ export const messages = {
   "error.workflow.agentStepEnded": "Il messaggio all’agente è stato rimosso prima della sua risposta.",
   "error.workflow.agentStepStopped":
     "L’agente si è fermato prima di rispondere a questo passaggio. Esegui di nuovo il passaggio.",
+  "error.workflow.questionClosed":
+    "La domanda di questo passaggio si è chiusa prima di ricevere una risposta. Esegui di nuovo il passaggio.",
   "error.workflow.conditionUnclear": "Il modello non ha risposto sì o no.",
   "error.workflow.answerInvalid":
     "La risposta non conteneva i campi richiesti da questo passaggio: {fields}. Esegui di nuovo il passaggio.",
@@ -115,6 +117,10 @@ export const messages = {
     "Il server di posta ha rifiutato l’email. Controlla gli indirizzi e la dimensione dell’email.",
   "error.workflow.emailUncertain":
     "L’email si è fermata durante l’invio. Potrebbe essere stata inviata. Controlla la cartella Inviate prima di riprovare.",
+  "error.workflow.emailSecretDraft":
+    "OpenBot non ha inviato l’email perché contiene una password o una chiave salvata. L’email è nelle Bozze, con [redacted] in quel punto. Controlla la bozza e inviala da lì.",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot non ha inviato l’email perché contiene una password o una chiave salvata. Non è riuscito neanche a salvare una bozza. Togli la password o la chiave dal workflow e riprova.",
   "error.workflow.emailDisabled":
     "L’email è disattivata su questo server. Un proprietario o un amministratore può attivarla nelle impostazioni del server.",
   "error.workflow.outputConnectionOff":

@@ -80,6 +80,9 @@ export interface AgentThreadInput {
 }
 
 const SELECT_THREAD = "SELECT *, COALESCE(legacy_task_id, thread_id) AS task_id FROM projection_agent_threads";
+const UNFINISHED_WITH_MESSAGE_SINCE = `(outcome IN ('failed', 'interrupted') AND EXISTS (
+             SELECT 1 FROM projection_thread_messages AS message
+             WHERE message.thread_id = projection_agent_threads.thread_id AND message.created_at >= ?))`;
 
 export function newAgentThreadId(): string {
   return `openbot-thread-${randomUUID()}`;
@@ -205,10 +208,10 @@ export class AgentThreadStore {
     return databaseRows(
       cachedStatement(
         this.#database.connection,
-        `${SELECT_THREAD} WHERE agent_id = ? AND (? IS NULL OR updated_at >= ?)
+        `${SELECT_THREAD} WHERE agent_id = ? AND (? IS NULL OR updated_at >= ? OR ${UNFINISHED_WITH_MESSAGE_SINCE})
            AND (? IS NULL OR updated_at < ? OR (updated_at = ? AND thread_id > ?))
            ORDER BY updated_at DESC, thread_id LIMIT ?`,
-      ).all(agentId, after, after, lastUpdatedAt, lastUpdatedAt, lastUpdatedAt, last?.threadId ?? null, limit),
+      ).all(agentId, after, after, after, lastUpdatedAt, lastUpdatedAt, lastUpdatedAt, last?.threadId ?? null, limit),
     ).map(decodeThread);
   }
 
@@ -524,10 +527,31 @@ export class AgentThreadStore {
   }
 
   setOutcome(taskId: string, outcome: AgentTaskOutcome): void {
+    if (outcome !== "completed") {
+      cachedStatement(
+        this.#database.connection,
+        `UPDATE projection_agent_threads SET outcome = ? WHERE ${BY_TASK_ID}`,
+      ).run(outcome, taskId, taskId);
+      return;
+    }
     cachedStatement(
       this.#database.connection,
       `UPDATE projection_agent_threads SET outcome = ?, updated_at = ? WHERE ${BY_TASK_ID}`,
     ).run(outcome, new Date().toISOString(), taskId, taskId);
+  }
+
+  setRecoveredOutcome(threadId: string, turnId: string, outcome: AgentTaskOutcome, startedAt: string | null): boolean {
+    const result = this.#database.connection
+      .prepare(
+        `UPDATE projection_agent_threads SET outcome = ? WHERE thread_id = ?
+         AND (? = (SELECT turn_id FROM projection_turns WHERE thread_id = ?
+                   ORDER BY started_at DESC, rowid DESC LIMIT 1)
+              OR (? IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM projection_turns WHERE thread_id = ? AND (turn_id = ? OR started_at >= ?)
+              )))`,
+      )
+      .run(outcome, threadId, turnId, threadId, startedAt, threadId, turnId, startedAt);
+    return result.changes > 0;
   }
 
   setError(taskId: string, error: string | null): void {

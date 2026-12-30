@@ -105,6 +105,19 @@ The body must be UTF-8 and at most 512 KiB. A server on a version before this li
 64 KiB. When the JSON of `data` is longer than 60,000 characters, the agent gets the start of the data
 and the path of a file on the server that has all of it. Filters still read all of the data.
 
+### Workflow webhook triggers
+
+A workflow webhook trigger uses the same URL, headers and signature. When the trigger has fields,
+`type` is optional (without it, the event type is `webhook`), and the body can give the fields in
+`data`, or at the top level when the body has no `data` key, the same as a run started from the app:
+
+```json
+{ "name": "Ada", "question": "When?" }
+```
+
+Each required field must have a value of its type, or the response is `400`. A field named `data`
+must be inside `data`.
+
 ### Event type and filters
 
 In the routine editor, select **Filter events** to add an event type or a filter. With no event type
@@ -272,6 +285,32 @@ when the sender can sign.
 
 A host that has an older OpenBot version cannot check the URL token, and the relay
 answers `401`.
+
+## Notion webhooks
+
+The URL also accepts webhooks from Notion, signed with `X-Notion-Signature` (HMAC-SHA256 of the raw
+JSON body using Notion's `verification_token`).
+
+1. Copy the routine URL.
+2. In the routine editor or on the chat card, open the menu next to **New secret** and select
+   **Verify Notion webhook**. OpenBot opens a 5-minute verification window for that routine.
+3. In Notion, open your integration's **Webhooks** tab, create a subscription with the routine URL,
+   and select events such as `comment.created` or `page.properties_updated`.
+4. Notion sends a `verification_token` to OpenBot. OpenBot saves it as the routine's signing secret
+   and shows it once in the dialog. Copy the token and paste it into **Verify subscription** in
+   Notion.
+
+OpenBot reads Notion events as follows:
+
+| Event field | Value |
+| --- | --- |
+| `type` | The `type` field of the body, such as `comment.created` or `page.properties_updated`. |
+| `occurredAt` | The `timestamp` field of the body when it is a date string, otherwise the receipt time. |
+| `data` | The complete body. |
+
+The delivery ID is Notion's `id` field, so Notion retries do not start a second run. For comment
+triggers (`comment.created`), add the filter `/authors/0/type` with value `person` so the agent's
+own replies do not trigger a loop.
 
 ## History
 

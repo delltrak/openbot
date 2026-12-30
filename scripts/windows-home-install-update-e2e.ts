@@ -1,6 +1,6 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -67,6 +67,8 @@ interface CaseResult {
   temporaryFolder?: string;
   message?: string;
   earlierCopyOpened?: boolean;
+  fileLostDuringUpdate?: boolean;
+  lostFileInstalled?: boolean;
 }
 
 const cases: {
@@ -74,6 +76,7 @@ const cases: {
   silentUpdateWithFullTemporaryDrive?: CaseResult;
   silentUpdateWithRunningHelper?: CaseResult;
   temporaryFolderOnOtherDrive?: CaseResult;
+  updateWithLostFile?: CaseResult;
   normalUpdate?: CaseResult;
   earlierUninstallerStops?: CaseResult;
   earlierUninstallerDeletesWorkspaces?: CaseResult;
@@ -345,6 +348,39 @@ async function normalUpdate(visible = false): Promise<void> {
   check(result.missingWorkspaceFiles.length === 0, `The ${kind} update changed the workspaces.`);
 }
 
+async function updateWithLostFile(): Promise<void> {
+  await removeEverything();
+  check((await runInstaller(earlierInstaller, "/S")) === 0, "The earlier installer failed.");
+  const file = join(defaultFolder, "LICENSE.electron.txt");
+  check(existsSync(file), "The earlier installer did not install the file that the update loses.");
+  let earlierRemoved = false;
+  let lost = false;
+  const watcher = setInterval(() => {
+    if (!existsSync(file)) earlierRemoved = true;
+    else if (earlierRemoved && !lost) lost = removeCopiedFile(file);
+  }, 20);
+  let exitCode: number;
+  try {
+    exitCode = await runInstaller(newInstaller, "--updated /S");
+  } finally {
+    clearInterval(watcher);
+  }
+  const result = { exitCode, fileLostDuringUpdate: lost, lostFileInstalled: existsSync(file) };
+  cases.updateWithLostFile = result;
+  check(lost, "The test did not remove the file during the update.");
+  check(exitCode === 0, `The update with a lost file exited with ${exitCode}.`);
+  check(result.lostFileInstalled, "The update did not install the lost file again.");
+}
+
+function removeCopiedFile(file: string): boolean {
+  try {
+    rmSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function fullTemporaryDrive(silent = false): Promise<void> {
   await removeEverything();
   check((await runInstaller(earlierInstaller, "/S")) === 0, "The earlier installer failed.");
@@ -570,6 +606,7 @@ async function updateRepairsAFolderWithoutBackslash(visible = false): Promise<vo
 let failure: unknown = null;
 try {
   for (const step of [
+    updateWithLostFile,
     () => fullTemporaryDrive(true),
     () => fullTemporaryDrive(),
     silentUpdateWithRunningHelper,

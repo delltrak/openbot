@@ -15,9 +15,6 @@ export const messages = {
   "mobile.settings.dictation.language": "Dikte için dil",
   "mobile.settings.about.development": "Yapım",
   "mobile.settings.about.openFailed": "Bağlantı açılamadı. Yeniden deneyin.",
-  "mobile.settings.about.resources": "Bağlantılar",
-  "mobile.settings.about.website": "İnternet sitesi",
-  "mobile.settings.about.privacy": "Gizlilik bildirimi",
   "mobile.settings.home.profile": "Profilim",
   "mobile.settings.home.about": "OpenBot hakkında",
   "mobile.settings.home.support": "Destek",
@@ -44,6 +41,8 @@ export const messages = {
   "mobile.settings.credits.viewAll": "Tüm bakiyeleri göster",
   "mobile.settings.credits.onServers": { one: "{amount} sunucuda kredi var", other: "{amount} sunucuda kredi var" },
   "mobile.settings.credits.yours": "Kişisel hesap",
+  "mobile.settings.credits.activity.license": "Lisans kredileri",
+  "mobile.settings.credits.activity.licenseExpired": "Lisans kredileri sona erdi",
   "mobile.settings.credits.move.serverHas": {
     one: "{name} sunucusunda {amount} kredi var",
     other: "{name} sunucusunda {amount} kredi var",
@@ -52,8 +51,6 @@ export const messages = {
   "mobile.settings.credits.move.to": "Hedef",
   "mobile.settings.credits.move.swap": "Yönü değiştir",
   "mobile.settings.support.help": "Yardım alın",
-  "mobile.settings.support.discord": "Discord'da destek talebi aç",
-  "mobile.settings.support.discordHint": "Yardım almanın en hızlı yolu",
   "mobile.settings.support.message": "Bize X üzerinden yazın",
   "mobile.settings.support.issues": "GitHub'da sorun bildirin",
   "mobile.settings.support.helpFooter":
@@ -90,6 +87,8 @@ export const messages = {
   "mobile.settings.dictation.footer":
     "Otomatik, önce yazdığınız klavyenin dilini, sonra telefon ayarlarınızdaki desteklenen ilk dili kullanır.",
   "mobile.settings.dictation.serviceFooter": "Otomatik'te dili konuşma hizmeti kendisi bulur.",
+  "mobile.settings.dictation.modelFooter":
+    "Otomatik seçeneğinde dili model algılar. Bir dil seçerseniz diğer dillerdeki konuşmalar da o dilde yazılabilir.",
   "mobile.settings.dictation.automatic": "Kendiliğinden",
   "mobile.settings.dictation.otherEngineInUse":
     "Konuşma tanıma için {model} kullanılıyor. Bu model dikte için dili kullanmaz. Bu dilde dikte etmek için telefonun tanıyıcısını kullan.",
@@ -370,7 +369,6 @@ export const messages = {
   "mobile.settings.profile.addPhoto": "Profil resmi seç",
   "mobile.settings.profile.name": "İsim",
   "mobile.settings.profile.namePlaceholder": "Adınızı yazın",
-  "mobile.settings.profile.email": "E-posta adresi",
   "mobile.settings.profile.accountSessions": "Hesabın oturumları",
   "mobile.settings.profile.signOutTitle": "Çıkış yapılsın mı?",
   "mobile.settings.profile.signOutBody": "Yeniden bağlanmak için masaüstündeki OpenBot'tan yeni bir kod tarayın.",
@@ -507,6 +505,8 @@ export const messages = {
   "mobile.settings.voice.models.noSuggested": "Buradaki hiçbir model tüm dillerinizi iyi bilmiyor.",
   "mobile.settings.voice.models.gradeHelp":
     "Notlar, bir modelin dillerinizin her birini ne kadar iyi bildiğine dair OpenBot tahminidir; A (en iyi) ile C arasındadır. 3 veya daha fazla dilde satır en düşük notu gösterir. Tire, modelin o dili desteklemediği anlamına gelir.",
+  "mobile.settings.voice.models.gptLiveOn":
+    "GPT Live Voice açık. Sunucu desteklediğinde, bir ajanla yapılan sesli konuşmalar bu yanıt sesini değil GPT Live Voice'u kullanır. Orada yanıt sesini kullanmak için Ayarlar > Ses bölümünden GPT Live Voice'u kapatın.",
   "mobile.settings.voice.models.gradeUnknown": "sunucuya bağlı",
   "mobile.settings.voice.models.notSupported": "desteklenmiyor",
   "mobile.settings.voice.models.allLanguages": "Tümü",
@@ -549,10 +549,13 @@ export const messages = {
   "mobile.settings.voice.models.description.parakeetUltra": "Aynı 25 Avrupa dilinde Parakeet v3'ten daha az hata.",
   "mobile.settings.voice.models.description.zipformerThai": "Yalnızca Tayca. Küçük ve hızlı.",
   "mobile.settings.voice.models.description.lomasubOpen": "Yalnızca Tayca. Zipformer Thai'den daha az hata.",
+  "mobile.settings.voice.models.description.tinyAsr":
+    "65 dil, dil başına küçük indirme. Konuşulan dili bulur veya bir dil seçebilirsiniz.",
   "mobile.settings.voice.models.description.senseVoice": "Çince, Kantonca, Japonca, Korece ve İngilizce. Hızlı.",
   "mobile.settings.voice.recognition.parakeetUltra": "Parakeet Ultra",
   "mobile.settings.voice.recognition.zipformerThai": "Zipformer Thai",
   "mobile.settings.voice.recognition.lomasubOpen": "Lomasub-open",
+  "mobile.settings.voice.recognition.tinyAsr": "TinyASR",
   "mobile.settings.voice.recognition.senseVoice": "SenseVoice Small",
   "mobile.settings.voice.models.description.scribe": "90'dan fazla dil. Konuşmanızı ElevenLabs'e gönderir.",
   "mobile.settings.voice.models.description.serverListen": "Kendi ses sunucunuzda çalışır, örneğin Whisper.",
@@ -582,6 +585,12 @@ export const messages = {
   "mobile.settings.voice.gptLive.status.offline": "Çevrimdışı",
   "mobile.settings.voice.gptLive.status.update": "Bilgisayarında daha yeni bir OpenBot gerekiyor",
   "mobile.settings.voice.gptLive.status.signIn": "ChatGPT ile Codex'te oturum açın",
+  "mobile.settings.voice.geminiLive.title": "Gemini Live Voice",
+  "mobile.settings.voice.geminiLive.footer":
+    "Bir ajanla sesli konuşmada Gemini Live Voice bu telefonun yerine dinler ve konuşur. Sunucunun Gemini API anahtarını kullanır ve Google ücreti anahtarın sahibinden alır. Sesiniz bu telefon ile Google arasında gider ve Google ajanın yanıtlarını seslendirir. Diğer sunucular bu telefonun sesini kullanır.",
+  "mobile.settings.voice.geminiLive.serversFooter":
+    "Sahip veya yönetici, Gemini API anahtarını bilgisayardaki OpenBot'un sunucu ayarlarında kaydeder.",
+  "mobile.settings.voice.geminiLive.status.key": "Gemini API anahtarı gerekiyor",
   "mobile.settings.voice.server.title": "Ses sunucusu",
   "mobile.settings.voice.server.footer":
     "Masaüstündeki gibi Speaches veya Kokoro-FastAPI gibi OpenAI /v1/audio yollarına sahip kendi sunucunuz. OpenBot kayıtlarınızı ve yanıt metnini yalnızca onun adresine gönderir; telefonun bu adrese, örneğin aynı ağda, erişebilmesi gerekir.",
@@ -612,6 +621,8 @@ export const messages = {
   "mobile.settings.agents.defaults": "Varsayılanlar",
   "mobile.settings.agents.on": "Açık",
   "mobile.settings.agents.off": "Kapalı",
+  "mobile.settings.agents.viewOnly": "Salt okunur",
+  "mobile.settings.agents.full": "Tam",
   "mobile.settings.agents.count": "{total} içinden {on} açık",
   "mobile.settings.agents.followDefault": "Varsayılan ({value})",
   "mobile.settings.agents.default": "Varsayılan",
@@ -800,7 +811,7 @@ export const messages = {
   "mobile.settings.voice.carPlay.needsProfile":
     "Sesini araba mikrofonuyla kaydedene kadar {car} üzerindeki sesli konuşmalar kapalı kalır. Araba mikrofonu sesini telefondan farklı duyar, bu yüzden OpenBot araba için ayrı bir kayıt tutar.",
   "mobile.settings.voice.carPlay.connect":
-    "Araba mikrofonuyla kaydetmek için bu telefonu {car} ile bağla. Bunu araba park hâlindeyken yap.",
+    "Bu telefonu {car} ile bağla ve araba ekranında OpenBot'u aç. Ardından araba park hâlindeyken burada araba mikrofonuyla kaydet.",
   "mobile.settings.voice.carPlay.deleteBody":
     "Sesini arabada yeniden kaydedene kadar {car} üzerindeki sesli konuşmalar kapalı kalır.",
 } as const satisfies PartialTranslation<typeof source>;

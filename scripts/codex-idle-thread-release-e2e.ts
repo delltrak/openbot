@@ -54,7 +54,11 @@ const settings = (threadId) => ({ model: models.get(threadId), reasoningEffort: 
 const archivedPath = path.join(codexHome, "fake-archived.json");
 const archived = () => { try { return new Set(JSON.parse(fs.readFileSync(archivedPath, "utf8"))); } catch { return new Set(); } };
 const saveArchived = (threads) => fs.writeFileSync(archivedPath, JSON.stringify([...threads]));`,
-  cases: `    case "thread/read":
+  cases: `    case "initialize": {
+      const send = () => (control().holdSharedStart && params.clientInfo?.name === "openbot" ? setTimeout(send, 25) : reply(message, {}));
+      return send();
+    }
+    case "thread/read":
     case "turn/interrupt": return refuse(message);
     case "model/list": return reply(message, { data: [{ model: "gpt-5.5", displayName: "GPT-5.5" }, { model: "local-plain", defaultReasoningEffort: "none", supportedReasoningEfforts: [] }] });
     case "thread/start": {
@@ -113,8 +117,9 @@ const saveArchived = (threads) => fs.writeFileSync(archivedPath, JSON.stringify(
       return send();
     }
     case "thread/turns/list": {
-      const last = rollouts().findLast((turn) => turn.threadId === params.threadId);
-      return reply(message, { data: last ? [{ id: last.turnId, startedAt: last.startedAt, items: [] }] : [], nextCursor: null });
+      const turns = rollouts().filter((turn) => turn.threadId === params.threadId).reverse().slice(0, params.limit);
+      const items = (turn) => (params.itemsView === "notLoaded" || turn.compaction ? [] : [{ type: "userMessage", id: "item-" + turn.turnId, content: [] }]);
+      return reply(message, { data: turns.map((turn) => ({ id: turn.turnId, startedAt: turn.startedAt, items: items(turn) })), nextCursor: null });
     }
     case "turn/start": {
       if (!loaded.has(params.threadId))
@@ -157,8 +162,8 @@ const saveArchived = (threads) => fs.writeFileSync(archivedPath, JSON.stringify(
       setTimeout(complete, 50);
       return;
     }`,
-  onMessage: `const instructions = (message.params || {}).developerInstructions;
-    const rules = instructions ? { rules: instructions.match(/SHARED-RULE-\\w+/)?.[0] ?? null } : {};
+  onMessage: `const turnInput = message.method === "turn/start" ? JSON.stringify(message.params.input) : "";
+    const rules = turnInput.includes("<openbot_agent_context>") ? { rules: turnInput.match(/SHARED-RULE-\\w+/)?.[0] ?? null } : {};
     logOwn({ method: message.method ?? null, threadId: (message.params || {}).threadId ?? null, ...rules });
     if (!message.method && String(message.id).startsWith("read-")) logOwn({ subagentRead: message.result?.success === true, threadId: message.id.slice("read-".length) });`,
 });
@@ -206,6 +211,7 @@ interface Report {
   backgroundTerminal?: { thread: string; checksWhileHeld: number; releasedWhileHeld: boolean };
   race?: { thread: string; turnResumed: boolean; releasedAfterTurnEnd: boolean };
   voice?: { resumedWhileSpeaking: boolean; turnsBeforeHangup: number; reusedAfterHangup: boolean };
+  voiceAfterIdleStop?: { startedBeforeSharedCodex: boolean; sharedCodexStarting: boolean; next: ResumedTurn };
   transcribedVoice?: { resumes: number; turnsWhilePreparing: number; next: ResumedTurn };
   refreshedVoice?: { resumes: number; turnsWhilePreparing: number; next: ResumedTurn };
   limit?: {
@@ -216,15 +222,14 @@ interface Report {
   };
   sharedRules?: {
     unchangedKept: boolean;
-    keptWithTerminal: boolean;
-    replacedAfterTerminal: boolean;
-    keptAfterReplacement: boolean;
-    keptAfterRevert: boolean;
+    sentWithTerminal: boolean;
+    sentOnce: boolean;
+    revertSendsNothing: boolean;
     droppedWhenOff: boolean;
     toolsForSubagentAfterRelease: boolean;
-    keptWithSubagentAfterRelease: boolean;
-    replacedAfterSubagent: boolean;
-    replacedAfterRestart: boolean;
+    sentWithSubagentAfterRelease: boolean;
+    keptAfterSubagent: boolean;
+    sentAfterRestart: boolean;
   };
   switchedOffApp?: {
     keptDuringTurn: boolean;
@@ -245,6 +250,12 @@ interface Report {
     restoredBeforeCodexStartKept: boolean;
     continuedInOtherAppKept: boolean;
     openThreadKept: boolean;
+    afterSkillChange: {
+      sessionInactive: boolean;
+      savedForStoppedCodex: boolean;
+      continuedInOtherAppKept: boolean;
+      restoredBeforeCodexStartKept: boolean;
+    };
   };
   heldRoutine?: {
     ranInNewSession: boolean;
@@ -303,6 +314,7 @@ const control = (value: {
   usage?: boolean;
   keepsLoaded?: boolean;
   refuseResume?: boolean;
+  holdSharedStart?: boolean;
 }) => writeFileSync(controlPath, JSON.stringify(value));
 const requested = (method: string, threadId: string, from = 0) =>
   protocol()
@@ -430,7 +442,7 @@ async function changeSharedRules(): Promise<NonNullable<Report["sharedRules"]>> 
     const session = app.store.activeProviderSession(agentId)?.externalSessionId ?? "";
     const started = protocol()
       .slice(from)
-      .find((line) => line.method === "thread/start");
+      .find((line) => line.method === "turn/start" && line.threadId === session);
     return { session, kept: session === before, rules: started?.rules };
   };
 
@@ -438,9 +450,9 @@ async function changeSharedRules(): Promise<NonNullable<Report["sharedRules"]>> 
   control({ terminals: true });
   save("SHARED-RULE-NEW");
   const withTerminal = await turn();
-  const keptWithTerminal = withTerminal.kept && count("thread/archive", thread) === 0;
+  const sentWithTerminal =
+    withTerminal.kept && withTerminal.rules === "SHARED-RULE-NEW" && count("thread/archive", thread) === 0;
   control({});
-  const replaced = await turn();
   const next = await turn();
   save("SHARED-RULE-OTHER");
   save("SHARED-RULE-NEW");
@@ -462,7 +474,10 @@ async function changeSharedRules(): Promise<NonNullable<Report["sharedRules"]>> 
   control({ subagent: true });
   save("SHARED-RULE-SUBAGENT");
   const withSubagent = await turn();
-  const keptWithSubagentAfterRelease = withSubagent.kept && count("thread/archive", delegating.session) === 0;
+  const sentWithSubagentAfterRelease =
+    withSubagent.kept &&
+    withSubagent.rules === "SHARED-RULE-SUBAGENT" &&
+    count("thread/archive", delegating.session) === 0;
   control({});
   await waitFor(
     "both turns of the subagent to end",
@@ -478,16 +493,15 @@ async function changeSharedRules(): Promise<NonNullable<Report["sharedRules"]>> 
   const restarted = await turn();
   save("", false);
   return {
-    unchangedKept: unchanged.kept,
-    keptWithTerminal,
-    replacedAfterTerminal: !replaced.kept && replaced.rules === "SHARED-RULE-NEW",
-    keptAfterReplacement: next.kept,
-    keptAfterRevert: reverted.kept,
-    droppedWhenOff: !off.kept && off.rules === null,
+    unchangedKept: unchanged.kept && unchanged.rules === undefined,
+    sentWithTerminal,
+    sentOnce: next.kept && next.rules === undefined,
+    revertSendsNothing: reverted.kept && reverted.rules === undefined,
+    droppedWhenOff: off.kept && off.rules === null,
     toolsForSubagentAfterRelease: read.subagentRead === true,
-    keptWithSubagentAfterRelease,
-    replacedAfterSubagent: !afterSubagent.kept && afterSubagent.rules === "SHARED-RULE-SUBAGENT",
-    replacedAfterRestart: !restarted.kept && restarted.rules === "SHARED-RULE-LATER",
+    sentWithSubagentAfterRelease,
+    keptAfterSubagent: afterSubagent.kept && afterSubagent.rules === undefined,
+    sentAfterRestart: restarted.kept && restarted.rules === "SHARED-RULE-LATER",
   };
 }
 
@@ -579,10 +593,10 @@ function pendingArchives(): string[] {
   }
 }
 
-function addRolloutTurn(threadId: string, startedAt: number): void {
+function addRolloutTurn(threadId: string, startedAt: number, compaction = false): void {
   const path = join(defaultHome, "fake-rollouts.json");
   const turns = JSON.parse(readFileSync(path, "utf8"));
-  writeFileSync(path, JSON.stringify([...turns, { threadId, turnId: `added-${threadId}`, startedAt }]));
+  writeFileSync(path, JSON.stringify([...turns, { threadId, turnId: `added-${threadId}`, startedAt, compaction }]));
 }
 
 const codexRuns = () => protocol().some((line) => line.start && isProcessAlive(line.pid));
@@ -679,6 +693,20 @@ async function archiveThreads(): Promise<NonNullable<Report["archivedThreads"]>>
   control({});
   const restoredAfterRefusedArchive = await restore(first);
 
+  const changed = await startThread("Archive after a skill change.");
+  const changedLater = await startThread("Archive after a skill change, with Codex stopped.");
+  const changedContinued = await startThread("Continue in another app after a skill change.");
+  const changedKept = await startThread("Restore after a skill change.");
+  const compacted = await startThread("Archive a compacted chat after a skill change.");
+  addRolloutTurn(compacted.thread, Math.floor(Date.now() / 1000), true);
+  await runCauseEffect(app.agents.skillsChanged(agentId, "manual"));
+  const inactive = ({ threadId }: Thread) => app.database.activeProviderSession(threadId, "codex") === null;
+  const sessionInactive = [changed, changedLater, changedContinued, changedKept].every(inactive);
+  await close(changed);
+  await waitFor("the archive after a skill change", () => archives(changed.thread) === 1);
+  await close(compacted);
+  await waitFor("the archive of a compacted chat", () => archives(compacted.thread) === 1);
+
   const later = await startThread("Archive later.");
   const kept = await startThread("Restore before Codex starts.");
   const continued = await startThread("Continue in another app.");
@@ -699,10 +727,19 @@ async function archiveThreads(): Promise<NonNullable<Report["archivedThreads"]>>
   await waitFor("the second saved archive", () => pendingArchives().includes(kept.thread));
   app.agents.reopenTask({ agentId, taskId: kept.taskId });
   await waitFor("the drop of the second saved archive", () => !pendingArchives().includes(kept.thread));
+  for (const thread of [changedLater, changedContinued, changedKept]) await close(thread);
+  await waitFor("the saved archives after a skill change", () =>
+    [changedLater, changedContinued, changedKept].every(({ thread }) => pendingArchives().includes(thread)),
+  );
+  const savedForStoppedCodex = archives(changedLater.thread) === 0;
+  addRolloutTurn(changedContinued.thread, Math.floor(Date.now() / 1000));
+  app.agents.reopenTask({ agentId, taskId: changedKept.taskId });
+  await waitFor("the drop of a saved inactive archive", () => !pendingArchives().includes(changedKept.thread));
   await runCauseEffect(app.agents.sendMessage({ agentId, text: "Start Codex." }));
   await waitFor("the archive after the Codex start", () => archives(later.thread, laterFrom) === 1);
   await waitFor("the last turn to end", () => idle(app, agentId));
   await waitFor("the end of the saved archives", () => pendingArchives().length === 0);
+  await waitFor("the archive after a skill change and a Codex start", () => archives(changedLater.thread) === 1);
 
   return {
     archivedWhileAgentWorks,
@@ -715,6 +752,12 @@ async function archiveThreads(): Promise<NonNullable<Report["archivedThreads"]>>
     restoredBeforeCodexStartKept: archives(kept.thread) === 0,
     continuedInOtherAppKept: archives(continued.thread) === 0,
     openThreadKept: archives(open.thread) === 0 && count("thread/unsubscribe", open.thread) > 0,
+    afterSkillChange: {
+      sessionInactive,
+      savedForStoppedCodex,
+      continuedInOtherAppKept: archives(changedContinued.thread) === 0,
+      restoredBeforeCodexStartKept: archives(changedKept.thread) === 0,
+    },
   };
 }
 
@@ -1038,6 +1081,30 @@ async function stopDuringStatusReads(): Promise<NonNullable<Report["statusReads"
   return { threadsWithUsage, stoppedDuringReads, next: await nextTurn(app, agentId, thread) };
 }
 
+async function callAfterIdleStop(): Promise<NonNullable<Report["voiceAfterIdleStop"]>> {
+  const { agentId, thread } = await createAgent(app, "Recall");
+  await waitFor("Codex to stop before the live voice call", () => !codexRuns());
+  control({ holdSharedStart: true });
+  const from = protocol().length;
+  const starting = runCauseEffect(app.agents.startLiveVoice({ agentId, sdp: "offer" }, null));
+  const startedBeforeSharedCodex = await waitFor(
+    "the live voice call to start before the shared Codex",
+    () =>
+      protocol()
+        .slice(from)
+        .some((line) => line.method === "thread/realtime/start"),
+    5_000,
+  ).catch(() => false);
+  const sharedCodexStarting =
+    protocol()
+      .slice(from)
+      .filter((line) => line.method === "initialize").length === 2;
+  control({});
+  const call = await starting;
+  await runCauseEffect(app.agents.stopLiveVoice(call.sessionId));
+  return { startedBeforeSharedCodex, sharedCodexStarting, next: await nextTurn(app, agentId, thread) };
+}
+
 control({});
 let app = await startApp({ releaseAfterMs: 300, idleLimit: 1 });
 const errors: Report["errors"] = [];
@@ -1192,6 +1259,7 @@ try {
   await runCauseEffect(app.agents.initialize());
   await waitFor("Codex to be ready for the status reads", () => app.agents.getStatus().phase === "ready");
   report.statusReads = await stopDuringStatusReads();
+  report.voiceAfterIdleStop = await callAfterIdleStop();
   errors.push(...app.errors);
   report.errors = errors;
 
@@ -1238,6 +1306,7 @@ try {
     report.archivedThreads.restoredBeforeCodexStartKept &&
     report.archivedThreads.continuedInOtherAppKept &&
     report.archivedThreads.openThreadKept &&
+    Object.values(report.archivedThreads.afterSkillChange).every(Boolean) &&
     Object.values(report.heldRoutine).every(Boolean) &&
     report.lostArchiveRoutine.ranInNewSession &&
     report.lostArchiveRoutine.gotEarlierRuns &&
@@ -1249,6 +1318,9 @@ try {
     report.statusReads.threadsWithUsage === 1 &&
     report.statusReads.stoppedDuringReads &&
     resumedCleanly(report.statusReads.next) &&
+    report.voiceAfterIdleStop.startedBeforeSharedCodex &&
+    report.voiceAfterIdleStop.sharedCodexStarting &&
+    resumedCleanly(report.voiceAfterIdleStop.next) &&
     errors.length === 0;
 } catch (error) {
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);

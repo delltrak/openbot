@@ -9,6 +9,7 @@ export const messages = {
   "queue.hold.unnamed": "等待中 - 此助手正在 {channel} 中工作",
   "queue.hold.providerRestart": "等待中 - {provider} 将在运行中的任务结束后重启",
   "queue.hold.signIn": "等待中 - {provider} 需要登录",
+  "queue.hold.turnLimit": "等待中。此服务器正在运行其上限允许的最多话题。",
   "queue.hold.usageLimitReset": "等待中 - 已达用量上限，将在{reset}发送",
   "queue.hold.usageLimit": "等待中 - 已达用量上限，解除后发送",
   "queue.hold.usageLimitChange": "其他选项",

@@ -17,12 +17,14 @@ import {
 } from "../src/backend/agent/profile-generation";
 import { providerResetDelayMs, reportedRetryAfter } from "../src/backend/agent/provider-diagnostics";
 import { ProviderRuntime } from "../src/backend/agent/provider-runtime";
+import { providerFailureStatus } from "../src/backend/agent/provider-status";
 import { refusedSessionFailure } from "../src/backend/agent/thread-items";
 import { FAILOVER_CAUSES } from "../src/backend/agent/turn-lifecycle";
 import { USAGE_LIMIT_METHOD } from "../src/backend/agent/usage-limit-gate";
 import { workflowGenerationError } from "../src/backend/agent/workflow-generation-error";
 import { type AgentClient, ProviderModelNotOfferedError } from "../src/backend/agent-client";
 import { AgentStore } from "../src/backend/agent-store";
+import { noteManagedStartFailure, resolveOpencodeCli } from "../src/backend/cli";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
 import { type AppServerNotification, isRecord } from "../src/backend/protocol";
@@ -31,13 +33,32 @@ import {
   NO_PROVIDER_CREDENTIALS,
   requireProviderDriver,
 } from "../src/backend/provider-drivers";
-import { installFakeAgent, readJsonl, runTurn, startThread, stopClients, waitForProvider } from "./provider-fakes/host";
+import {
+  installFakeAgent,
+  providerExited,
+  readJsonl,
+  runTurn,
+  startThread,
+  stopClients,
+  waitForProvider,
+} from "./provider-fakes/host";
+import { waitFor } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/opencode-service-failure-e2e");
 const WAIT_MS = 45_000;
 const VERSION = "2.1.3";
 const CUSTOM_MODEL = "cc/claude-sonnet-5-5";
 const LOADING_REFUSAL_MS = 4_500;
+const CONTEXT_FULL = "Context size has been exceeded.";
+const WRAPPED_CONTEXT_FULL = `Engine protocol predict stream returned an error: {"code":500,"message":"${CONTEXT_FULL}","type":"server_error"}`;
+
+type StartFailureCase =
+  | "copyGone"
+  | "copyBroken"
+  | "copyBlockedThenGone"
+  | "noCopyForThisComputer"
+  | "configuredPath"
+  | "nothingInstalled";
 
 interface StartReport {
   state: string | undefined;
@@ -81,6 +102,7 @@ interface Report {
   storageFailure?: { error: string; diagnostics: string[] };
   providerLock?: { error: string | null };
   requestNotFound?: InvalidRequestReport[];
+  otherApi?: InvalidRequestReport[];
   slowPlugins?: StartReport;
   stuckPlugins?: StartReport;
   blockedLocalService?: StartReport;
@@ -89,6 +111,8 @@ interface Report {
   stuckModel?: ModelReport;
   effortGone?: Record<string, EffortGoneReport>;
   slowOtherProvider?: { otherProvider: string | undefined; models: string[] };
+  stuckHelper?: { helperStopped: boolean; commandKept: boolean };
+  startFailures?: Record<StartFailureCase, ReturnType<typeof providerFailureStatus>>;
 }
 
 const root = await mkdtemp(join(tmpdir(), "openbot-opencode-service-failure-e2e-"));
@@ -103,6 +127,56 @@ function openClient(executable: string, version: string, provider: AgentProvider
   );
   clients.push(client);
   return client;
+}
+
+async function startFailures(): Promise<NonNullable<Report["startFailures"]>> {
+  const broken = join(root, "broken-opencode");
+  await writeFile(broken, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const gone = join(root, "store", "opencode");
+  const blocked = join(root, "blocked-store", "opencode");
+  noteManagedStartFailure(blocked, true);
+  const failure = async (input: Parameters<typeof resolveOpencodeCli>[0]) => {
+    const error = await Effect.runPromise(Effect.flip(resolveOpencodeCli(input)));
+    return providerFailureStatus("opencode", error.cause, null);
+  };
+  const cases = {
+    copyGone: await failure({ systemCandidates: [broken], bundledExecutable: gone }),
+    copyBroken: await failure({ systemCandidates: [], bundledExecutable: broken }),
+    copyBlockedThenGone: await failure({ systemCandidates: [broken], bundledExecutable: blocked }),
+    noCopyForThisComputer: await failure({ systemCandidates: [broken], bundledExecutable: null }),
+    nothingInstalled: await failure({ systemCandidates: [], bundledExecutable: gone }),
+  };
+  const configured = process.env.OPENBOT_OPENCODE_PATH;
+  process.env.OPENBOT_OPENCODE_PATH = broken;
+  try {
+    return { ...cases, configuredPath: await failure({ bundledExecutable: gone }) };
+  } finally {
+    if (configured === undefined) delete process.env.OPENBOT_OPENCODE_PATH;
+    else process.env.OPENBOT_OPENCODE_PATH = configured;
+  }
+}
+
+async function stopStuckOpenCode(): Promise<NonNullable<Report["stuckHelper"]>> {
+  const log = join(root, "stuck-helper.jsonl");
+  const executable = join(root, "opencode-detached-helper", "bin", "opencode");
+  await installFakeAgent(executable, "opencode-detached-helper", { FAKE_LOG: log });
+  const client = openClient(executable, "2.6.7");
+  client.start();
+  const { agent, helper, command } = await waitFor(
+    "OpenCode to start its helper",
+    async () => (await readJsonl<{ agent: number; helper: number; command: number }>(log))[0],
+  );
+  try {
+    process.kill(helper, "SIGSTOP");
+    process.kill(agent, "SIGSTOP");
+    await runCauseEffect(client.stop());
+    const helperStopped = await waitFor("the stuck helper to stop", () => providerExited(helper), 5_000).catch(
+      () => false,
+    );
+    return { helperStopped, commandKept: !providerExited(command) };
+  } finally {
+    for (const pid of [helper, command]) if (!providerExited(pid)) process.kill(pid, "SIGKILL");
+  }
 }
 
 async function turnWithModelRefusals(name: string, refusals: number, refusalMs: number): Promise<ModelReport> {
@@ -374,7 +448,10 @@ try {
       workflowStepError("no answer with a provider name", { FAKE_OPENCODE_PROMPT: "empty" }, "grok"),
       workflowStepError("output limit", refusal("output-limit", "The reply is too long.")),
       workflowStepError("out of memory", refusal("provider.internal", "CUDA out of memory")),
+      workflowStepError("shared context full", refusal("provider.internal", CONTEXT_FULL)),
+      workflowStepError("wrapped shared context full", refusal("provider.internal", WRAPPED_CONTEXT_FULL)),
       workflowStepError("provider reason", refusal("unknown", "The widget is upside down.")),
+      workflowStepError("other API", refusal("provider.invalid-request", "Claude models must use /v1/messages")),
       workflowStepError("no credit", refusal("unknown", "402 Payment Required")),
       workflowStepError("signed out", { FAKE_OPENCODE_PROMPT: "signed-out" }, "antigravity"),
     ]),
@@ -390,9 +467,12 @@ try {
       "no answer with a provider name": sourceText("error.workflow.modelNoAnswer"),
       "output limit": sourceText("error.provider.opencodeOutputLimitNoLowerEffort"),
       "out of memory": sourceText("error.provider.opencodeOutOfMemory"),
+      "shared context full": sourceText("error.provider.modelServerContextFull"),
+      "wrapped shared context full": sourceText("error.provider.modelServerContextFull"),
       "provider reason": sourceText("error.workflow.providerRefused", {
         reason: "Internal error: The widget is upside down.",
       }),
+      "other API": sourceText("error.workflow.providerRefused", { reason: "Claude models must use /v1/messages" }),
       "no credit": sourceText("error.workflow.providerBilling"),
       "signed out": sourceText("error.provider.antigravitySignIn"),
     },
@@ -421,6 +501,17 @@ try {
     exitError(sourceText("error.provider.piThreadStopped")),
     sourceText("error.workflow.modelStopped"),
     "A stopped Pi does not tell a workflow user to send a message.",
+  );
+  const contextOverflow = sourceText("error.provider.customEndpointContextOverflow", { provider: "My llama server" });
+  assert.equal(
+    workflowGenerationError(
+      new Error(sourceText("error.agent.profileFailed"), {
+        cause: new ProviderReportedError(contextOverflow, "invalid_request"),
+      }),
+      "opencode",
+    ),
+    contextOverflow,
+    "A step that does not fit in the window of a custom provider keeps the advice that names it.",
   );
 
   const failingTurn = async (name: string, environment: Record<string, string>) => {
@@ -614,6 +705,42 @@ try {
     assert.equal(newSession, true, `An HTTP ${status} with "${reason}" still starts a new session.`);
   report.requestNotFound = [...missing, ...refused];
 
+  const otherApi = await Promise.all([
+    runInvalidRequestTurn(400, "Claude models must be called via /v1/messages (Anthropic Messages API)"),
+    runInvalidRequestTurn(404, "Claude models must be called via /v1/messages (Anthropic Messages API)"),
+    runInvalidRequestTurn(400, "claude-opus-5-5 is served on POST /v1/messages"),
+    runInvalidRequestTurn(400, "gemini-4-carbon is served on POST /v1beta/models/gemini-4-carbon:generateContent"),
+    runInvalidRequestTurn(400, "This site has disabled the /v1/chat/completions endpoint; use /v1/responses instead"),
+    runInvalidRequestTurn(400, "本站已停用 /v1/chat/completions 接口，请改用 /v1/responses（Responses API）"),
+    runInvalidRequestTurn(404, "This model is only supported in v1/responses and not in v1/chat/completions."),
+    runInvalidRequestTurn(400, 'model "gpt-6-luna" is not accessible via the /chat/completions endpoint'),
+  ]);
+  for (const { status, reason, error, causes, newSession } of otherApi) {
+    assert.equal(
+      error,
+      sourceText("error.provider.opencodeModelNeedsOtherApi", { detail: reason }),
+      `An HTTP ${status} with "${reason}" says that the model does not work through this provider.`,
+    );
+    assert.equal(newSession, false, `An HTTP ${status} with "${reason}" is not sent again in a new session.`);
+    assert.ok(
+      causes.length === 1 && causes.every((cause) => isCauseCode(cause) && FAILOVER_CAUSES.has(cause)),
+      `An HTTP ${status} with "${reason}" starts a backup model.`,
+    );
+  }
+  const otherRefusals = await Promise.all([
+    runInvalidRequestTurn(400, "Upstream request failed"),
+    runInvalidRequestTurn(400, "Request to /v1/chat/completions failed: messages must alternate between roles"),
+    runInvalidRequestTurn(400, "File inputs are not supported in /v1/chat/completions. Use /v1/responses instead."),
+    runInvalidRequestTurn(400, "Unsupported parameter: 'seed'. This model must use /v1/responses for it."),
+    runInvalidRequestTurn(
+      400,
+      "Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
+    ),
+  ]);
+  for (const { status, reason, newSession } of otherRefusals)
+    assert.equal(newSession, true, `An HTTP ${status} with "${reason}" still starts a new session.`);
+  report.otherApi = [...otherApi, ...otherRefusals];
+
   report.slowPlugins = await startWithActivationFailures(
     "slow-plugins",
     2,
@@ -709,6 +836,30 @@ try {
     report.slowOtherProvider.otherProvider,
     "checking",
     "The models of a ready provider show while another provider still starts.",
+  );
+
+  report.stuckHelper = await stopStuckOpenCode();
+  assert.ok(report.stuckHelper.helperStopped, "The helper of a stuck OpenCode stops with it.");
+  assert.ok(report.stuckHelper.commandKept, "Another process that OpenCode started keeps running.");
+
+  report.startFailures = await startFailures();
+  const notDownloaded = {
+    state: "not-installed",
+    version: null,
+    message: sourceText("error.provider.opencodeMissing"),
+  };
+  const notStarted = { state: "error", version: null, message: sourceText("error.provider.opencodeNotStarted") };
+  assert.deepEqual(
+    report.startFailures,
+    {
+      copyGone: notDownloaded,
+      copyBroken: notStarted,
+      copyBlockedThenGone: notStarted,
+      noCopyForThisComputer: notStarted,
+      nothingInstalled: notDownloaded,
+      configuredPath: notStarted,
+    },
+    "A missing OpenBot copy is named, not the installed OpenCode that does not start.",
   );
   report.passed = true;
 } finally {

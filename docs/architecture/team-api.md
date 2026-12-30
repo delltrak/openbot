@@ -52,8 +52,11 @@ The `events` channel also carries keyed collection sync, the optional `sync-v1` 
 The client starts WebRTC first. If Signal advertises `team-relay-v1` and the four data channels
 have not opened in two seconds, the client asks for relay grants. The shared client can ask
 immediately if WebRTC is unavailable. WebRTC continues while the relay connects. The client
-selects one path before it starts Team authentication. The host selects the path of the first
-client data. Neither peer moves an authenticated session to a different transport. A lost
+signs in on the first path that opens. If a WebRTC sign-in is not complete after five seconds, the
+client asks for the relay, or uses the relay that waits, and signs in again with the relay keys and a
+new nonce. For the next five minutes, it asks for the relay at once when it connects to this host. A
+completed WebRTC sign-in ends that period, and so does a relay that does not open in five seconds. The host selects the path of the first client data, so
+it ignores the relay after it received a sign-in frame on WebRTC. Neither peer moves an authenticated session to a different transport. A lost
 connection starts normal recovery. An older Signal or host, or a host in private network mode,
 keeps the original WebRTC behavior. Remote Desktop media still needs WebRTC.
 
@@ -147,7 +150,10 @@ of the 10 restarts are left. A failed attempt is retried after 0.5, 1.2, 2.7 and
 up to 20 % more, then the recovery waits 15 s before the next 5 attempts (`REMOTE_RETRY_DELAYS_MS`,
 `REMOTE_RETRY_COOLDOWN_MS`). Each next wait is two times longer, up to 5 minutes
 (`REMOTE_RETRY_COOLDOWN_MAX_MS`). A connection, a refresh, a return to the app and a network change
-start the waits again at 15 s. When Signal answers `host_unavailable`, the host is off: the quick
+start the waits again at 15 s. When Signal answers `host_unavailable` while the signed-in link is open,
+the shared client peer (`remote-peer.ts`) keeps the link, checks it with the compatibility read and tries Signal again
+(#42915): the host can be off Signal for a moment and still answer. A link with no answer closes.
+Without an open link, `host_unavailable` means that the host is off: the quick
 retries stop, and each attempt waits 15 s, then two times longer, up to 5 minutes. A return to the
 app keeps this wait, but tries again no later than 15 s after the last attempt; a refresh and a
 network change try at once. When the web or phone client reconnects to a known host, it can open
@@ -269,7 +275,26 @@ Reply references travel with each page. A page with no overlap replaces the cach
 reconnect cannot leave an invisible gap. Older-page responses do not advance the live revision.
 The in-memory conversation store notifies subscribers per agent and combines streamed text once
 per animation frame. Windows above 50 messages are released when their last subscriber leaves;
-the complete history remains in the host database. Connection recovery prioritizes observed chats.
+the complete history remains in the host database. Connection recovery prioritizes observed chats: the
+open chat is read before the agent list and the other data of the server.
+
+The store keeps two revisions for a chat: the one that a complete page confirmed, and the one of the live
+text. It refuses a page only when it is older than the last complete page, and applies the live text that is
+newer than the page again on top of it. Revisions come from one sequence of the host and have gaps, so a missing
+revision does not show a lost message. After a reconnect, only the page revision counts until a new page arrives.
+A read of the newest page ends with its first page; later changes start at most one read each 250 ms.
+
+A chat with many unread messages opens in a window around the first unread message (`detached`). The newest page
+stays ready behind it, so the arrow to the newest message shows it with no request. When the reader comes
+within two screens of the end, `loadNewer` reads the next messages with the released `around` anchor on the last
+message, until the window joins the newest page. Until the window arrives, the screen shows the saved rows only
+when they contain the last read message; other rows would be replaced and the chat would jump. The preload of
+an unread chat also reads this window.
+
+A page read from the sync log waits at most 1.5 seconds for the `sync-barrier` answer after a write, then it uses
+HTTP. A POST that only reads must be in `READ_ONLY_POSTS` (`sync/write-scopes.ts`), or each use makes the next
+chat read wait.
+
 After recovery, the phone also reads the newest page of saved chats that changed
 (`apps/mobile/src/features/workspace/model/chat-warm-up.ts`): unread chats first, one at a time, at most 12
 on Wi-Fi and 6 on mobile data. While a chat is open, it waits up to 3 seconds before each one. Low power mode stops this.
@@ -320,6 +345,10 @@ joined server use it for Mark unread. After it, the open chat does not read itse
 opens again. The chat shows a NEW line above the first unread message. The line keeps the message
 that the host had as first unread when the chat opened, because the open chat then reads itself.
 Mobile external links enter through Expo Router's `+native-intent` and the links feature.
+iOS and Android keep the link that opened the app when only the JavaScript restarts. `reloadAppOnce`
+clears Expo's copy before the restart, so the app does not open that link again. On Android the router
+reads the launch intent instead, so `+native-intent` ignores a launch link when Expo's copy is empty.
+A share is the exception: `expo-sharing` writes its link after Expo saves its copy.
 Invitation and Mobile Connect tokens stay in a bounded memory store; navigation carries only a
 local request ID. Invitations wait through sign-in and show a verified host preview before an
 explicit join. Mobile Connect links require confirmation and cannot replace a signed-in account.
@@ -491,7 +520,9 @@ Each child peer has 11 minutes for this (`CLIENT_RECONFIRM_MS` in `team-webrtc.t
 client reconnect grace of Signal and 1 minute more. The time counts only while the host has a ready
 Signal socket, so a Signal outage does not close healthy peers. Signal confirms a client at once when
 the client socket is connected and Signal maps it to the resumed host socket. A client that is away
-from Signal is confirmed when it comes back. Host frames use their own Signal rate key
+from Signal is confirmed when it comes back. A `peer-ready` with `resumed: true` does not prove that the
+client still has its old WebRTC connection. When its offer has another DTLS fingerprint, the host
+closes the child peer and makes a new one, and the client signs in again. Host frames use their own Signal rate key
 (`host:<hostId>`, 10 times the per-user limit), so the traffic of an owner's client cannot close the
 host socket. Older hosts ignore `sessions-ended`.
 
@@ -535,10 +566,12 @@ together share one name: `work-recovery-v1` covers the failure hold and the paus
 the silent turns, the retry of a sign-in failure and `askedAt` of the attention queue. A name that only
 one side reads goes one way: the host does not send `TEAM_CLIENT_ONLY_CAPABILITIES`
 (`sync-only-reload-v1`, `gemini-live-voice-early-answers-v1`, `mcp-link-check-v1`, `skill-long-lists-v1`,
-`context-estimate-v1`, `email-send-refusals-v1`),
+`context-estimate-v1`, `email-send-refusals-v1`, `agent-task-continued-answer-v1`,
+`channel-page-tasks-v1`, `agent-thread-naming-v1`),
 and a client does not send `TEAM_HOST_ONLY_CAPABILITIES` (`outlook-mcp-v1`, `agent-auto-continue-v1`,
 `studio-apps-v1`, `email-order-v1`, `agent-compaction-size-v1`,
-`whatsapp-notice-language-v1`). Only the web client sends
+`whatsapp-notice-language-v1`, `browser-sign-in-site-v1`,
+`attachment-ranges-v1`, `file-ranges-v1`). Only the web client sends
 `sync-only-reload-v1`; each client sends the other client-only names.
 Put a released name in one of these sets only when no release in the support window reads it on the
 other side. A host ignores an unknown name in `absent` and refuses a malformed list with `protocol_error`. `/v1/compatibility` answers above the protocol
@@ -736,7 +769,10 @@ on, as the `approval` event carries it. A runtime snapshot cuts each text of an 
 characters and sets `truncated`, so a client that did not get the event (a phone that connects
 later, a desktop after a restart) reads the whole copy here before it offers Allow. Each client keeps
 the whole copy when the next snapshot comes (`keepWholeApprovals` in
-`packages/team-client/src/runtime-attention.ts`), and shows a cut copy with Deny only.
+`packages/team-client/src/runtime-attention.ts`), and shows a cut copy with Deny only. The desktop, the web
+client and the Chrome extension follow these reads with `createWholeApprovalReads`
+(`packages/team-client/src/whole-approval-reads.ts`): the card says that the read runs, that it failed
+(with Try again), or that the host is too old.
 `src/main/team-api/route-pending-approval.ts` owns the authorization: a hidden or missing agent gets
 404, a member needs `chat` on the agent (else 403), and a request that no longer waits, or a request of
 another agent, gets 409.
@@ -849,13 +885,13 @@ The optional `routine-calendar-pages-v1` capability (protocol 10 only) adds
 The host excludes the end and checks agent and channel access on each request. The reply contains
 `routines`, `runs`, `days`, `total`, `asOf` and `next`. The last page has `next: null`.
 The cursor keeps the same reference time for scheduled runs. Edits and access changes can change
-the result between requests. The phone refreshes the week on a change. It keeps the pages of an
-open day while the user scrolls. It reads them again when the user reopens the day. A change to
+the result between requests. The phone refreshes the month on a change, at most one time in two
+seconds after the first refresh. It keeps the pages of an open day while the user scrolls. It reads them again when the user reopens the day. A change to
 access clears the pages immediately.
 
 - `week` returns the count, the first four runs and up to six upcoming active runs for each local
-  day. The phone requests the seven days it displays. It uses local midnight at both ends, including
-  across a clock change. A paused schedule contributes at most one future run per day.
+  day. Released phones request the seven days they display. They use local midnight at both ends,
+  including across a clock change. A paused schedule contributes at most one future run per day.
 - `day` returns up to 80 runs in time order. The routine ID and recorded run ID break ties.
 - `drawer` returns up to 12 upcoming runs of active agent routines. `widget` returns up to 64
   upcoming runs and the most recent failure that is still the latest result of its routine.
@@ -865,6 +901,31 @@ access clears the pages immediately.
   even if that routine is no longer visible. The desktop and web clients calculate upcoming runs
   from these schedules. Phone search uses the schedules alone. For this request `total` is the number of
   routines on the page. For the other requests it is the number of visible scheduled routines.
+
+- A request with the optional `overview` field returns one summary in place of the page. The field has a
+  `kind`, its own `from` and `to`, and the filters `agentIds`, `statuses` (`active`, `completed`,
+  `failed`, `paused`) and `frequent`. A channel routine matches when one of its agents matches. The reply
+  has `overview`, and its `routines` and `runs` are empty. The overview has no capability of its own,
+  because the capability lists of protocol 10 are at their limit of 256 names. An older host ignores the
+  field and answers the page request around it. So the phone puts the overview in a small request that
+  helps with an older host: the first `week` of a month, or the `day`.
+  - `month` gives each local day its run count, its failed count, `usual` (a daily, weekday or frequent
+    routine runs) and up to three owners of the other routines. The host counts the runs and does not
+    list them, so the size of the reply does not depend on the number of runs.
+  - `day` sorts the runs into four parts: `failed`, `planned` (active, then paused), `completed` and
+    `frequent`. A routine with more than three runs on that day is one item with `count`, `failed` and
+    `remaining`. It is in `failed` when one of its runs failed. Without `part`, the reply has the size of
+    each part, the first 5 failures, the first 20 planned runs, the newest 5 completed runs and the first
+    5 frequent routines. So the first reply stays small on a day with thousands of runs. With `part`,
+    the reply has up to 80 items of that part, and the `cursor` of the overview starts its next page.
+  - `agents` gives the number of scheduled routines of each agent, with those of its channels.
+- With an older host, the phone makes the same summaries from `week` and `day` pages
+  (`packages/team-client/src/routine-calendar-older-host.ts`). The day counts are exact. The marks of a
+  month day come from its first runs. The phone reads `records` only for a filter, or for a day with more
+  than 80 runs, and only when the counts show at most 4,000 recorded runs. It does not read more: a
+  `records` page can have more than the 10,000 list entries that a WebRTC frame accepts, and the phone
+  reads again on each change. Above that limit, a day shows its first runs and its next runs with a note,
+  and a filter asks the user to update OpenBot on the host.
 
 The range limit is 44 days for records, 48 hours for day and 240 hours for the other requests.
 The host uses the same history limit as the released calendar. It selects the latest 100 runs of
@@ -1092,6 +1153,11 @@ The optional `agent-task-continued-answer-v1` capability (protocol 10 only) adds
 task: the ID of the main chat message with its newest answer, while the task works in a turn that it started
 itself. The client shows on that message that the task still works. The host leaves the field out for a client
 without the capability, and a client that gets no field shows no mark.
+
+A failed task can also have `errorLink`, the `https` link of its error, such as Google's page to verify the
+account of a Gemini agent. It uses the released `agent-error-link-v1` capability of the `error` event, and a
+released client ignores the field. The host keeps the link in memory only: it goes away when the task starts a
+turn and after a restart.
 
 The optional `agent-usage-limit-v1` capability (protocol 9 only) adds `POST /v1/agent-usage-limit/list`
 (empty body) and `POST /v1/agent-usage-limit/switch` (`agentId`, `provider`, `model`,

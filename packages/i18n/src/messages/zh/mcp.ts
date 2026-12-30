@@ -21,6 +21,7 @@ export const messages = {
   "mcp.local.address": "地址",
   "mcp.local.docs": "设置指南",
   "mcp.signIn.description": "登录你的 {name} 账号。OpenBot 会获得该账号可使用的工具，但不会获得密码。",
+  "mcp.signIn.preparing": "正在准备登录…",
   "mcp.signIn.waiting": "等待浏览器响应…",
   "mcp.signIn.continue": "继续前往 {name}",
   "mcp.signIn.connectAgain": "重新连接",
@@ -145,6 +146,10 @@ export const messages = {
   "mcp.signIn.relayCopy": "复制链接",
   "mcp.signIn.relayPasteHint": "如果浏览器没有返回 OpenBot，请复制它显示的地址并粘贴到这里。",
   "mcp.signIn.relayPasteRequired": "OpenBot 无法自行从浏览器获取登录信息。完成后，请复制浏览器显示的地址并粘贴到这里。",
+  "mcp.signIn.relayStepAllow": "完成登录，并授权访问。",
+  "mcp.signIn.relayStepNotLoaded": "最后一个页面不会加载。这是正常的。",
+  "mcp.signIn.relayStepCopy": "点击地址栏并复制完整地址。",
+  "mcp.signIn.relayStepPaste": "回到 OpenBot，把地址粘贴到下方。",
   "mcp.signIn.relayAddress": "浏览器地址栏",
   "mcp.signIn.relaySend": "发出",
   "mcp.panel.callbackUrlRelayed":

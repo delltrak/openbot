@@ -9,6 +9,7 @@ export const messages = {
   "queue.hold.unnamed": "En attente – cet agent travaille dans {channel}",
   "queue.hold.providerRestart": "En attente – {provider} redémarre à la fin de ses tâches en cours",
   "queue.hold.signIn": "En attente – {provider} doit être connecté",
+  "queue.hold.turnLimit": "En attente. Ce serveur exécute autant de fils que sa limite le permet.",
   "queue.hold.usageLimitReset": "En attente – limite d’utilisation, envoi : {reset}",
   "queue.hold.usageLimit": "En attente – limite d’utilisation, envoi à la fin de la limite",
   "queue.hold.usageLimitChange": "Autres options",

@@ -14,6 +14,12 @@ export const messages = {
     "De provider accepteerde de gebruikersnaam of het app-wachtwoord niet. Controleer beide: een normaal wachtwoord werkt niet en de gebruikersnaam onder Serverinstellingen kan anders zijn dan je e-mailadres.",
   "error.email.oauthOnly":
     "Deze provider accepteert alleen een eigen aanmelding, geen wachtwoord. OpenBot kan er nog niet mee verbinden.",
+  "error.email.signInAgain":
+    "Microsoft heeft de aanmelding bij deze mailbox beëindigd. Log opnieuw in op de e-mailpagina.",
+  "error.email.microsoftRefused":
+    "Microsoft heeft deze mailbox niet geopend. Kies het Microsoft-account van dit adres en controleer of IMAP aanstaat in de Outlook-instellingen. Vraag bij een werk- of schoolaccount je beheerder om IMAP aan te zetten.",
+  "error.email.microsoftDeclined":
+    "Het inloggen met Microsoft is niet afgerond. Bij een werk- of schoolaccount moet een beheerder OpenBot misschien eerst goedkeuren.",
   "error.email.network":
     "OpenBot kan geen verbinding maken met de mailserver. Controleer de servernaam, de poort en de internetverbinding.",
   "error.email.tls":

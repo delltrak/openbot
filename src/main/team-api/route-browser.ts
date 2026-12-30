@@ -2,6 +2,7 @@ import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import {
   type BrowserControlState,
   type BrowserTab,
+  browserAppLinks,
   browserElementNotes,
   browserHttpSignInPrompts,
   canAdministerServer,
@@ -9,6 +10,10 @@ import {
 } from "@openbot/contracts/ipc";
 import { type DynamicRecord, isBoolean } from "@openbot/contracts/runtime-values";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
+import {
+  BROWSER_APP_LINKS_CAPABILITY,
+  BROWSER_APP_LINKS_ROUTES,
+} from "@openbot/contracts/team-protocol/browser-app-links-v1";
 import {
   BROWSER_ELEMENT_NOTES_CAPABILITY,
   BROWSER_ELEMENT_NOTES_ROUTES,
@@ -31,6 +36,7 @@ import {
   browserPermissionRequests,
   decodeBrowserPermissionAnswer,
 } from "@openbot/contracts/team-protocol/browser-permissions-v1";
+import { BROWSER_SIGN_IN_SITE_ROUTES } from "@openbot/contracts/team-protocol/browser-sign-in-site-v1";
 import {
   BROWSER_SIGN_IN_STORAGE_CAPABILITY,
   BROWSER_SIGN_IN_STORAGE_ROUTES,
@@ -219,7 +225,7 @@ export async function routeBrowser(
   }
   if (method === "POST" && url.pathname === TEAM_API_ROUTES.browser.close) {
     const body = await readJson(request);
-    await runCauseEffect(browser.close(tabId(body)));
+    await runCauseEffect(browser.close(tabId(body), "person"));
     return empty(204);
   }
   if (method === "POST" && url.pathname === TEAM_API_ROUTES.browser.preview) {
@@ -304,6 +310,12 @@ export async function routeBrowser(
     });
   }
 
+  if (method === "POST" && url.pathname === BROWSER_APP_LINKS_ROUTES.state) {
+    if (!capabilities.has(BROWSER_APP_LINKS_CAPABILITY)) throw new HttpError(400, "Browser app links are unavailable.");
+    await readJson(request);
+    return json(200, { tabs: browserAppLinks(browser.listTabs().filter((tab) => !hidden(tab.id))) });
+  }
+
   if (method === "POST" && Object.values(BROWSER_HTTP_SIGN_IN_ROUTES).some((path) => path === url.pathname)) {
     if (!capabilities.has(BROWSER_HTTP_SIGN_IN_CAPABILITY))
       throw new HttpError(400, sourceText("error.backend.browserHttpSignInUnsupported"));
@@ -363,6 +375,11 @@ export async function routeBrowser(
     const body = await readJson(request);
     const signIn = decodeBrowserSignInStorageImport({ ...body, tabId: tabId(body) });
     return json(200, await runCauseEffect(browser.importSignIn(signIn.tabId, signIn.cookies, signIn.storage)));
+  }
+  if (method === "POST" && url.pathname === BROWSER_SIGN_IN_SITE_ROUTES.import) {
+    const body = await readJson(request);
+    const signIn = decodeBrowserSignInStorageImport({ ...body, tabId: tabId(body) });
+    return json(200, await runCauseEffect(browser.importSignIn(signIn.tabId, signIn.cookies, signIn.storage, true)));
   }
 
   if (method === "POST" && url.pathname === TEAM_API_ROUTES.browser.viewSessions) {

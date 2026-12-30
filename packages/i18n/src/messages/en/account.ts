@@ -62,6 +62,7 @@ export const messages = defineMessages("account", {
   "account.update.downloadingLabel": "Downloading update, {percent}%",
   "account.update.restartingLabel": "Restarting to update",
   "account.update.retryLabel": "Retry update. {reason}",
+  "account.update.manualDownloadLabel": "Download OpenBot. {reason}",
   "account.update.restartLabel": "Restart to update. Update ready.",
   "account.update.downloadLabel": "Download update. New update available.",
   "account.update.available": "New update available",

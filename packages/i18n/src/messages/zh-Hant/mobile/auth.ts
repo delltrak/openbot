@@ -29,7 +29,6 @@ export const messages = {
   "mobile.auth.signIn.helpStep3": "3. 選擇「新增手機 → 已安裝，登入」，然後在這裡掃描QR 碼。",
   "mobile.auth.signIn.helpEmail":
     "如果你在瀏覽器或伺服器上使用 OpenBot，請輕點「用電子郵件繼續」，並使用你的 OpenBot 帳號電子郵件。",
-  "mobile.auth.signIn.emailButton": "使用電子郵件繼續",
   "mobile.auth.done.title": "已接入",
   "mobile.auth.done.body": "登入成功。",
   "mobile.auth.email.title": "使用電子郵件登入",

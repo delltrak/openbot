@@ -13,6 +13,11 @@ export const messages = {
     "El proveedor no aceptó el nombre de usuario o la contraseña de aplicación. Comprueba ambos: una contraseña normal no funciona, y el nombre de usuario en «Ajustes del servidor» puede ser distinto de tu dirección de correo.",
   "error.email.oauthOnly":
     "Este proveedor solo acepta su propio inicio de sesión, no una contraseña. OpenBot todavía no puede conectarse a él.",
+  "error.email.signInAgain": "Microsoft cerró la sesión de este buzón. Vuelve a iniciar sesión en la página de correo.",
+  "error.email.microsoftRefused":
+    "Microsoft no abrió este buzón. Elige la cuenta de Microsoft de esta dirección y comprueba que IMAP esté activado en los ajustes de Outlook. Si es una cuenta de trabajo o escolar, pide a tu administrador que active IMAP.",
+  "error.email.microsoftDeclined":
+    "El inicio de sesión con Microsoft no terminó. Si es una cuenta de trabajo o escolar, puede que un administrador tenga que aprobar OpenBot primero.",
   "error.email.network":
     "OpenBot no puede conectarse al servidor de correo. Comprueba el nombre del servidor, el puerto y la conexión a internet.",
   "error.email.tls":

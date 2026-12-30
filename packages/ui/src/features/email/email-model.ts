@@ -1,3 +1,4 @@
+import { joinEmailQuote, splitEmailQuote } from "@openbot/contracts/email-quote";
 import {
   type DraftAttachment,
   type EmailAccount,
@@ -30,6 +31,7 @@ import {
   hasEmailFormatting,
   isEmailAddress,
   isEmailDomain,
+  type McpSignInRelayPage,
 } from "@openbot/contracts/ipc";
 import type { AppTextKey } from "@openbot/i18n";
 import type { EmailServerDraft } from "@openbot/team-client/email-server-draft";
@@ -111,6 +113,13 @@ export interface EmailFlagsChange {
   flagged?: boolean;
 }
 
+export interface EmailSignInRelay {
+  page: McpSignInRelayPage | null;
+  open: () => void | Promise<void>;
+  paste: (address: string) => Promise<void>;
+  cancel: () => void;
+}
+
 export interface EmailModel {
   readonly data: EmailData;
   readonly canManage: boolean;
@@ -162,6 +171,7 @@ export interface EmailModel {
   deleteTag(tagId: string): void;
   detect(address: string): Promise<EmailDetectResult | null>;
   addAccount(input: EmailAccountInput): Promise<EmailAccountRefusal | null>;
+  signIn(address: string, onRelay: (relay: EmailSignInRelay) => void): Promise<string | null>;
   connectDraft(): EmailConnectDraft | null;
   keepConnectDraft(draft: EmailConnectDraft | null): void;
   setDefaultAccount(accountId: string | null): Promise<boolean>;
@@ -653,29 +663,45 @@ export function withSignature(text: string, signature: string): string {
 
 export function resignedText(text: string, before: string, after: string, blank: boolean): string | null {
   if (before.trim() === "") return blank ? withSignature(text, after) : null;
-  const tail = withSignature("", before);
-  return text.endsWith(tail) ? withSignature(text.slice(0, -tail.length), after) : null;
+  const { own, quote } = splitEmailQuote(text);
+  const tail = signatureTail(own, before);
+  return tail === "" ? null : joinEmailQuote(withSignature(own.slice(0, -tail.length), after), quote);
+}
+
+export function signatureTail(text: string, signature: string): string {
+  const tail = withSignature("", signature);
+  return signature.trim() !== "" && splitEmailQuote(text).own.endsWith(tail) ? tail : "";
 }
 
 export function withoutSignature(text: string, signature: string): string {
-  const tail = withSignature("", signature);
-  return signature.trim() !== "" && text.endsWith(tail) ? text.slice(0, -tail.length) : text;
+  const { own } = splitEmailQuote(text);
+  return own.slice(0, own.length - signatureTail(own, signature).length);
+}
+
+export function hasMailText(text: string, signature: string): boolean {
+  return withoutSignature(text, signature).trim() !== "" || splitEmailQuote(text).quote !== "";
+}
+
+export function replacedSignature(text: string, signature: string): string {
+  return joinEmailQuote(withSignature(bodyBeforeSignature(text).trimEnd(), signature), splitEmailQuote(text).quote);
 }
 
 const SIGNATURE_LINE = /^--[ \t]*$/u;
 
 export function bodyBeforeSignature(text: string): string {
-  const lines = text.split("\n");
+  const { own } = splitEmailQuote(text);
+  const lines = own.split("\n");
   const delimiter = lines.findLastIndex((line) => SIGNATURE_LINE.test(line));
-  return delimiter === -1 ? text : lines.slice(0, delimiter).join("\n");
+  return delimiter === -1 ? own : lines.slice(0, delimiter).join("\n");
 }
 
 export function restoredDraftText(restored: string, newer: string): string {
   const newerBody = bodyBeforeSignature(newer).trim();
   if (newerBody === "") return restored;
   const restoredBody = bodyBeforeSignature(restored).trimEnd();
-  if (restoredBody.trim() === "" || restoredBody.trim() === newerBody) return newer;
-  return `${restoredBody}\n\n${newer.trimStart()}`;
+  const quote = splitEmailQuote(newer).quote === "" ? splitEmailQuote(restored).quote : "";
+  if (restoredBody.trim() === "" || restoredBody.trim() === newerBody) return joinEmailQuote(newer, quote);
+  return joinEmailQuote(`${restoredBody}\n\n${newer.trimStart()}`, quote);
 }
 
 export function restoredDraftList<T>(restored: readonly T[], newer: readonly T[], id: (item: T) => string): T[] {

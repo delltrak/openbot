@@ -428,6 +428,9 @@ export const messages = {
   "workflow.github.alert.missing": "OpenBot이 GitHub에서 {repository}을(를) 볼 수 없어요.",
   "workflow.github.alert.readOnly": "OpenBot이 {repository}의 이슈와 풀 리퀘스트를 변경할 수 없어요.",
   "workflow.github.alert.eventsOff": "GitHub가 아직 {repository}의 이벤트를 보내지 않아요.",
+  "workflow.github.alert.hostRemoved": "이 OpenBot이 계정에서 삭제되어 GitHub 이벤트를 받지 못해요.",
+  "workflow.github.alert.reconnecting":
+    "지금 {repository}의 이벤트가 오지 않아요. OpenBot이 자동으로 다시 연결을 시도하고 있어요.",
   "workflow.github.alert.notReceiving":
     "OpenBot이 지금 {repository}의 이벤트를 받지 못하고 있어요. 다시 연결될 때까지 새 이벤트로 실행이 시작되지 않아요.",
   "workflow.github.alert.noEvent": "트리거가 GitHub 이벤트가 아니에요. 저장소를 선택하고, 번호는 입력에서 가져오세요.",
@@ -770,11 +773,6 @@ export const messages = {
   "workflow.canvas.deleteUndo.action": "실행 취소",
   "workflow.canvas.deleteConfirm.title": "{name}을(를) 삭제할까요?",
   "workflow.canvas.deleteConfirm.body": "서버의 모든 멤버에게서 워크플로와 실행 기록이 삭제돼요.",
-  "workflow.canvas.none.lead": "단계는 한 번만 설정하세요.",
-  "workflow.canvas.none.title": "이제 {run}하세요.",
-  "workflow.canvas.none.run": "실행",
-  "workflow.canvas.none.trigger": "트리거가 워크플로를 시작합니다.",
-  "workflow.canvas.none.handoff": "각 단계가 결과를 다음 단계로 넘깁니다.",
   "workflow.builder.minimize": "워크플로 채팅 최소화",
   "workflow.builder.expand": "워크플로 채팅 펼치기",
   "workflow.builder.title": "워크플로 채팅",

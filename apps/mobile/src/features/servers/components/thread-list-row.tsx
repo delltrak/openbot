@@ -3,7 +3,7 @@ import type { MobileTranslate } from "@openbot/i18n/mobile";
 import { Typography } from "heroui-native";
 import { memo, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import Animated, { Easing, FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useCSSVariable, useUniwind } from "uniwind";
 import { AGENT_WAIT_STATE } from "@/features/agents/components/agent-wait-badge";
 import { ThinkingTextGradient } from "@/features/chat/components/thinking-text-gradient";
@@ -16,6 +16,7 @@ import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 import { type MenuAction, type MenuComponentRef, MenuView } from "@/shared/components/menu-view";
 import { formatUpdatedAt } from "@/shared/lib/format-updated-at";
 import { haptics } from "@/shared/lib/haptics";
+import { EASE_OUT } from "@/shared/lib/motion-values";
 import { isAndroid, longPressDelay } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
 import { typeScale } from "@/shared/lib/type-scale";
@@ -23,7 +24,6 @@ import { typeScale } from "@/shared/lib/type-scale";
 export const THREAD_ROW_EDGE = 20;
 const ROW_MIN_HEIGHT = 44;
 const ARCHIVED_AVATAR = 22;
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const TITLE_IN = FadeIn.duration(260).easing(EASE_OUT).reduceMotion(ReduceMotion.System);
 
 interface ThreadRowMenu {

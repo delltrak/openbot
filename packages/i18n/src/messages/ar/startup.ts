@@ -13,24 +13,19 @@ export const messages = {
   "startup.archiveChangedDownload": "تنزيل OpenBot",
   "startup.filesDamagedBody":
     "بعض ملفات OpenBot تالفة أو مفقودة.\n\nلإصلاح OpenBot، ثبّته من جديد. تبقى بياناتك المحلية.",
-  "startup.newerDataUpdatingTitle": "جارٍ تحديث OpenBot",
-  "startup.newerDataUpdatingBody":
-    "حفظ إصدار أحدث من OpenBot بياناتك. يثبّت OpenBot أحدث إصدار ثم يفتح مرة أخرى.\n\nلم تتم إعادة تعيين بياناتك المحلية أو الكتابة فوقها.",
   "startup.newerDataTitle": "ثبّت أحدث إصدار من OpenBot",
   "startup.newerDataBody":
     "حفظ إصدار أحدث من OpenBot بياناتك، ولا يستطيع هذا الإصدار ({version}) فتحها. ثبّت أحدث إصدار لفتح بياناتك.\n\nلم تتم إعادة تعيين بياناتك المحلية أو الكتابة فوقها.",
   "startup.newerDataDownload": "تنزيل OpenBot",
   "startup.newerDataGuide": "فتح الدليل",
   "startup.newerDataQuit": "إنهاء",
-  "startup.newerDataLoopTitle": "لم يُفتح أحدث إصدار من OpenBot",
-  "startup.newerDataLoopBody":
-    "حفظ إصدار أحدث من OpenBot بياناتك، ولا يستطيع هذا الإصدار ({version}) فتحها. توقف OpenBot {loopVersion} قبل أن يُفتح عدة مرات متتالية، لذلك لن يُثبَّت مرة أخرى.\n\nثبّت إصدارًا أحدث من {loopVersion} عندما يتوفر. للحصول على المساعدة، افتح الدليل.\n\nلم تتم إعادة تعيين بياناتك المحلية أو الكتابة فوقها.",
-  "startup.newerDataReleases": "عرض الإصدارات",
+  "startup.missingDataTitle": "يتعذّر على OpenBot العثور على وكلائك ومحادثاتك",
+  "startup.missingDataBody":
+    "توجد على هذا الكمبيوتر مجلدات وكلاء من استخدام سابق لـ OpenBot، لكن ملف بيانات OpenBot مفقود. إذا تابعت، فسيبدأ OpenBot من دون وكلاء أو محادثات. ستبقى مجلدات الوكلاء.\n\nإذا كانت لديك نسخة احتياطية، فأنهِ OpenBot واستعد مجلد بيانات OpenBot أولًا.",
+  "startup.missingDataStart": "البدء فارغًا",
   "startup.windowBlockedTitle": "تعذّر على OpenBot فتح نافذته",
   "startup.windowBlockedBody":
     "من المحتمل أن برنامج الحماية على هذا الكمبيوتر أوقف نافذة OpenBot. ثبّت أحدث إصدار من OpenBot، ثم شغّله مرة أخرى. إذا لم يفتح OpenBot بعد ذلك، فأضف OpenBot.exe كتطبيق موثوق في برنامج الحماية. لا يحتوي التحكم الذكي في التطبيقات في أمان Windows على إعداد لذلك.\n\nلم تتم إعادة تعيين بياناتك المحلية أو الكتابة فوقها.",
-  "startup.windowBlockedUpdatingBody":
-    "من المحتمل أن برنامج الحماية على هذا الكمبيوتر أوقف نافذة OpenBot. يثبّت OpenBot أحدث إصدار ثم يفتح مرة أخرى.\n\nلم تتم إعادة تعيين بياناتك المحلية أو الكتابة فوقها.",
   "startup.recoveryWindowTitle": "استرداد OpenBot",
   "startup.recoveryTitle": "لم يُفتح OpenBot",
   "startup.recoveryBody": {
@@ -56,6 +51,10 @@ export const messages = {
   "startup.recoveryQuit": "إنهاء",
   "startup.recoveryDiagnosticsSaved": "تم حفظ ملف التشخيص.",
   "startup.recoveryActionFailed": "تعذّر على OpenBot تنفيذ هذا الإجراء.",
-  "startup.databaseCheckTitle": "جارٍ فحص قاعدة البيانات",
-  "startup.databaseCheckBody": "يفحص OpenBot بياناتك قبل أن يفتح. مع قاعدة بيانات كبيرة، قد يستغرق ذلك بضع دقائق.",
+  "startup.databaseTitle": "جارٍ تجهيز بياناتك",
+  "startup.databaseBody": "سيفتح OpenBot تلقائيًا عند الانتهاء.",
+  "startup.databaseReading": "جارٍ قراءة بياناتك",
+  "startup.databaseReadAmount": "{read} من {total}",
+  "startup.databaseUpdating": "جارٍ تحديث بياناتك لهذا الإصدار",
+  "startup.databaseChecking": "جارٍ التحقق من عدم تلف بياناتك",
 } as const satisfies PartialTranslation<typeof source>;

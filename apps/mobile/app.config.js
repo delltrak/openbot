@@ -91,7 +91,7 @@ module.exports = ({ config }) => {
     : config;
   const local = withLocalIosSigning({ ...withServices, locales });
   const updates = local.updates;
-  if (updates?.url && /(^|\.)openbot\.run\.?$/iu.test(new URL(updates.url).hostname)) {
+  if (updates?.url && /(^|\.)openbot\.(?:run|site)\.?$/iu.test(new URL(updates.url).hostname)) {
     return { ...local, updates: { enabled: false } };
   }
   return local;

@@ -66,7 +66,7 @@ import {
   conversationSyncWindowStale,
 } from "./sync-pages";
 import { markRemoteSync } from "./sync-profile";
-import { type SyncWriteScope, WriteBarrierTracker } from "./sync-write-scope";
+import { CHAT_PAGE_BARRIER_LIMIT_MS, type SyncWriteScope, WriteBarrierTracker } from "./sync-write-scope";
 
 const PAIR_WINDOW_MS = 2_000;
 const CONVERSATION_PAGINATION_CAPABILITY = "conversation-pagination";
@@ -135,27 +135,49 @@ export interface ClientSync {
   dispose(): void;
 }
 
-function contentKey(value: unknown): string {
-  return JSON.stringify(value, (_key, item: unknown) =>
-    isDynamicRecord(item) ? Object.entries(item).sort(([left], [right]) => (left < right ? -1 : 1)) : item,
-  );
+function sameContent(left: unknown, right: unknown): boolean {
+  if (left === right || Object.is(left, right)) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) {
+      const leftItem = left[i];
+      const rightItem = right[i];
+      if (!sameContent(leftItem === undefined ? null : leftItem, rightItem === undefined ? null : rightItem))
+        return false;
+    }
+    return true;
+  }
+  if (!isDynamicRecord(left) || !isDynamicRecord(right)) return false;
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue;
+    const leftValue = left[key];
+    if (leftValue === undefined) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, key)) return false;
+    if (!sameContent(leftValue, right[key])) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (!Object.hasOwn(right, key)) continue;
+    if (right[key] !== undefined) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
-function payloadKey(event: RemoteTeamEvent): [PayloadEventType, string] | null {
+function payloadValue(event: RemoteTeamEvent): [PayloadEventType, unknown] | null {
   switch (event.type) {
     case "agents-changed":
-      return [event.type, contentKey(event.agents)];
+      return [event.type, event.agents];
     case "hidden-agents-changed":
-      return [event.type, contentKey(event.agents)];
+      return [event.type, event.agents];
     case "sidebar-pins-changed":
-      return [
-        event.type,
-        contentKey({ items: event.items, folderItems: event.folderItems, updatedAt: event.updatedAt }),
-      ];
+      return [event.type, { items: event.items, folderItems: event.folderItems, updatedAt: event.updatedAt }];
     case "sidebar-layout-changed":
-      return [event.type, contentKey(event.layout)];
+      return [event.type, event.layout];
     case "agent-notification-levels-changed":
-      return [event.type, contentKey({ server: event.server, agents: event.agents })];
+      return [event.type, { server: event.server, agents: event.agents }];
     default:
       return null;
   }
@@ -260,7 +282,7 @@ export function createClientSync(options: ClientSyncOptions): ClientSync | null 
   if (!has(SYNC_CAPABILITY)) return null;
   const inherited = options.inherited;
   const client: SyncClient = inherited?.agents.client ?? createSyncClient({ send: options.send });
-  const delivered = new Map<PayloadEventType, { key: string; from: "host" | "sync" }>();
+  const delivered = new Map<PayloadEventType, { value: unknown; from: "host" | "sync" }>();
   const syncSignals = new RecentSyncSignals();
   const writes = new WriteBarrierTracker();
   const order: Record<ClientSyncOrder, ReadonlyMap<string, number>> = { agents: new Map(), channels: new Map() };
@@ -268,11 +290,12 @@ export function createClientSync(options: ClientSyncOptions): ClientSync | null 
 
   function emit(event: AgentEvent): void {
     if (disposed) return;
-    const payload = payloadKey(event);
+    const payload = payloadValue(event);
     if (payload) {
-      const [type, key] = payload;
-      if (delivered.get(type)?.key === key) return;
-      delivered.set(type, { key, from: "sync" });
+      const [type, value] = payload;
+      const last = delivered.get(type);
+      if (last !== undefined && sameContent(last.value, value)) return;
+      delivered.set(type, { value, from: "sync" });
       options.emit(event);
       return;
     }
@@ -285,8 +308,12 @@ export function createClientSync(options: ClientSyncOptions): ClientSync | null 
     order[kind] = new Map(ids.map((id, index) => [id, index] as const));
   }
 
-  function settled(scope: SyncWriteScope | readonly SyncWriteScope[], reader: string): Promise<boolean> {
-    return writes.settle(scope, reader, () => client.barrier());
+  function settled(
+    scope: SyncWriteScope | readonly SyncWriteScope[],
+    reader: string,
+    limitMs?: number,
+  ): Promise<boolean> {
+    return writes.settle(scope, reader, () => client.barrier(), limitMs);
   }
 
   function watch<Entity>(
@@ -524,7 +551,7 @@ export function createClientSync(options: ClientSyncOptions): ClientSync | null 
   async function conversationPage(agentId: string): Promise<ConversationPage | null> {
     const scope = agentScopes.get(agentId);
     if (disposed || !scope || !ready(scope)) return null;
-    if (!(await settled("messages", "conversation"))) return null;
+    if (!(await settled("messages", "conversation", CHAT_PAGE_BARRIER_LIMIT_MS))) return null;
     const log = scope.messages?.handle;
     const meta = pageMeta(scope);
     if (agentScopes.get(agentId) !== scope || !log || !meta || !ready(scope)) return null;
@@ -539,7 +566,7 @@ export function createClientSync(options: ClientSyncOptions): ClientSync | null 
   async function channelPage(channelId: string): Promise<ChannelPage | null> {
     const scope = channelScope;
     if (disposed || scope?.channelId !== channelId || !ready(scope)) return null;
-    if (!(await settled(["channels", "messages"], "channel"))) return null;
+    if (!(await settled(["channels", "messages"], "channel", CHAT_PAGE_BARRIER_LIMIT_MS))) return null;
     const meta = pageMeta(scope);
     if (channelScope !== scope || !meta || !ready(scope)) return null;
     const log = scope.messages.handle;
@@ -575,12 +602,12 @@ export function createClientSync(options: ClientSyncOptions): ClientSync | null 
           "agents",
           event.agents.map((agent) => agent.id),
         );
-      const payload = payloadKey(event);
+      const payload = payloadValue(event);
       if (payload) {
-        const [type, key] = payload;
+        const [type, value] = payload;
         const last = delivered.get(type);
-        delivered.set(type, { key, from: "host" });
-        return last?.from !== "sync" || last.key !== key;
+        delivered.set(type, { value, from: "host" });
+        return last?.from !== "sync" || !sameContent(last.value, value);
       }
       const signal = signalKey(event);
       return signal === null || syncSignals.hostIsNew(signal);

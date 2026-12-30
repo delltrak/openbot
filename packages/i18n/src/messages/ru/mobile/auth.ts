@@ -29,7 +29,6 @@ export const messages = {
   "mobile.auth.signIn.helpStep3": "3. Нажмите «Добавить телефон» → «Да, войти» и отсканируйте код здесь.",
   "mobile.auth.signIn.helpEmail":
     "Если вы используете OpenBot в браузере или на сервере, нажмите «Продолжить с эл. почтой». Укажите почту своего аккаунта OpenBot.",
-  "mobile.auth.signIn.emailButton": "Продолжить с эл. почтой",
   "mobile.auth.done.title": "Подключено",
   "mobile.auth.done.body": "Вы вошли в аккаунт.",
   "mobile.auth.email.title": "Вход по эл. почте",

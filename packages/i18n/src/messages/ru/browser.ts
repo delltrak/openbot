@@ -29,6 +29,8 @@ export const messages = {
   "browser.panel.label": "Браузер",
   "browser.empty.title": "Перейдите на страницу",
   "browser.empty.description": "Здесь агент может просматривать сайты во время работы.",
+  "browser.pageStopped.title": "Страница перестала работать",
+  "browser.pageStopped.description": "Обновите страницу, чтобы продолжить.",
   "browser.address.label": "Адресная строка браузера",
   "browser.address.placeholder": "Введите запрос для Google или адрес",
   "browser.tabs.label": "Вкладки в браузере",
@@ -65,6 +67,9 @@ export const messages = {
   "browser.window.openFailed": "OpenBot не удалось открыть окно браузера.",
   "browser.popupBlocked.title": "Всплывающее окно было заблокировано",
   "browser.popupBlocked.dismiss": "Закрыть сообщение о всплывающем окне",
+  "browser.appLink.title": "Приложение не открыто",
+  "browser.appLink.description":
+    "Эта страница попыталась открыть приложение, но браузер OpenBot не может открывать приложения. Если на странице можно продолжить в браузере, выберите этот вариант. Если нет, начните заново на устройстве, где есть это приложение.",
   "browser.liveView.label": "Страница на сервере в реальном времени",
   "browser.liveView.connecting": "Подключаюсь к странице на сервере…",
   "browser.liveView.failed": "Не удалось показать эту страницу в реальном времени.",

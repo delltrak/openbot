@@ -2,14 +2,14 @@ import { isMobileConnectDevelopmentHost } from "./mobile-connect";
 
 /**
  * Whether this hostname belongs to OpenBot's public site.
- * `openbot.run` and every subdomain are cloud. A local install never contacts them.
+ * `openbot.run`, `openbot.site` and their subdomains are cloud. A local install never contacts them.
  */
 export function isOpenBotCloudHostname(hostname: string): boolean {
   const host = normalizeHostname(hostname);
-  return host === "openbot.run" || host.endsWith(".openbot.run");
+  return ["openbot.run", "openbot.site"].some((root) => host === root || host.endsWith(`.${root}`));
 }
 
-/** Whether a URL names `openbot.run` or one of its subdomains. An unparseable value is not a cloud URL. */
+/** Whether a URL names an OpenBot public site or subdomain. An unparseable value is not a cloud URL. */
 export function isOpenBotCloudUrl(value: string): boolean {
   try {
     return isOpenBotCloudHostname(new URL(value).hostname);

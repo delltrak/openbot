@@ -1318,7 +1318,7 @@ function ChoiceCard(props: { value: string; label: string; description?: string 
   );
 }
 
-export function LinkSteps(props: { steps: readonly AppTextKey[] }) {
+export function LinkSteps(props: { steps: readonly AppTextKey[]; firstStepNote?: JSX.Element }) {
   const { t } = useText();
   return (
     <ol class="channel-checklist whatsapp-link-steps">
@@ -1328,7 +1328,14 @@ export function LinkSteps(props: { steps: readonly AppTextKey[] }) {
             <span class="whatsapp-link-step-index" aria-hidden="true">
               {index() + 1}
             </span>
-            {t(step)}
+            <Show when={index() === 0 && props.firstStepNote} fallback={t(step)}>
+              {(note) => (
+                <span class="channel-stack">
+                  {t(step)}
+                  {note()}
+                </span>
+              )}
+            </Show>
           </li>
         )}
       </For>

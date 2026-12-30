@@ -379,6 +379,7 @@ try {
       getFormat: () => createFormat("en"),
       desktopNotificationsEnabled: () => true,
       notificationPreviewEnabled: () => false,
+      agentPicture: () => null,
       ownAgentNotificationLevels: () => new Map(),
       ownNotificationRules: () => ownRules,
     });

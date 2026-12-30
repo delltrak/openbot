@@ -4,7 +4,6 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { BackHandler, Keyboard, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from "react-native";
 import { Pressable as GesturePressable } from "react-native-gesture-handler";
 import Animated, {
-  cubicBezier,
   Extrapolation,
   interpolate,
   ReduceMotion,
@@ -18,6 +17,7 @@ import { scheduleOnRN } from "react-native-worklets";
 import { useColumnWidth } from "@/shared/components/adaptive-split";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
+import { EASE_OUT_CSS } from "@/shared/lib/motion-values";
 import { NATIVE_BAR_HEIGHT } from "@/shared/lib/native-bar";
 import { isAndroid } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
@@ -50,7 +50,6 @@ const DEFAULT_CAMERA_SHARE = 0.58;
 const MIN_RESIZED_CAMERA_HEIGHT = 300;
 const GLASS_FADE = 0.22;
 const PRESS_FADE = 120;
-const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
 const ROW_STAGGER = 0.1;
 
 const RowPressable = isAndroid ? GesturePressable : Pressable;
@@ -94,7 +93,7 @@ function AttachmentOption({
           transform: [{ scale: pressed ? 0.97 : 1 }],
           transitionProperty: "transform",
           transitionDuration: reduceMotion ? 0 : PRESS_FADE,
-          transitionTimingFunction: PRESS_EASING,
+          transitionTimingFunction: EASE_OUT_CSS,
         }}
       >
         <RowPressable

@@ -29,7 +29,7 @@ import { conversationRuntime } from "./conversation-runtime";
 import { useConversationViewScope } from "./conversation-scope";
 import type { ConversationThreads, SideThread } from "./conversation-types";
 import { useThreadDashboardPageCard } from "./DashboardPageChatCard";
-import { splitDroppedItems } from "./dropped-files";
+import { dropFocusesComposer, splitDroppedItems } from "./dropped-files";
 import { useThreadMarketplaceSuggestionCard } from "./MarketplaceSuggestionChatCard";
 import { useThreadMcpSignInCard } from "./McpSignInChatCard";
 import { useMessageBackdropAction } from "./message-backdrop";
@@ -86,6 +86,7 @@ export function ConversationSideThread(props: {
     threadVoice,
     threadVoiceCall,
     besideFocusRequest,
+    requestDraftFocus,
     movePanelThreadToChat,
     copyMessage,
     copiedMessageId,
@@ -121,7 +122,9 @@ export function ConversationSideThread(props: {
   const thread = (): SideThread | undefined => threads()?.side.thread(props.threadId);
   const item = () =>
     (props.teammate ? threads()?.header.threads : threads()?.side.tabs)?.find((tab) => tab.id === props.threadId);
-  const awaiting = createMemo(() => threadAwaitingReplies(thread()?.task, view.agents, view.agentWaits, view.queue));
+  const awaiting = createMemo(() =>
+    threadAwaitingReplies(thread()?.task, view.namedAgents ?? view.agents, view.agentWaits, view.queue),
+  );
   const threadResults = createMemo(() => {
     const leadId = view.agent?.id;
     return props.teammate && leadId ? teammateThreadResults(props.threadId, leadId, view.messages, view.queue) : [];
@@ -149,37 +152,37 @@ export function ConversationSideThread(props: {
     () => agent()?.id,
     () => (hasResults() ? openedResult : undefined),
   );
-  const convertedMessages = createMemo(() => {
-    const rows = thread()?.channel?.rows;
-    if (rows) return rows.filter((message) => message.questionPrompt?.resolution !== null);
-    return projectedSourceMessages();
-  });
-  const messages = createProjection<AgentMessage[]>(() => convertedMessages(), [], { key: "id" });
+  const channelMessages = createProjection<AgentMessage[]>(
+    () => thread()?.channel?.rows?.filter((message) => message.questionPrompt?.resolution !== null) ?? [],
+    [],
+    { key: "id" },
+  );
+  const messages = () => (thread()?.channel?.rows ? channelMessages : projectedSourceMessages());
   const streamHeld = createTurnStreamHold(() => thread()?.task.activeTurnId);
   const showAcpNotes = useShowAcpNotes();
   const threadProvider = () => thread()?.task.model?.provider ?? agent()?.provider;
-  const answerTexts = createTurnAnswers(() => messages);
+  const answerTexts = createTurnAnswers(messages);
   const shownMessages = createMemo(
     () =>
       view.responseStyle === "natural"
         ? naturalThreadRows(
-            messages,
+            messages(),
             threadProvider(),
             streamHeld,
             showAcpNotes(),
             thread()?.channel !== undefined,
             answerTexts,
           )
-        : classicThreadRows(messages, threadProvider(), thread()?.channel !== undefined, answerTexts),
+        : classicThreadRows(messages(), threadProvider(), thread()?.channel !== undefined, answerTexts),
     { equals: sameList },
   );
   const placedPages = createPlacedPages(
     shownMessages,
     untrack(() => conversationRuntime(view).visualPage),
   );
-  const stepLines = createMemo(() => linesUntilTrace(view.turnStepLines, messages, thread()?.task.activeTurnId));
+  const stepLines = createMemo(() => linesUntilTrace(view.turnStepLines, messages(), thread()?.task.activeTurnId));
   const turnSteps = createTurnSteps({
-    messages: () => messages,
+    messages,
     lines: stepLines,
     pagePlaced: (messageId) => placedPages().replyByPage.has(messageId),
     drawnAsPage: (message) => shownVisualReply(message, conversationRuntime(view).visualPage) !== null,
@@ -197,7 +200,11 @@ export function ConversationSideThread(props: {
   const { appFocused } = usePlatform();
   createEffect(
     () => ({
-      messageId: !appFocused() ? null : thread()?.channel ? messages.at(-1)?.id : latestVisibleAgentMessageId(messages),
+      messageId: !appFocused()
+        ? null
+        : thread()?.channel
+          ? messages().at(-1)?.id
+          : latestVisibleAgentMessageId(messages()),
       read: thread()?.onRead,
     }),
     ({ messageId, read }) => {
@@ -246,6 +253,9 @@ export function ConversationSideThread(props: {
       event.stopPropagation();
       if (folderNames.length > 0)
         actionToast.warning(t("composer.error.folderNotAttached", { name: folderNames.join(", ") }));
+      const key = draftKey();
+      if (key && threads()?.acceptsFiles && !view.globalOverlayOpen && dropFocusesComposer(panel()))
+        requestDraftFocus(key);
       attachFiles(files);
     };
     conversation.addEventListener("drop", takeDrop, { capture: true });
@@ -283,7 +293,7 @@ export function ConversationSideThread(props: {
   const usageReadingCard = useThreadUsageReadingCard();
   const dashboardPageCard = useThreadDashboardPageCard();
   const { webhookRoutineCard, threadMarkerActions } = useThreadWebhookRoutineCard(() =>
-    props.teammate ? [] : messages,
+    props.teammate ? [] : messages(),
   );
   const paymentRecordCard = useThreadNearPaymentCard();
   const visualReplyCard = useThreadVisualReplyCard(draftKey, undefined, () => props.threadId);
@@ -321,7 +331,7 @@ export function ConversationSideThread(props: {
   };
   const replyTo = () => {
     const id = threads()?.acceptsReplies ? draft()?.replyToMessageId : null;
-    return id ? messages.find((message) => message.id === id) : undefined;
+    return id ? messages().find((message) => message.id === id) : undefined;
   };
   const selectionActions = (side: SideThread) => ({
     onSend: (messageId: string, body: string) => {
@@ -384,6 +394,8 @@ export function ConversationSideThread(props: {
             agent={current().agent}
             channel={channelChat(current().thread)}
             agents={view.agents}
+            namedAgents={view.namedAgents}
+            canOpenAgent={view.canOpenAgent}
             messages={shownMessages()}
             placedPages={placedPages()}
             skills={forOwnThread(installedSkills)}
@@ -419,7 +431,7 @@ export function ConversationSideThread(props: {
             downloads={attachmentDownloads}
             onSend={(text) => sendSide(current().thread, text)}
             onStop={() => current().thread.onStop()}
-            onOpenLink={(url) => void openExternalMessageUrl(url, { fromThread: true })}
+            onOpenLink={(url, options) => void openExternalMessageUrl(url, { ...options, fromThread: true })}
             mailLinks
             onOpenFile={(kind, agentId, path, asWritten, cutPath) =>
               fromThread(() => openThreadFile(kind, agentId, path, asWritten, cutPath))
@@ -434,6 +446,7 @@ export function ConversationSideThread(props: {
             backdropAction={backdropAction}
             approval={current().thread.approval}
             media={view.mediaApproval}
+            wholeApproval={view.wholeApproval}
             onRespondApproval={(decision) =>
               current().thread.onRespondApproval(decision, failureToast("prompt.approval.answerFailed"))
             }

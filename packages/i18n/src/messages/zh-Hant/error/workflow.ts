@@ -20,6 +20,7 @@ export const messages = {
   "error.workflow.handoffFailed": "OpenBot 無法把該步驟傳送給它的助手。",
   "error.workflow.agentStepEnded": "該步驟的助手訊息在助手回答之前已被移除。",
   "error.workflow.agentStepStopped": "助手在回答該步驟之前已停止，請再次執行該步驟。",
+  "error.workflow.questionClosed": "該步驟的問題在有人回答之前已關閉，請再次執行該步驟。",
   "error.workflow.conditionUnclear": "模型沒有回答「是」或「否」。",
   "error.workflow.answerInvalid": "回答缺少此步驟要求的欄位：{fields}。請再次執行該步驟。",
   "error.workflow.answerSetup": "此工作流的回答欄位在這裡有問題：{fields}。請修正工作流，然後重新執行此步驟。",
@@ -81,6 +82,10 @@ export const messages = {
   "error.workflow.emailOff": "OpenBot 現在無法連線電子郵件。請在「郵件」中檢查該電子郵件，然後重試。",
   "error.workflow.emailRefused": "郵件伺服器拒絕了這封郵件。請檢查地址和郵件大小。",
   "error.workflow.emailUncertain": "郵件在傳送途中中斷，可能已經發出。重試前請先檢視「已傳送」資料夾。",
+  "error.workflow.emailSecretDraft":
+    "OpenBot 沒有傳送這封郵件，因為其中包含已儲存的密碼或金鑰。郵件在「草稿」中，該位置顯示為 [redacted]。請檢查草稿，然後從那裡傳送。",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot 沒有傳送這封郵件，因為其中包含已儲存的密碼或金鑰，而且也無法儲存草稿。請從工作流中刪除該密碼或金鑰，然後重試。",
   "error.workflow.emailDisabled": "此伺服器上的郵件已關閉。所有者或管理員可以在伺服器設定中開啟它。",
   "error.workflow.outputConnectionOff": "該輸出的訊息連線已關閉或已移除，請重新選擇位置。",
   "error.workflow.outputNotRunning": "該訊息連線目前未執行，請在它執行時重試。",

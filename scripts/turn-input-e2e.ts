@@ -5,6 +5,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AGENT_PROVIDERS, CONVERSATION_SNAPSHOT_MESSAGE_LIMIT } from "@openbot/contracts/ipc";
+import { markdownPlainText } from "@openbot/contracts/markdown-preview-text";
+import { serializeSelectionInstruction } from "@openbot/contracts/selection-instruction";
 import { withoutTurnContext } from "../src/backend/agent/developer-instructions";
 import { getString, isRecord } from "../src/backend/protocol";
 import { readJsonLines } from "./complete-lines";
@@ -45,7 +47,7 @@ const FAKE_CODEX = fakeCodexProgram({
       const call = markedCall(inputText(message));
       if (call) return callTool(params.threadId, turnId, call.__tool, { note: call.note });
       write({ method: "thread/tokenUsage/updated", params: { threadId: params.threadId, turnId, tokenUsage: { total: { totalTokens: 1000 }, last: { totalTokens: 1000 }, modelContextWindow: 100000 } } });
-      return setTimeout(() => finish(params.threadId, turnId), control().turnMs);
+      return setTimeout(() => finish(params.threadId, turnId, control().answer), control().turnMs);
     }
     case "turn/steer": return reply(message, { turnId: params.expectedTurnId });`,
 });
@@ -66,6 +68,7 @@ interface TurnReport {
 const report: {
   queuedMessages?: { turnStarts: number; mergedTurnCharacters: number; sharedTurnId: boolean; passed: boolean };
   messaging?: { turns: TurnReport[]; passed: boolean };
+  selectionReply?: { prompts: Record<string, string>; passed: boolean };
   localTime?: { blocks: Record<string, string | null>; routineRun: string; passed: boolean };
   oldReply?: { savedMessages: number; quotes: Record<string, string>; passed: boolean };
   passed: boolean;
@@ -90,6 +93,11 @@ const turnStarts = () => turnInputs("turn/start");
 function quoteBefore(reply: string, method: "turn/start" | "turn/steer"): string | null {
   const text = turnInputs(method).find((input) => input.text.includes(reply))?.text;
   return text?.split("--- referenced message ---\n")[1]?.split("\n--- user reply ---")[0] ?? null;
+}
+
+function replyPrompt(reply: string): string {
+  const text = turnStarts().find((input) => input.text.includes(reply))?.text ?? "";
+  return text.slice(text.indexOf("--- referenced message ---"));
 }
 
 await writeFile(fakeCodex, FAKE_CODEX, { mode: 0o755 });
@@ -234,6 +242,47 @@ try {
   };
   const chatThreadId = store.get(agent.id)?.threadId ?? null;
   const savedMessages = () => database.readConversation(agent.id, chatThreadId).messages;
+
+  const answer = [
+    "## Release plan",
+    "",
+    "1. Build the **desktop** app.",
+    "2. Upload the `mobile` bundle.",
+    "",
+    "- Tell the team.",
+    "",
+    "The rollout starts on Monday.",
+  ].join("\n");
+  await writeFile(controlPath, JSON.stringify({ turnMs: 5, answer }));
+  await sendAndFinish("Write the release plan.", {});
+  await writeFile(controlPath, JSON.stringify({ turnMs: 5 }));
+  const answerId = savedMessages().findLast((message) => message.text === answer)?.id;
+  assert.ok(answerId, "the agent's answer is not saved");
+  const domSelection = [
+    "Release plan",
+    "Build the desktop app.",
+    "Upload the mobile bundle.",
+    "Tell the team.",
+    "The rollout starts on Monday.",
+  ].join("\n");
+  const partial = "Upload the mobile bundle.";
+  const selections = {
+    phone: ["Shorten it for the phone.", markdownPlainText(answer)],
+    desktop: ["Shorten it for the desktop.", domSelection],
+    partial: ["Explain this step.", partial],
+  } as const;
+  const prompts: Record<string, string> = {};
+  for (const [name, [instruction, quote]] of Object.entries(selections)) {
+    await sendAndFinish(serializeSelectionInstruction(instruction, quote), { replyToMessageId: answerId });
+    prompts[name] = replyPrompt(instruction);
+  }
+  report.selectionReply = { prompts, passed: false };
+  const replyTo = (reply: string) => `--- referenced message ---\n${answer}\n--- user reply ---\n${reply}`;
+  assert.equal(prompts.phone, replyTo(selections.phone[0]), "a whole phone selection repeats the message");
+  assert.equal(prompts.desktop, replyTo(selections.desktop[0]), "a whole desktop selection repeats the message");
+  assert.equal(prompts.partial, replyTo(`${selections.partial[0]}\n\n> ${partial}`), "a partial quote is lost");
+  report.selectionReply.passed = true;
+
   const planPath = join(root, "plan.md");
   await writeFile(planPath, "# Plan\n");
   const drafts = await runCauseEffect(agents.prepareAttachments([planPath]));

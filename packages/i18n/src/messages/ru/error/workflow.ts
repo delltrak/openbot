@@ -24,6 +24,7 @@ export const messages = {
   "error.workflow.handoffFailed": "OpenBot не смог отправить этот шаг агенту.",
   "error.workflow.agentStepEnded": "Сообщение агенту было удалено до его ответа.",
   "error.workflow.agentStepStopped": "Агент остановился, не ответив на этот шаг. Запустите шаг снова.",
+  "error.workflow.questionClosed": "Вопрос этого шага закрылся до того, как на него ответили. Запустите шаг снова.",
   "error.workflow.conditionUnclear": "Модель не ответила «да» или «нет».",
   "error.workflow.answerInvalid": "В ответе нет полей, которые нужны этому шагу: {fields}. Запустите шаг снова.",
   "error.workflow.answerSetup":
@@ -103,6 +104,10 @@ export const messages = {
   "error.workflow.emailRefused": "Почтовый сервер отклонил письмо. Проверьте адреса и размер письма.",
   "error.workflow.emailUncertain":
     "Письмо остановилось в пути. Возможно, оно отправлено. Проверьте папку «Отправленные», прежде чем пробовать снова.",
+  "error.workflow.emailSecretDraft":
+    "OpenBot не отправил письмо, потому что в нём есть сохранённый пароль или ключ. Письмо лежит в папке «Черновики», на этом месте стоит [redacted]. Проверьте черновик и отправьте его оттуда.",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot не отправил письмо, потому что в нём есть сохранённый пароль или ключ. Сохранить черновик тоже не удалось. Уберите пароль или ключ из рабочего процесса и попробуйте снова.",
   "error.workflow.emailDisabled":
     "Почта на этом сервере выключена. Владелец или администратор может включить её в настройках сервера.",
   "error.workflow.outputConnectionOff":

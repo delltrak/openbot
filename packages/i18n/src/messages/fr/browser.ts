@@ -29,6 +29,8 @@ export const messages = {
   "browser.panel.label": "Navigateur",
   "browser.empty.title": "Ouvrez une page",
   "browser.empty.description": "L’agent peut naviguer ici pendant qu’il travaille.",
+  "browser.pageStopped.title": "La page s’est arrêtée",
+  "browser.pageStopped.description": "Actualisez la page pour continuer.",
   "browser.address.label": "Adresse du navigateur",
   "browser.address.placeholder": "Recherchez sur Google ou saisissez une URL",
   "browser.tabs.label": "Onglets du navigateur",
@@ -63,6 +65,9 @@ export const messages = {
   "browser.window.openFailed": "OpenBot n’a pas pu ouvrir la fenêtre du navigateur.",
   "browser.popupBlocked.title": "Fenêtre contextuelle bloquée",
   "browser.popupBlocked.dismiss": "Ignorer le message de fenêtre contextuelle",
+  "browser.appLink.title": "App non ouverte",
+  "browser.appLink.description":
+    "Cette page a essayé d’ouvrir une app, mais le navigateur d’OpenBot ne peut pas ouvrir d’apps. Si la page permet de continuer dans le navigateur, choisissez cette option. Sinon, recommencez sur un appareil où l’app est installée.",
   "browser.liveView.label": "Vue en direct de la page sur le serveur",
   "browser.liveView.connecting": "Connexion à la page sur le serveur…",
   "browser.liveView.failed": "Impossible d’afficher cette page en direct.",

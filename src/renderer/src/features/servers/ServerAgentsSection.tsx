@@ -7,6 +7,7 @@ import {
   type AgentVoiceChange,
   type AgentVoiceChanges,
   agentDefaultChoiceValues,
+  automationLevelFields,
   type CustomProviderSummary,
   type OpenBotDesktopApi,
   type UpdateAgentDefaultsInput,
@@ -100,6 +101,9 @@ export interface ServerAgentsSection {
 function ownValues(values: AgentDefaultsAgentValues): Omit<AgentDefaultsAgent, keyof RoleAgent> {
   return {
     ...(values.allowAutomation === null ? {} : { allowAutomation: values.allowAutomation }),
+    ...(values.automationLevel === undefined || values.automationLevel === null
+      ? {}
+      : { automationLevel: values.automationLevel }),
     ...(values.allowNewChat === null ? {} : { allowNewChat: values.allowNewChat }),
     ...(values.quickAcknowledgement === null ? {} : { quickAcknowledgement: values.quickAcknowledgement }),
     ...(values.busyMessageMode === null ? {} : { busyMessageMode: values.busyMessageMode }),
@@ -127,7 +131,7 @@ export function createServerAgentsSection(
   visible: () => boolean,
 ): ServerAgentsSection {
   const { t } = useText();
-  const { props, local, actionsAvailable, busy, run } = host;
+  const { props, local, actionsAvailable, busy, run, saveSetting } = host;
   const calls = (): HostAgentDefaultsCalls => props.agentDefaults?.calls ?? window.openbot.agent;
   const [state, setState] = createStore<AgentsState>({
     overview: null,
@@ -508,7 +512,7 @@ export function createServerAgentsSection(
                   {...options()}
                   serverId={props.server.id}
                   disabled={Boolean(busy())}
-                  run={run}
+                  run={saveSetting}
                 />
               </ItemGroup>
             </SettingsSection>
@@ -599,6 +603,7 @@ export function createServerAgentsSection(
   }
 
   function AgentDefaults() {
+    const automationLevelSupported = () => local() || serverCanAdminister(props.server, "agent-automation-level-v1");
     return (
       <Show
         when={state.overview}
@@ -619,6 +624,7 @@ export function createServerAgentsSection(
             loadFailed={state.loadFailed}
             defaults={overview().defaults}
             steer={overview().busyMessageMode === "steer"}
+            automationLevelSupported={automationLevelSupported()}
             setting={state.setting}
             menuMount={host.menuMount()}
             onOpen={(setting) =>
@@ -631,6 +637,7 @@ export function createServerAgentsSection(
                 setting === "busyMessageMode" ? { busyMessageMode: on ? "steer" : "queue" } : { [setting]: on },
               )
             }
+            onAutomationDefaultChange={(level) => updateDefaults(automationLevelFields(level))}
             onPlanStartChange={(planStartAfterMs) => updateDefaults({ planStartAfterMs })}
             onAutomationLimitChange={(automationRunsPerHour) => updateDefaults({ automationRunsPerHour })}
             onCommitCoAuthorChange={(commitCoAuthor) => updateDefaults({ commitCoAuthor })}

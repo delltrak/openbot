@@ -68,6 +68,15 @@ const LARGE_UPLOAD_END = "large upload end";
 
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
+  if (url.pathname === "/large-chat-page") {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    const turns = Number(url.searchParams.get("turns") || "40000");
+    const scrollBottom = url.searchParams.get("scroll") === "bottom";
+    const appShell = url.searchParams.get("shell") === "1";
+    const bigSidebar = url.searchParams.get("bigSidebar") === "1";
+    response.end(largeChatPage(turns, scrollBottom, appShell, bigSidebar));
+    return;
+  }
   if (answerLateDraw(url.pathname, response)) return;
   if (answerSiteData(url.pathname, response)) return;
   if (url.pathname === "/photo-page" || url.pathname === "/clear-photo-page") {
@@ -260,6 +269,11 @@ const server = createServer((request, response) => {
           'mark-text': () => { select.selectedOptions[0].text = 'Now ' + select.selectedOptions[0].text; },
           'mark-value': () => { select.selectedOptions[0].value += '-now'; },
           reset: () => { removeFirst(); select.selectedIndex = 2; },
+          'late-save': () => {
+            const saved = select.value;
+            if (window.saving) return;
+            window.saving = new Promise(resolve => setTimeout(() => { select.value = saved; resolve(); }, 180));
+          },
         };
         window.changes = [];
         select.addEventListener('change', event => {
@@ -818,6 +832,7 @@ const SCENARIOS = [
   "styled-radio",
   "screenshot-format",
   "page-part-proxy",
+  "large-page",
 ];
 
 void main().catch((error) => {
@@ -964,6 +979,8 @@ async function main(): Promise<void> {
           await runScreenshotFormatScenario(browser, origin, temporaryRoot);
         } else if (scenario === "page-part-proxy") {
           await runPagePartProxyScenario(temporaryRoot);
+        } else if (scenario === "large-page") {
+          await runLargePageScenario(browser, origin);
         } else {
           const { tab, contents } = await openTabWithContents(browser, `${origin}/v2`);
           try {
@@ -2230,19 +2247,29 @@ async function main(): Promise<void> {
           `V2 action-triggered navigation did not accurately report a dispatched timed action: ${timedActionNavigation.success ? JSON.stringify(timedActionPayload?.actions) : toolError(timedActionNavigation)}`,
         );
       }
-      if (actionNavigationRequests === 0) {
-        throw new Error("V2 timed action reported a dispatch, but the server received no navigation request.");
-      }
+      assert.equal(actionNavigationRequests, 1, "The timed click must start exactly one navigation.");
+      assert.equal(timedActionPayload.loading, true, "The click stopped a committed page.");
       const snapshotAfterTimedAction = await callBrowserTool(browser, "snapshot", { tabId: actionNavigationTab.id });
       if (
         !snapshotAfterTimedAction.success ||
-        browser.listTabs().find((candidate) => candidate.id === actionNavigationTab.id)?.loading === true
+        browser.listTabs().find((candidate) => candidate.id === actionNavigationTab.id)?.loading !== true
       ) {
-        throw new Error("V2 action-triggered navigation escaped tab serialization.");
+        throw new Error("The snapshot after the click lost the pending page load.");
       }
     } finally {
       releaseActionNavigation();
     }
+    const finishedAction = await callBrowserTool(browser, "wait_for", {
+      tabId: actionNavigationTab.id,
+      text: `ready:${slowDocumentVersion}`,
+      timeoutMs: 5_000,
+    });
+    assert.equal(finishedAction.success, true, toolError(finishedAction));
+    assert.equal(actionNavigationRequests, 1, "The page loaded again after the click.");
+    await waitFor(
+      async () => !actionNavigationContents.isLoading(),
+      "the page opened by the timed click to finish loading",
+    );
     await runCauseEffect(browser.close(actionNavigationTab.id));
     const { tab: stalledTab } = await openTabWithContents(browser, origin);
     const stalledNavigation = await callBrowserTool(browser, "navigate", {
@@ -2366,6 +2393,65 @@ async function main(): Promise<void> {
       throw new Error("V2 snapshot did not enforce its value and aggregate serialization limits.");
     }
     if (!boundedSnapshot.truncated) throw new Error("V2 snapshot did not report its element cap.");
+    await boundedContents.executeJavaScript(
+      `document.body.replaceChildren(...['First', 'Second', 'Third'].map(textContent => Object.assign(document.createElement('button'), { textContent })), Object.assign(document.createElement('div'), { role: 'dialog', ariaModal: 'true', innerHTML: '<button>Dialog action</button>' })); document.querySelectorAll('button')[2].focus(); true`,
+      true,
+    );
+    const pageOrder = (await runCauseEffect(browser.snapshot(boundedTab.id))).elements.map((element) => element.name);
+    if (pageOrder.join() !== "First,Second,Third,Dialog action") {
+      throw new Error(`V2 snapshot changed the page order of a list that holds every control: ${pageOrder.join()}`);
+    }
+    await boundedContents.executeJavaScript(
+      `document.body.replaceChildren(...Array.from({ length: 90 }, (_, index) => Object.assign(document.createElement('textarea'), { ariaLabel: 'Long ' + index, value: 'x'.repeat(2_000) })), Object.assign(document.createElement('div'), { role: 'dialog', ariaModal: 'true', innerHTML: '<button>Dialog action</button>' })); true`,
+      true,
+    );
+    const largeSnapshot = await runCauseEffect(browser.snapshot(boundedTab.id));
+    if (
+      largeSnapshot.elements.length >= 91 ||
+      largeSnapshot.elements[0]?.name !== "Long 0" ||
+      largeSnapshot.elements.at(-1)?.name !== "Dialog action" ||
+      !largeSnapshot.elementsNote
+    ) {
+      throw new Error("V2 snapshot size limit cut the open dialog.");
+    }
+    for (const overlayKind of ["plain", "shadow-host", "hidden-layer"]) {
+      await boundedContents.executeJavaScript(
+        `{
+          const button = textContent => Object.assign(document.createElement('button'), { textContent });
+          const dialog = Object.assign(document.createElement('div'), { id: 'late-overlay', role: 'dialog', ariaModal: 'true', style: 'position:fixed;top:0;left:0' });
+          (${overlayKind === "shadow-host"} ? dialog.attachShadow({ mode: 'open' }) : dialog).append(button('Late overlay action'));
+          const layer = document.createElement('div');
+          if (${overlayKind === "hidden-layer"}) {
+            layer.style.visibility = 'hidden';
+            dialog.style.visibility = 'visible';
+            layer.append(button('Hidden layer action'));
+          }
+          layer.append(dialog);
+          document.body.replaceChildren(...Array.from({ length: 250 }, (_, index) => button('Behind ' + index)), layer);
+        } true`,
+        true,
+      );
+      const overlaySnapshot = await runCauseEffect(browser.snapshot(boundedTab.id));
+      const [firstElement, secondElement] = overlaySnapshot.elements;
+      if (firstElement?.name !== "Late overlay action" || secondElement?.name !== "Behind 0") {
+        throw new Error(`V2 snapshot did not list an open overlay first (${overlayKind}).`);
+      }
+      if (overlaySnapshot.elements.length !== 200 || !overlaySnapshot.elementsNote) {
+        throw new Error("V2 snapshot did not note the page controls that an open overlay pushed out.");
+      }
+      if (
+        overlaySnapshot.text.includes("Hidden layer action") ||
+        overlaySnapshot.text.includes("Late overlay action") !== true ||
+        overlaySnapshot.elements.some((element) => element.name === "Hidden layer action")
+      ) {
+        throw new Error(`V2 snapshot did not separate the hidden layer from its visible overlay (${overlayKind}).`);
+      }
+      await boundedContents.executeJavaScript("document.getElementById('late-overlay').remove(); true", true);
+      const closedOverlaySnapshot = await runCauseEffect(browser.snapshot(boundedTab.id));
+      if (closedOverlaySnapshot.elements[0]?.name !== "Behind 0" || closedOverlaySnapshot.elementsNote) {
+        throw new Error("V2 snapshot kept its overlay order after the overlay closed.");
+      }
+    }
     await boundedContents.executeJavaScript(
       "document.body.replaceChildren(...Array.from({ length: 400 }, (_, index) => Object.assign(document.createElement('p'), { textContent: 'Background ' + index + ' ' + 'filler '.repeat(20) })), Object.assign(document.createElement('div'), { role: 'dialog', textContent: 'Dialog sentinel', style: 'position:fixed;top:0;left:0' })); true",
       true,
@@ -3833,8 +3919,6 @@ async function runRedirectNavigationScenario(browser: BrowserHost, origin: strin
 
 async function runSelectPostbackScenario(browser: BrowserHost, origin: string): Promise<void> {
   const { tab, contents } = await openTabWithContents(browser, `${origin}/select-postback`);
-  const otherOption =
-    "The page reloaded after the select changed, and the select now shows another option. Call select_option again on the new page.";
   const country = { kind: "css", selector: "#country" };
   const tags = { kind: "css", selector: "#tags" };
   const steps: Array<{ step: string; success: boolean; error: string | null; posted: string }> = [];
@@ -3851,11 +3935,7 @@ async function runSelectPostbackScenario(browser: BrowserHost, origin: string): 
   try {
     await waitForPresentedFrame(contents);
     const typeahead = await run("typeahead", "select_option", { target: country, values: ["cl"] });
-    const intermediate = typeahead.outcome.error?.includes(otherOption) && typeahead.outcome.posted === "Posted ca|";
-    const final = intermediate
-      ? await run("typeahead-retry", "select_option", { target: country, values: ["cl"] })
-      : typeahead;
-    if (!final.outcome.success || final.outcome.posted !== "Posted cl|") {
+    if (!typeahead.outcome.success || typeahead.outcome.posted !== "Posted cl|") {
       throw new Error(`A postback select did not reach the option: ${JSON.stringify(steps)}`);
     }
     const direct = await run("typeahead-snapshot", "select_option", {
@@ -3881,12 +3961,9 @@ async function runSelectPostbackScenario(browser: BrowserHost, origin: string): 
     if (!severalReached && !several.outcome.error?.includes("could not reach the requested selection")) {
       throw new Error(`A postback multi-select did not report its limit: ${JSON.stringify(steps)}`);
     }
-    const unlabeled = await run("arrow-keys", "select_option", { target: country, values: ["none"] });
-    if (
-      !unlabeled.outcome.posted.startsWith("Posted ") ||
-      unlabeled.outcome.error?.includes("does not belong to the document")
-    ) {
-      throw new Error(`An arrow-key postback select left the tab blank: ${JSON.stringify(steps)}`);
+    const unlabeled = await run("no-label", "select_option", { target: country, values: ["none"] });
+    if (!unlabeled.outcome.success || !unlabeled.outcome.posted.startsWith("Posted none|")) {
+      throw new Error(`A postback select did not reach the option with no label: ${JSON.stringify(steps)}`);
     }
   } finally {
     await runCauseEffect(browser.close(tab.id));
@@ -3910,6 +3987,21 @@ async function runSelectOptionChanges(browser: BrowserHost, origin: string): Pro
     { reaction: "mark-text", labels: shared, values: ["red"], selected: "Now Red", error: null },
     { reaction: "mark-value", labels: shared, values: ["red"], selected: "Red", error: null },
     { reaction: "reset", labels: distinct, values: ["red"], selected: "Blue", error: "expected 0, got 2" },
+    { reaction: "reset", labels: shared, values: ["rose"], selected: "Blue", error: "expected 1, got 2" },
+    { reaction: "late-save", labels: shared, values: ["red"], selected: "Red", error: null },
+    { reaction: "late-save", labels: shared, values: ["rose"], selected: "Rose", error: null },
+    { reaction: "keep", labels: "Choose,🌐 Auto,Blue", values: ["🌐 Auto"], selected: "🌐 Auto", error: null },
+    { reaction: "keep", labels: "Red,Rose,Blue", values: [""], selected: "Red", error: null, listBox: true },
+    { reaction: "keep", labels: "Choose,\u00a0Apple,Avocado", values: ["avocado"], selected: "Avocado", error: null },
+    { reaction: "keep", labels: "Choisir,Égypte,Espagne", values: ["espagne"], selected: "Espagne", error: null },
+    { reaction: "keep", labels: "Vyberte,Cuba,Čad,Dánsko", values: ["čad"], selected: "Čad", error: null },
+    { reaction: "keep", labels: "Seçin,Iğdır,İstanbul", values: ["İstanbul"], selected: "İstanbul", error: null },
+    { reaction: "keep", labels: "Choose,Chile,Colombia", values: ["chile"], selected: "Chile", error: null },
+    { reaction: "keep", labels: "Choose,Szeged,Siófok", values: ["szeged"], selected: "Szeged", error: null },
+    { reaction: "keep", labels: "Choose,Aalborg,Amager", values: ["aalborg"], selected: "Aalborg", error: null },
+    { reaction: "keep", labels: "Choose,Ljubljana,Lika", values: ["ljubljana"], selected: "Ljubljana", error: null },
+    { reaction: "keep", labels: "Choose,Iceland,Yemen", values: ["yemen"], selected: "Yemen", error: null },
+    { reaction: "keep", labels: "Choose,\u200fEgg,Elm", values: ["\u200fEgg"], selected: "\u200fEgg", error: null },
     { reaction: "remove", labels: distinct, values: ["red", "blue"], selected: "Red,Blue", error: null },
     { reaction: "keep", labels: "Choose,Red,,Blue", values: ["none"], selected: "", error: null, listBox: true },
   ];
@@ -3932,11 +4024,13 @@ async function runSelectOptionChanges(browser: BrowserHost, origin: string): Pro
           values,
         });
         const page: DynamicRecord = await contents.executeJavaScript(
-          "({ selected: Array.from(document.querySelector('#color').selectedOptions, option => option.text).join(','), changes: window.changes })",
+          "Promise.resolve(window.saving).then(() => ({ selected: Array.from(document.querySelector('#color').selectedOptions, option => option.text).join(','), changes: window.changes }))",
           true,
         );
         const answer = result.success ? null : toolError(result);
-        const passed = page.selected === selected && (error === null ? answer === null : !!answer?.includes(error));
+        const oneChange = values.length > 1 || (Array.isArray(page.changes) && page.changes.length === 1);
+        const passed =
+          oneChange && page.selected === selected && (error === null ? answer === null : !!answer?.includes(error));
         failed ||= !passed;
         outcomes.push({ reaction, labels, values, passed, answer, ...page });
       } finally {
@@ -3994,10 +4088,9 @@ async function runSelectNavigationKinds(browser: BrowserHost, origin: string): P
     await writeJsonReport(".openbot-build/browser-select-navigation-report.json", outcomes);
   }
   const labels: Record<string, string> = { cl: "Chile", de: "Germany" };
-  const wrong = outcomes.filter(({ kind, wanted, success, answer, page }) => {
+  const wrong = outcomes.filter(({ kind, wanted, success, page }) => {
     const reached = kind === "download" ? page.includes(`${labels[wanted]}`) : page.includes(`Opened ${wanted}`);
-    const directOrSamePage = wanted === "de" || kind === "download";
-    return success ? !reached : directOrSamePage || !answer.includes("The page reloaded before select_option reached");
+    return !success || !reached;
   });
   if (wrong.length > 0) throw new Error(`A select that navigates gave a wrong answer: ${JSON.stringify(wrong)}`);
 }
@@ -4297,6 +4390,74 @@ async function runLiveViewScenario(browser: BrowserHost, tabId: string, contents
   await writeJsonReport(".openbot-build/browser-live-view-frames.json", { captured, delivered: afterStop });
   await runLiveViewPageCopy(browser, tabId, contents);
   await runLiveViewWithTwoViewers(browser, contents);
+  await runLiveViewOfTallPage(browser, contents);
+}
+
+async function runLiveViewOfTallPage(browser: BrowserHost, source: WebContents): Promise<void> {
+  const { tab } = await openTabWithContents(browser, new URL("/", source.getURL()).href);
+  const wide = { width: 1_600, height: 1_000 };
+  const tall = { width: 1_000, height: 1_600 };
+  const watch = async (size: { width: number; height: number }, frameSize?: { width: number; height: number }) => {
+    await setPageSize(size);
+    const seen = { page: "", width: 0, height: 0 };
+    const stop = await runCauseEffect(
+      browser.startView(
+        tab.id,
+        (frame) => {
+          const picture = nativeImage.createFromBuffer(Buffer.from(frame.image)).getSize();
+          Object.assign(seen, picture, { page: `${frame.width}x${frame.height}` });
+        },
+        undefined,
+        frameSize ? { frameSize } : {},
+      ),
+    );
+    return { seen, stop: () => runCauseEffect(stop()) };
+  };
+  const setPageSize = async (size: { width: number; height: number }) => {
+    const result = await callBrowserTool(browser, "set_environment", {
+      tabId: tab.id,
+      preset: "custom",
+      deviceScaleFactor: 1,
+      ...size,
+    });
+    if (!result.success) throw new Error(`The page size did not change: ${toolError(result)}`);
+  };
+  const expectHeight = async (
+    { seen }: { seen: { page: string; width: number; height: number } },
+    page: { width: number; height: number },
+    [least, most]: [number, number],
+    description: string,
+  ) => {
+    const fits = () =>
+      seen.page === `${page.width}x${page.height}` &&
+      seen.height >= least &&
+      seen.height <= most &&
+      Math.abs(seen.width / seen.height - page.width / page.height) < 0.01;
+    await waitFor(async () => fits(), description).catch((error: unknown) => {
+      throw new Error(`No ${description}: the last one was ${JSON.stringify(seen)}.`, { cause: error });
+    });
+    return `${seen.width}x${seen.height}`;
+  };
+  try {
+    const phone = await watch(tall);
+    const phoneTall = await expectHeight(phone, tall, [1_250, 1_285], "tall picture for a client with no size");
+    await setPageSize(wide);
+    const phoneWide = await expectHeight(phone, wide, [795, 805], "wide picture after the page changed its shape");
+    await setPageSize(tall);
+    await expectHeight(phone, tall, [1_250, 1_285], "tall picture after the page changed its shape again");
+    await phone.stop();
+    const small = await watch(tall, { width: 1_000, height: 700 });
+    const smallWindow = await expectHeight(
+      small,
+      tall,
+      [795, 805],
+      "tall picture that is not made higher for a small window",
+    );
+    await small.stop();
+    await writeJsonReport(".openbot-build/browser-live-view-tall-page.json", { phoneTall, phoneWide, smallWindow });
+  } finally {
+    await runCauseEffect(browser.close(tab.id));
+  }
 }
 
 async function runLiveViewWithTwoViewers(browser: BrowserHost, source: WebContents): Promise<void> {
@@ -4845,7 +5006,7 @@ async function pointUploadReport(browser: BrowserHost, port: string, path: strin
         ),
     },
     isStopping: () => false,
-    hasTakeover: () => false,
+    takeoverBlock: () => undefined,
   });
   const upload = (tabId: string, y: number) => {
     browserToolCall += 1;
@@ -4987,7 +5148,7 @@ async function runControlActions(browser: BrowserHost, tabId: string, v2Contents
     !sorted.success ||
     !isDynamicRecord(sortValue) ||
     sortValue.value !== "Price (high to low)" ||
-    JSON.stringify(sortValue.changes) !== JSON.stringify(["2:true", "3:true"])
+    JSON.stringify(sortValue.changes) !== JSON.stringify(["3:false"])
   ) {
     throw new Error(
       `V2 select did not follow a select that the page replaced: ${toolError(sorted)} ${JSON.stringify(sortValue)}`,
@@ -6240,7 +6401,7 @@ function smokeUploads(browser: BrowserHost): BrowserUploads {
         ),
     },
     isStopping: () => false,
-    hasTakeover: () => false,
+    takeoverBlock: () => undefined,
   });
 }
 
@@ -6790,6 +6951,294 @@ async function waitFor(check: () => Promise<boolean>, waitedFor: string, timeout
     }
     throw new Error(`Timed out waiting for ${waitedFor}.`);
   });
+}
+
+function largeChatPage(turns: number, scrollBottom: boolean, appShell = false, bigSidebar = false): string {
+  const sidebarItems = bigSidebar
+    ? Array.from({ length: 11_000 }, (_, index) => `<div class="chan">Channel ${index + 1}</div>`).join("")
+    : "";
+  const sidebarWidth = bigSidebar ? 200 : 120;
+  const chunks: string[] = [
+    appShell
+      ? `<!doctype html><html><head><title>Large chat shell (${turns} turns)</title><style>
+      html, body { margin: 0; height: 100%; overflow: hidden; font: 14px/1.4 sans-serif; }
+      #root { display: flex; height: 100vh; overflow: hidden; }
+      #sidebar { width: ${sidebarWidth}px; overflow-y: auto; background: #f5f5f5; border-right: 1px solid #ddd; padding: 8px; box-sizing: border-box; flex: none; }
+      #pane { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
+      #chat { flex: 1; overflow-y: auto; }
+      #composer { height: 48px; background: #fafafa; border-top: 1px solid #ddd; display: flex; align-items: center; gap: 8px; padding: 0 12px; box-sizing: border-box; flex: none; }
+      .turn { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #eee; align-items: center; }
+      .turn-body { flex: 1; }
+      .turn-actions { display: flex; gap: 4px; }
+      #status { position: fixed; top: 4px; right: 4px; background: #fff; padding: 2px 6px; border: 1px solid #ccc; }
+    </style></head><body><div id="root"><aside id="sidebar" role="menu"><button type="button">Channels</button>${sidebarItems}</aside><div id="pane"><div id="status">idle</div><main id="chat">`
+      : `<!doctype html><html><head><title>Large chat (${turns} turns)</title><style>
+      body { margin: 0; font: 14px/1.4 sans-serif; }
+      #sidebar { position: fixed; top: 0; left: 0; bottom: 0; width: 120px; background: #f5f5f5; border-right: 1px solid #ddd; padding: 8px; box-sizing: border-box; }
+      #composer { position: fixed; left: 120px; right: 0; bottom: 0; height: 48px; background: #fafafa; border-top: 1px solid #ddd; display: flex; align-items: center; gap: 8px; padding: 0 12px; box-sizing: border-box; }
+      #chat { margin-left: 120px; padding-bottom: 56px; }
+      .turn { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #eee; align-items: center; }
+      .turn-body { flex: 1; }
+      .turn-actions { display: flex; gap: 4px; }
+      #status { position: fixed; top: 4px; right: 4px; background: #fff; padding: 2px 6px; border: 1px solid #ccc; }
+      .masked-pin { -webkit-text-security: disc; }
+    </style></head><body><aside id="sidebar" role="menu"><button type="button">Channels</button></aside><div id="composer"><input id="secret-pin" class="masked-pin" aria-label="PIN" value="987654"><div contenteditable="true" class="masked-pin" aria-label="Masked note">topsecret</div><input id="attach" type="file" aria-label="Attach"><button type="button">Send</button></div><div id="status">idle</div><main id="chat">`,
+  ];
+  for (let i = 1; i <= turns; i += 1) {
+    chunks.push(
+      `<article class="turn" data-turn="${i}"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/></svg><div class="turn-body"><span class="author">Speaker ${i}</span><p>Message body for turn ${i} with conversation history.</p></div><div class="turn-actions"><button type="button" data-reply="${i}">Reply ${i}</button><button type="button" data-copy="${i}">Copy ${i}</button></div></article>`,
+    );
+  }
+  chunks.push(
+    appShell
+      ? `</main><div id="composer"><input id="late-upload" type="file" aria-label="Late upload" style="display:none"><button type="button">Send</button></div></div></div><script>
+    window.lastClicked = "";
+    const chat = document.getElementById("chat");
+    chat.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      window.lastClicked = button.textContent.trim();
+      document.getElementById("status").textContent = window.lastClicked;
+    });
+    ${scrollBottom ? "chat.scrollTop = chat.scrollHeight;" : ""}
+  </script></body></html>`
+      : `</main><input id="late-upload" type="file" aria-label="Late upload" style="display:none"><script>
+    window.lastClicked = "";
+    document.getElementById("chat").addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      window.lastClicked = button.textContent.trim();
+      document.getElementById("status").textContent = window.lastClicked;
+    });
+    ${scrollBottom ? "window.scrollTo(0, document.body.scrollHeight);" : ""}
+  </script></body></html>`,
+  );
+  return chunks.join("");
+}
+
+async function runLargePageScenario(browser: BrowserHost, origin: string): Promise<void> {
+  const TURNS = 40_000;
+  const waitRendered = (contents: WebContents) =>
+    contents.executeJavaScript(
+      "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+      true,
+    );
+  let topOpenMs = 0;
+  let topSnapshotMs = 0;
+  let topError: string | null = null;
+  let topElements = 0;
+  let topHasTurn1Text = false;
+  let topHasReply1 = false;
+  let topClickMs: number | null = null;
+  let topClickResult: unknown = null;
+  const topOpenStart = Date.now();
+  const top = await openTabWithContents(browser, `${origin}/large-chat-page?turns=${TURNS}`, {});
+  await waitRendered(top.contents);
+  topOpenMs = Date.now() - topOpenStart;
+  try {
+    const topSnapStart = Date.now();
+    let topSnap: Effect.Success<ReturnType<BrowserHost["snapshot"]>> | null = null;
+    try {
+      topSnap = await runCauseEffect(browser.snapshot(top.tab.id));
+    } catch (error) {
+      topError = error instanceof Error ? error.message : String(error);
+    }
+    topSnapshotMs = Date.now() - topSnapStart;
+    if (topError) throw new Error(`Top snapshot failed: ${topError}`);
+    if (!topSnap) throw new Error("Top snapshot returned no result.");
+    topElements = topSnap.elements.length;
+    topHasTurn1Text = topSnap.text.includes("Message body for turn 1");
+    const pinElement = topSnap.elements.find((element) => element.name === "PIN");
+    const maskedNoteElement = topSnap.elements.find((element) => element.name === "Masked note");
+    const attachElement = topSnap.elements.find((element) => element.name === "Attach");
+    const lateUploadElement = topSnap.elements.find((element) => element.name === "Late upload");
+    if (pinElement?.value !== "••••••") {
+      throw new Error(`Oversized DOM did not mask -webkit-text-security input: ${JSON.stringify(pinElement)}`);
+    }
+    if (maskedNoteElement?.value !== "•••••••••" || maskedNoteElement.name !== "Masked note") {
+      throw new Error(
+        `Oversized DOM did not mask -webkit-text-security contenteditable: ${JSON.stringify(maskedNoteElement)}`,
+      );
+    }
+    if (!attachElement || attachElement.value !== null) {
+      throw new Error(`Oversized DOM file input had unexpected value: ${JSON.stringify(attachElement)}`);
+    }
+    if (!lateUploadElement) {
+      throw new Error("Oversized DOM dropped hidden file input after turn 40,000.");
+    }
+    if (topSnap.elementsNote) {
+      throw new Error(`Non-modal role="menu" sidebar falsely triggered elementsNote: ${topSnap.elementsNote}`);
+    }
+    const reply1 = topSnap.elements.find((element) => element.role === "button" && element.name === "Reply 1");
+    topHasReply1 = Boolean(reply1);
+    if (reply1) {
+      const clickStart = Date.now();
+      await runCauseEffect(browser.act(top.tab.id, topSnap.revision, { type: "click", ref: reply1.ref }));
+      topClickMs = Date.now() - clickStart;
+      topClickResult = await top.contents.executeJavaScript("window.lastClicked", true);
+    }
+  } finally {
+    await runCauseEffect(browser.close(top.tab.id));
+  }
+
+  const bottomOpenStart = Date.now();
+  const bottom = await openTabWithContents(browser, `${origin}/large-chat-page?turns=${TURNS}&scroll=bottom`, {});
+  await waitRendered(bottom.contents);
+  const bottomOpenMs = Date.now() - bottomOpenStart;
+  try {
+    const bottomSnapStart = Date.now();
+    let bottomSnap: Effect.Success<ReturnType<BrowserHost["snapshot"]>> | null = null;
+    let bottomError: string | null = null;
+    try {
+      bottomSnap = await runCauseEffect(browser.snapshot(bottom.tab.id));
+    } catch (error) {
+      bottomError = error instanceof Error ? error.message : String(error);
+    }
+    const bottomSnapshotMs = Date.now() - bottomSnapStart;
+    if (bottomError) throw new Error(`Bottom snapshot failed: ${bottomError}`);
+    if (!bottomSnap) throw new Error("Bottom snapshot returned no result.");
+    const replyLast = bottomSnap.elements.find(
+      (element) => element.role === "button" && element.name === `Reply ${TURNS}`,
+    );
+    let bottomClickMs: number | null = null;
+    let bottomClickResult: unknown = null;
+    if (replyLast) {
+      const clickStart = Date.now();
+      await runCauseEffect(browser.act(bottom.tab.id, bottomSnap.revision, { type: "click", ref: replyLast.ref }));
+      bottomClickMs = Date.now() - clickStart;
+      bottomClickResult = await bottom.contents.executeJavaScript("window.lastClicked", true);
+    }
+
+    await bottom.contents.executeJavaScript(
+      `document.body.append(Object.assign(document.createElement("div"), { id: "large-overlay", role: "dialog", ariaModal: "true", style: "position:fixed;top:40px;left:40px;background:#fff;padding:12px;border:1px solid #000", innerHTML: "<p>Oversized modal text</p><button type='button'>Confirm modal</button>" })); true`,
+      true,
+    );
+    const overlaySnapStart = Date.now();
+    let overlaySnap: Effect.Success<ReturnType<BrowserHost["snapshot"]>> | null = null;
+    let overlayError: string | null = null;
+    try {
+      overlaySnap = await runCauseEffect(browser.snapshot(bottom.tab.id));
+    } catch (error) {
+      overlayError = error instanceof Error ? error.message : String(error);
+    }
+    const overlaySnapshotMs = Date.now() - overlaySnapStart;
+
+    const metrics = {
+      turns: TURNS,
+      topOpenMs,
+      topSnapshotMs,
+      topError,
+      topElements,
+      topHasTurn1Text,
+      topHasReply1,
+      topClickMs,
+      topClickResult,
+      bottomOpenMs,
+      bottomSnapshotMs,
+      bottomError,
+      bottomElements: bottomSnap.elements.length,
+      bottomHasLastTurnText: bottomSnap.text.includes(`Message body for turn ${TURNS}`),
+      bottomHasReplyLast: Boolean(replyLast),
+      bottomClickMs,
+      bottomClickResult,
+      overlaySnapshotMs,
+      overlayError,
+      overlayHasConfirm: overlaySnap?.elements.some((element) => element.name === "Confirm modal") ?? false,
+    };
+    process.stdout.write(`LargePageBenchmark: ${JSON.stringify(metrics)}\n`);
+
+    if (topElements === 0) throw new Error("Top snapshot returned no elements.");
+    if (!topHasTurn1Text) throw new Error("Top snapshot missed turn 1 text.");
+    if (!topHasReply1 || topClickResult !== "Reply 1") throw new Error("Top Reply 1 click failed.");
+    if (bottomSnap.elements.length === 0) throw new Error("Bottom snapshot returned no elements.");
+    if (!metrics.bottomHasLastTurnText) throw new Error(`Bottom snapshot missed turn ${TURNS} text.`);
+    if (!replyLast || bottomClickResult !== `Reply ${TURNS}`) throw new Error(`Bottom Reply ${TURNS} click failed.`);
+    if (overlayError || !metrics.overlayHasConfirm) {
+      throw new Error(`Oversized page overlay snapshot failed: ${overlayError ?? "missing Confirm modal"}`);
+    }
+  } finally {
+    await runCauseEffect(browser.close(bottom.tab.id));
+  }
+
+  const shellTop = await openTabWithContents(browser, `${origin}/large-chat-page?turns=${TURNS}&shell=1`, {});
+  await waitRendered(shellTop.contents);
+  try {
+    const shellTopSnap = await runCauseEffect(browser.snapshot(shellTop.tab.id));
+    if (!shellTopSnap.text.includes("Message body for turn 1")) {
+      throw new Error("Nested scroll app shell top snapshot missed turn 1 text.");
+    }
+    if (!shellTopSnap.elements.some((element) => element.role === "button" && element.name === "Send")) {
+      throw new Error("Nested scroll app shell top snapshot missed Send button in late composer.");
+    }
+    if (!shellTopSnap.elements.some((element) => element.name === "Late upload")) {
+      throw new Error("Nested scroll app shell top snapshot missed late hidden file input.");
+    }
+  } finally {
+    await runCauseEffect(browser.close(shellTop.tab.id));
+  }
+
+  const shell = await openTabWithContents(
+    browser,
+    `${origin}/large-chat-page?turns=${TURNS}&scroll=bottom&shell=1`,
+    {},
+  );
+  await waitRendered(shell.contents);
+  try {
+    const shellSnap = await runCauseEffect(browser.snapshot(shell.tab.id));
+    if (!shellSnap.text.includes(`Message body for turn ${TURNS}`)) {
+      throw new Error(`Nested scroll app shell snapshot missed turn ${TURNS} text.`);
+    }
+    const shellReplyLast = shellSnap.elements.find(
+      (element) => element.role === "button" && element.name === `Reply ${TURNS}`,
+    );
+    if (!shellReplyLast) {
+      throw new Error(`Nested scroll app shell snapshot missed Reply ${TURNS}.`);
+    }
+    if (!shellSnap.elements.some((element) => element.name === "Late upload")) {
+      throw new Error("Nested scroll app shell snapshot missed late hidden file input.");
+    }
+    if (!shellSnap.elements.some((element) => element.role === "button" && element.name === "Send")) {
+      throw new Error("Nested scroll app shell snapshot missed Send button in late composer.");
+    }
+    await runCauseEffect(browser.act(shell.tab.id, shellSnap.revision, { type: "click", ref: shellReplyLast.ref }));
+    const shellClickResult = await shell.contents.executeJavaScript("window.lastClicked", true);
+    if (shellClickResult !== `Reply ${TURNS}`) {
+      throw new Error(`Nested scroll app shell Reply ${TURNS} click failed: ${String(shellClickResult)}`);
+    }
+  } finally {
+    await runCauseEffect(browser.close(shell.tab.id));
+  }
+
+  const bigSidebarShell = await openTabWithContents(
+    browser,
+    `${origin}/large-chat-page?turns=${TURNS}&scroll=bottom&shell=1&bigSidebar=1`,
+    {},
+  );
+  await waitRendered(bigSidebarShell.contents);
+  try {
+    const bigSidebarSnap = await runCauseEffect(browser.snapshot(bigSidebarShell.tab.id));
+    if (!bigSidebarSnap.text.includes(`Message body for turn ${TURNS}`)) {
+      throw new Error(`Oversized sidebar app shell snapshot missed turn ${TURNS} text.`);
+    }
+    const bigSidebarReplyLast = bigSidebarSnap.elements.find(
+      (element) => element.role === "button" && element.name === `Reply ${TURNS}`,
+    );
+    if (!bigSidebarReplyLast) {
+      throw new Error(`Oversized sidebar app shell snapshot missed Reply ${TURNS}.`);
+    }
+    if (!bigSidebarSnap.elements.some((element) => element.role === "button" && element.name === "Send")) {
+      throw new Error("Oversized sidebar app shell snapshot missed Send button in late composer.");
+    }
+    await runCauseEffect(
+      browser.act(bigSidebarShell.tab.id, bigSidebarSnap.revision, { type: "click", ref: bigSidebarReplyLast.ref }),
+    );
+    const bigSidebarClickResult = await bigSidebarShell.contents.executeJavaScript("window.lastClicked", true);
+    if (bigSidebarClickResult !== `Reply ${TURNS}`) {
+      throw new Error(`Oversized sidebar app shell Reply ${TURNS} click failed: ${String(bigSidebarClickResult)}`);
+    }
+  } finally {
+    await runCauseEffect(browser.close(bigSidebarShell.tab.id));
+  }
 }
 
 async function waitForValue<T>(check: () => T | undefined): Promise<T> {

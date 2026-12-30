@@ -97,6 +97,8 @@ export const messages = {
     "{provider} がこのチャットの圧縮を拒否しました。チャットは変更されていません。待機中のメッセージは今エージェントに送られます。もう一度試すには「今すぐ圧縮」を選択するか、新しいチャットを開始してください。",
   "error.backend.contextCompactionRefusedStopped":
     "{provider} がこのチャットの圧縮を拒否しました。このチャットの圧縮が2回続けて失敗したため、OpenBot は自動圧縮を停止します。もう一度試すには「今すぐ圧縮」を選択するか、新しいチャットを開始してください。",
+  "error.backend.contextCompactionCancelled":
+    "Pi の拡張機能がこの圧縮をキャンセルしたため、チャットは変わっていません。この拡張機能はチャットを自分で小さくできます。OpenBot で圧縮するには、拡張機能の設定を変更するか、オフにしてください。",
   "error.backend.contextCompactionTimedOut":
     "このチャットの圧縮に時間がかかりすぎたため、OpenBot が停止しました。チャットは変更されていません。待機中のメッセージは今エージェントに送られます。",
   "error.backend.providerModelAtCapacity":
@@ -125,6 +127,8 @@ export const messages = {
   "error.backend.channelUnconfirmedStart":
     "チャンネルに開始が未確認の割り当てがあります。削除する前に結果を確認してください。",
   "error.backend.channelNotFound": "チャンネルが見つかりません。",
+  "error.backend.channelIdNear":
+    "ID {id} のチャンネルはありません。チャンネル {name} の ID {nearId} がほぼ同じです。このチャンネルのことなら、その ID でもう一度お試しください。",
   "error.backend.channelMemberUnavailable": "チャンネルのメンバーを使用できません。",
   "error.backend.channelInstructionsTooLong":
     "指示を2,000文字以内に短くしてください。これより長い指示は保存されません。",
@@ -231,6 +235,8 @@ export const messages = {
     "実行はエラーで停止しましたが、理由は届いていません。実行を開いて、エージェントが何をしたかを確認してください。",
   "error.backend.routineRunNotStarted":
     "OpenBot はエージェントのフォルダーを開けなかったため、この実行は開始されませんでした。",
+  "error.backend.scheduledRunFolderUnavailable":
+    "OpenBot はエージェントのフォルダーを開けなかったため、この実行は開始されませんでした。フォルダーが再び使えるようになったら、ルーティンを開いて「テスト実行」を選択してください。",
   "error.backend.turnNotStarted": "プロバイダーはこのターンを開始しませんでした。",
   "error.backend.turnStartUnconfirmed":
     "{provider} はこのメッセージを開始したことを時間内に確認しませんでした。作業が二重に実行されないように、OpenBot はメッセージを再送信しません。OpenBot はエージェントが開始するまで最大 5 分待ちます。",
@@ -469,6 +475,8 @@ export const messages = {
     "サーバーは終了コード {code} で、応答する前に停止し、エラーテキストを出力しませんでした。OpenBot はターミナルより少ない環境変数でサーバーを起動し、ターミナルのフォルダーでは起動しません。API キーなどの変数が必要な場合は、「引き継ぐ環境変数」にその名前を追加してください。サーバーは OpenBot を実行しているコンピューターから値を受け取ります。フォルダーのファイルを読む場合は、「作業ディレクトリ」をそのフォルダーに設定してください。その場合、このサーバーを使えるのは Claude と Codex のエージェントだけです。",
   "error.backend.mcpServerDownloadFailed":
     "ダウンロードに失敗したため、サーバーが起動しませんでした。インターネット接続を確認してから、もう一度お試しください。",
+  "error.backend.mcpServerDownloadUnfinished":
+    "ダウンロードが {seconds} 秒以内に終わらなかったため、サーバーが起動しませんでした。キーはまだ確認されていません。もう一度お試しください。ダウンロード済みの部分は保持されます。",
   "error.backend.mcpServerCaFileUnusable":
     "証明書ファイル {path} が見つからないか無効なため、サーバーが起動しませんでした。OpenBot を実行しているコンピューターのホームフォルダーにある .npmrc または .bunfig.toml ファイルの cafile 行を修正するか削除してから、もう一度お試しください。",
   "error.backend.mcpServerFailedToStart": "サーバーが起動しませんでした: {reason}",
@@ -507,6 +515,12 @@ export const messages = {
     "{provider} は MCP サーバー {name} に接続できませんでした。マーケットプレイス、アプリで {name} を開き、アドレスが正しいことと、サーバーが動作していることを確認してください。その後、新しいチャットを開始して、もう一度お試しください。",
   "error.backend.mcpServerNoToolListInProvider":
     "{provider} は MCP サーバー {name} に接続しましたが、使用できるツールの一覧を取得できませんでした。サーバーを実行するアプリが開いていて、準備ができており、最新であることを確認してください。1 分待ってから、新しいメッセージを送信してください。",
+  "error.backend.mcpServerAnswerRefusedByProvider":
+    "{provider} はサーバーの応答を受け付けないため、MCP サーバー {name} を使えません。新しいチャットを始めても解決しません。他のプロバイダーのエージェントなら使える可能性があります。",
+  "error.backend.mcpServerAnswerRefusedAtLastStart":
+    "{provider} が前回 MCP サーバー {name} を起動したとき、サーバーの応答を受け付けませんでした。他のプロバイダーのエージェントなら使える可能性があります。",
+  "error.backend.mcpServerToolRefusedByProvider":
+    "{provider} はツール {tool} の形式を受け付けないため、MCP サーバー {name} を使えません。新しいチャットを始めても解決しません。他のプロバイダーのエージェントなら使える可能性があります。",
   "error.backend.mcpServerProgramNotFoundForProvider":
     "OpenBot がプログラムを見つけられなかったため、{provider} は MCP サーバー {name} を起動できませんでした。新しいチャットを開始して、もう一度お試しください。それでも起動しない場合は、マーケットプレイス、アプリで {name} を開き、「編集」を選択してコマンドを確認してください。",
   "error.backend.mcpServerNameConflictForProvider":
@@ -523,6 +537,12 @@ export const messages = {
     "GitHub が応答しなかったため、{provider} は GitHub のツールを取得できませんでした。マーケットプレイス、アプリで GitHub を開き、求められた場合はもう一度接続してください。その後、新しいチャットを開始して、もう一度お試しください。",
   "error.backend.computerUseNotStarted":
     "{provider} が Computer Use を開始できなかったため、エージェントは今ほかのアプリを使えません。新しいチャットを開始してもう一度試してください。再び失敗した場合は、OpenBot を再起動し、設定、Computer Use でセットアップを確認してください。",
+  "error.backend.computerUseNotStartedInMainChat":
+    "{agent} のメインチャットで Computer Use を開始できなかったため、このエージェントはそこでほかのアプリを使えません。このエージェントと新しいチャットを開始して、もう一度試してください。再び失敗した場合は、OpenBot を再起動し、設定、Computer Use を確認してください。",
+  "error.backend.computerUseNotStartedInThread":
+    "「{thread}」で {agent} の Computer Use を開始できなかったため、このエージェントはそこでほかのアプリを使えません。新しいチャットまたはスレッドを開始して、もう一度試してください。再び失敗した場合は、OpenBot を再起動し、設定、Computer Use を確認してください。",
+  "error.backend.codexAutoReviewRequired":
+    "組織の Codex ポリシーでは、自動レビューが必須です。このエージェントの操作は Codex が承認または拒否するため、OpenBot は事前に確認しません。",
   "error.backend.mcpOAuthProxyUnavailable":
     "OpenBot はこのサーバーのローカルサインイン接続を開始できませんでした。OpenBot を再起動してから、もう一度お試しください。",
   "error.backend.mcpOAuthSignInNeeded":
@@ -530,9 +550,11 @@ export const messages = {
   "error.backend.mcpOAuthRenewalFailed":
     "OpenBot は今この MCP サーバーのサインインを更新できませんでした。サインインは保持され、次のリクエストで再試行します。このエラーが続く場合、ユーザーは OpenBot でこのサーバーからサインアウトし、もう一度サインインできます。",
   "error.backend.mcpOAuthScopeUnavailable":
-    "このリクエストには、OpenBot の Google サインインで付与できる範囲を超えるアクセスが MCP サーバーに必要です。サインインはほかのツールのために維持されます。新しくサインインしても、このアクセスは付与できません。ユーザーはこの操作をアプリ自体（たとえばその Web ページ）で行うか、OpenBot でこのサーバー用の独自のサインインアプリを保存できます。",
+    "このリクエストには、OpenBot のサインインで付与できる範囲を超えるアクセスが MCP サーバーに必要です。サインインはほかのツールのために維持されます。新しくサインインしても、このアクセスは付与できません。ユーザーはこの操作をアプリ自体（たとえばその Web ページ）で行うか、OpenBot でこのサーバー用の独自のサインインアプリを保存できます。",
   "error.backend.mcpServerUnreachable":
     "OpenBot はサーバーに接続できませんでした。URL とネットワークを確認してください。",
+  "error.backend.mcpServerUnreachableAt":
+    "OpenBot を実行しているコンピューターが {host} に接続できませんでした。そのコンピューターのファイアウォール、VPN、プロキシ、DNS フィルターがこのアドレスをブロックしていないか確認してください。",
   "error.backend.mcpServerCertificateUntrusted":
     "OpenBot はこのサーバーのセキュリティ証明書を信頼していません。OpenBot を実行しているコンピューターがこの証明書を信頼していることを確認してください。OpenBot の起動後に信頼した場合は、そのコンピューターで OpenBot を終了してから、もう一度開いてください。",
   "error.backend.mcpLocalServerOff":
@@ -579,6 +601,10 @@ export const messages = {
   "error.backend.dashboardChart": "カードのグラフが無効です。",
   "error.backend.dashboardContent": "カードのタイトルまたは内容が空か、長すぎます。",
   "error.backend.dashboardRefresh": "自動更新には、コマンドと 10 秒から 1 日までの間隔が必要です。",
+  "error.backend.dashboardTabLimit": "ダッシュボードに置けるタブは {limit} 個までです。",
+  "error.backend.dashboardTabGone": "タブが存在しないか、すでに削除されています。",
+  "error.backend.dashboardTabAccess":
+    "このタブには、あなたが使用できないエージェントのカードがあります。管理者に変更を依頼してください。",
   "error.backend.dashboardPageLimit": "ダッシュボードに置けるページは {limit} 件までです。",
   "error.backend.dashboardPageGone": "ページが存在しないか、すでに削除されています。",
   "error.backend.dashboardPagePublishUnavailable": "ページを公開するには OpenBot にサインインしてください。",
@@ -623,6 +649,9 @@ export const messages = {
   "error.backend.promptAnswerMismatch": "回答が有効な質問と一致しません。",
   "error.backend.promptChoiceOnly":
     "この質問には、表示されている選択肢でのみ回答できます。いずれか1つで回答してください。",
+  "error.backend.promptTooManyChoices": {
+    other: "この質問で選択できるのは {count} 個までです。選択を減らしてから、もう一度送信してください。",
+  },
   "error.backend.approvalInactive": "この承認はもう有効ではありません。",
   "error.backend.feedbackNeedsPhone":
     "このレポートを送信できるのは OpenBot のスマートフォンアプリだけです。スマートフォンのバージョンとサポートログを追加するためです。スマートフォンでこのチャットを開いてください。そこでもこのメッセージが表示される場合は、スマートフォンアプリを更新してください。",
@@ -707,6 +736,8 @@ export const messages = {
   "error.backend.browserInputProtected": "認証中はブラウザーへの入力が保護されています。",
   "error.backend.browserScreenshotViewportCut":
     "キャプチャ中にブラウザービューのサイズが変わったため、スクリーンショットにエミュレートしたビューポート全体を表示できませんでした。もう一度スクリーンショットを撮ってください。",
+  "error.backend.browserAppNotDrawing":
+    "OpenBot がウィンドウを描画しなくなったため、ブラウザーでスクリーンショットを撮れません。コンピューターのロックが解除され、使用中のときに、OpenBot が修復を試みます。1 分後にもう一度試してください。それでも OpenBot のウィンドウが固まったままの場合は、OpenBot を終了して開き直してください。",
   "error.backend.browserTypingValueRefused":
     "フィールドはテキストを受け付けず、値は変わっていません。{format} の形式を使ってください。",
   "error.backend.browserTypingReadOnly": "フィールドは読み取り専用で、値は変わっていません。",
@@ -757,6 +788,7 @@ export const messages = {
   "error.backend.taskOpenLimitReached":
     "このエージェントには {count} 件の開いているタスクがあります。タスクを閉じてから、別のタスクを開始するか開いてください。",
   "error.backend.taskRemoteUnsupported": "タスクは、このコンピューター上のエージェントでのみ利用できます。",
+  "error.backend.taskFollowUpFailed": "「{title}」の {time} UTC の追加メッセージの処理に失敗しました。{reason}",
   "error.backend.taskMessageFailed": "OpenBot はタスクにメッセージを送信できませんでした。後でもう一度お試しください。",
   "error.backend.taskStartFailed": "OpenBot はタスクを開始できませんでした。代わりにこのターンで作業してください。",
   "error.backend.uiBlockActionRunning": "OpenBot はまだ処理中です。完了するまでお待ちください。",

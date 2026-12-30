@@ -11,8 +11,10 @@ import type {
   ListEventActivityInput,
   ListEventRoutineRunsInput,
   ListEventRoutinesInput,
+  NotionWebhookVerificationState,
   SaveEventRoutineInput,
   SetWebhookSecretInput,
+  VerifyNotionWebhookInput,
   WebhookDomainSettings,
   WebhookTestResult,
 } from "@openbot/contracts/ipc-events";
@@ -23,6 +25,9 @@ import {
   type WebhookDeliveryStatus,
 } from "@openbot/contracts/signal-protocol/messages";
 import {
+  NOTION_VERIFY_SIGNATURE,
+  NOTION_VERIFY_TOKEN_PATTERN,
+  NOTION_WEBHOOK_FORMAT,
   STANDARD_WEBHOOKS_FORMAT,
   URL_TOKEN_WEBHOOK_FORMAT,
   WEBHOOK_DELIVERY_ID_PATTERN,
@@ -65,6 +70,7 @@ import { normalizeWebhookDomain } from "./webhook-domain";
 import type { HostWebhookEventFiles } from "./webhook-event-files";
 import {
   signWebhookBody,
+  verifyNotionWebhookSignature,
   verifyStandardWebhookSignature,
   verifyWebhookSignature,
   verifyWebhookUrlToken,
@@ -76,6 +82,17 @@ const logger = createOpenBotLogger("host-events");
 const DEFAULT_ACTIVITY_LIMIT = 50;
 const DEFAULT_RUN_LIMIT = 10;
 const TEST_EVENT_TYPE = "openbot.test";
+const NOTION_VERIFICATION_TTL_MS = 5 * 60_000;
+
+interface NotionVerificationSlot {
+  routeId: string;
+  expiresAt: number;
+  token: string | null;
+}
+
+function notionVerificationKey(ref: EventRoutineRef): string {
+  return `${ref.owner.kind}:${ref.owner.id}:${ref.id}`;
+}
 
 export interface HostWebhookRelay {
   connected(): boolean;
@@ -118,7 +135,7 @@ type WebhookIgnoredReason = "event-type" | "filter" | "inactive" | "busy" | "ref
 
 export interface WebhookDeliveryReport {
   ownerKind: WebhookRouteOwner["kind"] | null;
-  format: "openbot" | "standard" | "url-token";
+  format: "openbot" | "standard" | "url-token" | "notion";
   result: WebhookDeliveryResult;
   ignoredReason: WebhookIgnoredReason | null;
   status: WebhookDeliveryStatus;
@@ -146,8 +163,27 @@ export function hostAgentWebhookKeys(
   };
 }
 
+type HostEventRoutines = Pick<
+  RoutineRecords,
+  "ownerExists" | "list" | "get" | "save" | "delete" | "test" | "listRuns" | "changed" | "receiveWebhook"
+> & {
+  readonly routes: Pick<
+    RoutineRecords["routes"],
+    | "list"
+    | "find"
+    | "rotateSecret"
+    | "pendingRevocations"
+    | "clearRevocation"
+    | "replaceRouteId"
+    | "setUrl"
+    | "hasWorkflowRoute"
+    | "rotateWorkflowSecret"
+    | "listReceipts"
+  >;
+};
+
 export interface HostEventsServiceOptions {
-  routines: RoutineRecords;
+  routines: HostEventRoutines;
   agentKeys?: HostAgentWebhookKeys;
   workflows?: HostWorkflowWebhooks;
   cipher: SecretCipher;
@@ -164,7 +200,11 @@ function eventFailure(message: string): HostEventsFailure {
   return new HostEventsFailure({ cause: new Error(message) });
 }
 
-function eventRoutine(owner: EventRoutineOwner, record: OwnedRoutineRecord): EventRoutine {
+function eventRoutine(
+  owner: EventRoutineOwner,
+  record: OwnedRoutineRecord,
+  unreadableSecrets: ReadonlySet<string>,
+): EventRoutine {
   const { ownerId: _ownerId, checkScript: _checkScript, trigger, ...fields } = record;
   return {
     ...fields,
@@ -172,7 +212,13 @@ function eventRoutine(owner: EventRoutineOwner, record: OwnedRoutineRecord): Eve
     trigger:
       trigger.kind === "schedule"
         ? { kind: "schedule", schedule: trigger.schedule }
-        : { kind: "webhook", url: trigger.url, eventType: trigger.eventType, filters: trigger.filters },
+        : {
+            kind: "webhook",
+            url: trigger.url,
+            eventType: trigger.eventType,
+            filters: trigger.filters,
+            ...(unreadableSecrets.has(record.id) ? { secretUnreadable: true as const } : {}),
+          },
   };
 }
 
@@ -272,6 +318,7 @@ interface DecodedWebhookBody {
   occurredAt: string | null;
   data: EventJsonValue;
   deliveryId?: string | undefined;
+  record?: DynamicRecord | undefined;
 }
 
 function bodyText(body: Uint8Array): string | null {
@@ -301,14 +348,18 @@ function isEventType(value: unknown): value is string {
   return isString(value) && value.length >= 1 && value.length <= WEBHOOK_EVENT_TYPE_MAX_LENGTH;
 }
 
-function decodeWebhookBody(body: Uint8Array): DecodedWebhookBody | null {
+function decodeWebhookBody(body: Uint8Array, workflow: boolean): DecodedWebhookBody | null {
   const value = parseJsonObject(body);
-  if (!value || !isEventType(value.type)) return null;
-  if (value.occurredAt !== undefined && (!isString(value.occurredAt) || Number.isNaN(Date.parse(value.occurredAt))))
-    return null;
+  if (!value) return null;
+  const flat = workflow && !Object.hasOwn(value, "data");
+  const defaultType = flat || (workflow && value.type === undefined) ? SENDER_DEFAULT_EVENT_TYPE : null;
+  const type = isEventType(value.type) ? value.type : defaultType;
+  const occurredAt =
+    isString(value.occurredAt) && !Number.isNaN(Date.parse(value.occurredAt)) ? value.occurredAt : null;
+  if (type === null || (!flat && value.occurredAt !== undefined && occurredAt === null)) return null;
   const data = value.data ?? null;
   if (!isEventJsonValue(data)) return null;
-  return { type: value.type, occurredAt: value.occurredAt ?? null, data };
+  return { type, occurredAt, data, record: workflow ? value : undefined };
 }
 
 const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}T/u;
@@ -365,22 +416,43 @@ function decodeSenderWebhookBody(body: Uint8Array, bodyType: WebhookBodyType | u
   return { type, occurredAt, data, deliveryId };
 }
 
+function decodeNotionVerificationToken(body: Uint8Array): string | null {
+  const value = parseJsonObject(body);
+  if (!value) return null;
+  const keys = Object.keys(value);
+  if (keys.length !== 1 || keys[0] !== "verification_token") return null;
+  return isString(value.verification_token) && NOTION_VERIFY_TOKEN_PATTERN.test(value.verification_token)
+    ? value.verification_token
+    : null;
+}
+
+function decodeNotionWebhookBody(body: Uint8Array, workflow: boolean): DecodedWebhookBody | null {
+  const value = parseJsonObject(body);
+  if (!value || !isEventType(value.type) || !isEventJsonValue(value)) return null;
+  const occurredAt = isIsoDate(value.timestamp) ? value.timestamp : null;
+  const deliveryId = isSenderEventId(value.id) ? value.id : undefined;
+  return { type: value.type, occurredAt, data: value, deliveryId, record: workflow ? value : undefined };
+}
+
 type WebhookVerifier = (secret: string, input: WebhookSignatureInput, signature: string) => void;
 
 const WEBHOOK_VERIFIERS: Record<WebhookSignatureFormat, WebhookVerifier> = {
   [STANDARD_WEBHOOKS_FORMAT]: verifyStandardWebhookSignature,
   [URL_TOKEN_WEBHOOK_FORMAT]: verifyWebhookUrlToken,
+  [NOTION_WEBHOOK_FORMAT]: verifyNotionWebhookSignature,
 };
 
-function decodeDeliveryBody(input: WebhookIngressDelivery): DecodedWebhookBody | null {
-  if (input.format === undefined) return decodeWebhookBody(input.body);
+function decodeDeliveryBody(input: WebhookIngressDelivery, workflow: boolean): DecodedWebhookBody | null {
+  if (input.format === undefined) return decodeWebhookBody(input.body, workflow);
   if (input.format === STANDARD_WEBHOOKS_FORMAT) return decodeStandardWebhookBody(input.body);
+  if (input.format === NOTION_WEBHOOK_FORMAT) return decodeNotionWebhookBody(input.body, workflow);
   return decodeSenderWebhookBody(input.body, input.bodyType);
 }
 
 const DELIVERY_REPORT_FORMATS: Record<WebhookSignatureFormat, WebhookDeliveryReport["format"]> = {
   [STANDARD_WEBHOOKS_FORMAT]: "standard",
   [URL_TOKEN_WEBHOOK_FORMAT]: "url-token",
+  [NOTION_WEBHOOK_FORMAT]: "notion",
 };
 
 export class HostEventsService implements HostEventsApi {
@@ -389,6 +461,7 @@ export class HostEventsService implements HostEventsApi {
   #accountGeneration = 0;
   readonly #writes = Semaphore.makeUnsafe(1);
   readonly #sync = Semaphore.makeUnsafe(1);
+  readonly #notionVerifications = new Map<string, NotionVerificationSlot>();
 
   constructor(options: HostEventsServiceOptions) {
     this.#options = options;
@@ -399,6 +472,7 @@ export class HostEventsService implements HostEventsApi {
     return Effect.sync(() => ({
       supported: true,
       connected: this.#options.relay.connected(),
+      notionVerify: true as const,
       ...(this.#options.relay.removed() ? { removed: true } : {}),
     }));
   }
@@ -414,10 +488,24 @@ export class HostEventsService implements HostEventsApi {
     input: ListEventRoutinesInput,
   ) {
     yield* this.#requireOwner(input.owner);
-    return yield* eventStep(() =>
-      this.#options.routines.list(input.owner).map((record) => eventRoutine(input.owner, record)),
-    );
+    return yield* eventStep(() => {
+      const unreadable = this.#unreadableSecrets(input.owner);
+      return this.#options.routines.list(input.owner).map((record) => eventRoutine(input.owner, record, unreadable));
+    });
   }).bind(this);
+
+  #unreadableSecrets(owner: EventRoutineOwner): Set<string> {
+    const unreadable = new Set<string>();
+    for (const route of this.#options.routines.routes.list()) {
+      if (route.owner.kind !== owner.kind || route.owner.id !== owner.id) continue;
+      try {
+        this.#options.cipher.decrypt(Buffer.from(route.secretCiphertext, "base64"));
+      } catch {
+        unreadable.add(route.routineId);
+      }
+    }
+    return unreadable;
+  }
 
   readonly saveRoutine = Effect.fn("HostEvents.saveRoutine")(function* (
     this: HostEventsService,
@@ -427,8 +515,9 @@ export class HostEventsService implements HostEventsApi {
     const { saved, secret } = yield* this.#saveRecord(input, options?.legacyChat === true);
     yield* this.syncRoutes({ all: false });
     const current = yield* eventStep(() => this.#options.routines.get(input.owner, saved.id) ?? saved);
+    const unreadable = yield* eventStep(() => this.#unreadableSecrets(input.owner));
     return {
-      routine: eventRoutine(input.owner, current),
+      routine: eventRoutine(input.owner, current, unreadable),
       secret,
       ...(secret === null ? {} : { urlToken: webhookUrlToken(secret) }),
     };
@@ -436,6 +525,7 @@ export class HostEventsService implements HostEventsApi {
 
   readonly deleteRoutine = Effect.fn("HostEvents.deleteRoutine")(
     function* (this: HostEventsService, input: EventRoutineRef) {
+      this.#notionVerifications.delete(notionVerificationKey(input));
       yield* toHostEventsFailure(this.#options.routines.delete(input.owner, input.id));
     },
     (operation) => this.#writes.withPermit(operation),
@@ -484,13 +574,15 @@ export class HostEventsService implements HostEventsApi {
     give: boolean,
   ) {
     const routes = this.#options.routines.routes;
+    this.#notionVerifications.delete(notionVerificationKey(input));
     const old = yield* this.#requireRoute(input);
     const keys = input.owner.kind === "agent" ? this.#options.agentKeys : undefined;
     const name = webhookSecretKeyName(input.id);
     const keep = keys !== undefined && (give || (yield* toHostEventsFailure(keys.has(input.owner.id, name))));
     const secretCiphertext = yield* this.#encrypt(secret);
     yield* eventStep(() => routes.rotateSecret(input.owner, input.id, secretCiphertext));
-    if (!keys || !keep) return;
+    const routinesChanged = Effect.sync(() => this.#options.routines.changed(input.owner));
+    if (!keys || !keep) return yield* routinesChanged;
     yield* toHostEventsFailure(keys.save(input.owner.id, name, secret)).pipe(
       Effect.tapError(() =>
         eventStep(() => routes.rotateSecret(input.owner, input.id, old.secretCiphertext)).pipe(
@@ -499,6 +591,7 @@ export class HostEventsService implements HostEventsApi {
           ),
         ),
       ),
+      Effect.ensuring(routinesChanged),
     );
   });
 
@@ -523,6 +616,50 @@ export class HostEventsService implements HostEventsApi {
     },
     (operation) => this.#writes.withPermit(operation),
   ).bind(this);
+
+  readonly verifyNotionWebhook = Effect.fn("HostEvents.verifyNotionWebhook")(
+    function* (
+      this: HostEventsService,
+      input: VerifyNotionWebhookInput,
+    ): Effect.fn.Return<NotionWebhookVerificationState, HostEventsFailure> {
+      const routine = yield* this.#requireRoutine(input);
+      if (routine.trigger.kind !== "webhook")
+        return yield* eventFailure(sourceText("error.backend.webhookSettingsInvalid"));
+      const route = yield* this.#requireRoute(input);
+      const now = Date.now();
+      this.#pruneNotionVerifications(now);
+      const key = notionVerificationKey(input);
+      if (input.action === "cancel") {
+        this.#notionVerifications.delete(key);
+        return { state: "idle" };
+      }
+      if (input.action === "start") {
+        const expiresAt = now + NOTION_VERIFICATION_TTL_MS;
+        this.#notionVerifications.set(key, { routeId: route.routeId, expiresAt, token: null });
+        return { state: "waiting", expiresAt: new Date(expiresAt).toISOString() };
+      }
+      const slot = this.#notionVerifications.get(key);
+      if (!slot || slot.routeId !== route.routeId) return { state: "idle" };
+      if (slot.token !== null) return { state: "ready", token: slot.token };
+      return { state: "waiting", expiresAt: new Date(slot.expiresAt).toISOString() };
+    },
+    (operation) => this.#writes.withPermit(operation),
+  ).bind(this);
+
+  #pruneNotionVerifications(now = Date.now()): void {
+    for (const [key, slot] of this.#notionVerifications) {
+      if (slot.expiresAt <= now) this.#notionVerifications.delete(key);
+    }
+  }
+
+  #waitingNotionVerification(routeId: string): { key: string; slot: NotionVerificationSlot } | null {
+    const now = Date.now();
+    this.#pruneNotionVerifications(now);
+    for (const [key, slot] of this.#notionVerifications) {
+      if (slot.routeId === routeId && slot.token === null) return { key, slot };
+    }
+    return null;
+  }
 
   readonly rotateWorkflowSecret = Effect.fn("HostEvents.rotateWorkflowSecret")(function* (
     this: HostEventsService,
@@ -715,6 +852,7 @@ export class HostEventsService implements HostEventsApi {
     if (principalId === this.#accountPrincipal) return;
     this.#accountPrincipal = principalId;
     this.#accountGeneration += 1;
+    this.#notionVerifications.clear();
     this.#options.relay.setAccountActive(principalId !== null);
   }
 
@@ -751,6 +889,9 @@ export class HostEventsService implements HostEventsApi {
     const route = yield* eventStep(() => this.#options.routines.routes.find(input.routeId));
     if (!route) return refused(404, "unknown_route");
     const ownerKind = route.owner.kind;
+    if (input.format === NOTION_WEBHOOK_FORMAT && input.signature === NOTION_VERIFY_SIGNATURE) {
+      return yield* this.#completeNotionVerification(route, input.body);
+    }
     const secret = yield* Effect.result(
       eventStep(() => {
         const value = this.#options.cipher.decrypt(Buffer.from(route.secretCiphertext, "base64"));
@@ -765,7 +906,19 @@ export class HostEventsService implements HostEventsApi {
     const verify = input.format === undefined ? verifyWebhookSignature : WEBHOOK_VERIFIERS[input.format];
     const authenticated = yield* Effect.result(eventStep(() => verify(secret.success, input, input.signature)));
     if (authenticated._tag === "Failure") return refused(401, "bad_signature", ownerKind);
-    const body = decodeDeliveryBody(input);
+    if (input.format === URL_TOKEN_WEBHOOK_FORMAT) {
+      const notionToken = decodeNotionVerificationToken(input.body);
+      if (notionToken !== null) {
+        registerSecretValue(notionToken);
+        const waiting = this.#waitingNotionVerification(route.routeId);
+        if (waiting) {
+          waiting.slot.token = notionToken;
+          waiting.slot.expiresAt = Date.now() + NOTION_VERIFICATION_TTL_MS;
+        }
+        return { status: 200, received: null, refusal: "ignored", ownerKind, authenticated: true };
+      }
+    }
+    const body = decodeDeliveryBody(input, ownerKind === "workflow");
     if (!body) return refused(400, "bad_body", ownerKind, true);
     const receivedAt = new Date().toISOString();
     const event = {
@@ -779,10 +932,40 @@ export class HostEventsService implements HostEventsApi {
     const { owner } = route;
     const received: ReceivedDelivery =
       owner.kind === "workflow"
-        ? yield* this.#receiveWorkflow({ workflowId: owner.id, nodeId: route.routineId, event })
+        ? yield* this.#receiveWorkflow({
+            workflowId: owner.id,
+            nodeId: route.routineId,
+            event,
+            body: body.record ?? null,
+          })
         : yield* this.#receiveRoutine(owner, route.routineId, event);
     return { status: deliveryStatus(received), received, refusal: null, ownerKind, authenticated: true };
   });
+
+  readonly #completeNotionVerification = Effect.fn("HostEvents.completeNotionVerification")(
+    function* (
+      this: HostEventsService,
+      route: { routeId: string; routineId: string; owner: WebhookRouteOwner },
+      body: Uint8Array,
+    ): Effect.fn.Return<ProcessedDelivery, HostEventsFailure> {
+      const ownerKind = route.owner.kind;
+      if (route.owner.kind === "workflow") return refused(401, "bad_signature", ownerKind);
+      const waiting = this.#waitingNotionVerification(route.routeId);
+      if (!waiting) return refused(401, "bad_signature", ownerKind);
+      const token = decodeNotionVerificationToken(body);
+      if (token === null) return refused(400, "bad_body", ownerKind);
+      registerSecretValue(token);
+      const ref: EventRoutineRef = { owner: route.owner, id: route.routineId };
+      yield* this.#replaceSecret(ref, token, false);
+      this.#notionVerifications.set(waiting.key, {
+        routeId: route.routeId,
+        expiresAt: Date.now() + NOTION_VERIFICATION_TTL_MS,
+        token,
+      });
+      return { status: 200, received: null, refusal: "ignored", ownerKind, authenticated: true };
+    },
+    (operation) => this.#writes.withPermit(operation),
+  );
 
   readonly #receiveRoutine = Effect.fn("HostEvents.receiveRoutine")(function* (
     this: HostEventsService,
@@ -845,8 +1028,10 @@ export class HostEventsService implements HostEventsApi {
           ...(legacyChat ? { runIn: "chat" as const, legacyChat } : {}),
         }),
       );
-      if (existing && (existing.trigger.kind === "webhook") !== (trigger.kind === "webhook"))
+      if (existing && (existing.trigger.kind === "webhook") !== (trigger.kind === "webhook")) {
+        this.#notionVerifications.delete(notionVerificationKey({ owner, id: existing.id }));
         yield* this.#dropAgentKey({ owner, id: existing.id });
+      }
       return { saved, secret };
     },
     (operation) => this.#writes.withPermit(operation),

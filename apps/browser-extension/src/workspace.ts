@@ -4,6 +4,7 @@ import type {
   AgentRuntimeApproval,
   AgentRuntimeSnapshot,
   AttachmentSummary,
+  BrowserTakeoverRequest,
   RespondToApprovalInput,
 } from "@openbot/contracts/ipc";
 import {
@@ -91,10 +92,16 @@ import {
   teamChannelsApi,
   uploadAttachmentDraft,
 } from "@openbot/team-client/team-api-requests";
+import {
+  createWholeApprovalReads,
+  type WholeApprovalControls,
+  type WholeApprovalReadStates,
+  wholeApprovalKey,
+} from "@openbot/team-client/whole-approval-reads";
 import { createAgentInitialMessage } from "@openbot/ui/features/agents/agent-initial-message";
 import type { FirstAgentDraft } from "@openbot/ui/features/agents/FirstAgentSetup";
 import { currentText } from "@openbot/ui/text";
-import { createStore, flush } from "solid-js";
+import { createSignal, createStore, flush } from "solid-js";
 import { type AgentPicture, createAgentPictures } from "./agent-pictures";
 import { createAgentSettingsApi } from "./agent-settings";
 import { track, withResult } from "./analytics";
@@ -181,6 +188,7 @@ export interface WorkspaceState {
   chat: OpenChat | null;
   prompts: PendingPrompt[];
   approvals: PendingApproval[];
+  browserSteps: BrowserTakeoverRequest[];
 }
 
 export const decodeAgents = guardedListDecoder(isClientAgentSummary, "agents");
@@ -274,6 +282,7 @@ export function createWorkspace(
     chat: null,
     prompts: [],
     approvals: [],
+    browserSteps: [],
   });
   const has = (capability: string) => capabilities.includes(capability);
   const sync = syncLink
@@ -1043,24 +1052,30 @@ export function createWorkspace(
     return true;
   }
 
-  const wholeApprovalReads = new Set<string>();
-  function readWholeApprovals(): void {
-    if (!has(PENDING_APPROVAL_CAPABILITY)) return;
-    for (const approval of state.approvals.filter(approvalIsCut)) {
-      const key = JSON.stringify([approval.agentId, approval.turnId, approval.requestId]);
-      if (wholeApprovalReads.has(key)) continue;
-      wholeApprovalReads.add(key);
-      void runTeamEffect(
-        readPendingApproval(request, { agentId: approval.agentId, requestId: approval.requestId }),
-      ).then(
-        (whole) =>
-          setState((draft) => {
-            draft.approvals = [...withWholeApproval(draft.approvals, whole)];
-          }),
-        () => wholeApprovalReads.delete(key),
-      );
-    }
-  }
+  const [wholeApprovalStates, setWholeApprovalStates] = createSignal<WholeApprovalReadStates>({});
+  const wholeApprovalReads = createWholeApprovalReads({
+    read: async ({ agentId, requestId }) =>
+      has(PENDING_APPROVAL_CAPABILITY)
+        ? await runTeamEffect(readPendingApproval(request, { agentId, requestId }))
+        : "unsupported",
+    apply: (whole) => {
+      let applied = false;
+      setState((draft) => {
+        const current = draft.approvals;
+        const next = withWholeApproval(current, whole);
+        applied = next !== current;
+        if (applied) draft.approvals = [...next];
+      });
+      return applied;
+    },
+    show: (states) => {
+      setWholeApprovalStates(states);
+    },
+  });
+  const wholeApproval: WholeApprovalControls = {
+    state: (approval) => wholeApprovalStates()[wholeApprovalKey(approval)] ?? "loading",
+    retry: wholeApprovalReads.retry,
+  };
 
   function handleEvent(event: RemoteTeamEvent): void {
     if (sync && !sync.hostEvent(event)) return;
@@ -1171,9 +1186,18 @@ export function createWorkspace(
             keepWholeApprovals(draft.approvals, event.snapshot.pendingApprovals),
             event.snapshot.attentionComplete,
           );
+          draft.browserSteps = reconcilePendingRequests(
+            draft.browserSteps,
+            event.snapshot.pendingBrowserTakeovers,
+            event.snapshot.attentionComplete,
+          );
         });
         flush();
-        readWholeApprovals();
+        wholeApprovalReads.follow(
+          state.approvals
+            .filter(approvalIsCut)
+            .map(({ agentId, turnId, requestId }) => ({ agentId, turnId, requestId })),
+        );
         return;
       case "approval":
         setState((draft) => {
@@ -1190,6 +1214,19 @@ export function createWorkspace(
         });
         return;
       }
+      case "browser-takeover-requested":
+        setState((draft) => {
+          draft.browserSteps = [
+            ...draft.browserSteps.filter((step) => String(step.requestId) !== String(event.request.requestId)),
+            event.request,
+          ];
+        });
+        return;
+      case "browser-takeover-resolved":
+        setState((draft) => {
+          draft.browserSteps = draft.browserSteps.filter((step) => String(step.requestId) !== String(event.requestId));
+        });
+        return;
       case "agent-input-resolved":
         setState((draft) => {
           if (event.kind === "prompt")
@@ -1260,6 +1297,7 @@ export function createWorkspace(
     sendQueuedNow,
     answerPrompt,
     answerApproval,
+    wholeApproval,
     threadsAvailable: () => has(AGENT_TASKS_CAPABILITY),
     transcribe: has(VOICE_TRANSCRIPTION_CAPABILITY) ? transcribe : null,
     uploadImage,

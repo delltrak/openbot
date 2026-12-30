@@ -1,3 +1,4 @@
+import type { BigIntStats } from "node:fs";
 import { lstat, readdir, realpath, rm, statfs } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -17,7 +18,7 @@ import {
   type StoredFileRow,
   withoutWorkflowBuilder,
 } from "@openbot/contracts/ipc";
-import { isOneOf } from "@openbot/contracts/runtime-values";
+import { isBoolean, isDynamicRecord, isNumber, isOneOf } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { queryFiles } from "@openbot/team-client/stored-files";
 import { Effect, Exit, Fiber, Result, Scope, Semaphore } from "effect";
@@ -31,6 +32,7 @@ import {
 } from "./database/storage-usage-queries";
 import { yieldToEventLoop } from "./effect-boundary";
 import type { MailboxStore, MailboxStoredFile } from "./mailbox-store";
+import { pooledWorker } from "./pooled-worker";
 import { StoredStateFailure, storedIO, storedSync } from "./stored-state-effects";
 import type { UserFilesBytes } from "./user-files-bytes";
 import type { WorkflowFileOwner } from "./workflows/workflow-file-owners";
@@ -112,10 +114,74 @@ interface TreeSize {
   complete: boolean;
 }
 
-export const measureTree = Effect.fn("StorageUsage.measureTree")(function* (
+const TREE_WORKER_SOURCE = `
+const { lstatSync, readdirSync, realpathSync } = require("node:fs");
+const { join } = require("node:path");
+const { parentPort } = require("node:worker_threads");
+const attempt = (read) => {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+};
+const safe = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
+function measure({ root, entryLimit, skippedFolders }) {
+  const start = attempt(() => {
+    const path = realpathSync.native(root);
+    return lstatSync(path).isDirectory() ? path : null;
+  });
+  if (start === null) return { bytes: 0, complete: true };
+  const pending = [start];
+  const countedLinks = new Set();
+  let bytes = 0;
+  let entries = 0;
+  while (pending.length) {
+    const directory = pending.pop();
+    const files = [];
+    for (const child of attempt(() => readdirSync(directory, { withFileTypes: true })) ?? []) {
+      if (++entries > entryLimit) return { bytes, complete: false };
+      const path = join(directory, child.name);
+      if (child.isDirectory() && !(directory === start && skippedFolders.includes(child.name))) pending.push(path);
+      else if (child.isFile()) files.push(path);
+    }
+    for (const file of files) {
+      const info = attempt(() => lstatSync(file, { bigint: true }));
+      if (!info?.isFile()) continue;
+      if (info.nlink > 1n) {
+        const link = info.dev + ":" + info.ino;
+        if (countedLinks.has(link)) continue;
+        countedLinks.add(link);
+      }
+      const size = safe(Number(info.blocks * 512n)) ?? safe(Number(info.size)) ?? 0;
+      bytes = Math.min(bytes + size, Number.MAX_SAFE_INTEGER);
+    }
+  }
+  return { bytes, complete: true };
+}
+parentPort.on("message", (request) => parentPort.postMessage(attempt(() => measure(request))));
+`;
+
+const treeWorker = pooledWorker(TREE_WORKER_SOURCE, 2);
+
+function treeSize(reply: unknown): TreeSize | null {
+  if (!isDynamicRecord(reply) || !isNumber(reply.bytes) || !isBoolean(reply.complete)) return null;
+  return { bytes: reply.bytes, complete: reply.complete };
+}
+
+export const measureTree = (
   root: string,
   entryLimit = STORAGE_WALK_ENTRY_LIMIT,
   skippedFolders: readonly string[] = [],
+): Effect.Effect<TreeSize, StoredStateFailure> =>
+  treeWorker({ root, entryLimit, skippedFolders }, treeSize).pipe(
+    Effect.catch(() => measureTreeInline(root, entryLimit, skippedFolders)),
+  );
+
+const measureTreeInline = Effect.fn("StorageUsage.measureTreeInline")(function* (
+  root: string,
+  entryLimit: number,
+  skippedFolders: readonly string[],
 ): Effect.fn.Return<TreeSize, StoredStateFailure> {
   const resolved = yield* Effect.result(
     Effect.gen(function* () {
@@ -149,7 +215,7 @@ export const measureTree = Effect.fn("StorageUsage.measureTree")(function* (
           if (countedLinks.has(file.linkId)) continue;
           countedLinks.add(file.linkId);
         }
-        bytes += file.bytes;
+        bytes = cappedBytes(bytes + file.bytes);
       }
   }
   return { bytes, complete: true };
@@ -167,7 +233,7 @@ const treeFile = Effect.fn("StorageUsage.treeFile")((path: string) =>
     Effect.map(
       (info): TreeFile =>
         info.isFile()
-          ? { bytes: Number(info.blocks * 512n), linkId: info.nlink > 1n ? `${info.dev}:${info.ino}` : null }
+          ? { bytes: allocatedBytes(info), linkId: info.nlink > 1n ? `${info.dev}:${info.ino}` : null }
           : NO_TREE_FILE,
     ),
     Effect.catch(() => Effect.succeed(NO_TREE_FILE)),
@@ -193,6 +259,14 @@ const logFiles = Effect.fn("StorageUsage.logFiles")((directory: string) =>
 
 function safeBytes(value: number): number | null {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function cappedBytes(value: number): number {
+  return Math.min(value, Number.MAX_SAFE_INTEGER);
+}
+
+function allocatedBytes(info: BigIntStats): number {
+  return safeBytes(Number(info.blocks * 512n)) ?? safeBytes(Number(info.size)) ?? 0;
 }
 
 export const diskSpace = Effect.fn("StorageUsage.diskSpace")((path: string) =>
@@ -225,7 +299,7 @@ interface MeasuredFile {
 }
 
 function breakdownRow(category: StorageCategory, bytes: number): StorageBreakdown {
-  return { category, bytes, removable: isOneOf(CLEARABLE_STORAGE_CATEGORIES, category) };
+  return { category, bytes: cappedBytes(bytes), removable: isOneOf(CLEARABLE_STORAGE_CATEGORIES, category) };
 }
 
 function libraryFilesFirst(sortedRows: readonly StoredFileRow[], libraryFiles: ReadonlySet<string>): StoredFileRow[] {
@@ -515,7 +589,7 @@ export class StorageUsageScanner {
       id,
       title: thread.title.slice(0, STORAGE_LIMITS.title),
       agentId,
-      bytes: size.bytes + uniqueBytes(shown),
+      bytes: cappedBytes(size.bytes + uniqueBytes(shown)),
       fileCount: shown.length,
       messageCount: size.messageCount,
     };
@@ -538,7 +612,7 @@ export class StorageUsageScanner {
     const chatBytes = chats.reduce((total, thread) => total + (threadSizes.get(thread.threadId)?.bytes ?? 0), 0);
     return {
       agentId,
-      bytes: workspaceBytes + uniqueBytes(owned) + chatBytes,
+      bytes: cappedBytes(workspaceBytes + uniqueBytes(owned) + chatBytes),
       fileCount: owned.length,
       conversationCount: chats.length,
     };

@@ -36,6 +36,8 @@ export const messages = {
   "status.messaging.requestInactive": "このリクエストはもう有効ではありません。",
   "status.messaging.onlyRequester": "これを行えるのは {user} だけです。OpenBot のホストでも回答できます。",
   "status.messaging.hostOnly": "このリクエストに回答できるのは OpenBot のホストだけです。",
+  "status.messaging.approvalTooLong":
+    "このリクエストは長すぎるため、ここには表示しきれません。許可するには、OpenBot のホストの OpenBot で全文を読んでください。",
   "status.messaging.filesSkipped": "一部のファイルは送信されませんでした: {names}。",
   "status.messaging.orchestratorName": "Slack Orchestrator",
   "status.messaging.orchestratorTitle": "Slack で回答し、チームに依頼します",
@@ -67,8 +69,9 @@ export const messages = {
   "status.messaging.telegramOrchestratorTitle": "Telegram で回答し、チームに依頼します",
   "status.messaging.whatsappGroupFailed": "リクエストを完了できませんでした。",
   "status.messaging.whatsappNoAgent":
-    "ここで回答できるエージェントはまだいません。OpenBot で WhatsApp Orchestrator を追加してください。",
+    "ここで回答できるエージェントはまだいません。OpenBot で マーケットプレイス > アプリ > WhatsApp を開き、WhatsApp Orchestrator を追加してください。",
   "status.messaging.whatsappApprovalMenu": "承認する場合は 1、拒否する場合は 2 と返信してください。",
+  "status.messaging.whatsappDenyMenu": "拒否する場合は 2 と返信してください。",
   "status.messaging.whatsappStopMenu": "停止するには「stop」と返信してください。",
   "status.messaging.whatsappQuotedMedia": "添付ファイル",
   "status.messaging.whatsappPairingCode":

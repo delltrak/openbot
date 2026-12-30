@@ -6,6 +6,14 @@ export const messages = {
   "status.agent.followUpsFailedReason": "فشل فحص في GitHub على آخر عملية إيداع.",
   "status.agent.followUpsMeetingReason": "مع {people}",
   "status.agent.mcpToolApproval": "استخدام تطبيق {app}: {tool}",
+  "status.agent.choiceLimit": {
+    zero: "لا تختر أي خيار.",
+    one: "اختر خيارًا واحدًا فقط.",
+    two: "اختر خيارين كحد أقصى.",
+    few: "اختر حتى {count} خيارات.",
+    many: "اختر حتى {count} خيارًا.",
+    other: "اختر حتى {count} خيار.",
+  },
   "status.agent.mcpConsentAllowOnce": "السماح مرة واحدة",
   "status.agent.mcpConsentAllowOnceDetail": "السماح بهذا الطلب من {name}.",
   "status.agent.mcpConsentAllowAlways": "السماح دائمًا",
@@ -33,6 +41,7 @@ export const messages = {
     "تشغيل متخطى: ينتظر التشغيل السابق سعة متاحة على الكمبيوتر الذي يشغّل OpenBot",
   "status.agent.routineSkippedRunWaitsProvider": "تشغيل متخطى: ينتظر التشغيل السابق بدء المزوّد",
   "status.agent.routineSkippedUsageLimit": "تشغيل متخطى: تم بلوغ حد الاستخدام",
+  "status.agent.routineSkippedTooLate": "تشغيل متخطى: حان الموعد التالي قبل أن يبدأ هذا التشغيل",
   "status.agent.routineSkippedNotRunning": "تشغيل متخطى: لم يكن OpenBot قيد التشغيل",
   "status.agent.routineSkippedFailures":
     "تشغيل متخطى: فشلت عمليات التشغيل الأخيرة، لذلك يشغّل OpenBot هذه المهمة الدورية بوتيرة أقل",
@@ -74,6 +83,8 @@ export const messages = {
   "status.agent.modelSwitchedForNoAnswer": "أنهى {previous} الدور بدون إجابة. تم التبديل إلى {model}.",
   "status.agent.modelSwitchedForSpentBalance":
     "لم يتبق رصيد في {previous}. تم التبديل إلى {model}. لاستخدامه مرة أخرى، أضف رصيدًا ثم اختره.",
+  "status.agent.modelSwitchedForSpentKey":
+    "لم يتبق رصيد في مفتاح Gemini API المحفوظ. تم التبديل إلى {model}. يُستخدم المفتاح بدلًا من خطة Google. أضف رصيدًا إلى المفتاح، أو أزل المفتاح في الإعدادات لاستخدام خطة Google. ثم اختر {previous} مرة أخرى.",
   "status.agent.modelSwitchedForDisabledAccount":
     "عطّلت Google حساب Google هذا لاستخدام Gemini. تم التبديل إلى {model}. لطلب تفعيل الحساب مرة أخرى من Google: {link}",
   "status.agent.modelSwitchedForNoLicense":
@@ -98,6 +109,8 @@ export const messages = {
   "status.agent.creditMediaChannel":
     "تظهر النتيجة في القناة {channel}، ويمكن لكل عضو في هذا الخادم يقرأ القناة رؤيتها.",
   "status.agent.creditsHoldBalance": "يستهلك ذلك {credits} من الأرصدة، والرصيد الحالي {balance} من الأرصدة.",
+  "status.agent.creditsHoldPaidOnly":
+    "يستهلك ذلك {credits} من الأرصدة، والرصيد الحالي {balance} من الأرصدة. الأرصدة المجانية ({free}) لا تغطي تكلفة {model}.",
   "status.agent.creditsHoldAgentsOff": "لا يمكن للوكلاء على هذا الخادم استخدام الأرصدة.",
   "status.agent.screenCapturePermissionNext": "قد يطلب منك macOS بعد ذلك السماح لـ OpenBot بـ «تسجيل الشاشة».",
   "status.agent.screenCaptureDisplay": "التقاط الشاشة {name} وإرسال الصورة إلى نموذج الوكيل.",
@@ -184,6 +197,7 @@ export const messages = {
   "status.agent.meetStepOpen": "جارٍ فتح الاجتماع.",
   "status.agent.meetStepName": "جارٍ إدخال اسم الضيف {guest}.",
   "status.agent.meetStepRequest": "جارٍ طلب الوصول إلى Google Meet باسم {guest}.",
+  "status.agent.meetRefused": "رفض Google Meet الضيف ولم يذكر السبب. اختر “Reconnect” للمحاولة مرة أخرى.",
   "status.agent.meetNotStarted": "لم تبدأ مكالمة Google Meet. حاول مرة أخرى بعد بضع دقائق.",
   "status.agent.meetStoppedAt": "توقف Google Meet عند هذه الخطوة: {detail}",
   "status.agent.meetStoppedWaiting": "توقف Google Meet أثناء انتظار {guest} للانضمام.",
@@ -269,6 +283,7 @@ export const messages = {
   "status.agent.teammateAnswered": "أجاب {name} عن هذا السؤال.",
   "status.agent.uiBlockClosedByMessage": "أُغلق برسالة جديدة",
   "status.agent.emailClosedByMessage": "لم تُرسل الرسالة الإلكترونية. أُغلق برسالة جديدة.",
+  "status.agent.emailNotSent": "لم يرسل OpenBot هذه الرسالة الإلكترونية. {reason}",
   "status.agent.vaultAdded": "تم الحفظ في الخزنة: {name}",
   "status.agent.vaultUpdated": "تم التغيير في الخزنة: {name}",
   "status.agent.vaultDeleted": "تم الحذف من الخزنة: {name}",
@@ -287,6 +302,9 @@ export const messages = {
   "status.agent.health.submit": "إرسال",
   "status.agent.health.shared": "تمت مشاركة البيانات الصحية",
   "status.agent.health.saved": "تم الحفظ في «صحتي»",
+  "status.agent.health.lateDenied": "غير مسموح به في «صحتي»: {entries}",
+  "status.agent.health.lateFailed": "لم يتم الحفظ في «صحتي»: {entries}",
+  "status.agent.health.lateTyped": "كتبتُ إجابة في البطاقة. اسألني عنها في هذه الدردشة.",
   "status.agent.vaultExpiryHint": "MM/YY",
   "status.agent.vaultField.website": "موقع الويب",
   "status.agent.vaultField.username": "اسم المستخدم أو البريد الإلكتروني",
@@ -352,6 +370,12 @@ export const messages = {
   "status.agent.gmailSend.cancel": "عدم الإرسال",
   "status.agent.gmailSend.sendAlways": "إرسال وعدم السؤال مرة أخرى",
   "status.agent.gmailSend.automaticTitle": "جارٍ إرسال هذه الرسالة",
+  "status.agent.emailSend.signature": "التوقيع",
+  "status.agent.emailSend.noSignature": "لا يوجد. ليس لصندوق البريد هذا توقيع افتراضي.",
+  "status.agent.emailSend.signatureUnread": "لا يوجد. تعذّر على OpenBot قراءة التوقيعات.",
+  "status.agent.emailSend.original": "الرسالة الأصلية",
+  "status.agent.emailSend.originalNewPeople": "غير مضمّنة. أحد المستلمين ليس في الرسالة الأصلية.",
+  "status.agent.emailSend.originalTooLong": "غير مضمّنة. لا توجد مساحة كافية لها.",
   "status.agent.questionLateSkipped": "تخطّيت هذا السؤال.",
   "status.agent.channelAssignedTo": "تم الإسناد إلى {name}.",
   "status.agent.channelContinuedWith": "يتابع {name} العمل الحالي.",

@@ -5,6 +5,7 @@ import { AppState, Platform } from "react-native";
 import { type SharedValue, useSharedValue, withTiming } from "react-native-reanimated";
 import { AUTOMATIC_DICTATION_LANGUAGE, useDictationLanguage } from "@/features/settings/model/dictation-language";
 import { registerPhoneAudioUse, returnPhoneAudioSoon } from "@/features/voice/model/phone-audio";
+import { takesModelLanguage } from "@/features/voice/model/recognition-language";
 import {
   isLocalRecognition,
   localRecognitionSupported,
@@ -13,6 +14,7 @@ import {
 import { speechNative } from "@/features/voice/model/speech-native";
 import { useVoiceServer } from "@/features/voice/model/voice-server";
 import { useVoiceSettings } from "@/features/voice/model/voice-settings";
+import { useWatchAudio } from "@/features/voice/model/watch-audio";
 import { haptics } from "@/shared/lib/haptics";
 import { phoneLanguages } from "@/shared/lib/phone-languages";
 import { isIOS } from "@/shared/lib/platform";
@@ -446,7 +448,13 @@ function useSystemDictation({
 }
 
 export function takesDictationLanguage(engine: "system" | ModelRecognition): boolean {
-  return engine === "system" || engine === "elevenlabs" || engine === "groq" || engine === "voice-server";
+  return (
+    engine === "system" ||
+    engine === "elevenlabs" ||
+    engine === "groq" ||
+    engine === "voice-server" ||
+    takesModelLanguage(engine)
+  );
 }
 
 export function useActiveRecognition(): "system" | ModelRecognition {
@@ -482,7 +490,9 @@ export function useVoiceDictation({
   readRetryDraft?: () => string;
 }): VoiceDictation {
   const active = useActiveRecognition();
-  const engine = active === "system" && background && isIOS && speechCaptureAvailable() ? "speech" : active;
+  const watch = useWatchAudio();
+  const capturesSpeech = watch ? modelCaptureAvailable() : background && isIOS && speechCaptureAvailable();
+  const engine = active === "system" && capturesSpeech ? "speech" : active;
   const system = useSystemDictation({ enabled: enabled && engine === "system", onDraft, background, endsOnPause });
   const model = useModelDictation({
     engine: engine === "system" ? null : engine,

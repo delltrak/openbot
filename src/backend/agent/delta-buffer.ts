@@ -9,7 +9,8 @@ const logger = createOpenBotLogger("delta-buffer");
 
 const STORAGE_FAILURE_CODES = new Set([5, 6, 10, 13, 14]);
 const SEND_INTERVAL_MS = 100;
-const SAVE_INTERVAL_MS = 1000;
+const SAVE_INTERVAL_MS = 5000;
+const SAVE_RETRY_MS = 1000;
 const SEND_AT_ONCE_BYTES = 8 * 1024;
 const OPENED_LIMIT = 200;
 const OPENING_MS = 1000;
@@ -74,14 +75,13 @@ export class DeltaBuffer {
   #saveBeforePublish(snapshot: ConversationSnapshot): void {
     if (this.#saveFailing || this.#messages.size === 0) return;
     const shownIds = new Set(snapshot.messages.map((message) => message.id));
-    let saved = false;
-    for (const [key, message] of [...this.#messages]) {
+    let sent = false;
+    for (const message of this.#messages.values()) {
       if (!message.unsent || message.agentId !== snapshot.agentId || !shownIds.has(message.messageId)) continue;
-      this.#flush(key, true);
-      if (this.#saveFailing) return;
-      saved = true;
+      if (!this.#sendLive(message)) return;
+      sent = true;
     }
-    if (!saved) return;
+    if (!sent) return;
     try {
       snapshot.revision = this.#database.reserveConversationRevision();
     } catch (error) {
@@ -142,15 +142,33 @@ export class DeltaBuffer {
   }
 
   flushTurn(turnId: string): void {
-    for (const [key, message] of this.#messages) {
-      if (message.turnId === turnId) this.flush(key);
-    }
+    this.#flushMatching((message) => message.turnId === turnId, false);
   }
 
   saveAgent(agentId: string): void {
+    this.#flushMatching((message) => message.agentId === agentId, true);
+  }
+
+  #flushMatching(matches: (message: StreamingMessage) => boolean, keepOnFailure: boolean): void {
+    const saving: SavingMessage[] = [];
     for (const [key, message] of [...this.#messages]) {
-      if (message.agentId === agentId) this.#flush(key, true);
+      if (!matches(message)) continue;
+      this.#messages.delete(key);
+      saving.push({
+        key,
+        message,
+        snapshot: this.#conversation.ensureSnapshot(message.agentId, message.publicThreadId),
+      });
     }
+    if (saving.length === 0) return;
+    if (saving.length === 1) {
+      const single = saving[0];
+      if (!single) return;
+      this.#messages.set(single.key, single.message);
+      this.#flush(single.key, keepOnFailure);
+      return;
+    }
+    this.#persistBatch(saving, keepOnFailure);
   }
 
   #scheduleSend(): void {
@@ -161,7 +179,7 @@ export class DeltaBuffer {
 
   #scheduleSave(): void {
     if (this.#saveTick) return;
-    this.#saveTick = setTimeout(() => this.#saveWaiting(), SAVE_INTERVAL_MS);
+    this.#saveTick = setTimeout(() => this.#saveWaiting(), this.#saveFailing ? SAVE_RETRY_MS : SAVE_INTERVAL_MS);
   }
 
   #sendWaiting(): void {
@@ -192,7 +210,10 @@ export class DeltaBuffer {
   #saveWaiting(): void {
     this.#saveTick = null;
     if (this.#messages.size === 0) return;
-    const saving = this.#takeAll();
+    this.#persistBatch(this.#takeAll(), true);
+  }
+
+  #persistBatch(saving: readonly SavingMessage[], keepOnFailure: boolean): void {
     perfCount("delta.flush");
     let results: ReturnType<OpenBotDatabase["persistStreamingMessages"]>;
     try {
@@ -202,7 +223,9 @@ export class DeltaBuffer {
     } catch (error) {
       if (!isStorageFailure(error)) throw error;
       this.#saveFailed(error);
-      for (const { key, message } of saving) this.#keep(key, message);
+      if (keepOnFailure) {
+        for (const { key, message } of saving) this.#keep(key, message);
+      }
       return;
     }
     let unexpected: { error: unknown } | undefined;
@@ -217,7 +240,7 @@ export class DeltaBuffer {
         }
         if (!failed) this.#saveFailed(result.error);
         failed = true;
-        this.#keep(key, message);
+        if (keepOnFailure) this.#keep(key, message);
         continue;
       }
       perfCount("delta.flushBytes", message.unsavedBytes);
@@ -243,8 +266,14 @@ export class DeltaBuffer {
   }
 
   #saveFailed(error: unknown): void {
-    if (!this.#saveFailing) logger.warn("Unable to save streamed text; a later save stores it", toLogValue(error));
+    if (this.#saveFailing) return;
+    logger.warn("Unable to save streamed text; a later save stores it", toLogValue(error));
     this.#saveFailing = true;
+    if (this.#saveTick) {
+      clearTimeout(this.#saveTick);
+      this.#saveTick = null;
+      this.#scheduleSave();
+    }
   }
 
   #saved(): void {

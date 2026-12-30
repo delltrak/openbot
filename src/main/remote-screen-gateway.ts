@@ -210,7 +210,7 @@ export class RemoteScreenGateway {
   }
 
   needsX11Session(): boolean {
-    return this.#linuxWithoutX11;
+    return this.#linuxWithoutX11 && Boolean(this.#options.runtimePaths);
   }
 
   readonly recheckScreenRecording = Effect.fn("RemoteScreenGateway.recheckScreenRecording")(
@@ -550,14 +550,14 @@ export class RemoteScreenGateway {
         cause: new RemoteScreenError(429, "session_capacity_reached", sourceText("error.remote.sessionCapacity")),
       });
     }
-    if (this.#linuxWithoutX11) {
-      return yield* new RemoteWorkflowError({
-        cause: new RemoteScreenError(503, "host_unavailable", sourceText("error.remote.linuxNeedsX11")),
-      });
-    }
     if (!this.#options.runtimePaths) {
       return yield* new RemoteWorkflowError({
         cause: new RemoteScreenError(503, "host_unavailable", sourceText("error.remote.runtimeMissing")),
+      });
+    }
+    if (this.#linuxWithoutX11) {
+      return yield* new RemoteWorkflowError({
+        cause: new RemoteScreenError(503, "host_unavailable", sourceText("error.remote.linuxNeedsX11")),
       });
     }
     const macosUpdate = yield* this.#macosUpdateRequired();

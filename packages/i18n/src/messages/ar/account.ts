@@ -70,6 +70,7 @@ export const messages = {
   "account.update.downloadingLabel": "جارٍ تنزيل التحديث، {percent}%",
   "account.update.restartingLabel": "جارٍ إعادة التشغيل للتحديث",
   "account.update.retryLabel": "إعادة محاولة التحديث. {reason}",
+  "account.update.manualDownloadLabel": "تنزيل OpenBot. {reason}",
   "account.update.restartLabel": "إعادة التشغيل للتحديث. التحديث جاهز.",
   "account.update.downloadLabel": "تنزيل التحديث. يتوفر تحديث جديد.",
   "account.update.available": "يتوفر تحديث جديد",

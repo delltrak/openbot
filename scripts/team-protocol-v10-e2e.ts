@@ -19,6 +19,7 @@ import {
   type AgentModelOption,
   type ConversationMessage,
   type ConversationPage,
+  type ConversationSnapshot,
   type CreateAgentInput,
   LEGACY_AGENT_REASONING_EFFORTS,
 } from "@openbot/contracts/ipc";
@@ -39,7 +40,9 @@ import {
   TEAM_PROTOCOL_VERSION_HEADER,
   teamProtocolV2AuthenticationTranscript,
 } from "@openbot/contracts/team-protocol";
+import { AGENT_TASK_CONVERSATION_CHANGES_CAPABILITY } from "@openbot/contracts/team-protocol/agent-task-conversation-changes-v1";
 import { AGENT_TASKS_ROUTES } from "@openbot/contracts/team-protocol/agent-tasks-v1";
+import { AGENT_THREAD_PAGES_ROUTES } from "@openbot/contracts/team-protocol/agent-thread-pages-v1";
 import {
   AGENT_FIRST_REQUEST_CAPABILITY,
   AGENT_SETUP_GUIDE_CAPABILITY,
@@ -61,6 +64,10 @@ import { MESSAGE_ATTACHMENTS_CAPABILITY } from "@openbot/contracts/team-protocol
 import { optionalTeamEvent } from "@openbot/contracts/team-protocol/optional-events";
 import { TEAM_PROMPT_ANSWERED_BY_CAPABILITY } from "@openbot/contracts/team-protocol/prompt-answered-by-v1";
 import { TEAM_PROMPT_CLOSE_REASON_CAPABILITY } from "@openbot/contracts/team-protocol/prompt-close-reason-v1";
+import {
+  addPromptTeammateMarks,
+  TEAM_PROMPT_TEAMMATE_ASKED_CAPABILITY,
+} from "@openbot/contracts/team-protocol/prompt-teammate-asked-v1";
 import {
   TEAM_REASONING_EFFORTS,
   TEAM_REASONING_EFFORTS_CAPABILITY,
@@ -93,6 +100,7 @@ import {
 } from "@openbot/contracts/team-protocol/v10-webrtc-adapter";
 import { VOICE_AGENT_PREPARE_CAPABILITY } from "@openbot/contracts/team-protocol/voice-agent-prepare-v1";
 import { TEAM_PROTOCOL_V2_CHANNELS } from "@openbot/contracts/team-protocol/webrtc-framing";
+import { AgentTaskConversations } from "@openbot/team-client/agent-task-conversations";
 import { createRemoteTeamPeer } from "@openbot/team-client/remote-peer";
 import { TeamWebRtcPayloadDecoder } from "@openbot/team-client/webrtc-framing";
 import { plugin } from "bun";
@@ -100,6 +108,7 @@ import { Effect } from "effect";
 import { type AgentBrowserHost, turnStoppedNotice } from "../src/backend/agent/turn-lifecycle";
 import { AgentService } from "../src/backend/agent-service";
 import { AgentStore } from "../src/backend/agent-store";
+import { AgentThreadStore } from "../src/backend/agent-threads/agent-thread-store";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { MailboxStore } from "../src/backend/mailbox-store";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
@@ -399,6 +408,7 @@ try {
           if (kind === "stop") sharedGames.delete(agent.id);
           return sharedGames.has(agent.id) ? SHARED_GAME : { kind: "private" };
         }),
+      explore: () => Effect.succeed({ kind: "unlisted" }),
       removeAgent: (agentId) => Effect.sync(() => void sharedGames.delete(agentId)),
       allowsRemix: () => false,
       allowRemix: () => Effect.void,
@@ -432,6 +442,7 @@ try {
   const serverOptions: ConstructorParameters<typeof TeamApiServer>[0] = {
     store: team,
     agents,
+    agentTasks: agents,
     mailbox,
     browser: {
       listTabs: () => [],
@@ -1790,8 +1801,22 @@ try {
         { id: "openbot-thread-1", title: "Morning brief", updatedAt: "2026-12-22T00:10:00.000Z" },
       ];
       const stepTimes = { startedAt: "2026-12-22T00:13:00.000Z", endedAt: "2026-12-22T00:14:00.000Z" };
-      const shownStep = { id: "read", kind: "tool" as const, text: "Reading the notes", ...stepTimes };
-      const replySteps = { ...stepTimes, steps: [shownStep] };
+      const shownStep = {
+        id: "read",
+        kind: "tool" as const,
+        text: "Reading the notes",
+        ...stepTimes,
+        durationMs: 1_200,
+      };
+      const appStep = {
+        id: "issue",
+        kind: "tool" as const,
+        toolName: "github.create_issue",
+        ...stepTimes,
+        failed: true as const,
+        error: "Not signed in",
+      };
+      const replySteps = { ...stepTimes, modelRequests: 3, steps: [shownStep, appStep] };
       const requests = {
         health: {
           action: "read",
@@ -1833,7 +1858,11 @@ try {
       messages.push({
         id: "card-admin",
         turnId: "turn-card",
-        trace: { ...stepTimes, costUsd: 0.4242, steps: [{ ...shownStep, command: "cat private.txt" }] },
+        trace: {
+          ...replySteps,
+          costUsd: 0.4242,
+          steps: [{ ...shownStep, toolName: "Bash", command: "cat private.txt" }, appStep],
+        },
         author: "assistant",
         source: "assistant",
         text: "Approve?",
@@ -1924,6 +1953,7 @@ try {
         TEAM_REPLY_STEPS_CAPABILITY,
         TEAM_PROMPT_CLOSE_REASON_CAPABILITY,
         TEAM_PROMPT_ANSWERED_BY_CAPABILITY,
+        TEAM_PROMPT_TEAMMATE_ASKED_CAPABILITY,
       ];
       const listen = async (declared: readonly string[]) => {
         const socket = new WebSocket(`ws://127.0.0.1:${port}${TEAM_API_ROUTES.events}`, [
@@ -1932,11 +1962,13 @@ try {
         ]);
         const scoped = Promise.withResolvers<void>();
         const cards = Promise.withResolvers<ReturnType<typeof cardRequests>>();
+        const prompt = Promise.withResolvers<ReturnType<typeof record>>();
         socket.addEventListener("message", (message) => {
           const frame = JSON.parse(String(message.data));
           if (!isRecord(frame)) return;
           if (frame.type === "chat-colors-changed") scoped.resolve();
           if (frame.type === "agent-task-conversation") cards.resolve(cardRequests(frame));
+          if (frame.type === "prompt") prompt.resolve(frame);
         });
         await new Promise<void>((resolveOpen, reject) => {
           socket.addEventListener("open", () => resolveOpen(), { once: true });
@@ -1944,7 +1976,7 @@ try {
         });
         socket.send(JSON.stringify({ type: "agent-event-scope", includeConversations: true, capabilities: declared }));
         await scoped.promise;
-        return { socket, cards: cards.promise };
+        return { socket, cards: cards.promise, prompt: prompt.promise };
       };
       const [current, without] = await Promise.all([
         listen(capabilities),
@@ -1962,6 +1994,31 @@ try {
             messages,
           },
         });
+        const question = {
+          requestId: "request-teammate",
+          agentId: source.id,
+          threadId: "thread-task-cards",
+          turnId: "turn-card",
+          questions: [{ id: "color", header: "Color", question: "Which color?", isSecret: false, options: null }],
+          teammateAsked: true as const,
+        };
+        hostAgents.emit("event", { type: "prompt", ...question });
+        const { teammateAsked: _asked, ...plain } = question;
+        const { agentId: botId, ...sentPlain } = plain;
+        assert.deepEqual(
+          { current: await current.prompt, without: await without.prompt },
+          {
+            current: { type: "prompt", ...sentPlain, botId, teammateAsked: true },
+            without: { type: "prompt", ...sentPlain, botId },
+          },
+        );
+        const other = { ...plain, requestId: "request-person" };
+        const pendingPrompts = [{ ...plain }, { ...other }];
+        addPromptTeammateMarks(
+          { type: "runtime-snapshot", snapshot: { pendingPrompts } },
+          { type: "runtime-snapshot", snapshot: { pendingPrompts: [question, { ...other, teammateAsked: "yes" }] } },
+        );
+        assert.deepEqual(pendingPrompts, [question, other], "The snapshot mark is not limited to its question.");
         const received = { current: await current.cards, without: await without.cards };
         assert.deepEqual(received, {
           current: [
@@ -2013,6 +2070,7 @@ try {
           current: [null, null, null, adminActionIds, archiveThreads, replySteps, closedByMessage, answeredByTeammate],
           without: [null, null, null, null, null, null, { status: "cancelled" }, answeredByPerson],
         });
+        const readStoredTask = hostAgents.readTask;
         hostAgents.readTask = (agentId) => ({
           agentId,
           threadId: "thread-task-cards",
@@ -2030,10 +2088,250 @@ try {
           path: AGENT_TASKS_ROUTES.read,
           body: { agentId: source.id, taskId: "task-cards" },
         });
+        hostAgents.readTask = readStoredTask;
         assert.equal(thread.status, 200, JSON.stringify(thread));
         const onPhone = cardRequests({ type: "agent-task-conversation", taskId: "task-cards", snapshot: thread.body });
         assert.deepEqual(onPhone, received.current, "The phone lost a card detail of a thread read.");
         return { ...received, overWebRtc, onPhone };
+      } finally {
+        current.socket.close();
+        without.socket.close();
+      }
+    },
+  );
+
+  await step(
+    "a large side thread opens with its newest messages, the older pages give the rest, and its live updates arrive",
+    async () => {
+      const owner = await http(
+        port,
+        { protocol: TEAM_PROTOCOL_V1, method: "POST", path: "/v1/auth/login", body: OWNER },
+        v1Headers,
+      );
+      const ownerToken = text(record(owner.body, "owner login").sessionToken, "owner session token");
+      const capabilities = teamCapabilitiesForProtocol(TEAM_PROTOCOL_V10).filter(
+        (capability) => capability !== "agent-runtime-snapshots",
+      );
+      const keys = teamCapabilityLists(TEAM_PROTOCOL_V10, [...capabilities]);
+      const threads = new AgentThreadStore(database);
+      const eventLimit = 1024 * 1024;
+      const idsOf = (snapshot: JsonObject) => {
+        assert.ok(Array.isArray(snapshot.messages), "The thread has no messages.");
+        return snapshot.messages.map((message) => text(record(message, "message").id, "message ID"));
+      };
+      const bodyOf = async (path: string, body: Parameters<typeof web.call>[2]) => {
+        const frame = await web.call(path, keys, body);
+        assert.ok("result" in frame, JSON.stringify(frame).slice(0, 400));
+        const result = record(frame.result, "result");
+        assert.equal(result.status, 200, JSON.stringify(result.body).slice(0, 400));
+        return record(result.body, "body");
+      };
+
+      const listen = async (declared: readonly string[]) => {
+        const conversations = new AgentTaskConversations();
+        const received: { type: string; bytes: number; snapshot: ConversationSnapshot }[] = [];
+        const markers = new Set<string>();
+        const waiters = new Set<() => void>();
+        const scoped = Promise.withResolvers<void>();
+        const socket = new WebSocket(`ws://127.0.0.1:${port}${TEAM_API_ROUTES.events}`, [
+          TEAM_PROTOCOL_V1_WEBSOCKET,
+          `openbot-token.${ownerToken}`,
+        ]);
+        socket.addEventListener("message", (message) => {
+          const encoded = String(message.data);
+          const frame = JSON.parse(encoded);
+          if (!isRecord(frame)) return;
+          if (frame.type === "chat-colors-changed") scoped.resolve();
+          if (frame.type === "agent-task-conversation-delta") markers.add(text(frame.messageId, "message ID"));
+          if (frame.type === "agent-task-conversation" || frame.type === "agent-task-conversation-change") {
+            const event = optionalTeamEvent(frame);
+            assert.ok(event);
+            const { event: applied, read } = conversations.receive(event);
+            assert.equal(read, null, "The client did not have the messages that the change starts from.");
+            assert.ok(applied?.type === "agent-task-conversation" && "snapshot" in applied);
+            received.push({ type: frame.type, bytes: Buffer.byteLength(encoded), snapshot: applied.snapshot });
+          }
+          for (const wake of waiters) wake();
+        });
+        await new Promise<void>((resolveOpen, reject) => {
+          socket.addEventListener("open", () => resolveOpen(), { once: true });
+          socket.addEventListener("error", () => reject(new Error("The event socket did not open.")), { once: true });
+        });
+        socket.send(JSON.stringify({ type: "agent-event-scope", includeConversations: true, capabilities: declared }));
+        await scoped.promise;
+        const next = (marker: string) =>
+          new Promise<(typeof received)[number] | undefined>((resolveNext) => {
+            const wake = () => {
+              if (!markers.has(marker)) return;
+              waiters.delete(wake);
+              resolveNext(received.shift());
+            };
+            waiters.add(wake);
+            wake();
+          });
+        return { socket, next };
+      };
+      const [current, without] = await Promise.all([
+        listen(capabilities),
+        listen(capabilities.filter((capability) => capability !== AGENT_TASK_CONVERSATION_CHANGES_CAPABILITY)),
+      ]);
+
+      const open = async (name: string, texts: readonly string[], steps = 0) => {
+        const thread = threads.create({ agentId: source.id, origin: "user", title: name, titleSource: "agent" });
+        const at = (seconds: number) => new Date(Date.UTC(2026, 11, 24) + seconds * 1000).toISOString();
+        const messages: ConversationMessage[] = texts.map((value, index) => ({
+          id: `${thread.threadId}-${index}`,
+          turnId: `${thread.threadId}-turn-${index}`,
+          author: "assistant",
+          source: "assistant",
+          text: value,
+          status: "completed",
+          createdAt: at(index),
+          ...(steps
+            ? {
+                trace: {
+                  startedAt: at(index),
+                  endedAt: at(index + 1),
+                  steps: Array.from({ length: steps }, (_, step) => ({
+                    id: `step-${step}`,
+                    kind: "tool" as const,
+                    text: "Run a command",
+                    command: "rg -n total ".repeat(40),
+                    startedAt: at(index),
+                    endedAt: at(index + 1),
+                  })),
+                },
+              }
+            : {}),
+        }));
+        database.persistConversation(
+          { agentId: source.id, threadId: thread.threadId, activeTurnId: null, revision: 0, messages },
+          "conversation.seeded",
+        );
+        const target = { agentId: source.id, taskId: thread.taskId };
+        const read = await bodyOf(AGENT_TASKS_ROUTES.read, target);
+        const opened = idsOf(read);
+        const all = messages.map((message) => message.id);
+        const shown = [...opened];
+        for (let hasOlder = shown.length < all.length; hasOlder; ) {
+          const page = await bodyOf(AGENT_THREAD_PAGES_ROUTES.readOlder, {
+            ...target,
+            beforeMessageId: text(shown[0], "oldest message ID"),
+            limit: 50,
+          });
+          shown.unshift(...idsOf(record(page.conversation, "older page")));
+          hasOlder = page.hasOlder === true;
+        }
+        assert.deepEqual(shown, all, `${name}: the opened messages and the older pages are not the full thread.`);
+
+        const stored = hostAgents.readTask(source.id, thread.taskId);
+        const updatesOf = async (client: typeof current) => {
+          const updates: { type: string; bytes: number; messages: number }[] = [];
+          for (let added = 0; added < 3; added += 1) {
+            const update = await client.next(`${thread.threadId}-marker-${added}`);
+            assert.ok(update, `${name}: live update ${added} did not arrive.`);
+            assert.ok(update.bytes <= eventLimit, `${name}: live update ${added} has ${update.bytes} bytes.`);
+            const expected = [...all, `${thread.threadId}-new-0`, `${thread.threadId}-new-1`].slice(
+              0,
+              all.length + added,
+            );
+            const held = update.snapshot.messages.map((message) => message.id);
+            assert.deepEqual(
+              held,
+              expected.slice(-held.length),
+              `${name}: live update ${added} is not the thread's end.`,
+            );
+            assert.equal(update.snapshot.revision, stored.revision + added);
+            updates.push({ type: update.type, bytes: update.bytes, messages: held.length });
+          }
+          return updates;
+        };
+        for (let added = 0; added < 3; added += 1) {
+          const news: ConversationMessage[] = Array.from({ length: added }, (_, index) => ({
+            id: `${thread.threadId}-new-${index}`,
+            author: "user",
+            source: "user",
+            text: "One more request",
+            status: "completed",
+            createdAt: at(texts.length + index),
+          }));
+          const revision = stored.revision + added;
+          hostAgents.emit("event", {
+            type: "agent-task-conversation",
+            taskId: thread.taskId,
+            snapshot: { ...stored, revision, messages: [...stored.messages, ...news] },
+          });
+          hostAgents.emit("event", {
+            type: "agent-task-conversation-delta",
+            agentId: source.id,
+            threadId: thread.threadId,
+            taskId: thread.taskId,
+            turnId: "turn-next",
+            messageId: `${thread.threadId}-marker-${added}`,
+            createdAt: at(texts.length),
+            delta: "Next",
+            revision,
+          });
+        }
+        const updates = await updatesOf(current);
+        const updatesWithoutChanges = await updatesOf(without);
+        assert.deepEqual(
+          stored.messages.map((message) => message.text),
+          texts,
+          `${name}: the host copy changed.`,
+        );
+        const last = Array.isArray(read.messages) ? record(read.messages.at(-1), "newest message") : {};
+        return {
+          stored: all.length,
+          opened: opened.length,
+          updates,
+          updatesWithoutChanges,
+          newest: text(last.text, "newest text"),
+          newestSteps: last.trace !== undefined,
+        };
+      };
+
+      try {
+        const replies = (count: number, characters: number) =>
+          Array.from({ length: count }, () => "x".repeat(characters));
+        const summary = ({ newest, ...counts }: Awaited<ReturnType<typeof open>>) => ({
+          ...counts,
+          newestCharacters: newest.length,
+        });
+        const small = await open("Small", replies(20, 2_000));
+        const manySteps = await open("Many steps", replies(20, 2_000), 200);
+        const betweenLimits = await open("Between the limits", replies(20, 60_000));
+        const large = await open("Large", replies(20, 120_000));
+        const longReply = `start ${"y".repeat(3_000_000)} end`;
+        const oneLong = await open("One long reply", ["Short", longReply]);
+        const heldBy = (updates: typeof small.updates) => updates.map((update) => update.messages);
+        const change = "agent-task-conversation-change";
+        for (const whole of [small, manySteps]) {
+          assert.equal(whole.opened, 20);
+          assert.deepEqual(heldBy(whole.updates), [20, 21, 22]);
+          assert.deepEqual(heldBy(whole.updatesWithoutChanges), [20, 21, 22]);
+        }
+        assert.equal(manySteps.newestSteps, true);
+        assert.equal(betweenLimits.opened, 20);
+        assert.ok((betweenLimits.updates[0]?.messages ?? 20) < 20);
+        assert.deepEqual(heldBy(betweenLimits.updates).slice(1), [21, 22]);
+        assert.ok(large.opened > 1 && large.opened < 20);
+        for (const update of large.updates.slice(1)) {
+          assert.equal(update.type, change);
+          assert.ok(update.bytes < 10_000, `A change of a large thread has ${update.bytes} bytes.`);
+        }
+        for (const updates of [large.updates, large.updatesWithoutChanges, betweenLimits.updatesWithoutChanges])
+          assert.ok(heldBy(updates).every((messages) => messages > 1 && messages < 20));
+        assert.equal(oneLong.opened, 1);
+        assert.ok(oneLong.newest.startsWith("start ") && oneLong.newest.endsWith(" end"));
+        assert.match(oneLong.newest, /MB of this message is not shown on this device/u);
+        return {
+          small: summary(small),
+          manySteps: summary(manySteps),
+          betweenLimits: summary(betweenLimits),
+          large: summary(large),
+          oneLong: summary(oneLong),
+        };
       } finally {
         current.socket.close();
         without.socket.close();

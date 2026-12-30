@@ -49,6 +49,7 @@ import {
   teamProtocolV2AuthenticationTranscript,
 } from "@openbot/contracts/team-protocol";
 import { AGENT_BACKGROUND_WORK_CAPABILITY } from "@openbot/contracts/team-protocol/agent-background-work-v1";
+import { AGENT_CHANNEL_TURNS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-channel-turns-v1";
 import { AGENT_NOTIFICATION_LEVELS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-notification-levels-v1";
 import { AGENT_PLAN_STEPS_CAPABILITY } from "@openbot/contracts/team-protocol/agent-plan-steps-v1";
 import { AGENT_TURN_RETRY_CAPABILITY } from "@openbot/contracts/team-protocol/agent-turn-retry-v1";
@@ -705,6 +706,12 @@ try {
   const runtimeSnapshot = hostAgents.getRuntimeSnapshot.bind(hostAgents);
   const sourceBackgroundWork = { agentId: source.id, taskId: null, since: 1_700_000_000_000 };
   const sourcePlanStep = { agentId: source.id, turnId: "turn-source", current: 2, total: 4 };
+  const sourceChannelTurn = {
+    agentId: source.id,
+    channelId: "channel-source",
+    threadId: "thread-source-channel",
+    turnId: "turn-source-channel",
+  };
   const sourceSilentTurn = { agentId: source.id, turnId: "turn-source", since: 1_700_000_000_000, retry: true };
   hostAgents.getRuntimeSnapshot = () => ({
     ...runtimeSnapshot(),
@@ -717,6 +724,15 @@ try {
     planSteps: [sourcePlanStep, { agentId: duplicate.copyId, turnId: "turn-copy", current: 1, total: 3 }],
     workingAgents: [{ agentId: source.id }, { agentId: duplicate.copyId }],
     silentTurns: [sourceSilentTurn, { ...sourceSilentTurn, agentId: duplicate.copyId, turnId: "turn-copy" }],
+    channelTurns: [
+      sourceChannelTurn,
+      {
+        agentId: duplicate.copyId,
+        channelId: "channel-copy",
+        threadId: "thread-copy-channel",
+        turnId: "turn-copy-channel",
+      },
+    ],
   });
 
   async function openScopedEvents(capabilities: readonly string[], token: string = member.token) {
@@ -859,7 +875,7 @@ try {
   const snapshotCases: {
     capability: ReturnType<typeof teamCapabilitiesForProtocol>[number];
     gets: string;
-    key: "backgroundWork" | "planSteps" | "workingAgents" | "silentTurns";
+    key: "backgroundWork" | "planSteps" | "workingAgents" | "silentTurns" | "channelTurns";
     relay: Parameters<typeof createTeamProtocolV8Event>[2];
     expected: object;
     hasSource: (snapshot: AgentRuntimeSnapshot) => boolean | undefined;
@@ -900,6 +916,15 @@ try {
       expected: sourceSilentTurn,
       hasSource: ({ silentTurns }) => silentTurns?.some((turn) => turn.agentId === source.id && turn.retry),
       malformed: { botId: source.id, since: "now" },
+    },
+    {
+      capability: AGENT_CHANNEL_TURNS_CAPABILITY,
+      gets: "the channel turn of each agent",
+      key: "channelTurns",
+      relay: { channelTurns: true },
+      expected: sourceChannelTurn,
+      hasSource: ({ channelTurns }) => channelTurns?.some((turn) => turn.channelId === sourceChannelTurn.channelId),
+      malformed: { botId: source.id, channelId: "", threadId: "t", turnId: "u" },
     },
   ];
   for (const { capability, gets, key, relay, expected, hasSource, malformed } of snapshotCases) {

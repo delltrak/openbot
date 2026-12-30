@@ -12,10 +12,11 @@ import { Button, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import { useEffect, useState } from "react";
 import { PixelRatio, Platform, Pressable, useWindowDimensions, View } from "react-native";
-import Animated, { Easing, ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import Animated, { ReduceMotion, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 import { scheduleOnRN } from "react-native-worklets";
 import { useReducedMotion } from "@/shared/lib/motion";
+import { EASE_OUT } from "@/shared/lib/motion-values";
 import { useText } from "@/shared/lib/text";
 import { Download, X } from "@/shared/ui/icons";
 import type { ImageDimensions } from "../model/image-dimensions";
@@ -31,7 +32,6 @@ const MAX_HEIGHT = 380;
 const REVEAL_DURATION = 720;
 const FRAME_RADIUS = 22;
 const COPY_MAX_STRETCH = 1.2;
-const REVEAL_EASING = Easing.bezier(0.23, 1, 0.32, 1);
 
 export function imageGenerationStatus(streaming: boolean, status: string | undefined): ImageGenerationStatus {
   if (streaming || status === "streaming") return "generating";
@@ -293,7 +293,7 @@ function GeneratedImageReveal({
         1,
         {
           duration: animate && !reducedMotion ? REVEAL_DURATION : 150,
-          easing: REVEAL_EASING,
+          easing: EASE_OUT,
           reduceMotion: ReduceMotion.Never,
         },
         (finished) => {

@@ -161,7 +161,6 @@ export function createChatRunDock(deps: ChatRunDockDeps) {
         : undefined,
     subagentCardId: () => subagentAnchor,
     routineHeader: () => cardHeader(routineAnchor),
-    subagentHeader: () => cardHeader(subagentAnchor),
   };
 }
 
@@ -225,11 +224,7 @@ export function ChatRunDock(props: {
   return (
     <>
       <RunDock group={routines()} cardHeader={props.dock.routineHeader} onReveal={revealRun} menu={menu} />
-      <RunDock
-        group={subagents()}
-        cardHeader={props.dock.subagentHeader}
-        onReveal={() => void reveal(props.dock.subagentCardId())}
-      />
+      <RunDock group={subagents()} onReveal={() => void reveal(props.dock.subagentCardId())} />
     </>
   );
 }

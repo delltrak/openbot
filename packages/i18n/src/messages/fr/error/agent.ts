@@ -166,6 +166,8 @@ export const messages = {
     "La connexion s’est interrompue pendant que l’agent compactait son contexte, la tâche s’est donc arrêtée. Vérifiez votre connexion internet, puis envoyez un message pour continuer.",
   "error.agent.compactionConnectionLostAddress":
     "La connexion s’est interrompue pendant que l’agent compactait son contexte, la tâche s’est donc arrêtée. Vérifiez votre connexion internet et que {variable}, sous Variables dans les réglages de {provider}, est l’adresse API de votre service de modèles (souvent en /v1). Puis envoyez un message.",
+  "error.agent.offlineRunsAgain":
+    "{provider} n’a pas pu répondre, car cet ordinateur n’a pas de connexion internet. Le message sera relancé quand la connexion reviendra.",
   "error.agent.compactionLoopStopped":
     "{provider} a compacté le contexte encore et encore, et il restait chaque fois trop plein pour continuer : OpenBot a donc arrêté ce tour. Choisissez un modèle avec une fenêtre de contexte plus grande. Si vous ou l'agent avez changé le moment où {provider} compacte, annulez ce changement.",
   "error.agent.compactionLoopFreshSession":
@@ -262,6 +264,8 @@ export const messages = {
     "{detail}\n\nAucun modèle de secours n’a pris le relais : aucun n’est disponible pour le moment. Vérifiez Modèles de secours dans les réglages de l’agent.",
   "error.agent.taskLimitLocalOnly": "La limite de tâches se règle uniquement sur l’ordinateur qui exécute l’agent.",
   "error.agent.localScriptsOff": "Cet agent n’autorise pas les scripts locaux.",
+  "error.agent.localScriptsViewOnly":
+    "Cet agent autorise uniquement les scripts locaux à voir son nom, son avatar et son état.",
   "error.agent.localScriptsRateLimited":
     "Des scripts locaux ont envoyé à cet agent {limit} demandes de message ou de routine au cours de la dernière heure. Réessayez plus tard.",
   "error.agent.automationOff": "Cet agent n’autorise pas les scripts locaux à exécuter ses routines.",
@@ -319,6 +323,8 @@ export const messages = {
     "La zone n’est pas entièrement dans un seul écran. Utilisez des points du bureau situés dans les limites d’un écran renvoyées par list_capture_sources.",
   "error.agent.screenCapturePermissionMissing":
     "OpenBot n’a pas l’autorisation « Enregistrement de l’écran ». Demandez à l’utilisateur d’ouvrir Réglages Système > Confidentialité et sécurité > Enregistrement de l’écran et de l’audio du système, d’activer OpenBot, puis de quitter et de rouvrir OpenBot.",
+  "error.agent.screenPermissionForUser":
+    "Dans Réglages Système, autorisez OpenBot à enregistrer l’écran. Quittez OpenBot, puis rouvrez-le.",
   "error.agent.screenCaptureListPermission":
     "OpenBot n’a pas encore l’autorisation « Enregistrement de l’écran » et ne peut donc pas lister les fenêtres. Pour capturer un écran, appelez capture_screen avec target screen. L’utilisateur approuve d’abord la capture, puis macOS peut lui demander l’autorisation.",
   "error.agent.screenCaptureEmptyWindows":
@@ -336,4 +342,8 @@ export const messages = {
   "error.agent.retryWorksAgain": "L’agent travaille à nouveau. Le message n’a pas été renvoyé.",
   "error.agent.retryModelUnavailable": "Ce modèle n’est pas disponible pour cet agent en ce moment.",
   "error.agent.memorySourceAccount": "Connectez-vous d’abord à l’app de mémoire pour cet agent.",
+  "error.agent.subagentTimedOut": "Le sous-agent a expiré.",
+  "error.agent.subagentStartFailed": "Impossible de démarrer le fil du sous-agent.",
+  "error.agent.subagentDisconnected": "Le fournisseur du sous-agent s’est déconnecté.",
+  "error.agent.subagentFailed": "Le sous-agent a échoué.",
 } as const satisfies PartialTranslation<typeof source>;

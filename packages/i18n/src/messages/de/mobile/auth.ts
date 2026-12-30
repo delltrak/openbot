@@ -29,7 +29,6 @@ export const messages = {
   "mobile.auth.signIn.helpStep3": "3. Wähle „Telefon hinzufügen“ → „Ja, anmelden“ und scanne den Code dann hier.",
   "mobile.auth.signIn.helpEmail":
     "Nutzt du OpenBot im Browser oder auf einem Server, tippe auf „Mit E-Mail fortfahren“. Nutze die E-Mail deines OpenBot-Kontos.",
-  "mobile.auth.signIn.emailButton": "Mit E-Mail fortfahren",
   "mobile.auth.done.title": "Verbunden",
   "mobile.auth.done.body": "Du bist angemeldet.",
   "mobile.auth.email.title": "Mit E-Mail anmelden",

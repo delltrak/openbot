@@ -53,6 +53,8 @@ export const messages = {
   "chat.steps.failed": {
     other: "失敗 {count} 個",
   },
+  "chat.steps.appsFailed": "{names} 失敗",
+  "chat.steps.chatGptApp": "ChatGPT 應用",
   "chat.steps.memory": "記憶變更：{changes}",
   "chat.steps.memorySaved": {
     other: "存了 {count} 條",
@@ -115,6 +117,7 @@ export const messages = {
   "chat.trace.toolCalls": "工具請求",
   "chat.trace.errors": "出錯記錄",
   "chat.trace.slowest": "耗時最長",
+  "chat.trace.unknownDuration": "時長未知",
   "chat.trace.legend": "片段型別",
   "chat.trace.replay": "重放",
   "chat.trace.pauseReplay": "暫停重放",
@@ -149,6 +152,7 @@ export const messages = {
   "chat.awaiting.state.working": "工作中",
   "chat.awaiting.state.replied": "已答覆",
   "chat.awaiting.state.failed": "未成功",
+  "chat.awaiting.state.interrupted": "已中斷",
   "chat.awaiting.state.stopped": "已停止",
   "chat.awaiting.readsNext": "{name} 接下來讀取",
   "chat.awaiting.working": "{name} 正在工作",

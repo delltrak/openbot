@@ -11,6 +11,7 @@ import {
   selfHostedApiOrigin,
 } from "@openbot/contracts/invite-links";
 import type { TeamInviteSummary, TeamMemberSummary } from "@openbot/contracts/ipc";
+import { readOrganizationName } from "@openbot/contracts/license";
 import { isOpenBotCloudUrl } from "@openbot/contracts/local-network";
 import type { MobileConnectHostBinding } from "@openbot/contracts/mobile-connect";
 import {
@@ -64,6 +65,7 @@ export interface RemoteTeamHost {
   membershipId: string;
   role: "owner" | "admin" | "member";
   memberLimit?: number;
+  organization?: string;
   licenseRaisesMemberLimit?: boolean;
   planRaisesMemberLimit?: boolean;
   hosted?: boolean;
@@ -83,6 +85,8 @@ export interface RemoteTeamMember {
   status: "active" | "revoked";
   avatarUrl?: string | null;
   createdAt?: number;
+  licensed?: true;
+  guest?: true;
 }
 
 export interface RemoteTeamInvite {
@@ -188,7 +192,9 @@ const DIRECTORY_ERROR_TEXT = new Map<string, string>([
   ["invite_already_used", sourceText("error.remote.inviteAlreadyUsed")],
   ["invite_not_found", sourceText("error.remote.inviteNotFound")],
   ["member_limit_reached", sourceText("error.remote.memberLimitReached")],
-  ["license_users_full", sourceText("error.remote.licenseUsersFull")],
+  ["organization_members_only", sourceText("error.remote.organizationMembersOnly")],
+  ["organization_license_needed", sourceText("error.remote.organizationLicenseNeeded")],
+  ["organization_licenses_full", sourceText("error.remote.organizationLicensesFull")],
   ["host_not_found", sourceText("error.remote.hostNotRegistered")],
   ["membership_not_found", sourceText("error.remote.membershipEnded")],
   ["membership_changed", sourceText("error.remote.membershipChanged")],
@@ -277,6 +283,7 @@ export class RemoteTeamDirectoryClient {
             if (!isDynamicRecord(candidate) || !isString(candidate.devicePublicKey) || !candidate.devicePublicKey)
               return [];
             const memberLimit = candidate.memberLimit;
+            const organization = readOrganizationName(candidate.organization);
             const licenseRaisesMemberLimit = candidate.licenseRaisesMemberLimit;
             const planRaisesMemberLimit = candidate.planRaisesMemberLimit;
             const hosted = candidate.hosted;
@@ -320,6 +327,7 @@ export class RemoteTeamDirectoryClient {
                 membershipId: candidate.membershipId,
                 role: candidate.role,
                 ...(memberLimit === undefined ? {} : { memberLimit }),
+                ...(organization === null ? {} : { organization }),
                 ...(isBoolean(licenseRaisesMemberLimit) ? { licenseRaisesMemberLimit } : {}),
                 ...(isBoolean(planRaisesMemberLimit) ? { planRaisesMemberLimit } : {}),
                 ...(isBoolean(hosted) ? { hosted } : {}),
@@ -902,6 +910,8 @@ function decodeMember(value: unknown): RemoteTeamMember {
     status: value.status,
     ...(value.avatarUrl === null || isString(value.avatarUrl) ? { avatarUrl: value.avatarUrl } : {}),
     ...(isNumber(value.createdAt) ? { createdAt: value.createdAt } : {}),
+    ...(value.licensed === true ? { licensed: true as const } : {}),
+    ...(value.guest === true ? { guest: true as const } : {}),
   };
 }
 
@@ -961,6 +971,8 @@ export function toTeamMember(member: RemoteTeamMember): TeamMemberSummary {
     role: member.role,
     createdAt: new Date(member.createdAt ?? 0).toISOString(),
     disabled: member.status !== "active",
+    ...(member.licensed ? { licensed: true } : {}),
+    ...(member.guest ? { guest: true } : {}),
   };
 }
 

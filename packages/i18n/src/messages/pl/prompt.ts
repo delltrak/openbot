@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "Odrzuć",
   "prompt.approval.cut":
     "Ta karta pokazuje tylko początek żądania, więc można je tylko odrzucić. Jeśli przycisk Zezwól nie pojawi się wkrótce, zaktualizuj OpenBot na serwerze.",
+  "prompt.approval.loadingWhole": "Wczytywanie całego żądania…",
+  "prompt.approval.wholeFailed":
+    "Nie udało się wczytać całego żądania. Może być zbyt długie, aby je pokazać. Spróbuj ponownie albo odmów i poproś agenta o krótsze żądanie.",
+  "prompt.approval.wholeInChat":
+    "Ta karta pokazuje tylko początek żądania, więc można je tylko odrzucić. Otwórz czat agenta, aby wczytać całe żądanie.",
   "prompt.approval.skill.replaceTitle": "Zastąpić umiejętność {skill} wersją v{version}?",
   "prompt.approval.skill.removeTitle": "Usunąć umiejętność {skill}?",
   "prompt.approval.skill.editsLost": "Twoje zmiany w {files} zostaną utracone.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot nie mógł dokończyć wpisywania hasła ani kodu. Pola mogą być znowu puste. Wpisz ponownie wszystkie wartości i przejdź każdą weryfikację na stronie. Dokończ logowanie, a potem przeładuj stronę w przeglądarce, zanim wybierzesz „Gotowe”. Sprawdzanie strony pozostaje zablokowane do jej przeładowania.",
   "prompt.browser.continuing": "{name} kontynuuje.",
   "prompt.browser.cancelledBody": "Krok w przeglądarce został anulowany.",
+  "prompt.browser.pageStopped": "Strona przestała działać. Odśwież ją, aby kontynuować.",
   "prompt.browser.pendingBody":
     "Otwórz stronę, aby dokończyć logowanie, weryfikację lub wyrażenie zgody. Następnie pozwól agentowi {name} kontynuować.",
   "prompt.browser.openPage": "Otwórz: {title}",
   "prompt.browser.openFailed": "Nie udało się otworzyć strony w oknie głównym. Spróbuj ponownie.",
+  "prompt.browser.inTask.title": "„{task}” czeka na ciebie w przeglądarce",
+  "prompt.browser.inTask.open": "Otwórz zadanie",
   "prompt.browser.done": "Gotowe",
   "prompt.browser.pageFallback": "Strona przeglądarki",
   "prompt.browser.hostFallback": "przeglądarka",
@@ -112,6 +120,8 @@ export const messages = {
     other: "Te {count} wideo kosztują {cost}. Masz {balance}.",
   },
   "prompt.creditsHold.mixedCost": "Te obrazy i wideo kosztują {cost}. Masz {balance}.",
+  "prompt.creditsHold.freeNotForModel": "Darmowe kredyty ({free}) nie obejmują modelu {model}.",
+  "prompt.creditsHold.freeNotForModels": "Darmowe kredyty ({free}) nie obejmują tych modeli.",
   "prompt.creditsHold.agentsOffAdmin": "Agenci na tym serwerze nie mogą używać kredytów. Włącz to, aby kontynuować.",
   "prompt.creditsHold.agentsOffMember":
     "Agenci na tym serwerze nie mogą używać kredytów. Poproś właściciela lub administratora serwera o włączenie tej opcji.",

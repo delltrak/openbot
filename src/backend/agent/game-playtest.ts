@@ -1,16 +1,22 @@
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { GODOT_PROJECT_FILE, isGameStudioProfile, WEB_GAME_FILE } from "@openbot/contracts/game-studio";
+import {
+  GODOT_PROJECT_FILE,
+  isGameStudioProfile,
+  STUDIO_IDEAS_FILE,
+  THREE_GAME_FILE,
+  WEB_GAME_FILE,
+} from "@openbot/contracts/game-studio";
 import { PAGE_FILE_LIMIT } from "@openbot/contracts/input-limits";
 import type { AgentSummary } from "@openbot/contracts/ipc";
 import { redactText } from "@openbot/logging";
-import { Effect, Result, Schema } from "effect";
+import { Deferred, Effect, Option, Result, Schema, type Scope } from "effect";
 import { z } from "zod";
 import type { DynamicToolResult } from "../protocol";
 import { type GameBuildHost, gameProject } from "./game-build";
-import { readFile } from "./game-source-files";
-import { openBotToolFailure } from "./openbot-tool-result";
+import { isGameFile, readFile, skipFolder, validName } from "./game-source-files";
+import { openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
 
 const key = z.string().regex(/^(?:[a-zA-Z0-9]|Arrow(?:Left|Right|Up|Down)|Space|Enter|Escape|Shift)$/u);
 const position = z.number().int().nonnegative();
@@ -167,3 +173,98 @@ export const playtestGame = Effect.fn("GameStudio.playtest")(function* (
     ),
   );
 });
+
+const FINISHED_TEST_KEPT = "5 minutes";
+const CALL_AGAIN_LIMIT_MS = 10 * 60_000;
+
+type PlaytestAgent = Parameters<typeof playtestGame>[1];
+
+interface RunningTest {
+  startedAt: number;
+  result: Deferred.Deferred<DynamicToolResult>;
+}
+
+export interface GamePlaytestsOptions {
+  play?: GamePlaytestHost | undefined;
+  build?: GameBuildHost | undefined;
+  scope: () => Scope.Scope;
+}
+
+const projectVersion = (workspace: string) =>
+  Effect.tryPromise(async () => {
+    const root = await realpath(workspace);
+    const names = await readdir(root);
+    const buildsPage = names.includes(GODOT_PROJECT_FILE) || names.includes(THREE_GAME_FILE);
+    const notSources = buildsPage ? [STUDIO_IDEAS_FILE, WEB_GAME_FILE] : [STUDIO_IDEAS_FILE];
+    const version: string[] = [];
+    const visit = async (folder: string) => {
+      for (const entry of await readdir(join(root, folder), { withFileTypes: true })) {
+        const path = folder + entry.name;
+        if (!validName(entry.name, entry.isDirectory()) || notSources.includes(path)) continue;
+        if (entry.isDirectory() && !skipFolder(path)) await visit(`${path}/`);
+        if (!entry.isFile() || !isGameFile(path)) continue;
+        const { size, mtimeMs } = await stat(join(root, path));
+        version.push(`${path}:${size}:${mtimeMs}`);
+      }
+    };
+    await visit("");
+    return version.sort().join("\n");
+  }).pipe(Effect.orElseSucceed(() => ""));
+
+function stillTesting(startedAt: number): DynamicToolResult {
+  const waitedMs = Date.now() - startedAt;
+  const reason =
+    "OpenBot is still getting the app ready and testing it. This does not mean that the app is broken. The first test of a Godot game can take some minutes, because OpenBot downloads the game engine one time.";
+  return openBotToolResult({
+    status: "waiting",
+    waitedSeconds: Math.round(waitedMs / 1000),
+    next:
+      waitedMs < CALL_AGAIN_LIMIT_MS
+        ? `${reason} Run openbot.playtest_game again now with the same arguments to wait for the result. That call does not start a second test. Do not change the project files before you have the result.`
+        : `${reason} Do not wait longer in this turn. Tell the person that the app is not tested yet, that OpenBot continues to get the game tools, and that they can ask you to test it again later.`,
+  });
+}
+
+export class GamePlaytests {
+  readonly #running = new Map<string, RunningTest>();
+
+  constructor(private readonly options: GamePlaytestsOptions) {}
+
+  readonly run = Effect.fn("GamePlaytests.run")(function* (
+    this: GamePlaytests,
+    agent: PlaytestAgent,
+    input: unknown,
+    redact: (text: string) => string,
+    answerBeforeMs?: number,
+  ): Effect.fn.Return<DynamicToolResult> {
+    const test = playtestGame(this.options, agent, input, redact);
+    if (answerBeforeMs === undefined) return yield* test;
+    const answerAt = Date.now() + answerBeforeMs;
+    const key = JSON.stringify([agent.id, input, yield* projectVersion(agent.workspacePath)]);
+    const running = this.#running.get(key) ?? (yield* this.#start(key, test));
+    const result = yield* Deferred.await(running.result).pipe(Effect.timeoutOption(Math.max(0, answerAt - Date.now())));
+    if (Option.isNone(result)) return stillTesting(running.startedAt);
+    this.#forget(key, running);
+    return result.value;
+  }).bind(this);
+
+  readonly #start = Effect.fn("GamePlaytests.start")(function* (
+    this: GamePlaytests,
+    key: string,
+    test: Effect.Effect<DynamicToolResult>,
+  ) {
+    const running: RunningTest = { startedAt: Date.now(), result: Deferred.makeUnsafe() };
+    this.#running.set(key, running);
+    yield* test.pipe(
+      Deferred.into(running.result),
+      Effect.andThen(Effect.sleep(FINISHED_TEST_KEPT)),
+      Effect.ensuring(Effect.sync(() => this.#forget(key, running))),
+      Effect.forkIn(this.options.scope()),
+    );
+    return running;
+  });
+
+  #forget(key: string, running: RunningTest): void {
+    if (this.#running.get(key) === running) this.#running.delete(key);
+  }
+}

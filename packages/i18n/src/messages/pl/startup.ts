@@ -13,24 +13,19 @@ export const messages = {
   "startup.archiveChangedDownload": "Pobierz OpenBot",
   "startup.filesDamagedBody":
     "Niektóre pliki OpenBot są uszkodzone lub ich brakuje.\n\nAby naprawić OpenBot, zainstaluj go ponownie. Twoje lokalne dane zostaną zachowane.",
-  "startup.newerDataUpdatingTitle": "Aktualizowanie OpenBot",
-  "startup.newerDataUpdatingBody":
-    "Nowsza wersja OpenBot zapisała Twoje dane. OpenBot instaluje najnowszą wersję, a potem uruchomi się ponownie.\n\nTwoje lokalne dane nie zostały zresetowane ani nadpisane.",
   "startup.newerDataTitle": "Zainstaluj najnowszy OpenBot",
   "startup.newerDataBody":
     "Nowsza wersja OpenBot zapisała Twoje dane, a ta wersja ({version}) nie może ich otworzyć. Zainstaluj najnowszą wersję, aby otworzyć swoje dane.\n\nTwoje lokalne dane nie zostały zresetowane ani nadpisane.",
   "startup.newerDataDownload": "Pobierz OpenBot",
   "startup.newerDataGuide": "Otwórz przewodnik",
   "startup.newerDataQuit": "Zakończ",
-  "startup.newerDataLoopTitle": "Najnowszy OpenBot się nie otworzył",
-  "startup.newerDataLoopBody":
-    "Nowsza wersja OpenBot zapisała Twoje dane, a ta wersja ({version}) nie może ich otworzyć. OpenBot {loopVersion} kilka razy z rzędu zatrzymał się przed otwarciem, więc nie zostanie zainstalowany ponownie.\n\nZainstaluj wersję nowszą niż {loopVersion}, gdy będzie dostępna. Aby uzyskać pomoc, otwórz przewodnik.\n\nTwoje lokalne dane nie zostały zresetowane ani nadpisane.",
-  "startup.newerDataReleases": "Pokaż wydania",
+  "startup.missingDataTitle": "OpenBot nie może znaleźć Twoich agentów i czatów",
+  "startup.missingDataBody":
+    "Na tym komputerze są foldery agentów z wcześniejszego używania OpenBot, ale brakuje pliku danych OpenBot. Jeśli będziesz kontynuować, OpenBot uruchomi się bez agentów i bez czatów. Foldery agentów pozostaną.\n\nJeśli masz kopię zapasową, zakończ OpenBot i najpierw przywróć folder danych OpenBot.",
+  "startup.missingDataStart": "Uruchom pusty",
   "startup.windowBlockedTitle": "OpenBot nie mógł otworzyć okna",
   "startup.windowBlockedBody":
     "Oprogramowanie zabezpieczające na tym komputerze prawdopodobnie zatrzymało okno OpenBot. Zainstaluj najnowszą wersję OpenBot, a następnie uruchom go ponownie. Jeśli OpenBot nadal się nie otwiera, dodaj OpenBot.exe jako zaufaną aplikację w oprogramowaniu zabezpieczającym. Inteligentna kontrola aplikacji w Zabezpieczeniach Windows nie ma takiego ustawienia.\n\nTwoje lokalne dane nie zostały zresetowane ani nadpisane.",
-  "startup.windowBlockedUpdatingBody":
-    "Oprogramowanie zabezpieczające na tym komputerze prawdopodobnie zatrzymało okno OpenBot. OpenBot instaluje najnowszą wersję, a potem uruchomi się ponownie.\n\nTwoje lokalne dane nie zostały zresetowane ani nadpisane.",
   "startup.recoveryWindowTitle": "Odzyskiwanie OpenBot",
   "startup.recoveryTitle": "OpenBot się nie otworzył",
   "startup.recoveryBody": {
@@ -54,7 +49,10 @@ export const messages = {
   "startup.recoveryQuit": "Zakończ",
   "startup.recoveryDiagnosticsSaved": "Plik diagnostyki został zapisany.",
   "startup.recoveryActionFailed": "OpenBot nie mógł wykonać tej czynności.",
-  "startup.databaseCheckTitle": "Sprawdzanie bazy danych",
-  "startup.databaseCheckBody":
-    "OpenBot sprawdza Twoje dane przed otwarciem. Przy dużej bazie danych może to potrwać kilka minut.",
+  "startup.databaseTitle": "Przygotowywanie Twoich danych",
+  "startup.databaseBody": "OpenBot otworzy się sam, gdy to się skończy.",
+  "startup.databaseReading": "Odczytywanie danych",
+  "startup.databaseReadAmount": "{read} z {total}",
+  "startup.databaseUpdating": "Aktualizowanie danych do tej wersji",
+  "startup.databaseChecking": "Sprawdzanie, czy dane nie są uszkodzone",
 } as const satisfies PartialTranslation<typeof source>;

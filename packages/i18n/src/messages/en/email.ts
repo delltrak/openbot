@@ -167,7 +167,9 @@ export const messages = defineMessages("email", {
   "email.rules.noMatch": "No rules match “{query}”",
   "email.toast.undo": "Undo",
   "email.toast.moved": "Moved to {folder}",
+  "email.toast.archiving": "Archiving…",
   "email.toast.archived": "Archived",
+  "email.toast.archiveFailed": "Could not archive message.",
   "email.toast.deleted": "Deleted {name}",
   "email.toast.senderTo": "Mail from {name} goes to {folder}",
   "email.toast.senderInbox": "Mail from {name} stays in Inbox",
@@ -227,6 +229,13 @@ export const messages = defineMessages("email", {
   "email.compose.senderReplaced": "Sent from {address}",
   "email.compose.senderReplacedHint":
     "Gmail did not use {alias}. In Gmail, check that it is added and verified in Settings > Accounts > Send mail as.",
+  "email.compose.notInSent": "Not saved in Sent",
+  "email.compose.notInSentHint":
+    "Your email to {recipient} was sent. Do not send it again. OpenBot could not save a copy in Sent.",
+  "email.compose.notInSentCopyHint":
+    "Your email to {recipient} was sent. Do not send it again. OpenBot could not save a copy in Sent. A copy is in Archive.",
+  "email.compose.notInSentDraftHint":
+    "Your email to {recipient} was sent. Do not send it again. OpenBot could not save a copy in Sent. Its last saved draft is in Archive.",
   "email.compose.failed": "The email could not be sent.",
   "email.compose.tooManyRecipients": "Use {limit} addresses or fewer in To, Cc and Bcc.",
   "email.compose.invalidRecipients": "Correct the addresses in red.",
@@ -302,10 +311,7 @@ export const messages = defineMessages("email", {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "Password",
   "email.connect.appPassword": "App password",
-  "email.connect.found": "Settings for {provider} found.",
-  "email.connect.foundServer": "Server settings found.",
   "email.connect.notFound": "OpenBot did not find the server settings. Enter them below.",
-  "email.connect.appPasswordNeeded": "This account needs an app password.",
   "email.connect.appPasswordLink": "Make an app password",
   "email.connect.servers": "Server settings",
   "email.connect.username": "User name",
@@ -329,4 +335,12 @@ export const messages = defineMessages("email", {
   "email.link.notFound": "OpenBot cannot find this email. It was deleted, or it is in a mailbox that you cannot see.",
   "email.link.openFailed": "The email could not be opened.",
   "email.link.noServer": "You are not a member of the OpenBot server of this email.",
+  "email.signIn.failed": "The Microsoft sign-in did not work. Try again.",
+  "email.signIn.ended": "Microsoft ended the sign-in to {address}. OpenBot cannot get new mail.",
+  "email.signIn.again": "Sign in again",
+  "email.signIn.waiting": "Waiting for your browser",
+  "email.signIn.onPage": "You enter it on the Microsoft page",
+  "email.signIn.openAgain": "Open again",
+  "email.signIn.open": "Open page",
+  "email.signIn.notBack": "Browser did not come back?",
 });

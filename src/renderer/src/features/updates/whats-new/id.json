@@ -1,5 +1,95 @@
 [
   {
+    "version": "0.98.0",
+    "date": "2026-12-30",
+    "notices": [
+      "Perbarui server yang Anda ikuti ke versi 0.98.0 untuk menggunakan fitur dan perbaikan server baru.",
+      "Jika Anda membagikan aplikasi dengan ruangan, daftar bersama, papan peringkat, atau survei, buka jendela berbaginya di App Studio dan periksa ukuran penggunaannya. Di paket Gratis, bagian ini dijeda saat jatah gratis kecil bulan ini habis.",
+      "Jika Anda memiliki lisensi Team, periksa di Pengaturan > Tagihan bahwa orang yang tepat memiliki lisensi. OpenBot memberikan lisensi lebih dulu kepada Anda, lalu kepada anggota server Anda.",
+      "Jika Anda memakai Control+Space untuk tindakan lain, seperti bahasa keyboard, ubah pintasan Glide di Pengaturan > Glide."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Buka Glide di atas aplikasi apa pun dengan Control+Space di Mac atau Ctrl+Space di Windows dan Linux. Bicara atau ketik untuk mendapat jawaban, gambar di layar Anda, dan bantuan untuk klik serta pengetikan.",
+          "Temukan aplikasi yang dibuat orang lain di App Studio. Buka “Jelajah”, mainkan aplikasi, dan buat versi Anda sendiri jika pembuatnya mengizinkan.",
+          "Kelola aplikasi yang dibagikan dalam satu jendela. Salin tautan, terbitkan perubahan baru, pilih ukuran penggunaan bulanan, atau hentikan pembagian.",
+          "Tetapkan lisensi Team kepada orang melalui email di Pengaturan > Tagihan. Anda dapat memindahkan lisensi ke orang lain dan membiarkan anggota lain mengelola lisensi.",
+          "Dikte dengan TinyASR, model ucapan kecil untuk 65 bahasa yang berjalan di komputer Anda. Instalasi baru menggunakannya secara default, dan Anda dapat memilihnya di Pengaturan > Suara.",
+          "Dikte ke aplikasi mana pun di komputer ini dengan Wisper. Aktifkan di Pengaturan > Wisper. Tombol bicara juga ada di sana.",
+          "Hubungkan Notion dari Marketplace > Aplikasi. Agen dapat bekerja dengan Notion AI dan menjawab komentar serta tugas Notion.",
+          "Biarkan agen yang Anda percayai mengubah pelanggan CRM tanpa persetujuan. Pilih “Edit pelanggan” untuk agen di “Saran” pada halaman CRM."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Aplikasi App Studio yang dibagikan tidak lagi kedaluwarsa. Aplikasi tetap online sampai Anda berhenti membagikannya, menghapus aplikasi, atau menghapus akun Anda.",
+          "App Studio kembali memiliki tab, dan setiap aplikasi memiliki ikonnya sendiri. Aplikasi yang Anda bagikan ada di bagian “Online”, dan sisi kanan hanya terbuka saat aplikasi Anda berjalan.",
+          "Bilah navigasi dimulai dengan lebih sedikit tombol. Pilih “Lainnya” untuk membuka semua halaman lain, dan sematkan halaman untuk menambahkannya ke bilah navigasi.",
+          "Alur kerja tidak lagi mengirim email yang berisi kata sandi atau kunci yang disimpan di OpenBot. Email disimpan di “Draf” dan OpenBot memberi tahu Anda alasannya.",
+          "OpenBot mulai lebih cepat, menggulir obrolan panjang lebih halus, dan terhubung ke server yang Anda ikuti lebih cepat. OpenBot juga memakai lebih sedikit CPU dan memori."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Utas panjang kembali menampilkan balasan agen setelah OpenBot ditutup saat agen bekerja. Tidak ada pesan yang hilang.",
+          "Email yang dikirim kini disimpan di “Terkirim” saat percobaan pertama gagal. OpenBot mencoba lagi dan tidak pernah mengirim email yang sama untuk kedua kalinya.",
+          "Obrolan ChatGPT tidak lagi mengirim ulang gambar dari pesan yang dihentikan. Sebelumnya, jawaban berikutnya bisa sangat lama atau tidak muncul.",
+          "Saat mikrofon berhenti selama panggilan suara, OpenBot membukanya kembali dan panggilan tetap berlanjut.",
+          "Server yang Anda ikuti terhubung lagi dengan sendirinya setelah gangguan jaringan singkat. Sebelumnya, Anda harus memilih “Coba lagi”.",
+          "Agen kembali membuka situs web di browser OpenBot. Sejak 0.97.0, agen dengan Kendali Komputer bisa mengatakan bahwa tidak ada browser yang tersedia.",
+          "Dalam percakapan suara, ketikan, klik, atau suara bising lain tidak lagi membuat OpenBot terus mendengarkan setelah Anda berhenti berbicara. Pesan Anda lebih cepat sampai ke agen."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.97.0",
+    "date": "2026-12-29",
+    "notices": [
+      "Perbarui server yang Anda ikuti ke versi 0.97.0 untuk menggunakan fitur dan perbaikan server baru.",
+      "Jika Anda menggandakan agen “Tanya dulu” sebelum versi ini, atur salinannya ke “Tanya dulu” di pengaturannya pada bagian Izin. Obrolan dan file Anda yang sudah ada tidak terpengaruh."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Gunakan lebih dari satu akun OpenBot di aplikasi desktop. Buka menu server di kiri bawah untuk beralih akun atau menambahkan akun.",
+          "Tulis ke server yang Anda ikuti saat sedang offline. OpenBot menyimpan pesan Anda dan mengirimkannya secara berurutan saat server kembali terhubung.",
+          "Lihat setiap pertanyaan dan persetujuan yang menunggu di satu tempat. Pilih “Perlu perhatian Anda” di bilah sisi untuk menjawab dari daftar atau membuka obrolan.",
+          "Hubungkan kotak surat Outlook.com, Hotmail, Live, dan Microsoft 365 di Email. Masukkan alamat Anda, pilih Hubungkan, lalu masuk di halaman Microsoft.",
+          "Atur kartu Dasbor ke dalam tab dan tambahkan tombol tindakan ke kartu. Seret kartu ke tab, cari di semua tab, atau minta agen menambahkan tombol.",
+          "Buat survei dan game multipemain di App Studio. Kumpulkan jawaban survei sebagai spreadsheet, undang teman dengan kode ruang, atau tunjuk bagian mana pun dari aplikasi untuk mengubahnya.",
+          "Agen dapat mendelegasikan tugas ke penyedia dan model lain yang terhubung. Progres langsung dan logo penyedia tampil tepat di dalam obrolan.",
+          "Seret Dynamic Island ke titik mana pun di setiap layar. Di MacBook dengan notch, seret keluar agar mengambang atau kembali ke dekat bagian tengah atas agar menempel.",
+          "Agen kini menerima teks dari pesan suara WhatsApp menggunakan model ucapan yang terpasang. Anda dapat berbicara dengan agen di WhatsApp alih-alih mengetik."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Aplikasi desktop kini memasang pembaruan secara otomatis saat Anda tidak menggunakannya dan perangkat terhubung ke daya. Aplikasi menunggu hingga tidak ada pekerjaan yang terbuka, dan Anda dapat menonaktifkannya di Pengaturan > Pembaruan.",
+          "Lampirkan hingga 50 file ke satu pesan. Sebelumnya, batasnya adalah 10.",
+          "OpenBot mulai lebih cepat, memuat gambar obrolan dan gambar mini Pustaka lebih cepat, serta memakai lebih sedikit CPU dan memori selama sesi yang panjang.",
+          "Kendali Komputer kini meminta Anda mengaktifkan sendiri debugging jarak jauh Chrome di chrome://inspect/#remote-debugging agar agen dapat menggunakan Chrome yang sudah masuk ke akun Anda."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Menggandakan agen “Tanya dulu” kini tetap mempertahankan “Tanya dulu” pada salinannya. Sebelumnya, salinan dimulai dengan “Akses penuh”.",
+          "Pesan yang dikirim saat agen bekerja kini tetap berada di urutan yang benar di bagian bawah obrolan, bukan tampil di atas laporan rutinitas sebelumnya.",
+          "Pesan tidak lagi hilang saat penyedia menolak proses masuk atau mencapai batas model gratis. Pesan menunggu di antrean hingga Anda masuk atau memilih model lain.",
+          "Rutinitas yang berulang kali gagal kini melambat dan dijeda dengan satu pemberitahuan yang jelas serta tombol untuk memperbaiki penyebabnya.",
+          "Teks biasa tidak lagi tampil disensor saat kata sandi atau kunci API yang tersimpan panjangnya 1 hingga 3 karakter."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.9",
     "date": "2026-12-27",
     "notices": ["Perbarui server yang Anda ikuti ke versi 0.96.9 untuk menggunakan perbaikan server."],

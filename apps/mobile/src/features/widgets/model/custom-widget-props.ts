@@ -27,6 +27,7 @@ export interface CustomWidgetProps {
   status: CustomWidgetStatus;
   preview: boolean;
   dir: string;
+  fontScale?: number;
   notice?: CustomWidgetNotice;
   homeUrl: string;
   settingsUrl: string;
@@ -47,11 +48,13 @@ export interface CustomWidgetServerInput {
 export interface CustomWidgetPropsInput {
   status: CustomWidgetStatus;
   appLockOn?: boolean;
+  serverOutdated?: boolean;
   servers: readonly CustomWidgetServerInput[];
   androidChoice: string;
   now: number;
   text: MobileText;
   dir: string;
+  fontScale?: number;
   design?: (serverId: string, widget: CustomWidget) => CustomWidgetDesignProps | null;
 }
 
@@ -116,11 +119,14 @@ export function buildCustomWidgetProps(input: CustomWidgetPropsInput): CustomWid
     status: input.status,
     preview: false,
     dir: input.dir,
+    ...(input.fontScale === undefined ? {} : { fontScale: input.fontScale }),
     ...notice(input, t),
     homeUrl: widgetHomeUrl(),
     settingsUrl: widgetCustomWidgetsUrl(),
     updatedLabel: t("mobile.widget.custom.updatedLabel"),
-    empty: { title: t("mobile.widget.custom.emptyTitle"), detail: t("mobile.widget.custom.emptyDetail") },
+    empty: input.serverOutdated
+      ? { title: t("mobile.shared.unavailable.updateTitle"), detail: t("mobile.shared.unavailable.updateBody") }
+      : { title: t("mobile.widget.custom.emptyTitle"), detail: t("mobile.widget.custom.emptyDetail") },
     gone: { title: t("mobile.widget.custom.goneTitle"), detail: t("mobile.widget.custom.goneDetail") },
     newest: newestKey,
     chosen,

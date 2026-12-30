@@ -31,7 +31,6 @@ export const messages = {
     "3. Choisissez « Ajouter un téléphone » → « Oui, se connecter », puis scannez le code ici.",
   "mobile.auth.signIn.helpEmail":
     "Si vous utilisez OpenBot dans un navigateur ou sur un serveur, touchez Continuer avec l’e-mail. Utilisez l’e-mail de votre compte OpenBot.",
-  "mobile.auth.signIn.emailButton": "Continuer avec l’e-mail",
   "mobile.auth.done.title": "Connecté",
   "mobile.auth.done.body": "Vous êtes connecté à votre compte.",
   "mobile.auth.email.title": "Se connecter avec l’e-mail",

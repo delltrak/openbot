@@ -9,6 +9,8 @@ export const messages = {
   "mobile.chat.dictation.tryAgain": "もう一度お試しください。",
   "mobile.chat.dictation.microphoneUnavailable":
     "マイクを開始できませんでした。通話または別のアプリがマイクを使用している可能性があります。終了してから、もう一度お試しください。",
+  "mobile.chat.dictation.microphoneDidNotStart":
+    "マイクが起動しませんでした。マイクを使用している、またはこのスマートフォンの音声を変更している他のアプリを閉じてから、もう一度お試しください。解決しない場合は、スマートフォンを再起動してください。",
   "mobile.chat.dictation.unavailable": "音声入力は利用できません",
   "mobile.chat.dictation.languageUnsupported": "音声認識はお使いの言語に対応していません。",
   "mobile.chat.dictation.serviceUnavailable": "このデバイスでは音声認識がオフか、利用できません。",
@@ -279,8 +281,14 @@ export const messages = {
   "mobile.chat.liveVoice.notSent": "メッセージを送信できませんでした。もう一度話してください。",
   "mobile.chat.liveVoice.offline": "サーバーに接続していません。再接続すると会話を続けます。",
   "mobile.chat.liveVoice.speakFailed": "返信を読み上げられませんでした。",
+  "mobile.chat.liveVoice.speakerDidNotStart":
+    "スピーカーが起動しませんでした。このスマートフォンで音声を再生または変更している他のアプリを閉じてから、もう一度お試しください。解決しない場合は、スマートフォンを再起動してください。",
   "mobile.chat.liveVoice.voiceNotReady": "設定 > 音声 で返信の声を選んでください。",
   "mobile.chat.liveVoice.voiceMissingTitle": "返信の声の準備ができていません",
+  "mobile.chat.liveVoice.languageTitle": "言語が違いますか？",
+  "mobile.chat.liveVoice.languageBody":
+    "ライブ音声が違う言語で書き取った場合は、話す言語を選んでください。次の通話から、その言語として聞き取ります。",
+  "mobile.chat.liveVoice.languageAction": "言語を選ぶ",
   "mobile.chat.liveVoice.voiceModelMissing":
     "音声会話を始めるには、設定 > 音声 で音声モデルをダウンロードしてください。",
   "mobile.chat.liveVoice.languageUnsupported":
@@ -289,6 +297,8 @@ export const messages = {
   "mobile.chat.liveVoice.elevenLabsPermission":
     "ElevenLabs のキーに権限が不足しています。設定 > 音声 で確認してください。",
   "mobile.chat.liveVoice.networkNeeded": "ElevenLabs にはネットワーク接続が必要です。",
+  "mobile.chat.liveVoice.elevenLabsTimeout":
+    "ElevenLabs から応答がありません。接続を確認してから、もう一度お試しください。",
   "mobile.chat.liveVoice.voiceServerFailed":
     "音声サーバーが返信を読み上げられませんでした。設定 > 音声 で確認してください。",
   "mobile.chat.liveVoice.gptUnsupported":
@@ -431,6 +441,7 @@ export const messages = {
   "mobile.chat.message.saveImagesToPhotos": { one: "画像を写真に保存", other: "{count} 枚の画像を写真に保存" },
   "mobile.chat.message.oneFile": "ファイルを1つ",
   "mobile.chat.message.text": "メッセージのテキスト",
+  "mobile.chat.message.showFull": "メッセージ全体を表示",
   "mobile.chat.message.addReaction": "リアクションを追加",
   "mobile.chat.message.react": "{emoji} でリアクション",
   "mobile.chat.message.moreEmoji": "その他の絵文字",
@@ -469,7 +480,6 @@ export const messages = {
   "mobile.chat.imageGallery.shareFailed": "画像を共有できませんでした",
   "mobile.chat.imageGallery.shareNeedsUpdate": "複数の画像を共有するには、アプリを最新版に更新してください。",
   "mobile.chat.fileGallery.count": { other: "{count}件のファイル" },
-  "mobile.chat.fileGallery.seeAll": { other: "{count}件のファイルをすべて表示" },
   "mobile.chat.fileGallery.position": "{total} 件中 {current} 件目",
   "mobile.chat.fileGallery.options": "ファイルのオプション",
   "mobile.chat.fileGallery.downloadAll": "すべてダウンロード",
@@ -639,6 +649,7 @@ export const messages = {
   "mobile.chat.activity.thinking": "考え中…",
   "mobile.chat.activity.starting": "{provider} を起動しています…",
   "mobile.chat.activity.waitingForProvider": "{provider} を待っています…",
+  "mobile.chat.activity.backgroundWork": "バックグラウンド作業を待っています…",
   "mobile.chat.providerSilent": {
     other: "{provider} からの更新が {count} 分間ありません。",
   },
@@ -696,6 +707,10 @@ export const messages = {
   "mobile.chat.queue.repliesEnded": "依頼が終了しました",
   "mobile.chat.queue.providerRestart": "{provider} の再起動を待っています",
   "mobile.chat.queue.signIn": "{provider} へのサインインを待っています",
+  "mobile.chat.queue.serverBusy": "ホストの空きメモリを待っています",
+  "mobile.chat.queue.turnLimit": "ホストの空きスレッドを待っています",
+  "mobile.chat.queue.agentBusy": "このエージェントの他の作業を待っています",
+  "mobile.chat.queue.oneTurn": "エージェントの他のターンを待っています",
   "mobile.chat.queue.usageLimit": "使用量の上限に達しました",
   "mobile.chat.queue.usageLimitResets": "使用量の上限に達しました · {time} にリセット",
   "mobile.chat.providerSignIn.title": "{provider} にサインインしていません",
@@ -704,6 +719,7 @@ export const messages = {
   "mobile.chat.queue.replyState.working": "作業中",
   "mobile.chat.queue.replyState.replied": "返信済み",
   "mobile.chat.queue.replyState.failed": "失敗",
+  "mobile.chat.queue.replyState.interrupted": "中断",
   "mobile.chat.queue.repliesReadNext": "次に {name} が返信を読みます。",
   "mobile.chat.queue.repliesWaitForAll": "すべてのチームメイトが終わると、{name} が返信を読みます。",
   "mobile.chat.queue.repliesHide": "この一覧を非表示",
@@ -813,12 +829,17 @@ export const messages = {
   "mobile.chat.healthRequest.share": "今回だけ共有",
   "mobile.chat.healthRequest.save": "今回だけ保存",
   "mobile.chat.healthRequest.alwaysAllow": "常に許可",
+  "mobile.chat.healthRequest.alwaysAllowRoutine": "このルーティンを常に許可",
   "mobile.chat.healthRequest.decline": "共有しない",
   "mobile.chat.healthRequest.declineSave": "保存しない",
   "mobile.chat.healthRequest.alwaysAllowedRead":
     "アプリの使用中は、このエージェントが確認なしでヘルスケアのデータを読み取ります。",
   "mobile.chat.healthRequest.alwaysAllowedWrite":
     "アプリの使用中は、このエージェントが確認なしでヘルスケアに保存します。",
+  "mobile.chat.healthRequest.alwaysAllowedRoutineRead":
+    "このチャットを開いている間は、このルーティンが確認なしでヘルスケアのデータを読み取ります。",
+  "mobile.chat.healthRequest.alwaysAllowedRoutineWrite":
+    "このチャットを開いている間は、このルーティンが確認なしでヘルスケアに保存します。",
   "mobile.chat.healthRequest.askEveryTime": "毎回確認する",
   "mobile.chat.healthRequest.reading": "ヘルスケアを読み取っています…",
   "mobile.chat.healthRequest.loading": "ヘルスケアのリクエストを読み込んでいます…",

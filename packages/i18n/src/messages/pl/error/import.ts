@@ -106,6 +106,8 @@ export const messages = {
     "Plik przeniesienia musi mieć mniej niż 64 GB i 500 000 plików. Wyłącz pliki obszaru roboczego albo wyeksportuj mniej agentów.",
   "error.import.transferHostUpdate":
     "Ten serwer przyjmuje pliki przeniesienia mniejsze niż 2 GB i z mniej niż 50 000 plików. Zaktualizuj serwer, aby wysłać większy plik.",
+  "error.import.transferCopyHistoryUnavailable":
+    "Jeden z tych serwerów nie może skopiować historii czatów. Zaktualizuj na nim OpenBot albo wyłącz „Historia czatów”.",
   "error.import.transferMessagesHostUpdate":
     "Na tym serwerze działa starsza wersja OpenBot, która nie może zaimportować wiadomości z czatów i kanałów. Aby je zachować, zaktualizuj serwer przed zaimportowaniem tego pliku.",
   "error.import.transferAgentInvalid": "Agent nr {number} w pliku jest nieprawidłowy, więc zostaje pominięty.",

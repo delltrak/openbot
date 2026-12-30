@@ -69,6 +69,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "Nie udało się skopiować ze strony.",
   "mobile.browser.notice.copyTooLarge": "Zaznaczenie jest za długie do skopiowania.",
   "mobile.browser.notice.clipboardEmpty": "Twój schowek jest pusty.",
+  "mobile.browser.appLink.title": "Nie otwarto aplikacji",
+  "mobile.browser.appLink.description":
+    "Ta strona próbowała otworzyć aplikację, ale przeglądarka OpenBot nie może otwierać aplikacji. Jeśli strona pozwala kontynuować w przeglądarce, użyj tej opcji. W przeciwnym razie zacznij od nowa na urządzeniu, które ma tę aplikację.",
   "mobile.browser.notice.pasteFailed": "Nie udało się odczytać schowka.",
   "mobile.browser.notice.handBackFailed": "Nie udało się oddać przeglądarki. Spróbuj ponownie.",
   "mobile.browser.notice.navigateFailed": "Strona nie odpowiedziała. Spróbuj ponownie.",

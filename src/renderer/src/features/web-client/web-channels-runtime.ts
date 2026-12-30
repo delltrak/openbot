@@ -70,6 +70,7 @@ export function createWebChannelsPort(
       listChannels: channels?.listChannels ?? unavailable,
       readChannel: channels?.readChannel ?? unavailable,
       channelCommand: channels?.channelCommand ?? unavailable,
+      interrupt: ({ agentId, turnId }) => remote.stop(agentId, turnId),
       listChannelThreads: channels?.listChannelThreads ?? unavailable,
       channelThreadCommand: channels?.channelThreadCommand ?? unavailable,
       setChannelImage: channels?.setChannelImage ?? unavailable,

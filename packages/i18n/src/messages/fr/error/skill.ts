@@ -48,6 +48,10 @@ export const messages = {
     "L’enregistrement d’installation de cette compétence est endommagé. Réparez la compétence ou supprimez-la.",
   "error.skill.installPathSymlink":
     "Les chemins d’installation des compétences ne peuvent pas contenir de liens symboliques.",
+  "error.skill.installPathLinked":
+    "OpenBot ne peut pas modifier cette compétence, car {path} dans le dossier de l’agent est un lien. Si vous n’avez pas besoin de ce lien, remplacez-le par une copie des fichiers vers lesquels il pointe, puis réessayez.",
+  "error.skill.agentFolderLinkBroken":
+    "OpenBot ne peut pas modifier cette compétence, car le dossier de l’agent est un lien qui n’ouvre aucun dossier. Restaurez le dossier vers lequel il pointe, puis réessayez.",
   "error.skill.duplicateSlug": "Deux compétences s’appellent « {slug} ». Renommez l’une d’elles avant la publication.",
   "error.skill.publishNeedsRepair": "{name} a des modifications locales ou doit être réparée avant la publication.",
   "error.skill.publishUntracked":
@@ -59,10 +63,14 @@ export const messages = {
     "La compétence propre {slug} de cet agent est une révision plus ancienne de cette compétence. Remplacez ses fichiers par cette révision, puis ajoutez de nouveau la compétence.",
   "error.skill.managedSlug":
     "OpenBot donne à chaque agent sa propre compétence {slug}. Donnez un autre nom à cette compétence.",
+  "error.skill.managedReadOnly":
+    "La compétence intégrée {slug} est en lecture seule. Pour ajouter des règles personnelles, ouvrez Instructions dans les paramètres de l’agent.",
   "error.skill.templateMarkdownTooLarge": "{name} : SKILL.md dépasse 64 Ko. Raccourcissez-le avant la publication.",
   "error.skill.localNoRevisions": "La compétence locale n’a aucune révision publiée.",
   "error.skill.localNotFound":
     "Cette compétence locale n’existe pas. Vérifiez son ID dans la liste des compétences locales.",
+  "error.skill.localIdNear":
+    "Aucune compétence locale n’a l’ID {id}. La compétence {name} a l’ID {nearId}, presque identique. S’il s’agit de cette compétence, réessayez avec son ID.",
   "error.skill.localRevisionNotFound":
     "Cette compétence locale n’a pas de révision {revision}. Sa dernière révision est {latest}.",
   "error.skill.localRevisionDamaged":

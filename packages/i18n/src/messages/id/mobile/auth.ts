@@ -29,7 +29,6 @@ export const messages = {
   "mobile.auth.signIn.helpStep3": "3. Pilih Tambah ponsel → Ya, masuk, lalu pindai kodenya di sini.",
   "mobile.auth.signIn.helpEmail":
     "Jika Anda menggunakan OpenBot di browser atau server, ketuk Lanjutkan dengan email. Gunakan email akun OpenBot Anda.",
-  "mobile.auth.signIn.emailButton": "Lanjutkan dengan email",
   "mobile.auth.done.title": "Terhubung",
   "mobile.auth.done.body": "Anda sudah masuk.",
   "mobile.auth.email.title": "Masuk dengan email",

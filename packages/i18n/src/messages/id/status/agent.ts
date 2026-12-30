@@ -12,6 +12,7 @@ export const messages = {
   "status.agent.mcpToolApproval": "Gunakan aplikasi {app}: {tool}",
   "status.agent.elicitationMoreOptions":
     "Pilihan lain: {options}. Untuk memilih salah satunya, ketik pilihan itu sebagai jawaban.",
+  "status.agent.choiceLimit": { other: "Pilih maksimal {count}." },
   "status.agent.mcpConsentAllowOnce": "Izinkan sekali",
   "status.agent.mcpConsentAllowOnceDetail": "Izinkan permintaan {name} ini.",
   "status.agent.mcpConsentAllowAlways": "Selalu izinkan",
@@ -49,6 +50,7 @@ export const messages = {
     "Dilewati karena pelaksanaan terakhir menunggu kapasitas kosong di komputer yang menjalankan OpenBot",
   "status.agent.routineSkippedRunWaitsProvider": "Dilewati karena pelaksanaan terakhir menunggu penyedia dimulai",
   "status.agent.routineSkippedUsageLimit": "Dilewati karena batas penggunaan tercapai",
+  "status.agent.routineSkippedTooLate": "Dilewati karena jadwal berikutnya tiba sebelum pelaksanaan ini dapat dimulai",
   "status.agent.routineSkippedNotRunning": "Dilewati karena OpenBot tidak berjalan",
   "status.agent.routineSkippedFailures":
     "Dilewati karena beberapa pelaksanaan terakhir gagal, jadi OpenBot lebih jarang menjalankan rutinitas ini",
@@ -95,6 +97,8 @@ export const messages = {
   "status.agent.modelSwitchedForNoAnswer": "{previous} mengakhiri giliran tanpa jawaban. Beralih ke {model}.",
   "status.agent.modelSwitchedForSpentBalance":
     "Kredit {previous} habis. Beralih ke {model}. Untuk menggunakannya lagi, tambahkan kredit lalu pilih kembali.",
+  "status.agent.modelSwitchedForSpentKey":
+    "Kredit kunci API Gemini yang tersimpan habis. Beralih ke {model}. Kunci tersebut digunakan sebagai pengganti paket Google Anda. Tambahkan kredit ke kunci, atau hapus kunci di Pengaturan untuk menggunakan paket Google Anda. Lalu pilih kembali {previous}.",
   "status.agent.modelSwitchedForDisabledAccount":
     "Google menonaktifkan akun Google ini untuk Gemini. Beralih ke {model}. Untuk meminta Google mengaktifkan kembali akun ini: {link}",
   "status.agent.modelSwitchedForNoLicense":
@@ -123,6 +127,8 @@ export const messages = {
   "status.agent.creditMediaLateFile": "Filenya adalah {file}",
   "status.agent.creditMediaLateFailed": "Video atau gambar yang Anda minta gagal dibuat. {reason}",
   "status.agent.creditsHoldBalance": "Tindakan ini menggunakan {credits} kredit. Saldo saat ini {balance} kredit.",
+  "status.agent.creditsHoldPaidOnly":
+    "Tindakan ini menggunakan {credits} kredit. Saldo saat ini {balance} kredit. Kredit gratis ({free}) tidak berlaku untuk {model}.",
   "status.agent.creditsHoldAgentsOff": "Agen di server ini tidak dapat menggunakan kredit.",
   "status.agent.screenCapturePermissionNext":
     "Setelah itu, macOS dapat meminta Anda mengizinkan Perekaman Layar untuk OpenBot.",
@@ -273,6 +279,8 @@ export const messages = {
   "status.agent.meetGap": "Sebagian ucapan gagal ditranskripsikan.",
   "status.agent.meetGuestBlocked":
     "Google Meet tidak mengizinkan {guest} meminta untuk bergabung. Google dapat memblokir tamu yang dianggap otomatis.",
+  "status.agent.meetRefused":
+    "Google Meet menolak tamu tanpa memberikan alasan. Pilih Hubungkan kembali untuk mencoba lagi.",
   "status.agent.meetAdmitTimeout": "Tidak ada yang mengizinkan {guest} masuk dalam 3 menit.",
   "status.agent.meetModel": "Model transkripsi Google Meet — {modelId}",
   "status.agent.meetModelFallback":
@@ -297,6 +305,8 @@ export const messages = {
   "status.agent.meetSwitching": "Beralih ke {target}…",
   "status.agent.meetUpdating": "Saya akan menggunakan koreksi Anda…",
   "status.agent.meetCancelled": "Saya telah membatalkan permintaan itu.",
+  "status.agent.meetMentionNeeded":
+    "Saya sudah menjawab beberapa pesan berturut-turut. Untuk jawaban berikutnya, awali pesan Anda dengan @{name}.",
   "status.agent.meetReviewing": "Membaca catatan rapat…",
   "status.agent.meetThinking": "Saya sedang menyiapkan jawaban untuk pertanyaan Anda…",
   "status.agent.meetSending": "Mengirim balasan ke Meet…",
@@ -373,6 +383,7 @@ export const messages = {
   "status.agent.teammateAnswered": "{name} menjawab pertanyaan ini.",
   "status.agent.uiBlockClosedByMessage": "Ditutup oleh pesan baru",
   "status.agent.emailClosedByMessage": "Email tidak dikirim. Ditutup oleh pesan baru.",
+  "status.agent.emailNotSent": "OpenBot tidak mengirim email ini. {reason}",
   "status.agent.vaultAdded": "Disimpan ke Brankas: {name}",
   "status.agent.vaultUpdated": "Diubah di Brankas: {name}",
   "status.agent.vaultDeleted": "Dihapus dari Brankas: {name}",
@@ -391,6 +402,9 @@ export const messages = {
   "status.agent.health.submit": "Kirim",
   "status.agent.health.shared": "Data kesehatan dibagikan",
   "status.agent.health.saved": "Disimpan ke Apple Health",
+  "status.agent.health.lateDenied": "Tidak diizinkan di Apple Health: {entries}",
+  "status.agent.health.lateFailed": "Tidak disimpan ke Apple Health: {entries}",
+  "status.agent.health.lateTyped": "Saya mengetik jawaban di kartu. Tanyakan kepada saya di obrolan ini.",
   "status.agent.vaultExpiryHint": "MM/YY",
   "status.agent.vaultField.website": "Situs web",
   "status.agent.vaultField.username": "Nama pengguna atau email",
@@ -454,6 +468,12 @@ export const messages = {
   "status.agent.gmailSend.cancel": "Jangan kirim",
   "status.agent.gmailSend.sendAlways": "Kirim dan jangan tanya lagi",
   "status.agent.gmailSend.automaticTitle": "Mengirim email ini",
+  "status.agent.emailSend.signature": "Tanda tangan",
+  "status.agent.emailSend.noSignature": "Tidak ada. Kotak surat ini tidak punya tanda tangan bawaan.",
+  "status.agent.emailSend.signatureUnread": "Tidak ada. OpenBot tidak dapat membaca tanda tangan.",
+  "status.agent.emailSend.original": "Pesan asli",
+  "status.agent.emailSend.originalNewPeople": "Tidak disertakan. Ada penerima yang tidak ada di email asli.",
+  "status.agent.emailSend.originalTooLong": "Tidak disertakan. Ruangnya tidak cukup.",
   "status.agent.importedChatTitle": "Obrolan yang diimpor",
   "status.agent.takeoverLateCompleted":
     "Saya sudah selesai mengambil alih browser di tab {tabId}. Ambil snapshot baru dan lanjutkan.",

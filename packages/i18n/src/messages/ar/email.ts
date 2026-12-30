@@ -182,7 +182,9 @@ export const messages = {
   "email.rules.noMatch": "لا توجد قواعد تطابق «{query}»",
   "email.toast.undo": "تراجع",
   "email.toast.moved": "تم النقل إلى {folder}",
+  "email.toast.archiving": "جارٍ نقل الرسالة إلى الأرشيف…",
   "email.toast.archived": "تمت الأرشفة",
+  "email.toast.archiveFailed": "تعذّر نقل الرسالة إلى الأرشيف.",
   "email.toast.deleted": "تم حذف {name}",
   "email.toast.senderTo": "يذهب البريد من {name} إلى {folder}",
   "email.toast.senderInbox": "يبقى البريد من {name} في الوارد",
@@ -246,6 +248,13 @@ export const messages = {
   "email.compose.senderReplaced": "أُرسلت من {address}",
   "email.compose.senderReplacedHint":
     "لم يستخدم Gmail العنوان {alias}. تحقق في Gmail من إضافته وتأكيده في الإعدادات > الحسابات > إرسال البريد باسم.",
+  "email.compose.notInSent": "لم تُحفظ في المرسلة",
+  "email.compose.notInSentHint":
+    "أُرسل بريدك إلى {recipient}. لا ترسله مرة أخرى. لم يتمكن OpenBot من حفظ نسخة في المرسلة.",
+  "email.compose.notInSentCopyHint":
+    "أُرسل بريدك إلى {recipient}. لا ترسله مرة أخرى. لم يتمكن OpenBot من حفظ نسخة في المرسلة. توجد نسخة في الأرشيف.",
+  "email.compose.notInSentDraftHint":
+    "أُرسل بريدك إلى {recipient}. لا ترسله مرة أخرى. لم يتمكن OpenBot من حفظ نسخة في المرسلة. آخر مسودة محفوظة له موجودة في الأرشيف.",
   "email.compose.failed": "تعذّر إرسال الرسالة.",
   "email.compose.tooManyRecipients": "استخدم {limit} عنوانًا أو أقل في «إلى» و«نسخة» و«نسخة مخفية».",
   "email.compose.invalidRecipients": "صحّح العناوين المميزة بالأحمر.",
@@ -321,10 +330,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "كلمة المرور",
   "email.connect.appPassword": "كلمة مرور التطبيق",
-  "email.connect.found": "تم العثور على إعدادات {provider}.",
-  "email.connect.foundServer": "تم العثور على إعدادات الخادم.",
   "email.connect.notFound": "لم يعثر OpenBot على إعدادات الخادم. أدخلها أدناه.",
-  "email.connect.appPasswordNeeded": "يحتاج هذا الحساب إلى كلمة مرور للتطبيق.",
   "email.connect.appPasswordLink": "إنشاء كلمة مرور للتطبيق",
   "email.connect.servers": "إعدادات الخادم",
   "email.connect.username": "اسم المستخدم",
@@ -348,4 +354,12 @@ export const messages = {
   "email.link.notFound": "لا يجد OpenBot هذا البريد. تم حذفه أو هو في صندوق بريد لا يمكنك رؤيته.",
   "email.link.openFailed": "تعذّر فتح البريد.",
   "email.link.noServer": "لست عضوًا في خادم OpenBot الخاص بهذا البريد.",
+  "email.signIn.failed": "لم ينجح تسجيل الدخول عبر Microsoft. حاول مرة أخرى.",
+  "email.signIn.ended": "أنهت Microsoft تسجيل الدخول إلى {address}. لا يمكن لـ OpenBot جلب البريد الجديد.",
+  "email.signIn.again": "تسجيل الدخول مجددًا",
+  "email.signIn.waiting": "بانتظار متصفحك",
+  "email.signIn.onPage": "تُدخلها في صفحة Microsoft",
+  "email.signIn.openAgain": "فتح مجددًا",
+  "email.signIn.open": "فتح الصفحة",
+  "email.signIn.notBack": "لم يعد المتصفح؟",
 } as const satisfies PartialTranslation<typeof source>;

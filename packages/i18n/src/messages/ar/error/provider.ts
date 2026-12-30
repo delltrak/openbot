@@ -33,6 +33,10 @@ export const messages = {
     "لم يحمّل {provider} أدوات OpenBot في هذه المحادثة، لذا لا يستطيع الوكيل هنا الوصول إلى زملائه أو استخدام المتصفح أو إرفاق الملفات. ابدأ محادثة جديدة لتحميلها مرة أخرى.",
   "error.provider.acpRefusesOpenBotTools":
     "لا يقبل {provider} أدوات OpenBot، لذا يعمل هذا الوكيل بدونها. لا يمكنه الوصول إلى زملائه أو استخدام المتصفح أو إرفاق الملفات أو استخدام خوادم MCP الخاصة بك.",
+  "error.provider.acpToolsUnreached":
+    "لم يتصل {provider} بأدوات OpenBot، لذا لا يستطيع هذا الوكيل الوصول إلى زملائه أو استخدام المتصفح أو إرفاق الملفات. تأكد من أن الوكيل يستطيع استخدام خوادم MCP عبر HTTP، ثم ابدأ دردشة جديدة.",
+  "error.provider.acpToolsUnreachedWsl":
+    "يعمل {provider} داخل WSL ولا يستطيع الوصول إلى أدوات OpenBot، لذا لا يستطيع هذا الوكيل الوصول إلى زملائه أو استخدام المتصفح أو إرفاق الملفات. افتح WSL Settings، واضبط Networking mode على Mirrored، وأعد تشغيل الكمبيوتر، ثم ابدأ دردشة جديدة.",
   "error.provider.acpOwnMcpServerFailed":
     "تعذّر على {provider} تشغيل خادم MCP {name}، لذا توقّف الرد. هذا الخادم موجود في إعدادات {provider} الخاصة بك، وليس في OpenBot. أزِل الخادم من هناك أو أصلحه، ثم ابدأ محادثة جديدة.",
   "error.provider.endpointsReadOnly":
@@ -218,6 +222,8 @@ export const messages = {
     "لا يستطيع {provider} الاتصال بخدمته. تحقّق من اتصال الإنترنت، ثم حاول مرة أخرى.",
   "error.provider.acpStartTimedOut": "لم يكتمل تشغيل {provider} خلال {seconds} ث. قد يكون الحاسوب مشغولًا.",
   "error.provider.acpModelsTimedOut": "لم يعرض {provider} نماذجه خلال {seconds} ث. قد يكون الحاسوب مشغولًا.",
+  "error.provider.acpChatUnsupported":
+    "لا يمكن لـ {provider} بدء دردشة. هذا الإصدار من {provider} لا يدعم الدردشات في OpenBot. افتح المزوّدون، واختر {provider} وأزِله. يمكنك تثبيته مرة أخرى عندما يصدر صانعه إصدارًا جديدًا.",
   "error.provider.startStopped":
     "فشل تشغيل {provider} عدة مرات متتالية، لذا توقف OpenBot عن المحاولة. حدّث المزوّدين لإعادة المحاولة.",
   "error.provider.startPaused":
@@ -266,6 +272,8 @@ export const messages = {
     'رفض مزوّد النموذج "{provider}" الطلب. لدى OpenCode مفتاح لهذا المزوّد، لذا قد تكون الشبكة هي السبب: بعض المزوّدين يحظرون شبكات VPN أو الوكلاء أو بعض الدول. أوقف VPN أو استخدم شبكة أخرى، ثم أعد المحاولة. إذا استمر الخطأ، فقد يكون المفتاح غير صحيح: شغّل `opencode auth login` في نافذة طرفية وأدخل المفتاح مرة أخرى.',
   "error.provider.opencodeProviderKeyRefused":
     'رفض مزوّد النموذج "{provider}" مفتاح API الذي يملكه OpenCode له. شغّل `opencode auth login` في نافذة طرفية وأدخل المفتاح الصحيح لهذا المزوّد. ثم أعد المحاولة.',
+  "error.provider.opencodeProviderRefusedReason":
+    "رفض مزوّد النموذج «{provider}» الطلب. تحقّق من خطتك ورصيدك ومفتاح API لديه، أو اختر نموذجًا آخر. السبب:\n{detail}",
   "error.provider.opencodeFreeModelRefused":
     "رفض OpenCode هذا النموذج المجاني. بعض النماذج المجانية غير متاحة في كل البلدان. اختر نموذجًا آخر يحمل التسمية Free، أو الصق مفتاح OpenCode Go في إعدادات OpenCode واختر نموذج OpenCode Go.",
   "error.provider.customEndpointKeyRefused":
@@ -302,6 +310,8 @@ export const messages = {
     "رفض OpenCode Go الطلب. لا يحل مفتاح API جديد هذه المشكلة. قد لا تكون خطة OpenCode Go نشطة، أو قد يحظر OpenCode Go شبكتك: بعض الخدمات تحظر شبكات VPN أو الخوادم الوكيلة أو بعض البلدان. تأكد من أن خطتك نشطة في OpenCode Console، أو أوقف VPN، ثم حاول مرة أخرى. يمكنك أيضًا اختيار نموذج آخر.",
   "error.provider.opencodeGoRefusalReason":
     "رفض OpenCode Go الطلب. تحقق من خطتك ومفتاح API في OpenCode Console، أو اختر نموذجًا آخر.\n{detail}",
+  "error.provider.opencodeAccountRenewalFailed":
+    "تعذّر على OpenCode تجديد تسجيل الدخول إلى حسابك في OpenCode الآن. أرسل رسالتك مرة أخرى بعد قليل. إذا استمر الخطأ، فتحقق من اتصال الإنترنت في الكمبيوتر الذي يشغّل الوكيل.",
   "error.provider.opencodeServiceFailure":
     "تعذّر على OpenCode إكمال هذا الدور لأن خدمته المحلية فشلت. أعد المحاولة. إذا استمر الخطأ، أعد ربط OpenCode في الإعدادات.",
   "error.provider.opencodeStorageFailure":
@@ -325,10 +335,16 @@ export const messages = {
     "لا يستطيع هذا النموذج قراءة ملف أو صورة في هذه الدردشة. بدأ OpenBot جلسة OpenCode جديدة مع سجل الدردشة. أرسل رسالتك مرة أخرى بدون الملف، أو اختر نموذجًا يمكنه قراءة الملفات. إذا أضفت هذا النموذج إلى مزوّد مخصص، فألغِ تحديد «الصور» في «يقبل» في إعداداته.",
   "error.provider.opencodeOutOfMemory":
     "نفدت ذاكرة خادم النموذج لهذه المحادثة. ابدأ محادثة جديدة، أو حمّل النموذج بطول سياق أصغر وأدخل النافذة نفسها في إعدادات مزوده في OpenBot.",
+  "error.provider.modelServerContextFull":
+    "لم يعد لدى خادم النموذج سياق متاح، وربما يعود ذلك إلى أن محادثات أخرى كانت تستخدمه في الوقت نفسه. انتظر حتى تنتهي، ثم حاول مرة أخرى. إذا تكرر ذلك وكنت تشغّل النموذج بنفسك، فحمّله بطول سياق أكبر.",
   "error.provider.opencodeContextTooSmall":
     "هذه المحادثة لا تتسع في نافذة سياق النموذج. في Ollama أو LM Studio، حمّل النموذج بطول سياق أكبر، وأدخل النافذة نفسها في إعدادات مزوده في OpenBot. أو اختر نموذجًا أكبر.",
   "error.provider.customEndpointContextTooSmall":
     "هذه المحادثة لا تتسع في نافذة سياق النموذج. أدخل نافذة السياق الحقيقية للنموذج في إعدادات مزوده في OpenBot، أو اختر نموذجًا بنافذة أكبر.",
+  "error.provider.customEndpointContextOverflow":
+    "تعليمات الوكيل وأدواته وهذه المحادثة لا تتسع في نافذة سياق «{provider}». حمّل النموذج هناك بطول سياق أكبر، وأدخل النافذة نفسها في OpenBot. أو اختر نموذجًا أكبر.",
+  "error.provider.contextOverflow":
+    "تعليمات الوكيل وأدواته وهذه المحادثة لا تتسع في نافذة سياق النموذج. اختر نموذجًا أكبر. إذا كنت تشغّل النموذج بنفسك، يمكنك أيضًا تحميله بطول سياق أكبر وإدخال النافذة نفسها في إعدادات مزوده في OpenBot.",
   "error.provider.opencodeTokensPerMinuteTooSmall":
     "تقبل خطة مزوّد النموذج {limit} رمزًا فقط في الدقيقة. تحتاج هذه الرسالة إلى {requested} رمزًا لأنها تتضمن أيضًا تعليمات الوكيل وأدواته. الانتظار أو رسالة أقصر لا يحل هذه المشكلة. اختر نموذجًا آخر، أو خطة أكبر في حساب المزوّد.",
   "error.provider.opencodeFreeLimit":
@@ -374,6 +390,8 @@ export const messages = {
     "ملأت هذه الدردشة نافذة سياق النموذج، فلم يبقَ للنموذج مكان للرد. اضغط السياق أو ابدأ دردشة جديدة، ثم أرسل رسالتك مرة أخرى.",
   "error.provider.opencodeReasoningOverlap":
     "تعذّر على OpenCode قراءة تفكير هذا النموذج بهذا المستوى من الجهد. اختر جهدًا أقل أو نموذجًا آخر، ثم أرسل رسالتك مرة أخرى.",
+  "error.provider.opencodeModelNeedsOtherApi":
+    "لا يعمل هذا النموذج عبر هذا المزوّد. اختر نموذجًا آخر، ثم أرسل رسالتك مرة أخرى.\n{detail}",
   "error.provider.opencodeModelNotServed":
     "لا يوفّر مزوّد النموذج هذا النموذج لحسابك الآن. اختر نموذجًا آخر، ثم أرسل رسالتك مرة أخرى.",
   "error.provider.opencodeToolFormatRefused":
@@ -409,6 +427,8 @@ export const messages = {
     "منعت إعدادات أمان Windows، مثل التحكم الذكي في التطبيقات، هذا المزوّد من البدء. استخدم مزوّدًا آخر.",
   "error.provider.windowsBlockedStart":
     "ربما منع Windows أو برنامج أمان على الكمبيوتر الذي يشغّل OpenBot بدء {provider}، مثل التحكم الذكي في التطبيقات أو برنامج مكافحة فيروسات. حاول مرة أخرى. إذا فشل مجددًا، فاستخدم مزوّدًا آخر.",
+  "error.provider.processLimitStart":
+    "تعذّر بدء {provider}، لأن الكمبيوتر أو الخادم الذي يشغّل OpenBot لا يمكنه بدء عمليات أخرى الآن. انتظر حتى ينتهي الوكلاء الآخرون، ثم حاول مرة أخرى. إذا استمرت المشكلة، فأعد تشغيل OpenBot أو ارفع حد العمليات على ذلك الكمبيوتر أو الخادم.",
   "error.provider.windowsBlockedUpdate":
     "حظر Windows أو برنامج أمان على هذا الكمبيوتر، مثل التحكم الذكي في التطبيقات أو برنامج مكافحة فيروسات، ملفًا من الإصدار الجديد من {provider}. يواصل OpenBot استخدام الإصدار الحالي.",
   "error.provider.opencodeDatabaseNewer":
@@ -432,6 +452,8 @@ export const messages = {
     "نفّذ {provider} بعض الخطوات لكنه لم يُجب. اسأل الوكيل عمّا فعله قبل أن تحاول مرة أخرى.",
   "error.provider.routineNoReport":
     "نفّذ {provider} بعض الخطوات لكنه لم يرسل تقريرًا. افتح التشغيل لترى ما فعله الوكيل قبل أن تشغّل الروتين مرة أخرى.",
+  "error.provider.workflowStepNoAnswer":
+    "أنجز {provider} بعض العمل لكنه لم يكتب إجابة لهذه الخطوة. افتح دردشة الوكيل لترى ما فعله قبل أن تشغّل الخطوة مرة أخرى.",
   "error.provider.acpRefusedNoReason": "توقف {provider} بدون إجابة. أرسل الرسالة مرة أخرى.",
   "error.provider.channelNoAnswer":
     "أنهى {provider} الدور بدون إجابة. في القناة، انقر على «متابعة» لتشغيل المهمة مرة أخرى، أو على «إعادة الإسناد» لإعطائها لعضو آخر.",
@@ -483,6 +505,8 @@ export const messages = {
     "رفض Gemini هذا الطلب ولم يذكر السبب. بدأ OpenBot جلسة Gemini جديدة بسجل الدردشة. أعد المحاولة. إذا استمر الخطأ، اختر نموذجًا آخر.",
   "error.provider.antigravityHistoryUnreadable":
     "تعذّر على Gemini قراءة السجل المحفوظ لهذه الدردشة. بدأ OpenBot جلسة Gemini جديدة مع سجل الدردشة. أرسل رسالتك مرة أخرى.",
+  "error.provider.antigravityStoppedInNewSession":
+    "توقف Gemini قبل أن يجيب، حتى في جلسة Gemini جديدة. قد يسبب ذلك برنامج يشغّله Gemini على الكمبيوتر الذي يشغّل هذا الوكيل. اختر نموذجًا أو مزودًا آخر، ثم أرسل رسالتك مرة أخرى.",
   "error.provider.acpTurnStuck":
     "لم يُنهِ {provider} دوره السابق، لذلك لم يقبل هذه الرسالة. بدأ OpenBot جلسة {provider} جديدة مع سجل الدردشة. أرسل رسالتك مرة أخرى.",
   "error.provider.antigravityLicenseRefused":
@@ -496,6 +520,10 @@ export const messages = {
     "لا يستطيع Grok الاتصال بخدمته. تحقق من اتصالك بالإنترنت، ثم أرسل الرسالة مرة أخرى.",
   "error.provider.grokRefused":
     "رفض نموذج Grok هذا الطلب. غيّر الطلب، أو اختر نموذجًا آخر لهذا الوكيل، ثم حاول مرة أخرى.\n{detail}",
+  "error.provider.grokRequestRefused":
+    "رفض مزوّد النموذج هذه الدردشة. بدأ OpenBot جلسة Grok جديدة بسجل الدردشة. إذا ظهر هذا الخطأ مرة أخرى، فأرسل رسالتك في سلسلة جديدة، أو اختر نموذجًا آخر.\n{detail}",
+  "error.provider.kiroNeedsV3Engine":
+    'لا يمكن لـ {provider} استخدام أدوات هذا الوكيل في محركه الأقدم. عدّل وكيل ACP المخصص هذا، وأضف "--agent-engine=v3" في نهاية الوسائط، ثم أرسل الرسالة مرة أخرى. يتطلب هذا Kiro CLI 2.36 أو أحدث.',
   "error.provider.antigravityRemoteWindowsSignIn":
     "على مضيف Windows، يفتح Gemini صفحة Google على المضيف نفسه. اربط Gemini على الكمبيوتر المضيف.",
   "error.provider.cursorArchivePath": "يحتوي أرشيف Cursor على ملف غير متوقع.",
@@ -563,6 +591,10 @@ export const messages = {
     "فقد Hermes اتصاله أثناء هذه الرسالة، لذا لا يعرف ما إذا كان العمل قد اكتمل. تحقق مما فعله الوكيل قبل أن ترسل الرسالة مرة أخرى.",
   "error.provider.hermesModelSwitchFailed":
     "تعذّر على Hermes التبديل إلى هذا النموذج. تحقّق من اسم النموذج واسم المزوّد في رسالتك، أو اختر نموذجًا لهذا الوكيل من منتقي النماذج.",
+  "error.provider.hermesBackgroundTaskOff":
+    "لا يمكن تشغيل Hermes لأن مهمته في الخلفية متوقفة في Windows. افتح «برنامج جدولة المهام» (Task Scheduler)، وانقر بزر الماوس الأيمن على مهمة Hermes واختر «تمكين». ثم أعد تشغيل OpenBot.",
+  "error.provider.hermesBackgroundServiceUnavailable":
+    "لا يمكن لـ Hermes تشغيل خدمته في الخلفية، لذا لا يمكن لوكلاء Hermes العمل الآن. وكلاؤك الآخرون ما زالوا يعملون. تحقق من تثبيت Hermes على الكمبيوتر الذي يشغّله، ثم أعد تشغيل OpenBot.",
   "error.provider.copilotThinkingRejected":
     "تعذّر على GitHub Copilot استخدام هذا النموذج: لم يقبل النموذج إعداد التفكير. اختر نموذجًا آخر لهذا الوكيل، ثم أرسل رسالتك مرة أخرى.",
   "error.provider.copilotAnswerIncomplete":
@@ -717,6 +749,8 @@ export const messages = {
     "رفض Gemini مفتاح API المحفوظ. استبدل المفتاح أو أزله في الإعدادات، ثم اتصل مرة أخرى.",
   "error.provider.geminiKeyRateLimited":
     "رفض Gemini الطلب لأن مفتاح Gemini API المحفوظ بلغ حد المعدل أو حصته. يُستخدم المفتاح بدلًا من خطة Google. انتظر بضع دقائق أو اختر نموذجًا آخر، ثم أعد المحاولة. لاستخدام خطة Google، أزل المفتاح في الإعدادات.\n{detail}",
+  "error.provider.geminiKeyCreditsDepleted":
+    "لم يتبق رصيد في مفتاح Gemini API المحفوظ. يُستخدم المفتاح بدلًا من خطة Google. أضف رصيدًا إلى المفتاح في AI Studio، أو أزل المفتاح في الإعدادات لاستخدام خطة Google.\n{detail}",
   "error.provider.geminiKeyQuotaZero":
     "ليس لمفتاح Gemini API المحفوظ حصة لهذا النموذج. يُستخدم المفتاح بدلًا من خطة Google. اختر نموذجًا آخر، أو أزل المفتاح في الإعدادات لاستخدام خطة Google.\n{detail}",
   "error.provider.geminiAccountSettingsUnreadable":

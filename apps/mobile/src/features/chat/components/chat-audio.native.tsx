@@ -12,6 +12,7 @@ import { Pause, Play, RotateCw, Share } from "@/shared/ui/icons";
 import { MAX_FRAME_WIDTH } from "../model/attachment-frame";
 import { useAudioWaveform, WAVEFORM_BARS } from "../model/audio-waveforms";
 import { playbackTime } from "../model/playback-time";
+import { limitPlayerBuffer } from "../model/player-buffer";
 import type { AttachmentTint } from "./chat-attachment";
 import { shareMediaFile } from "./chat-video.native";
 import { restoreMediaPlaybackAudio, useMediaPhoneAudio } from "./media-playback-audio";
@@ -103,7 +104,7 @@ export function ChatAudioAttachment(props: AudioAttachmentProps) {
 type MediaFileQuery = ReturnType<typeof useMediaFile>;
 
 function AudioWithPlayer(props: AudioAttachmentProps & { query: MediaFileQuery; uri: string }) {
-  const player = useVideoPlayer(props.uri);
+  const player = useVideoPlayer(props.uri, (created) => limitPlayerBuffer(created, "audio"));
   return <AudioCard {...props} player={player} />;
 }
 

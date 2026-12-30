@@ -1,3 +1,4 @@
+import type { NotionWebhookVerificationState, VerifyNotionWebhookAction } from "@openbot/contracts/ipc-events";
 import { webhookUrlWithToken } from "@openbot/contracts/signal-protocol/webhook-route";
 import {
   Bot,
@@ -13,9 +14,11 @@ import {
   KeyRound,
   RefreshCw,
   Text,
+  Webhook,
 } from "@openbot/ui";
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { useText } from "../../text";
+import { createNotionWebhookVerification } from "./notion-webhook-verification";
 
 export interface RoutineWebhookUrlFieldProps {
   url: string | null;
@@ -74,7 +77,9 @@ export interface RoutineWebhookSecretFieldProps {
   onSecretDismiss: () => void;
   onRegenerateSecret: () => Promise<void>;
   onUseSenderSecret?: ((secret: string) => Promise<void>) | undefined;
+  onVerifyNotionWebhook?: ((action: VerifyNotionWebhookAction) => Promise<NotionWebhookVerificationState>) | undefined;
   agentSecret?: RoutineWebhookAgentSecret | undefined;
+  secretUnreadable?: boolean | undefined;
   onCopy?: (() => void) | undefined;
 }
 
@@ -82,6 +87,15 @@ export function RoutineWebhookSecretField(props: RoutineWebhookSecretFieldProps)
   const { t, errorMessage } = useText();
   const [confirm, setConfirm] = createSignal<{ pending: boolean; error: string | null } | null>(null);
   const [sender, setSender] = createSignal<{ value: string; pending: boolean; error: string | null } | null>(null);
+  const notionVerify = createNotionWebhookVerification({
+    verify: () => props.onVerifyNotionWebhook,
+    errorMessage: (cause) => errorMessage(cause, t("routine.webhook.notionFailed")),
+    onReady: () => props.onCopy?.(),
+  });
+  const notion = () => {
+    const current = notionVerify.state();
+    return current.phase === "idle" ? null : current;
+  };
   const [agent, setAgent] = createSignal<{ pending: boolean; error: string | null; given: boolean }>({
     pending: false,
     error: null,
@@ -138,6 +152,14 @@ export function RoutineWebhookSecretField(props: RoutineWebhookSecretFieldProps)
     }
   }
 
+  function startNotionVerification(): void {
+    void notionVerify.start();
+  }
+
+  function closeNotionVerification(): void {
+    notionVerify.cancel();
+  }
+
   async function regenerate(): Promise<void> {
     if (confirm()?.pending) return;
     setConfirm({ pending: true, error: null });
@@ -166,7 +188,7 @@ export function RoutineWebhookSecretField(props: RoutineWebhookSecretFieldProps)
                 <RefreshCw aria-hidden="true" />
                 {t("routine.webhook.newSecret")}
               </Button>
-              <Show when={props.agentSecret || props.onUseSenderSecret}>
+              <Show when={props.agentSecret || props.onUseSenderSecret || props.onVerifyNotionWebhook}>
                 <DropdownMenu.Root placement="bottom-end" modal={false}>
                   <DropdownMenu.Trigger
                     as={Button}
@@ -200,6 +222,12 @@ export function RoutineWebhookSecretField(props: RoutineWebhookSecretFieldProps)
                           <span>{t("routine.webhook.useSenderSecret")}</span>
                         </DropdownMenu.Item>
                       </Show>
+                      <Show when={props.onVerifyNotionWebhook}>
+                        <DropdownMenu.Item onSelectAfterClose={() => void startNotionVerification()}>
+                          <Webhook aria-hidden="true" />
+                          <span>{t("routine.webhook.verifyNotion")}</span>
+                        </DropdownMenu.Item>
+                      </Show>
                     </DropdownMenu.Content>
                   </DropdownMenu.Portal>
                 </DropdownMenu.Root>
@@ -216,6 +244,11 @@ export function RoutineWebhookSecretField(props: RoutineWebhookSecretFieldProps)
             onCopy={props.onCopy}
           />
         )}
+      </Show>
+      <Show when={props.secretUnreadable && !props.secret && !agent().given}>
+        <Text as="p" variant="caption" tone="warning" role="status" class="routine-webhook-note">
+          {t("routine.webhook.secretUnreadable")}
+        </Text>
       </Show>
       <Show when={!props.secret && agent().given ? props.agentSecret : undefined}>
         {(action) => (
@@ -288,6 +321,54 @@ export function RoutineWebhookSecretField(props: RoutineWebhookSecretFieldProps)
             />
           </Field>
         </form>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={notion() !== null}
+        tone="default"
+        icon={<Webhook />}
+        title={t("routine.webhook.notionTitle")}
+        description={
+          notion()?.phase === "ready"
+            ? t("routine.webhook.notionReady")
+            : notion()?.phase === "expired"
+              ? t("routine.webhook.notionExpired")
+              : t("routine.webhook.notionWaiting")
+        }
+        confirmLabel={notion()?.phase === "expired" ? t("routine.webhook.notionRetry") : t("common.done")}
+        cancelLabel={t("common.cancel")}
+        pending={notion()?.phase === "starting"}
+        error={notion()?.error ?? undefined}
+        initialFocus="cancel"
+        onCancel={closeNotionVerification}
+        onConfirm={() => {
+          if (notion()?.phase === "expired") void startNotionVerification();
+          else closeNotionVerification();
+        }}
+      >
+        <Show
+          when={(() => {
+            const state = notion();
+            return state?.phase === "ready" ? state.token : null;
+          })()}
+        >
+          {(token) => (
+            <div class="routine-webhook-new-secret">
+              <span class="routine-webhook-label">{t("routine.webhook.notionToken")}</span>
+              <div class="routine-webhook-secret-box">
+                <code class="routine-webhook-secret" dir="ltr">
+                  {token()}
+                </code>
+                <CopyButton
+                  value={token()}
+                  size="xs"
+                  variant="default"
+                  aria-label={t("routine.webhook.notionCopyToken")}
+                  onCopy={() => props.onCopy?.()}
+                />
+              </div>
+            </div>
+          )}
+        </Show>
       </ConfirmDialog>
     </>
   );
@@ -383,7 +464,9 @@ export interface RoutineWebhookEndpointProps {
   onSecretDismiss: () => void;
   onRegenerateSecret: () => Promise<void>;
   onUseSenderSecret?: ((secret: string) => Promise<void>) | undefined;
+  onVerifyNotionWebhook?: ((action: VerifyNotionWebhookAction) => Promise<NotionWebhookVerificationState>) | undefined;
   agentSecret?: RoutineWebhookAgentSecret | undefined;
+  secretUnreadable?: boolean | undefined;
 }
 
 export function RoutineWebhookEndpoint(props: RoutineWebhookEndpointProps) {
@@ -402,7 +485,9 @@ export function RoutineWebhookEndpoint(props: RoutineWebhookEndpointProps) {
         onSecretDismiss={props.onSecretDismiss}
         onRegenerateSecret={props.onRegenerateSecret}
         onUseSenderSecret={props.onUseSenderSecret}
+        onVerifyNotionWebhook={props.onVerifyNotionWebhook}
         agentSecret={props.agentSecret}
+        secretUnreadable={props.secretUnreadable}
       />
     </>
   );

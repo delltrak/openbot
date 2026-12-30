@@ -13,24 +13,19 @@ export const messages = {
   "startup.archiveChangedDownload": "OpenBot 다운로드",
   "startup.filesDamagedBody":
     "일부 OpenBot 파일이 손상되었거나 없습니다.\n\n복구하려면 OpenBot을 다시 설치하세요. 로컬 데이터는 그대로 유지됩니다.",
-  "startup.newerDataUpdatingTitle": "OpenBot 업데이트 중",
-  "startup.newerDataUpdatingBody":
-    "더 새로운 버전의 OpenBot이 데이터를 저장했습니다. OpenBot이 최신 버전을 설치한 후 다시 열립니다.\n\n로컬 데이터는 초기화되거나 덮어쓰이지 않았습니다.",
   "startup.newerDataTitle": "최신 OpenBot을 설치하세요",
   "startup.newerDataBody":
     "더 새로운 버전의 OpenBot이 데이터를 저장했으며, 이 버전({version})으로는 열 수 없습니다. 데이터를 열려면 최신 버전을 설치하세요.\n\n로컬 데이터는 초기화되거나 덮어쓰이지 않았습니다.",
   "startup.newerDataDownload": "OpenBot 다운로드",
   "startup.newerDataGuide": "가이드 열기",
   "startup.newerDataQuit": "종료",
-  "startup.newerDataLoopTitle": "최신 OpenBot이 열리지 않았습니다",
-  "startup.newerDataLoopBody":
-    "더 새로운 버전의 OpenBot이 데이터를 저장했으며, 이 버전({version})으로는 열 수 없습니다. OpenBot {loopVersion}이 열리기 전에 여러 번 연속으로 멈췄으므로 다시 설치하지 않습니다.\n\n{loopVersion}보다 새로운 버전이 나오면 설치하세요. 도움이 필요하면 가이드를 여세요.\n\n로컬 데이터는 초기화되거나 덮어쓰이지 않았습니다.",
-  "startup.newerDataReleases": "릴리스 보기",
+  "startup.missingDataTitle": "에이전트와 채팅을 찾을 수 없습니다",
+  "startup.missingDataBody":
+    "이 컴퓨터에 이전에 사용한 OpenBot의 에이전트 폴더가 있지만 OpenBot 데이터 파일이 없습니다. 계속하면 OpenBot이 에이전트와 채팅 없이 시작됩니다. 에이전트 폴더는 유지됩니다.\n\n백업이 있으면 OpenBot을 종료하고 먼저 OpenBot 데이터 폴더를 복원하세요.",
+  "startup.missingDataStart": "빈 상태로 시작",
   "startup.windowBlockedTitle": "OpenBot 창을 열지 못했습니다",
   "startup.windowBlockedBody":
     "이 컴퓨터의 보안 소프트웨어가 OpenBot 창을 멈춘 것 같습니다. 최신 버전의 OpenBot을 설치한 다음 다시 시작하세요. 그래도 열리지 않으면 보안 소프트웨어에서 OpenBot.exe를 신뢰할 수 있는 애플리케이션으로 추가하세요. Windows 보안의 스마트 앱 컨트롤에는 이 설정이 없습니다.\n\n로컬 데이터는 초기화되거나 덮어쓰이지 않았습니다.",
-  "startup.windowBlockedUpdatingBody":
-    "이 컴퓨터의 보안 소프트웨어가 OpenBot 창을 멈춘 것 같습니다. OpenBot이 최신 버전을 설치한 후 다시 열립니다.\n\n로컬 데이터는 초기화되거나 덮어쓰이지 않았습니다.",
   "startup.recoveryWindowTitle": "OpenBot 복구",
   "startup.recoveryTitle": "OpenBot이 열리지 않았습니다",
   "startup.recoveryBody": {
@@ -51,7 +46,10 @@ export const messages = {
   "startup.recoveryQuit": "종료",
   "startup.recoveryDiagnosticsSaved": "진단 파일을 저장했습니다.",
   "startup.recoveryActionFailed": "OpenBot이 이 작업을 하지 못했습니다.",
-  "startup.databaseCheckTitle": "데이터베이스 확인 중",
-  "startup.databaseCheckBody":
-    "OpenBot이 열기 전에 데이터를 확인합니다. 데이터베이스가 크면 몇 분 정도 걸릴 수 있습니다.",
+  "startup.databaseTitle": "데이터 준비 중",
+  "startup.databaseBody": "완료되면 OpenBot이 자동으로 열립니다.",
+  "startup.databaseReading": "데이터를 읽는 중",
+  "startup.databaseReadAmount": "{total} 중 {read}",
+  "startup.databaseUpdating": "이 버전에 맞게 데이터를 업데이트하는 중",
+  "startup.databaseChecking": "데이터가 손상되었는지 확인하는 중",
 } as const satisfies PartialTranslation<typeof source>;

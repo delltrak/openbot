@@ -14,9 +14,6 @@ export const messages = {
   "mobile.settings.dictation.language": "שפת הכתבה",
   "mobile.settings.about.development": "פיתוח",
   "mobile.settings.about.openFailed": "לא ניתן לפתוח את הקישור. אפשר לנסות שוב.",
-  "mobile.settings.about.resources": "משאבים",
-  "mobile.settings.about.website": "אתר",
-  "mobile.settings.about.privacy": "מדיניות פרטיות",
   "mobile.settings.home.profile": "פרופיל",
   "mobile.settings.home.about": "אודות OpenBot",
   "mobile.settings.home.support": "תמיכה",
@@ -47,6 +44,8 @@ export const messages = {
     other: "יש קרדיטים ב־{amount} שרתים",
   },
   "mobile.settings.credits.yours": "חשבון אישי",
+  "mobile.settings.credits.activity.license": "קרדיטים של הרישיון",
+  "mobile.settings.credits.activity.licenseExpired": "הקרדיטים של הרישיון הסתיימו",
   "mobile.settings.credits.move.serverHas": {
     one: "בשרת {name} יש קרדיט אחד",
     two: "בשרת {name} יש שני קרדיטים",
@@ -56,8 +55,6 @@ export const messages = {
   "mobile.settings.credits.move.to": "יעד",
   "mobile.settings.credits.move.swap": "שינוי כיוון",
   "mobile.settings.support.help": "קבלת עזרה",
-  "mobile.settings.support.discord": "פתיחת פנייה ב-Discord",
-  "mobile.settings.support.discordHint": "הדרך המהירה ביותר לקבל עזרה",
   "mobile.settings.support.message": "שליחת הודעה אלינו ב-X",
   "mobile.settings.support.issues": "דיווח על בעיה ב-GitHub",
   "mobile.settings.support.helpFooter": "יש לצרף את קובץ יומן התמיכה לפנייה ב-Discord או לדיווח ב-GitHub.",
@@ -93,6 +90,8 @@ export const messages = {
   "mobile.settings.dictation.footer":
     "אוטומטי משתמש בשפת המקלדת שבה מקלידים, ואחריה בשפה הראשונה בהגדרות הטלפון שנתמכת.",
   "mobile.settings.dictation.serviceFooter": "באוטומטי, שירות הדיבור מזהה את השפה בעצמו.",
+  "mobile.settings.dictation.modelFooter":
+    "באוטומטי, המודל מזהה את השפה בעצמו. אם בוחרים שפה, גם דיבור בשפות אחרות עלול להיכתב בה.",
   "mobile.settings.dictation.automatic": "אוטומטי",
   "mobile.settings.dictation.otherEngineInUse":
     "{model} משמש לזיהוי דיבור. הוא לא משתמש בשפת ההכתבה. כדי להכתיב בשפה הזו, צריך להשתמש במזהה הדיבור של הטלפון.",
@@ -360,7 +359,6 @@ export const messages = {
   "mobile.settings.profile.addPhoto": "הוספת תמונת פרופיל",
   "mobile.settings.profile.name": "שם",
   "mobile.settings.profile.namePlaceholder": "הוספת השם שלך",
-  "mobile.settings.profile.email": "אימייל",
   "mobile.settings.profile.accountSessions": "סשנים של החשבון",
   "mobile.settings.profile.signOutTitle": "להתנתק?",
   "mobile.settings.profile.signOutBody": "כדי להתחבר שוב, יש לסרוק קוד חדש מ-OpenBot בשולחן העבודה.",
@@ -499,6 +497,8 @@ export const messages = {
   "mobile.settings.voice.models.noSuggested": "אין כאן מודל שמכיר היטב את כל השפות שלך.",
   "mobile.settings.voice.models.gradeHelp":
     "הציונים הם הערכה של OpenBot לכמה טוב המודל מכיר כל אחת מהשפות שלך, מ-A (הכי טוב) עד C. עם 3 שפות או יותר, השורה מציגה את הציון החלש ביותר. מקף אומר שהמודל לא תומך בשפה.",
+  "mobile.settings.voice.models.gptLiveOn":
+    "GPT Live Voice פועל. כשהשרת תומך בו, שיחות קוליות עם סוכן משתמשות ב-GPT Live Voice ולא בקול התשובה הזה. כדי להשתמש שם בקול התשובה, יש לכבות את GPT Live Voice בהגדרות > קול.",
   "mobile.settings.voice.models.gradeUnknown": "תלוי בשרת",
   "mobile.settings.voice.models.notSupported": "לא נתמכת",
   "mobile.settings.voice.models.allLanguages": "הכול",
@@ -540,10 +540,13 @@ export const messages = {
   "mobile.settings.voice.models.description.parakeetUltra": "פחות שגיאות מ-Parakeet v3, באותן 25 שפות אירופיות.",
   "mobile.settings.voice.models.description.zipformerThai": "תאית בלבד. קטן ומהיר.",
   "mobile.settings.voice.models.description.lomasubOpen": "תאית בלבד. פחות שגיאות מ-Zipformer Thai.",
+  "mobile.settings.voice.models.description.tinyAsr":
+    "65 שפות עם הורדה קטנה לכל שפה. מזהה את השפה המדוברת, או שאפשר לבחור שפה.",
   "mobile.settings.voice.models.description.senseVoice": "סינית, קנטונזית, יפנית, קוריאנית ואנגלית. מהיר.",
   "mobile.settings.voice.recognition.parakeetUltra": "Parakeet Ultra",
   "mobile.settings.voice.recognition.zipformerThai": "Zipformer Thai",
   "mobile.settings.voice.recognition.lomasubOpen": "Lomasub-open",
+  "mobile.settings.voice.recognition.tinyAsr": "TinyASR",
   "mobile.settings.voice.recognition.senseVoice": "SenseVoice Small",
   "mobile.settings.voice.models.description.scribe": "יותר מ-90 שפות. שולח את הדיבור שלך ל-ElevenLabs.",
   "mobile.settings.voice.models.description.serverListen": "פועל בשרת הקול שלך, למשל Whisper.",
@@ -573,6 +576,12 @@ export const messages = {
   "mobile.settings.voice.gptLive.status.offline": "לא מחובר",
   "mobile.settings.voice.gptLive.status.update": "נדרשת גרסה חדשה יותר של OpenBot במחשב שלו",
   "mobile.settings.voice.gptLive.status.signIn": "היכנסו ל-Codex עם ChatGPT",
+  "mobile.settings.voice.geminiLive.title": "Gemini Live Voice",
+  "mobile.settings.voice.geminiLive.footer":
+    "בשיחה קולית עם סוכן, Gemini Live Voice מאזין ומדבר במקום הטלפון הזה. הוא משתמש במפתח Gemini API של השרת, ו-Google מחייבת את בעל המפתח. הקול שלכם עובר בין הטלפון הזה ל-Google, ו-Google מקריאה את תשובות הסוכן. שרתים אחרים משתמשים בקול של הטלפון הזה.",
+  "mobile.settings.voice.geminiLive.serversFooter":
+    "בעלים או מנהל שומרים את מפתח Gemini API בהגדרות השרת ב-OpenBot במחשב.",
+  "mobile.settings.voice.geminiLive.status.key": "נדרש מפתח Gemini API",
   "mobile.settings.voice.server.title": "שרת קול",
   "mobile.settings.voice.server.footer":
     "השרת שלכם עם מסלולי ‎/v1/audio של OpenAI, כמו Speaches או Kokoro-FastAPI, כמו בשולחן העבודה. OpenBot שולח את ההקלטות ואת טקסט התשובות רק לכתובת שלו, והטלפון צריך להגיע אליה, למשל באותה רשת.",
@@ -602,6 +611,8 @@ export const messages = {
   "mobile.settings.agents.defaults": "ברירות מחדל",
   "mobile.settings.agents.on": "פעיל",
   "mobile.settings.agents.off": "כבוי",
+  "mobile.settings.agents.viewOnly": "צפייה בלבד",
+  "mobile.settings.agents.full": "מלא",
   "mobile.settings.agents.count": "{on} מתוך {total} פעילים",
   "mobile.settings.agents.followDefault": "ברירת מחדל ({value})",
   "mobile.settings.agents.default": "ברירת מחדל",
@@ -783,6 +794,6 @@ export const messages = {
   "mobile.settings.voice.carPlay.needsProfile":
     "שיחות קוליות ב-{car} כבויות עד שמקליטים את הקול שלך במיקרופון הרכב. מיקרופון הרכב שומע את הקול שלך אחרת מהטלפון, ולכן OpenBot שומר הקלטה נפרדת לרכב.",
   "mobile.settings.voice.carPlay.connect":
-    "יש לחבר את הטלפון הזה ל-{car} כדי להקליט במיקרופון הרכב. מומלץ לעשות זאת כשהרכב חונה.",
+    "יש לחבר את הטלפון הזה ל-{car} ולפתוח את OpenBot במסך הרכב. אחר כך יש להקליט כאן במיקרופון הרכב כשהרכב חונה.",
   "mobile.settings.voice.carPlay.deleteBody": "שיחות קוליות ב-{car} כבויות עד שמקליטים את הקול שלך ברכב שוב.",
 } as const satisfies PartialTranslation<typeof source>;

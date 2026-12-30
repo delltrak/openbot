@@ -54,8 +54,9 @@ import {
   whatsAppQuoteId,
   whatsAppThreadKey,
 } from "./whatsapp-events";
-import { downloadWhatsAppMedia } from "./whatsapp-media";
-import { whatsAppChunks, whatsAppText } from "./whatsapp-render";
+import { downloadWhatsAppMedia, playsAsVoiceMessage } from "./whatsapp-media";
+import { whatsAppApprovalMenu } from "./whatsapp-menu";
+import { WHATSAPP_TEXT_LIMIT, whatsAppChunks, whatsAppText } from "./whatsapp-render";
 import type { WhatsAppConnectionHandle, WhatsAppRuntime } from "./whatsapp-runtime";
 import { allowsContact, isReadOnlyChat, lacksCountryCode, whatsAppNumberForms } from "./whatsapp-senders";
 import type { WhatsAppSocket } from "./whatsapp-session";
@@ -99,6 +100,10 @@ const DOCUMENT_TYPES: Record<string, string> = {
   ".htm": "text/html",
   ".html": "text/html",
 };
+
+function voiceMessage(path: string): AnyMessageContent {
+  return { audio: { url: path }, ptt: true, mimetype: "audio/ogg; codecs=opus" };
+}
 
 export interface WhatsAppCredentials {
   storeId: string;
@@ -355,7 +360,8 @@ class WhatsAppAdapter implements MessagingAdapter {
     const caption = chunks.length === 1 ? (chunks[0] ?? "") : "";
     if (!caption || caption.length > WHATSAPP_CAPTION_LIMIT) return null;
     const content = yield* this.#fileContent(file).pipe(Effect.catch(() => Effect.succeed(null)));
-    if (!content) return null;
+    const takesCaption = content !== null && !("audio" in content);
+    if (!takesCaption) return null;
     yield* this.#checkPlace(target.platformChannelId);
     const { text, ...mentions } = yield* this.#mentions(target.platformChannelId, caption);
     return yield* this.#send(target, { ...content, caption: text, ...mentions }).pipe(
@@ -374,6 +380,7 @@ class WhatsAppAdapter implements MessagingAdapter {
       catch: (cause) => new MessagingAdapterError({ cause }),
     });
     if (size === 0 || size > WHATSAPP_FILE_BYTES_LIMIT) return null;
+    if (yield* playsAsVoiceMessage(file)) return voiceMessage(file.path);
     const image = IMAGE_TYPES[extname(file.name).toLowerCase()];
     const dimensions = image ? yield* readImageHeaderSize(file.path).pipe(Effect.orElseSucceed(() => null)) : null;
     const content: AnyMessageContent = image
@@ -696,12 +703,16 @@ class WhatsAppAdapter implements MessagingAdapter {
     return { remoteJid: target.platformChannelId, id: messageId, fromMe: true };
   }
 
+  fits(body: MessageBody): boolean {
+    return this.#statusText(body).length <= WHATSAPP_TEXT_LIMIT;
+  }
+
   #statusText(body: MessageBody): string {
-    const actions = new Set(body.buttons?.map((button) => button.action));
     const t = this.#translate();
+    const approvalMenu = whatsAppApprovalMenu(body);
     const menu = [
-      actions.has("accept") && actions.has("decline") ? t("status.messaging.whatsappApprovalMenu") : "",
-      actions.has("stop") ? t("status.messaging.whatsappStopMenu") : "",
+      approvalMenu ? t(approvalMenu) : "",
+      body.buttons?.some((button) => button.action === "stop") ? t("status.messaging.whatsappStopMenu") : "",
     ].filter(Boolean);
     return [whatsAppText(body.text), ...menu].join("\n\n");
   }

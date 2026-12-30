@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "O OpenBot está demorando mais que o normal",
   "webClient.slowLoad.body": "Verifique sua conexão com a internet e recarregue a página.",
   "webClient.slowLoad.reload": "Recarregar",
-  "webClient.login.failed": "Não foi possível entrar.",
   "webClient.login.requestFailed": "Falha na solicitação da conta.",
   "webClient.login.sessionFailed": "Falha ao verificar esta sessão.",
-  "webClient.login.wait": "Aguarde antes de pedir outro código.",
   "webClient.login.accountInvalid": "A resposta da conta é inválida.",
   "webClient.login.responseInvalid": "A resposta de login é inválida.",
   "webClient.phoneApp.title": "Use o app OpenBot",
@@ -34,7 +32,7 @@ export const messages = {
   "webClient.connect.stepInstall": "Instale o OpenBot no computador e abra-o.",
   "webClient.connect.stepSignIn": "Faça login com seu e-mail.",
   "webClient.connect.stepRemote":
-    "No OpenBot, abra Configurações do servidor > Membros e ative Publicar este servidor.",
+    "No OpenBot, abra Configurações de servidor > Membros e ative “Tornar este servidor público”.",
   "webClient.notice.download": "Baixar o OpenBot",
   "webClient.notice.createServer": "Criar servidor hospedado",
   "webClient.notice.join": "Entrar com um convite",
@@ -59,7 +57,9 @@ export const messages = {
   "webClient.voice.notUnderstood":
     "O OpenBot não entendeu esta gravação. Fale de novo. Se isso continuar, o proprietário ou um administrador deste servidor pode escolher outro modelo em Configurações do servidor → Agentes → Reconhecimento de fala.",
   "webClient.voice.liveTimedOut":
-    "A voz ao vivo do Codex não começou a tempo. Verifique a conexão com a internet e tente novamente.",
+    "A voz ao vivo do GPT não começou a tempo. Verifique a conexão com a internet e tente novamente.",
+  "webClient.voice.liveUnavailable":
+    "A OpenAI não conseguiu iniciar a voz ao vivo. A causa pode ser a conta ChatGPT deste servidor ou um problema da OpenAI. Tente novamente mais tarde ou use outra conta ChatGPT neste servidor.",
   "webClient.settings.preferences.title": "Preferências",
   "webClient.settings.preferences.description": "Defina o idioma e os sons do OpenBot neste navegador.",
   "webClient.error.checkConversation": "Verifique a conversa antes de enviar de novo.",

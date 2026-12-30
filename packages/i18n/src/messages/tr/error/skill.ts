@@ -43,6 +43,10 @@ export const messages = {
   "error.skill.lockInvalid": "Yüklü beceri kaydı geçersiz. Değiştirilmeden bırakıldı.",
   "error.skill.recordDamaged": "Bu becerinin kurulum kaydı bozuk. Beceriyi onarın veya kaldırın.",
   "error.skill.installPathSymlink": "Beceri kurulum yolları sembolik bağlantılar içeremez.",
+  "error.skill.installPathLinked":
+    "OpenBot bu beceriyi değiştiremiyor, çünkü ajanın klasöründeki {path} bir bağlantı. Bağlantıya ihtiyacınız yoksa onu, gösterdiği dosyaların bir kopyasıyla değiştirin ve yeniden deneyin.",
+  "error.skill.agentFolderLinkBroken":
+    "OpenBot bu beceriyi değiştiremiyor, çünkü ajanın klasörü hiçbir klasörü açmayan bir bağlantı. Gösterdiği klasörü geri yükleyin ve yeniden deneyin.",
   "error.skill.duplicateSlug": 'İki beceri "{slug}" olarak adlandırılmış. Yayımlamadan önce birini yeniden adlandırın.',
   "error.skill.publishNeedsRepair": "{name} yerel değişikliklere sahip veya yayımlanmadan önce onarılması gerekiyor.",
   "error.skill.publishUntracked":
@@ -53,9 +57,13 @@ export const messages = {
   "error.skill.ownCopyOlder":
     "Bu ajanın kendi {slug} becerisi bu becerinin daha eski bir revizyonu. Dosyalarını bu revizyonla değiştirin, ardından beceriyi yeniden ekleyin.",
   "error.skill.managedSlug": "OpenBot her ajana kendi {slug} becerisini verir. Bu beceriye başka bir ad verin.",
+  "error.skill.managedReadOnly":
+    "Yerleşik {slug} becerisi salt okunurdur. Kişisel kurallar eklemek için ajan ayarlarında Talimatlar’ı açın.",
   "error.skill.templateMarkdownTooLarge": "{name}: SKILL.md 64 KB'tan daha büyük. Yayımlamadan önce kısaltın.",
   "error.skill.localNoRevisions": "Yerel becerinin yayımlanmış revizyonu yok.",
   "error.skill.localNotFound": "Bu yerel beceri yok. Kimliğini yerel beceriler listesinden kontrol edin.",
+  "error.skill.localIdNear":
+    "{id} kimliğine sahip bir yerel beceri yok. {name} becerisinin kimliği {nearId} ve neredeyse aynı. Bu beceriyi kastediyorsanız onun kimliğiyle tekrar deneyin.",
   "error.skill.localRevisionNotFound": "Bu yerel becerinin {revision} revizyonu yok. En son revizyonu {latest}.",
   "error.skill.localRevisionDamaged":
     "Bu becerinin {revision} revizyonu bozuk. Beceriyi klasöründen yeniden kaydedin. Bu işe yaramazsa klasörünü kopyalayın, beceriyi kaldırın ve kopyadan yeniden oluşturun.",

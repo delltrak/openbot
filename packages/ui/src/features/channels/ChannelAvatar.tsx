@@ -57,8 +57,19 @@ export function ChannelIconTile(props: { name: ChannelIconName; hue: AvatarHue }
   );
 }
 
+const agentsByIdCache = new WeakMap<readonly ComposerAgent[], Map<string, ComposerAgent>>();
+
+function agentsById(agents: readonly ComposerAgent[]): Map<string, ComposerAgent> {
+  let indexed = agentsByIdCache.get(agents);
+  if (!indexed) {
+    indexed = new Map(agents.map((agent) => [agent.id, agent]));
+    agentsByIdCache.set(agents, indexed);
+  }
+  return indexed;
+}
+
 function MemberFaces(props: ChannelAvatarProps) {
-  const agentFor = (member: ChannelMember) => props.agents.find((agent) => agent.id === member.agentId);
+  const agentFor = (member: ChannelMember) => agentsById(props.agents).get(member.agentId);
   const members = createMemo(() => {
     const seen = new Set<string>();
     return props.members.filter((member) => !seen.has(member.agentId) && Boolean(seen.add(member.agentId)));
@@ -71,8 +82,12 @@ function MemberFaces(props: ChannelAvatarProps) {
     return members().slice(0, countWithThreeFaces >= 10 ? CLUSTER_CELLS - 2 : CLUSTER_CELLS - 1);
   };
   const hidden = () => members().length - shown().length;
+  const showsCount = () => cluster() && hidden() > 0;
   return (
-    <span class={["channel-avatar", { "channel-avatar-cluster": cluster() }]} aria-hidden="true">
+    <span
+      class={["channel-avatar", { "channel-avatar-cluster": cluster(), "channel-avatar-overflow": showsCount() }]}
+      aria-hidden="true"
+    >
       <Show when={members().length} fallback={<UsersRound />}>
         <For each={shown()} keyed={(member) => member.agentId}>
           {(member) => {
@@ -80,7 +95,7 @@ function MemberFaces(props: ChannelAvatarProps) {
             return <AgentAvatar agent={agent()} seed={agent()?.avatarSeed ?? member().agentId} />;
           }}
         </For>
-        <Show when={cluster() && hidden() > 0}>
+        <Show when={showsCount()}>
           <span class="channel-avatar-count">+{hidden()}</span>
         </Show>
       </Show>

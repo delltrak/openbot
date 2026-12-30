@@ -67,7 +67,6 @@ export const messages = {
     "OpenBot {version} tidak lagi didukung. Perbarui ke versi {minimum} atau lebih baru untuk melanjutkan.",
   "mobile.app.update.notesFailed": "Gagal memuat catatan rilis.",
   "mobile.app.update.notesEmpty": "Belum ada catatan rilis untuk versi ini.",
-  "mobile.app.update.fullChangelog": "Riwayat perubahan lengkap",
   "mobile.app.update.quickTitle": "Pembaruan cepat siap",
   "mobile.app.update.restart": "Mulai ulang",
   "mobile.app.update.showAll": { other: "Tampilkan semua ({count})" },
@@ -92,4 +91,5 @@ export const messages = {
   "mobile.app.rate.feedbackThanks": "Terima kasih. Kami membaca setiap pesan.",
   "mobile.app.rate.openFailed": "Gagal membuka halaman.",
   "mobile.app.notification.unreadable": "Anda mendapat notifikasi baru. Buka OpenBot untuk melihatnya.",
+  "mobile.app.screenError.title": "Layar ini tidak dapat dibuka",
 } as const satisfies PartialTranslation<typeof source>;

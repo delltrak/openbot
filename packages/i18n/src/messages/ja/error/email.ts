@@ -14,6 +14,12 @@ export const messages = {
     "プロバイダーがユーザー名またはアプリパスワードを受け付けませんでした。両方を確認してください。通常のパスワードは使えません。また、「サーバー設定」のユーザー名はメールアドレスと異なる場合があります。",
   "error.email.oauthOnly":
     "このプロバイダーはパスワードではなく、独自のサインインのみを受け付けます。OpenBot はまだ接続できません。",
+  "error.email.signInAgain":
+    "Microsoft がこのメールボックスのサインインを終了しました。メールページでもう一度サインインしてください。",
+  "error.email.microsoftRefused":
+    "Microsoft はこのメールボックスを開きませんでした。このアドレスの Microsoft アカウントを選び、Outlook の設定で IMAP がオンになっていることを確認してください。職場または学校のアカウントの場合は、管理者に IMAP をオンにするよう依頼してください。",
+  "error.email.microsoftDeclined":
+    "Microsoft のサインインが完了しませんでした。職場または学校のアカウントの場合は、先に管理者が OpenBot を承認する必要があるかもしれません。",
   "error.email.network":
     "OpenBot がメールサーバーに接続できません。サーバー名、ポート、インターネット接続を確認してください。",
   "error.email.tls":

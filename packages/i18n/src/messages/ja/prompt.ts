@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "拒否",
   "prompt.approval.cut":
     "このカードにはリクエストの冒頭だけが表示されているため、拒否のみ選べます。「許可」がすぐに表示されない場合は、サーバーの OpenBot を更新してください。",
+  "prompt.approval.loadingWhole": "リクエスト全体を読み込み中…",
+  "prompt.approval.wholeFailed":
+    "リクエスト全体を読み込めませんでした。長すぎて表示できない可能性があります。もう一度試すか、拒否してエージェントに短いリクエストを依頼してください。",
+  "prompt.approval.wholeInChat":
+    "このカードにはリクエストの冒頭だけが表示されているため、拒否のみ選べます。エージェントのチャットを開くと、リクエスト全体を読み込めます。",
   "prompt.approval.skill.replaceTitle": "スキル「{skill}」を v{version} に置き換えますか？",
   "prompt.approval.skill.removeTitle": "スキル「{skill}」を削除しますか？",
   "prompt.approval.skill.editsLost": "{files} の編集内容は失われます。",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot はパスワードまたはコードの入力を完了できませんでした。入力欄が空に戻っている場合があります。すべての値をもう一度入力し、ページの確認があれば完了してください。サインインを完了し、ブラウザーのページを再読み込みしてから「完了しました」を選んでください。ページが再読み込みされるまで、ページの検査はブロックされます。",
   "prompt.browser.continuing": "{name} が続行しています。",
   "prompt.browser.cancelledBody": "ブラウザーの手順はキャンセルされました。",
+  "prompt.browser.pageStopped": "ページが停止しました。続行するには、再読み込みしてください。",
   "prompt.browser.pendingBody":
     "ページを開いて、サインイン、確認、または同意を完了してください。その後、{name} に続行させてください。",
   "prompt.browser.openPage": "{title} を開く",
   "prompt.browser.openFailed": "メインウィンドウでページを開けませんでした。もう一度お試しください。",
+  "prompt.browser.inTask.title": "「{task}」がブラウザーで対応を待っています",
+  "prompt.browser.inTask.open": "タスクを開く",
   "prompt.browser.done": "完了しました",
   "prompt.browser.pageFallback": "ブラウザーのページ",
   "prompt.browser.hostFallback": "ブラウザー",
@@ -106,6 +114,8 @@ export const messages = {
     other: "この {count} 本の動画には {cost} かかります。残高は {balance} です。",
   },
   "prompt.creditsHold.mixedCost": "これらの画像と動画には {cost} かかります。残高は {balance} です。",
+  "prompt.creditsHold.freeNotForModel": "無料クレジット（{free}）は {model} には使えません。",
+  "prompt.creditsHold.freeNotForModels": "無料クレジット（{free}）はこれらのモデルには使えません。",
   "prompt.creditsHold.agentsOffAdmin":
     "このサーバーのエージェントはクレジットを使えません。続けるにはオンにしてください。",
   "prompt.creditsHold.agentsOffMember":

@@ -173,6 +173,14 @@ const NOTE_WITHOUT_TAG = `${SYSTEM_NOTE_LINE}\n\nThat is the first line.`;
 const QUOTED_REQUEST = `The CLI sends:\n\`\`\`text\nuser\n${INVENTED_REQUEST}\n\`\`\`\nThat is all.`;
 const QUOTED_IN_LIST = `- ${QUOTED_REQUEST.replaceAll("\n", "\n  ")}`;
 const TAG_EXPLANATION = "This tag\n<USER_REQUEST>\nopens a message, and `</USER_REQUEST>` closes it.";
+const REQUEST_TAG_PAIR = "<USER_REQUEST>\n</USER_REQUEST>";
+const NAMED_REQUEST_TAGS = [
+  `The tags are:\n${REQUEST_TAG_PAIR}`,
+  "The closing tag is\n</USER_REQUEST>",
+  "</USER_REQUEST> closes a message.",
+  `- ${REQUEST_TAG_PAIR.replace("\n", "\n- ")}`,
+  `\`\`\`xml\n${REQUEST_TAG_PAIR}\n\`\`\``,
+];
 const USER_COLUMN = "The columns are:\nuser\npassword";
 
 function inChunks(text: string, size: number): string[] {
@@ -214,6 +222,40 @@ const INVENTED_PROMPT_TURNS: readonly ReplyTurn[] = [
     steps: [...response("step-3", `Waiting.${INVENTED_SYSTEM_NOTE}`), ...FINISHED_COMMAND, "The real result is 42."],
     streamed: "Waiting.The real result is 42.",
     shown: ["commentary: Waiting.", "final_answer: The real result is 42."],
+  },
+  ...[
+    REQUEST_TAG_PAIR,
+    "<USER_REQUEST>\n\n</USER_REQUEST>\n",
+    "<USER_REQUEST></USER_REQUEST>",
+    "<USER_REQUEST>",
+    "</USER_REQUEST>",
+  ].flatMap((tags) =>
+    [1, 7, 1_000].flatMap((size) => [
+      { steps: inChunks(tags, size), streamed: "", shown: [] },
+      {
+        steps: inChunks(`The command runs.\n${tags}`, size),
+        streamed: "The command runs.\n",
+        shown: ["final_answer: The command runs.\n"],
+      },
+    ]),
+  ),
+  {
+    steps: [
+      ...response("step-3", REQUEST_TAG_PAIR),
+      ...FINISHED_COMMAND,
+      ...response("step-5", "<USER_REQUEST>"),
+      ...FINISHED_COMMAND,
+      ...response("step-7", "</USER_REQUEST>"),
+      ...FINISHED_COMMAND,
+      ...response("step-9", "The picture is ready."),
+    ],
+    streamed: "The picture is ready.",
+    shown: ["final_answer: The picture is ready."],
+  },
+  {
+    steps: inChunks(`${REQUEST_TAG_PAIR}\nThe picture is ready.`, 7),
+    streamed: `${REQUEST_TAG_PAIR}\nThe picture is ready.`,
+    shown: [`final_answer: ${REQUEST_TAG_PAIR}\nThe picture is ready.`],
   },
   { steps: ["This is T"], streamed: "This is T", shown: ["final_answer: This is T"] },
   {
@@ -268,6 +310,7 @@ const INVENTED_PROMPT_TURNS: readonly ReplyTurn[] = [
     NOTE_IN_SENTENCE,
     NOTE_WITHOUT_TAG,
     TAG_EXPLANATION,
+    ...NAMED_REQUEST_TAGS,
     USER_COLUMN,
     "Name the user",
   ].map((text) => ({
@@ -844,8 +887,8 @@ async function customAgentMcpServers(driver: DriverCase, command: string): Promi
   };
   assert.deepEqual(
     result,
-    { given: { folder: "http", plain: "stdio" }, drops: [], startedInFolder: true, relayed: ["folder"] },
-    `${command}: a server with a working directory starts there, and one without it stays with the agent.`,
+    { given: { folder: "http", plain: "http" }, drops: [], startedInFolder: true, relayed: ["folder", "plain"] },
+    `${command}: stdio servers relay through OpenBot and keep their working directory.`,
   );
   return result;
 }

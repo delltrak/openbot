@@ -66,6 +66,7 @@ export const messages = {
   "account.update.downloadingLabel": "更新下載中，{percent}%",
   "account.update.restartingLabel": "正在重新啟動以完成更新",
   "account.update.retryLabel": "重新嘗試更新。{reason}",
+  "account.update.manualDownloadLabel": "下載 OpenBot。{reason}",
   "account.update.restartLabel": "重新啟動即可更新。更新已準備好。",
   "account.update.downloadLabel": "下載更新。已有新的更新。",
   "account.update.available": "有新的更新可用",

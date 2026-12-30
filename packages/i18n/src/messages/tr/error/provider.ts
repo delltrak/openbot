@@ -38,6 +38,10 @@ export const messages = {
     "{provider} bu sohbette OpenBot araçlarını yüklemedi; bu yüzden ajan burada takım arkadaşlarına ulaşamaz, tarayıcıyı kullanamaz ve dosya ekleyemez. Araçları yeniden yüklemek için yeni bir sohbet başlatın.",
   "error.provider.acpRefusesOpenBotTools":
     "{provider} OpenBot araçlarını kabul etmiyor; bu yüzden bu ajan onlar olmadan çalışır. Takım arkadaşlarına ulaşamaz, tarayıcıyı kullanamaz, dosya ekleyemez ve MCP sunucularınızı kullanamaz.",
+  "error.provider.acpToolsUnreached":
+    "{provider}, OpenBot araçlarına bağlanmadı; bu yüzden bu ajan takım arkadaşlarına ulaşamıyor, tarayıcıyı kullanamıyor ve dosya ekleyemiyor. Ajanın HTTP üzerinden MCP sunucularını kullanabildiğinden emin olun, ardından yeni bir sohbet başlatın.",
+  "error.provider.acpToolsUnreachedWsl":
+    "{provider} WSL içinde çalışıyor ve OpenBot araçlarına ulaşamıyor; bu yüzden bu ajan takım arkadaşlarına ulaşamıyor, tarayıcıyı kullanamıyor ve dosya ekleyemiyor. WSL Settings'i açın, Networking mode'u Mirrored yapın, bilgisayarı yeniden başlatın, ardından yeni bir sohbet başlatın.",
   "error.provider.acpOwnMcpServerFailed":
     "{provider}, {name} MCP sunucusunu başlatamadı, bu yüzden yanıt durdu. Bu sunucu OpenBot'ta değil, kendi {provider} ayarlarınızda. Sunucuyu orada kaldırın veya onarın, ardından yeni bir sohbet başlatın.",
   "error.provider.endpointsReadOnly":
@@ -237,6 +241,8 @@ export const messages = {
     "{provider} {seconds} sn içinde başlatmayı tamamlamadı. Bilgisayar meşgul olabilir.",
   "error.provider.acpModelsTimedOut":
     "{provider} {seconds} sn içinde modellerini listelemedi. Bilgisayar meşgul olabilir.",
+  "error.provider.acpChatUnsupported":
+    "{provider} sohbet başlatamıyor. {provider} uygulamasının bu sürümü OpenBot'ta sohbetleri desteklemiyor. Sağlayıcılar'ı açın, {provider} öğesini seçin ve kaldırın. Yapımcısı yeni bir sürüm yayımladığında yeniden yükleyebilirsiniz.",
   "error.provider.startStopped":
     "{provider} art arda birkaç kez başlamadı, bu yüzden OpenBot denemeyi bıraktı. Tekrar denemek için sağlayıcıları yenileyin.",
   "error.provider.startPaused":
@@ -286,6 +292,8 @@ export const messages = {
     "\"{provider}\" model sağlayıcısı isteği reddetti. OpenCode'un bu sağlayıcı için bir anahtarı var, bu yüzden neden ağınız olabilir: bazı sağlayıcılar VPN'leri, proxy'leri veya bazı ülkeleri engeller. VPN'i kapatın veya farklı bir ağ kullanın, ardından tekrar deneyin. Hata devam ederse anahtar yanlış olabilir: bir terminalde `opencode auth login` komutunu çalıştırın ve anahtarı yeniden girin.",
   "error.provider.opencodeProviderKeyRefused":
     '"{provider}" model sağlayıcısı, OpenCode\'un onun için kayıtlı API anahtarını reddetti. Bir terminalde `opencode auth login` komutunu çalıştırın ve bu sağlayıcının doğru anahtarını girin. Ardından tekrar deneyin.',
+  "error.provider.opencodeProviderRefusedReason":
+    '"{provider}" model sağlayıcısı isteği reddetti. Orada planınızı, bakiyenizi ve API anahtarınızı kontrol edin veya başka bir model seçin. Neden:\n{detail}',
   "error.provider.opencodeFreeModelRefused":
     "OpenCode bu ücretsiz modeli reddetti. Bazı ücretsiz modeller her ülkede kullanılamaz. Ücretsiz etiketli başka bir model seçin veya OpenCode ayarlarına bir OpenCode Go anahtarı yapıştırıp bir OpenCode Go modeli seçin.",
   "error.provider.customEndpointKeyRefused":
@@ -322,6 +330,8 @@ export const messages = {
     "OpenCode Go isteği reddetti. Yeni bir API anahtarı bunu düzeltmez. OpenCode Go planınız etkin olmayabilir veya OpenCode Go ağınızı engelliyor olabilir: bazı hizmetler VPN'leri, proxy'leri veya bazı ülkeleri engeller. Planınızın OpenCode Console'da etkin olduğundan emin olun ya da VPN'i kapatın, sonra yeniden deneyin. Başka bir model de seçebilirsiniz.",
   "error.provider.opencodeGoRefusalReason":
     "OpenCode Go isteği reddetti. OpenCode Console'da planınızı ve API anahtarınızı kontrol edin veya başka bir model seçin.\n{detail}",
+  "error.provider.opencodeAccountRenewalFailed":
+    "OpenCode, OpenCode hesabınızın oturumunu şu anda yenileyemedi. Mesajınızı biraz sonra yeniden gönderin. Hata sürerse ajanı çalıştıran bilgisayarın internet bağlantısını kontrol edin.",
   "error.provider.opencodeServiceFailure":
     "OpenCode, yerel hizmeti başarısız olduğu için bu turu tamamlayamadı. Tekrar deneyin. Hata sürerse Ayarlar'da OpenCode'u yeniden bağlayın.",
   "error.provider.opencodeStorageFailure":
@@ -345,10 +355,16 @@ export const messages = {
     "Bu model, bu sohbetteki bir dosyayı veya görseli okuyamıyor. OpenBot, sohbet geçmişiyle yeni bir OpenCode oturumu başlattı. Mesajınızı dosya olmadan yeniden gönderin veya dosya okuyabilen bir model seçin. Bu modeli özel bir sağlayıcıya eklediyseniz, ayarlarında “Kabul eder” altındaki “Görseller” seçeneğini kaldırın.",
   "error.provider.opencodeOutOfMemory":
     "Model sunucusunun belleği bu sohbet için yetmedi. Yeni bir sohbet başlatın ya da modeli daha küçük bir bağlam uzunluğuyla yükleyin ve OpenBot'taki sağlayıcı ayarlarına aynı pencereyi girin.",
+  "error.provider.modelServerContextFull":
+    "Model sunucusunda boş bağlam kalmadı; büyük olasılıkla başka sohbetler onu aynı anda kullanıyordu. Bitmelerini bekleyin, sonra tekrar deneyin. Bu yine olursa ve modeli kendiniz çalıştırıyorsanız, modeli daha büyük bir bağlam uzunluğuyla yükleyin.",
   "error.provider.opencodeContextTooSmall":
     "Bu sohbet modelin bağlam penceresine sığmıyor. Ollama veya LM Studio'da modeli daha büyük bir bağlam uzunluğuyla yükleyin ve OpenBot'taki sağlayıcı ayarlarına aynı pencereyi girin. Ya da daha büyük bir model seçin.",
   "error.provider.customEndpointContextTooSmall":
     "Bu sohbet modelin bağlam penceresine sığmıyor. Modelin gerçek bağlam penceresini OpenBot'taki sağlayıcı ayarlarına girin ya da daha büyük pencereli bir model seçin.",
+  "error.provider.customEndpointContextOverflow":
+    'Ajanın talimatları, araçları ve bu sohbet "{provider}" bağlam penceresine sığmıyor. Modeli orada daha büyük bir bağlam uzunluğuyla yükleyin ve OpenBot\'a aynı pencereyi girin. Ya da daha büyük bir model seçin.',
+  "error.provider.contextOverflow":
+    "Ajanın talimatları, araçları ve bu sohbet modelin bağlam penceresine sığmıyor. Daha büyük bir model seçin. Modeli kendiniz çalıştırıyorsanız, onu daha büyük bir bağlam uzunluğuyla yükleyip OpenBot'taki sağlayıcı ayarlarına aynı pencereyi de girebilirsiniz.",
   "error.provider.opencodeTokensPerMinuteTooSmall":
     "Model sağlayıcısının planı dakikada yalnızca {limit} token kabul ediyor. Bu mesaj, ajanın talimatlarını ve araçlarını da içerdiği için {requested} token gerektiriyor. Beklemek veya daha kısa bir mesaj bunu düzeltmez. Başka bir model ya da sağlayıcı hesabında daha büyük bir plan seçin.",
   "error.provider.opencodeFreeLimit":
@@ -387,6 +403,8 @@ export const messages = {
     "Bu sohbet modelin bağlam penceresini doldurdu, bu yüzden modelin yanıt verecek yeri kalmadı. Bağlamı sıkıştırın veya yeni bir sohbet başlatın, sonra mesajınızı yeniden gönderin.",
   "error.provider.opencodeReasoningOverlap":
     "OpenCode bu efor düzeyinde bu modelin akıl yürütmesini okuyamadı. Daha düşük bir efor ya da başka bir model seçin, sonra mesajınızı yeniden gönderin.",
+  "error.provider.opencodeModelNeedsOtherApi":
+    "Bu model bu sağlayıcı üzerinden çalışmıyor. Başka bir model seçin, ardından mesajınızı tekrar gönderin.\n{detail}",
   "error.provider.opencodeModelNotServed":
     "Model sağlayıcısı bu modeli şu anda hesabınıza sunmuyor. Başka bir model seçin, ardından mesajınızı yeniden gönderin.",
   "error.provider.opencodeToolFormatRefused":
@@ -425,6 +443,8 @@ export const messages = {
     "Akıllı Uygulama Denetimi gibi Windows güvenlik ayarları bu sağlayıcının başlamasını engelledi. Başka bir sağlayıcı kullanın.",
   "error.provider.windowsBlockedStart":
     "OpenBot'u çalıştıran bilgisayardaki Windows veya bir güvenlik programı, örneğin Akıllı Uygulama Denetimi ya da bir virüsten koruma programı, {provider} uygulamasının başlamasını engellemiş olabilir. Tekrar deneyin. Yine başarısız olursa başka bir sağlayıcı kullanın.",
+  "error.provider.processLimitStart":
+    "{provider} başlatılamadı, çünkü OpenBot'u çalıştıran bilgisayar veya sunucu şu anda daha fazla işlem başlatamıyor. Diğer ajanların bitirmesini bekleyin, ardından tekrar deneyin. Devam ederse OpenBot'u yeniden başlatın veya o bilgisayarın ya da sunucunun işlem sınırını artırın.",
   "error.provider.windowsBlockedUpdate":
     "Windows veya bu bilgisayardaki bir güvenlik programı, örneğin Akıllı Uygulama Denetimi ya da bir virüsten koruma programı, yeni {provider} sürümünün bir dosyasını engelledi. OpenBot geçerli sürümü kullanmaya devam ediyor.",
   "error.provider.opencodeDatabaseNewer":
@@ -451,6 +471,8 @@ export const messages = {
     "{provider} bazı adımları uyguladı ama yanıt vermedi. Yeniden denemeden önce ajana ne yaptığını sorun.",
   "error.provider.routineNoReport":
     "{provider} bazı adımları uyguladı ama rapor göndermedi. Rutini yeniden çalıştırmadan önce çalıştırmayı açıp ajanın ne yaptığına bakın.",
+  "error.provider.workflowStepNoAnswer":
+    "{provider} bir şeyler yaptı ama bu adım için yanıt yazmadı. Adımı yeniden çalıştırmadan önce ajanın sohbetini açıp ne yaptığına bakın.",
   "error.provider.acpRefusedNoReason": "{provider} yanıt vermeden durdu. Mesajı yeniden gönderin.",
   "error.provider.channelNoAnswer":
     "{provider} turu yanıt vermeden bitirdi. Kanalda görevi yeniden çalıştırmak için Devam et'e, başka bir üyeye vermek için Yeniden ata'ya tıklayın.",
@@ -504,6 +526,8 @@ export const messages = {
     "Gemini bu isteği reddetti ve nedenini belirtmedi. OpenBot, sohbet geçmişiyle yeni bir Gemini oturumu başlattı. Yeniden deneyin. Hata sürerse başka bir model seçin.",
   "error.provider.antigravityHistoryUnreadable":
     "Gemini bu sohbetin kayıtlı geçmişini okuyamadı. OpenBot, sohbet geçmişiyle yeni bir Gemini oturumu başlattı. Mesajınızı yeniden gönderin.",
+  "error.provider.antigravityStoppedInNewSession":
+    "Gemini, yeni bir Gemini oturumunda da yanıt vermeden önce durdu. Bunun nedeni, Gemini'nin bu ajanı çalıştıran bilgisayarda başlattığı bir program olabilir. Başka bir model veya sağlayıcı seçin, sonra mesajınızı yeniden gönderin.",
   "error.provider.acpTurnStuck":
     "{provider} önceki turunu bitirmediği için bu mesajı kabul etmedi. OpenBot sohbet geçmişiyle yeni bir {provider} oturumu başlattı. Mesajınızı yeniden gönderin.",
   "error.provider.antigravityLicenseRefused":
@@ -518,6 +542,10 @@ export const messages = {
     "Grok hizmetine bağlanamıyor. İnternet bağlantınızı kontrol edin, ardından mesajı yeniden gönderin.",
   "error.provider.grokRefused":
     "Grok modeli bu isteği reddetti. İsteği değiştirin veya bu ajan için başka bir model seçin, ardından yeniden deneyin.\n{detail}",
+  "error.provider.grokRequestRefused":
+    "Model sağlayıcısı bu sohbeti reddetti. OpenBot, sohbet geçmişiyle yeni bir Grok oturumu başlattı. Bu hata yeniden görünürse mesajınızı yeni bir mesaj dizisinde gönderin veya başka bir model seçin.\n{detail}",
+  "error.provider.kiroNeedsV3Engine":
+    '{provider} eski motoruyla bu ajanın araçlarını kullanamıyor. Bu özel ACP ajanını düzenleyin, Argümanlar bölümünün sonuna "--agent-engine=v3" ekleyin ve mesajı yeniden gönderin. Kiro CLI 2.36 veya üzeri gerekir.',
   "error.provider.antigravityRemoteWindowsSignIn":
     "Windows ana bilgisayarında Gemini, Google sayfasını ana bilgisayarın kendisinde açar. Gemini'yi ana bilgisayarda bağlayın.",
   "error.provider.cursorArchivePath": "Cursor arşivinde beklenmeyen bir dosya var.",
@@ -590,6 +618,10 @@ export const messages = {
     "Hermes bu mesaj sırasında bağlantısını kaybetti, bu yüzden işin bitip bitmediğini bilmiyor. Mesajı yeniden göndermeden önce ajanın ne yaptığını kontrol edin.",
   "error.provider.hermesModelSwitchFailed":
     "Hermes bu modele geçemedi. Mesajınızdaki model ve sağlayıcı adlarını kontrol edin veya model seçiciden bu ajan için bir model seçin.",
+  "error.provider.hermesBackgroundTaskOff":
+    "Hermes başlatılamıyor çünkü arka plan görevi Windows'ta kapalı. Görev Zamanlayıcı'yı açın, Hermes görevine sağ tıklayın ve Etkinleştir'i seçin. Ardından OpenBot'u yeniden başlatın.",
+  "error.provider.hermesBackgroundServiceUnavailable":
+    "Hermes arka plan hizmetini başlatamıyor, bu yüzden Hermes ajanları şu anda çalışamıyor. Diğer ajanlarınız çalışmaya devam ediyor. Hermes'i çalıştıran bilgisayardaki Hermes kurulumunu kontrol edin, ardından OpenBot'u yeniden başlatın.",
   "error.provider.copilotThinkingRejected":
     "GitHub Copilot bu modeli kullanamadı: model, düşünme ayarını kabul etmedi. Bu ajan için başka bir model seçin, sonra mesajınızı yeniden gönderin.",
   "error.provider.copilotAnswerIncomplete":
@@ -745,6 +777,8 @@ export const messages = {
     "Gemini kayıtlı API anahtarını reddetti. Ayarlar'da anahtarı değiştirin veya kaldırın, ardından yeniden bağlanın.",
   "error.provider.geminiKeyRateLimited":
     "Kayıtlı Gemini API anahtarınız bir hız sınırına veya kotasına ulaştığı için Gemini isteği reddetti. Anahtar, Google planınızın yerine kullanılıyor. Birkaç dakika bekleyin ya da başka bir model seçin, sonra yeniden deneyin. Google planınızı kullanmak için Ayarlar'da anahtarı kaldırın.\n{detail}",
+  "error.provider.geminiKeyCreditsDepleted":
+    "Kayıtlı Gemini API anahtarınızda kredi kalmadı. Anahtar, Google planınızın yerine kullanılıyor. AI Studio'da anahtara kredi ekleyin ya da Google planınızı kullanmak için Ayarlar'da anahtarı kaldırın.\n{detail}",
   "error.provider.geminiKeyQuotaZero":
     "Kayıtlı Gemini API anahtarınızın bu model için kotası yok. Anahtar, Google planınızın yerine kullanılıyor. Başka bir model seçin ya da Google planınızı kullanmak için Ayarlar'da anahtarı kaldırın.\n{detail}",
   "error.provider.geminiAccountSettingsUnreadable":

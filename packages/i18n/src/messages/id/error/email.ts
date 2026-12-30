@@ -13,6 +13,11 @@ export const messages = {
     "Penyedia tidak menerima nama pengguna atau kata sandi aplikasi. Periksa keduanya: kata sandi biasa tidak berfungsi, dan nama pengguna di Pengaturan server bisa berbeda dari alamat email.",
   "error.email.oauthOnly":
     "Penyedia ini hanya menerima metode masuknya sendiri, bukan kata sandi. OpenBot belum dapat terhubung dengannya.",
+  "error.email.signInAgain": "Microsoft mengakhiri sesi masuk ke kotak surat ini. Masuk lagi di halaman Email.",
+  "error.email.microsoftRefused":
+    "Microsoft tidak membuka kotak surat ini. Pilih akun Microsoft untuk alamat ini, dan pastikan IMAP aktif di pengaturan Outlook. Untuk akun kantor atau sekolah, minta admin Anda mengaktifkan IMAP.",
+  "error.email.microsoftDeclined":
+    "Proses masuk dengan Microsoft tidak selesai. Untuk akun kantor atau sekolah, admin mungkin harus menyetujui OpenBot terlebih dahulu.",
   "error.email.network":
     "OpenBot tidak dapat terhubung ke server email. Periksa nama server, port, dan koneksi internet.",
   "error.email.tls":

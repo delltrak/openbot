@@ -12,24 +12,19 @@ export const messages = {
   "startup.archiveChangedDownload": "ดาวน์โหลด OpenBot",
   "startup.filesDamagedBody":
     "ไฟล์บางไฟล์ของ OpenBot เสียหายหรือหายไป\n\nหากต้องการซ่อมแซม OpenBot ให้ติดตั้งใหม่ ข้อมูลในเครื่องของคุณจะยังอยู่",
-  "startup.newerDataUpdatingTitle": "กำลังอัปเดต OpenBot",
-  "startup.newerDataUpdatingBody":
-    "OpenBot เวอร์ชันที่ใหม่กว่าได้บันทึกข้อมูลของคุณไว้ OpenBot จะติดตั้งเวอร์ชันล่าสุดแล้วเปิดอีกครั้ง\n\nข้อมูลในเครื่องของคุณไม่ได้ถูกรีเซ็ตหรือเขียนทับ",
   "startup.newerDataTitle": "ติดตั้ง OpenBot เวอร์ชันล่าสุด",
   "startup.newerDataBody":
     "OpenBot เวอร์ชันที่ใหม่กว่าได้บันทึกข้อมูลของคุณไว้ และเวอร์ชันนี้ ({version}) เปิดข้อมูลนั้นไม่ได้ ติดตั้งเวอร์ชันล่าสุดเพื่อเปิดข้อมูลของคุณ\n\nข้อมูลในเครื่องของคุณไม่ได้ถูกรีเซ็ตหรือเขียนทับ",
   "startup.newerDataDownload": "ดาวน์โหลด OpenBot",
   "startup.newerDataGuide": "เปิดคู่มือ",
   "startup.newerDataQuit": "ออก",
-  "startup.newerDataLoopTitle": "OpenBot เวอร์ชันล่าสุดเปิดไม่สำเร็จ",
-  "startup.newerDataLoopBody":
-    "OpenBot เวอร์ชันที่ใหม่กว่าได้บันทึกข้อมูลของคุณไว้ และเวอร์ชันนี้ ({version}) เปิดข้อมูลนั้นไม่ได้ OpenBot {loopVersion} หยุดทำงานก่อนเปิดเสร็จหลายครั้งติดต่อกัน จึงจะไม่ติดตั้งซ้ำอีก\n\nติดตั้งเวอร์ชันที่ใหม่กว่า {loopVersion} เมื่อมีให้ใช้ หากต้องการความช่วยเหลือ ให้เปิดคู่มือ\n\nข้อมูลในเครื่องของคุณไม่ได้ถูกรีเซ็ตหรือเขียนทับ",
-  "startup.newerDataReleases": "แสดงรุ่นที่เผยแพร่",
+  "startup.missingDataTitle": "OpenBot ไม่พบเอเจนต์และแชตของคุณ",
+  "startup.missingDataBody":
+    "คอมพิวเตอร์นี้มีโฟลเดอร์เอเจนต์จากการใช้ OpenBot ครั้งก่อน แต่ไฟล์ข้อมูลของ OpenBot หายไป หากดำเนินการต่อ OpenBot จะเริ่มโดยไม่มีเอเจนต์และแชต โฟลเดอร์เอเจนต์จะยังอยู่\n\nหากคุณมีข้อมูลสำรอง ให้ออกจาก OpenBot แล้วกู้คืนโฟลเดอร์ข้อมูลของ OpenBot ก่อน",
+  "startup.missingDataStart": "เริ่มแบบว่าง",
   "startup.windowBlockedTitle": "OpenBot เปิดหน้าต่างไม่ได้",
   "startup.windowBlockedBody":
     "ซอฟต์แวร์ความปลอดภัยในคอมพิวเตอร์เครื่องนี้อาจหยุดหน้าต่าง OpenBot ไว้ ติดตั้ง OpenBot เวอร์ชันล่าสุด แล้วเริ่มอีกครั้ง หาก OpenBot ยังเปิดไม่ได้ ให้เพิ่ม OpenBot.exe เป็นแอปพลิเคชันที่เชื่อถือได้ในซอฟต์แวร์ความปลอดภัย Smart App Control ในความปลอดภัยของ Windows ไม่มีการตั้งค่านี้\n\nข้อมูลในเครื่องของคุณไม่ได้ถูกรีเซ็ตหรือเขียนทับ",
-  "startup.windowBlockedUpdatingBody":
-    "ซอฟต์แวร์ความปลอดภัยในคอมพิวเตอร์เครื่องนี้อาจหยุดหน้าต่าง OpenBot ไว้ OpenBot จะติดตั้งเวอร์ชันล่าสุดแล้วเปิดอีกครั้ง\n\nข้อมูลในเครื่องของคุณไม่ได้ถูกรีเซ็ตหรือเขียนทับ",
   "startup.recoveryWindowTitle": "การกู้คืน OpenBot",
   "startup.recoveryTitle": "OpenBot เปิดไม่สำเร็จ",
   "startup.recoveryBody": {
@@ -49,6 +44,10 @@ export const messages = {
   "startup.recoveryQuit": "ออก",
   "startup.recoveryDiagnosticsSaved": "บันทึกไฟล์ข้อมูลวินิจฉัยแล้ว",
   "startup.recoveryActionFailed": "OpenBot ไม่สามารถดำเนินการนี้ได้",
-  "startup.databaseCheckTitle": "กำลังตรวจสอบฐานข้อมูล",
-  "startup.databaseCheckBody": "OpenBot ตรวจสอบข้อมูลของคุณก่อนเปิด หากฐานข้อมูลมีขนาดใหญ่ อาจใช้เวลาสองสามนาที",
+  "startup.databaseTitle": "กำลังเตรียมข้อมูลของคุณ",
+  "startup.databaseBody": "OpenBot จะเปิดเองเมื่อเสร็จแล้ว",
+  "startup.databaseReading": "กำลังอ่านข้อมูลของคุณ",
+  "startup.databaseReadAmount": "{read} จาก {total}",
+  "startup.databaseUpdating": "กำลังอัปเดตข้อมูลของคุณสำหรับเวอร์ชันนี้",
+  "startup.databaseChecking": "กำลังตรวจสอบว่าข้อมูลของคุณเสียหายหรือไม่",
 } as const satisfies PartialTranslation<typeof source>;

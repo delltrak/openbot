@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "OpenBot загружается дольше обычного",
   "webClient.slowLoad.body": "Проверьте подключение к интернету, затем перезагрузите страницу.",
   "webClient.slowLoad.reload": "Перезагрузить",
-  "webClient.login.failed": "Войти не удалось.",
   "webClient.login.requestFailed": "Запрос к аккаунту не выполнен.",
   "webClient.login.sessionFailed": "Не удалось проверить этот сеанс.",
-  "webClient.login.wait": "Подождите перед запросом нового кода.",
   "webClient.login.accountInvalid": "Ответ с данными аккаунта некорректен.",
   "webClient.login.responseInvalid": "Некорректный ответ при входе.",
   "webClient.phoneApp.title": "Используйте приложение OpenBot",
@@ -34,7 +32,7 @@ export const messages = {
   "webClient.connect.stepInstall": "Установите OpenBot на компьютер и откройте его.",
   "webClient.connect.stepSignIn": "Войдите по электронной почте.",
   "webClient.connect.stepRemote":
-    "В OpenBot откройте Настройки сервера > Участники и включите Опубликовать этот сервер.",
+    "В OpenBot откройте Параметры сервера > Участники и включите «Сделать этот сервер публичным».",
   "webClient.notice.download": "Загрузить OpenBot",
   "webClient.notice.createServer": "Создать облачный сервер",
   "webClient.notice.join": "Присоединиться по приглашению",
@@ -59,7 +57,9 @@ export const messages = {
   "webClient.voice.notUnderstood":
     "OpenBot не удалось разобрать эту запись. Скажите ещё раз. Если это повторяется, владелец или администратор этого сервера может выбрать другую модель в разделе Настройки сервера → Агенты → Распознавание речи.",
   "webClient.voice.liveTimedOut":
-    "Живой голос Codex не запустился вовремя. Проверьте подключение к интернету и попробуйте ещё раз.",
+    "Живой голос GPT не запустился вовремя. Проверьте подключение к интернету и попробуйте ещё раз.",
+  "webClient.voice.liveUnavailable":
+    "OpenAI не удалось запустить живой голос. Причиной может быть аккаунт ChatGPT этого сервера или проблема на стороне OpenAI. Повторите попытку позже или используйте на этом сервере другой аккаунт ChatGPT.",
   "webClient.settings.preferences.title": "Параметры",
   "webClient.settings.preferences.description": "Выберите язык и звуки OpenBot для этого браузера.",
   "webClient.error.checkConversation": "Прежде чем отправлять снова, проверьте диалог.",

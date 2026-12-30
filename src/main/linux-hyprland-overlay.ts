@@ -53,10 +53,31 @@ const HyprlandSwitchOption = Schema.Union([
 ]);
 const decodeSwitchOption = Schema.decodeUnknownOption(Schema.fromJsonString(HyprlandSwitchOption));
 
-type OverlayScreen = Pick<
+export type OverlayScreen = Pick<
   Screen,
   "getAllDisplays" | "getPrimaryDisplay" | "getDisplayMatching" | "getCursorScreenPoint"
 >;
+
+export interface OverlayWorkAreas {
+  onChange: (listener: () => void) => void;
+  refresh: () => void;
+  screen: (screen: OverlayScreen) => OverlayScreen;
+  dispose: () => void;
+}
+
+export function overlayScreenWithWorkAreas(
+  screen: OverlayScreen,
+  withWorkAreas: (displays: Display[]) => Display[],
+): OverlayScreen {
+  const displays = () => withWorkAreas(screen.getAllDisplays());
+  const current = (display: Display) => displays().find((candidate) => candidate.id === display.id) ?? display;
+  return {
+    getAllDisplays: displays,
+    getPrimaryDisplay: () => current(screen.getPrimaryDisplay()),
+    getDisplayMatching: (rectangle) => current(screen.getDisplayMatching(rectangle)),
+    getCursorScreenPoint: () => screen.getCursorScreenPoint(),
+  };
+}
 
 function hyprlandDirectory(environment: NodeJS.ProcessEnv): string | null {
   const signature = environment.HYPRLAND_INSTANCE_SIGNATURE?.trim();
@@ -175,15 +196,9 @@ function listenToHyprlandEvents(directory: string, onEvent: (line: string) => vo
   return events;
 }
 
-export function keepOverlayOnAllHyprlandWorkspaces(
-  window: BrowserWindow,
-  environment: NodeJS.ProcessEnv,
-  title: string,
-): void {
+export function keepOverlayOnAllHyprlandWorkspaces(window: BrowserWindow, environment: NodeJS.ProcessEnv): void {
   const directory = hyprlandDirectory(environment);
   if (process.platform !== "linux" || !directory) return;
-  window.setTitle(title);
-  window.on("page-title-updated", (event) => event.preventDefault());
   const events = listenToHyprlandEvents(directory, (line) => {
     if (!line.startsWith(OPEN_WINDOW_EVENT)) return;
     const address = `0x${line.slice(OPEN_WINDOW_EVENT.length).split(",", 1)[0]}`;
@@ -228,7 +243,7 @@ function byPosition(first: { x: number; y: number }, second: { x: number; y: num
   return first.x - second.x || first.y - second.y;
 }
 
-export class HyprlandWorkAreas {
+export class HyprlandWorkAreas implements OverlayWorkAreas {
   readonly #directory: string;
   readonly #listeners = new Set<() => void>();
   readonly #oneRead = Semaphore.makeUnsafe(1);
@@ -253,14 +268,7 @@ export class HyprlandWorkAreas {
   }
 
   screen(screen: OverlayScreen): OverlayScreen {
-    const displays = () => this.#withReservedAreas(screen.getAllDisplays());
-    const current = (display: Display) => displays().find((candidate) => candidate.id === display.id) ?? display;
-    return {
-      getAllDisplays: displays,
-      getPrimaryDisplay: () => current(screen.getPrimaryDisplay()),
-      getDisplayMatching: (rectangle) => current(screen.getDisplayMatching(rectangle)),
-      getCursorScreenPoint: () => screen.getCursorScreenPoint(),
-    };
+    return overlayScreenWithWorkAreas(screen, (displays) => this.#withReservedAreas(displays));
   }
 
   dispose(): void {

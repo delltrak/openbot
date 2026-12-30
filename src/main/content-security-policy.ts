@@ -100,6 +100,7 @@ export function buildContentSecurityPolicy(
   }
 
   const developmentImageSources = packaged ? "" : " http://127.0.0.1:* http://localhost:*";
+  const developmentFrameSources = packaged ? "" : " http://*.openbot.localhost:*";
 
   return [
     "default-src 'self'",
@@ -110,8 +111,7 @@ export function buildContentSecurityPolicy(
     "media-src 'self' blob: openbot-attachment: openbot-remote-attachment:",
     `connect-src ${connect.join(" ")}`,
     "object-src 'none'",
-    // The remote desktop viewer uses a loopback proxy in packaged apps too.
-    `frame-src ${frames.join(" ")}`,
+    `frame-src ${frames.join(" ")}${developmentFrameSources}`,
     "base-uri 'none'",
   ].join("; ");
 }

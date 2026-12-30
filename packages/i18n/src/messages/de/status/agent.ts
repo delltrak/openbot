@@ -6,6 +6,7 @@ export const messages = {
   "status.agent.followUpsFailedReason": "Eine GitHub-Prüfung für den letzten Commit ist fehlgeschlagen.",
   "status.agent.followUpsMeetingReason": "Mit {people}",
   "status.agent.mcpToolApproval": "App {app} verwenden: {tool}",
+  "status.agent.choiceLimit": { one: "Wähle nur {count} aus.", other: "Wähle höchstens {count} aus." },
   "status.agent.mcpConsentAllowOnce": "Einmal erlauben",
   "status.agent.mcpConsentAllowOnceDetail": "Diese Anfrage von {name} erlauben.",
   "status.agent.mcpConsentAllowAlways": "Immer erlauben",
@@ -40,6 +41,7 @@ export const messages = {
   "status.agent.routineSkippedRunWaitsProvider":
     "Übersprungen: Die letzte Ausführung wartet auf den Start des Anbieters",
   "status.agent.routineSkippedUsageLimit": "Übersprungen: Nutzungslimit erreicht",
+  "status.agent.routineSkippedTooLate": "Übersprungen: Der nächste Termin kam, bevor diese Ausführung starten konnte",
   "status.agent.routineSkippedNotRunning": "Übersprungen: OpenBot lief nicht",
   "status.agent.routineSkippedFailures":
     "Übersprungen: Die letzten Ausführungen sind fehlgeschlagen, daher führt OpenBot diese Routine seltener aus",
@@ -91,6 +93,8 @@ export const messages = {
   "status.agent.modelSwitchedForNoAnswer": "{previous} hat den Durchlauf ohne Antwort beendet. Zu {model} gewechselt.",
   "status.agent.modelSwitchedForSpentBalance":
     "{previous} hat kein Guthaben mehr. Zu {model} gewechselt. Um es wieder zu nutzen, lade Guthaben auf und wähle es dann aus.",
+  "status.agent.modelSwitchedForSpentKey":
+    "Dein gespeicherter Gemini-API-Schlüssel hat kein Guthaben mehr. Zu {model} gewechselt. Der Schlüssel wird statt deines Google-Tarifs verwendet. Lade Guthaben für den Schlüssel auf oder entferne den Schlüssel in den Einstellungen, um deinen Google-Tarif zu verwenden. Wähle dann wieder {previous} aus.",
   "status.agent.modelSwitchedForDisabledAccount":
     "Google hat dieses Google-Konto für Gemini gesperrt. Zu {model} gewechselt. Hier kannst du Google bitten, das Konto wieder freizugeben: {link}",
   "status.agent.modelSwitchedForNoLicense":
@@ -117,6 +121,8 @@ export const messages = {
   "status.agent.creditMediaChannel":
     "Das Ergebnis erscheint im Kanal {channel}, und jedes Mitglied dieses Servers, das den Kanal liest, kann es sehen.",
   "status.agent.creditsHoldBalance": "Das kostet {credits} Credits, und das Guthaben beträgt {balance} Credits.",
+  "status.agent.creditsHoldPaidOnly":
+    "Das kostet {credits} Credits, und das Guthaben beträgt {balance} Credits. Kostenlose Credits ({free}) gelten nicht für {model}.",
   "status.agent.creditsHoldAgentsOff": "Agenten auf diesem Server können keine Credits verwenden.",
   "status.agent.screenCapturePermissionNext":
     "macOS kann dich danach bitten, OpenBot die Bildschirmaufnahme zu erlauben.",
@@ -207,6 +213,8 @@ export const messages = {
   "status.agent.meetStepOpen": "Besprechung wird geöffnet.",
   "status.agent.meetStepName": "Gastname {guest} wird eingegeben.",
   "status.agent.meetStepRequest": "Zugang zu Google Meet als {guest} wird angefragt.",
+  "status.agent.meetRefused":
+    "Google Meet hat den Gast abgelehnt und keinen Grund genannt. Wähle „Reconnect“, um es erneut zu versuchen.",
   "status.agent.meetNotStarted": "Der Google-Meet-Anruf wurde nicht gestartet. Versuche es in ein paar Minuten erneut.",
   "status.agent.meetStoppedAt": "Google Meet wurde bei diesem Schritt beendet: {detail}",
   "status.agent.meetStoppedWaiting": "Google Meet wurde beendet, während {guest} auf den Beitritt wartete.",
@@ -277,6 +285,7 @@ export const messages = {
   "status.agent.teammateAnswered": "{name} hat diese Frage beantwortet.",
   "status.agent.uiBlockClosedByMessage": "Durch neue Nachricht geschlossen",
   "status.agent.emailClosedByMessage": "Die E-Mail wurde nicht gesendet. Durch neue Nachricht geschlossen.",
+  "status.agent.emailNotSent": "OpenBot hat diese E-Mail nicht gesendet. {reason}",
   "status.agent.vaultPasswordNotSaved": "Passwort nicht im Vault gespeichert: {name}",
   "status.agent.apiKeyScope.label": "Speichern für",
   "status.agent.apiKeyScope.vault": "Alle Agenten (Vault)",
@@ -291,6 +300,9 @@ export const messages = {
   "status.agent.health.submit": "Senden",
   "status.agent.health.shared": "Gesundheitsdaten geteilt",
   "status.agent.health.saved": "In Apple Health gespeichert",
+  "status.agent.health.lateDenied": "In Apple Health nicht erlaubt: {entries}",
+  "status.agent.health.lateFailed": "Nicht in Apple Health gespeichert: {entries}",
+  "status.agent.health.lateTyped": "Ich habe eine Antwort in die Karte getippt. Frag mich in diesem Chat danach.",
   "status.agent.nextStepContinues":
     "Der Agent hat vor dem nächsten Schritt angehalten. Er macht weiter ({current} von {limit}).",
   "status.agent.planContinues": "Der Plan hat offene Schritte. Der Agent macht weiter ({current} von {limit}).",
@@ -341,6 +353,13 @@ export const messages = {
   "status.agent.gmailSend.cancel": "Nicht senden",
   "status.agent.gmailSend.sendAlways": "Senden, nicht mehr fragen",
   "status.agent.gmailSend.automaticTitle": "Diese E-Mail wird gesendet",
+  "status.agent.emailSend.signature": "Signatur",
+  "status.agent.emailSend.noSignature": "Keine. Dieses Postfach hat keine Standardsignatur.",
+  "status.agent.emailSend.signatureUnread": "Keine. OpenBot konnte die Signaturen nicht lesen.",
+  "status.agent.emailSend.original": "Ursprüngliche Nachricht",
+  "status.agent.emailSend.originalNewPeople":
+    "Nicht enthalten. Ein Empfänger kommt in der ursprünglichen E-Mail nicht vor.",
+  "status.agent.emailSend.originalTooLong": "Nicht enthalten. Dafür ist kein Platz.",
   "status.agent.questionLateSkipped": "Ich habe diese Frage übersprungen.",
   "status.agent.channelAssignedTo": "{name} zugewiesen.",
   "status.agent.channelContinuedWith": "{name} setzt die laufende Arbeit fort.",

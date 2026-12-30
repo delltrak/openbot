@@ -80,6 +80,7 @@ async function main() {
   let openDialogs = 0;
   let presenceDown = false;
   let presenceFailures = 0;
+  let socketOpen = true;
   const machine = { id: "machine-bob-mac", name: "bob-mac" };
 
   const client: ClientComputerClient = new ClientComputerClient(
@@ -172,6 +173,7 @@ async function main() {
   );
   hub.subscribe((memberId, sessionId, event) => {
     if (memberId !== MEMBER_ID) return false;
+    if (sessionId === SESSION_ID && !socketOpen) return false;
     if (sessionId === SESSION_ID) client.receive(SERVER_ID, event);
     else if (sessionId === SECOND_SESSION_ID) second.receive(SERVER_ID, event);
     else return false;
@@ -376,12 +378,14 @@ async function main() {
     await writeFile(join(home, "long.txt"), "x".repeat(200_000));
     const long = await tool({ action: "read_file", path: "~/long.txt" });
     check(
-      "read_file refuses a special file such as a FIFO and reads at most 150 KB of a long file",
+      "read_file refuses a special file such as a FIFO, reads at most 150 KB on the client, and caps the host output",
       !fifo.success &&
         text(fifo).includes("is not a regular file") &&
         long.success &&
-        text(long).endsWith("[Only the first 146 KB of 195 KB were read.]"),
-      { fifo, long: text(long).slice(-80) },
+        text(long).includes("[Only the first 146 KB of 195 KB were read.]") &&
+        text(long).includes("Output truncated on host") &&
+        text(long).length <= 32_000,
+      { fifo, longChars: text(long).length, longTail: text(long).slice(-140) },
     );
 
     const resultsBeforeCancel = results();
@@ -545,6 +549,46 @@ async function main() {
       "with full access the host sees the mode, no question is shown and a slow command gives the chat no wait line",
       fullRun.success && text(fullRun).includes("full") && asked.length === before && fullWaits.length === 0,
       { fullRun, questions: asked.length - before, fullWaits },
+    );
+
+    const refreshPresence = () => {
+      const last = posts.filter((post) => post.route === CLIENT_COMPUTER_ROUTES.presence).at(-1);
+      if (last) hub.setPresence(MEMBER_ID, SESSION_ID, decodeClientComputerPresence(last.body));
+    };
+    socketOpen = false;
+    hub.connectionLost(SESSION_ID);
+    const forgotten = await until(() => shared() === null);
+    refreshPresence();
+    const listedAgain = shared() !== null;
+    const offlineStarted = Date.now();
+    const waiting = tool({ action: "screenshot" });
+    await new Promise((wake) => setTimeout(wake, 300));
+    socketOpen = true;
+    hub.connectionBack(MEMBER_ID, SESSION_ID);
+    const afterReconnect = await waiting;
+    const reconnectElapsed = Date.now() - offlineStarted;
+    check(
+      "when the 30 s presence refresh lists the computer again while its live connection is down, an action waits for the connection and then runs",
+      forgotten && listedAgain && afterReconnect.success && reconnectElapsed >= 300,
+      { forgotten, listedAgain, afterReconnect: text(afterReconnect), reconnectElapsed },
+    );
+
+    socketOpen = false;
+    const neverDeliveredStarted = Date.now();
+    const neverDelivered = await tool({ action: "screenshot" });
+    const neverDeliveredElapsed = Date.now() - neverDeliveredStarted;
+    const forgottenAfterWait = shared() === null;
+    socketOpen = true;
+    refreshPresence();
+    check(
+      "when the live connection does not come back within the reconnect wait, the action fails, the agent hears that the server lost the computer, and the host forgets it",
+      !neverDelivered.success &&
+        text(neverDelivered).includes("the server lost it") &&
+        text(neverDelivered).includes("Do not tell them to change a setting now") &&
+        neverDeliveredElapsed >= 2_900 &&
+        forgottenAfterWait &&
+        shared() !== null,
+      { neverDelivered, neverDeliveredElapsed, forgottenAfterWait },
     );
 
     const longRun = tool({ action: "run", command: `sleep 30 & echo $! > "${join(home, "share.pid")}"; wait` });

@@ -85,7 +85,7 @@ message tags the account with `@<row name>`.
 | Sign-in | `McpOAuth` keeps one record for each address with its fragment (`mcpOAuthAccountKey`). Discovery, registration, tokens and revocation use the address without the fragment, so the fragment never leaves the computer. |
 | Provider | `McpGateway.endpoint` removes the fragment. The proxy target keeps it, so a token refresh reads the sign-in of that account, and the proxy removes it before each request. The proxy route is a digest of the row id and its URL, so each account has its own route. |
 | Own sign-in | A new row on an address that another row signs in with gets its own `#account-<id>`, so it never takes the sign-in of the other row. The MCP server form and the Marketplace install add it to the draft before the first test or sign-in (`withOwnMcpAccount`). `McpGateway.accountConfig` applies the same rule at each save and before the agent tool `save_mcp_server` tests a server, so a plain address from an older client also gets its own account. An edit keeps the account of the row unless the row moves to an address that another row uses. Rows that already share an address keep their shared sign-in. To split them, edit one row and add `#account-<name>` to its address. |
-| Catalog | `isPluginAppConfig` gives the catalog app each row on the listing URL and each row with an account fragment, whatever its name. A row with no fragment on another address (an earlier URL or a user link) needs the catalog name, so it has no Rename. The phone app and the host (`catalogPluginSlug`, for app suggestions and analytics) use the same rule. A custom server that the user added on the listing URL is also an account of the app, because it shares the sign-in of that address. A client before this rule does not find a renamed first account and shows it as a separate server. Both were decided by the developer on 2026-12-21. Disconnect removes all accounts of the app. |
+| Catalog | `isPluginAppConfig` gives the catalog app each row on the listing URL and each row with an account fragment, whatever its name. A row with no fragment on another address (an earlier URL or a user link) needs the catalog name, so it has no Rename. The phone app and the host (`catalogPluginSlug`, for app suggestions and analytics) use the same rule. When an app has more than one account, its page on the phone shows a row for each one. The desktop page does so only for an app where it offers Add account. A custom server that the user added on the listing URL is also an account of the app, because it shares the sign-in of that address. A client before this rule does not find a renamed first account and shows it as a separate server. Both were decided by the developer on 2026-12-21. Disconnect removes all accounts of the app. |
 | Joined server | The client offers Add account only when the host sends `mcp-accounts-v1`. An older host keys sign-ins by the address without the fragment, so two accounts would share one sign-in. |
 
 Run `bun scripts/mcp-oauth-store-e2e.ts` to check that two accounts keep separate sign-ins, and
@@ -495,6 +495,9 @@ matched by resource and issuer, get only the loopback addresses, which Canva acc
 takes that return with its own listener or the paste field, and the web client shows the paste field.
 Swiggy (#43589; Instamart, Food and Dineout) is in the same list: it registers the hosted address with
 201, and its sign-in page then says `Oops, this client isn't whitelisted yet`.
+Base44 (#44975) is in the list too: it registers the hosted address with 201, and its sign-in page
+then answers `Redirect URI not allowed for this client`. It also refuses an `https` address that a
+client document lists, so the document does not help there.
 
 GoDaddy (#22921) lists its tools with no sign-in, but lets only the apps that it knows sign in. It
 answers OpenBot's registration with 401 and refuses the client document with `client_id`. For the
@@ -510,6 +513,13 @@ answers `The redirect_uri is not registered for this client.` to the hosted addr
 document lists, and its firewall answers a 403 page to each request that contains `127.0.0.1`. Thus a
 saved sign-in app also ends on that page. Remove the entry when Xero's sign-in page accepts
 OpenBot's document.
+
+MongoDB Atlas (#33755, `https://mcp.mongodb.com`) is in the same list. It gives no tools without a
+sign-in, has no registration endpoint and lists support for client documents, but its
+[documentation](https://www.mongodb.com/docs/mcp-server/remote-mcp/access-models/) says that this
+sign-in "works only with AI clients that MongoDB registers in advance". Its page answers
+`This authorization request is invalid` and does not send the browser back. Remove the entry when
+MongoDB registers OpenBot's document.
 
 The list is in [`known-apps-only-mcp.ts`](../../packages/contracts/src/known-apps-only-mcp.ts),
 because the settings page of the desktop and the web client reads it too. For a listed address, the
@@ -533,12 +543,25 @@ replaces the built-in client, but it keeps the built-in client's redirect: Meta 
 address for every app (#13663). The "Sign-in app" section shows that redirect as its callback URL.
 The Meta app must list the relay address in "Valid OAuth Redirect URIs", and a user who has no role on the app can sign in only after Meta's
 App Review puts the app in Live mode. `bun run test:mcp-sign-in-https-relay` checks the Meta page,
-the relay, and that another server that names Meta's issuer does not get the app.
+the permissions, the relay, a server that gets no metadata from Facebook, and that another server that
+names Meta's issuer does not get the app.
+
+A built-in client has a fixed `scope`: only the permissions that the provider approved for the app.
+The Meta Ads server lists ten permissions, and Meta approved five of them for other people's accounts:
+`ads_management`, `ads_read`, `business_management`, `pages_show_list` and `ads_mcp_management`. A
+page that asks for a permission without approval can fail for a user who has no role on the app. When
+a tool needs a permission outside the list, OpenBot says that the sign-in cannot give it, and does
+not ask for a new sign-in. After Meta approves one more permission, add it to `scope`. A sign-in app
+that the admin saves does not use this list.
 
 TradingView registers clients, but it accepts neither a loopback address on its sign-in page nor
 `openbot://` at registration. `RELAY_RETURN_MCP_SERVERS` gives it the same `openbot.run` redirect with a
-client that OpenBot registers. The dialog of a joined server shows that OpenBot waits for the browser
+client that OpenBot registers. NoCFO is in the same list, because its firewall answers 403 to each
+registration, sign-in page and token request that names a loopback address. Found is in the list too, because
+its registration accepts only `https` return addresses. The dialog of a joined server shows that OpenBot waits for the browser
 only when the listener of that computer has port 28417, and always takes a pasted address.
+When the page returns to a loopback address, or through this redirect, and OpenBot cannot receive it, the
+dialog shows the paste steps and says that the last page does not load (`signInPageReturnsToLoopback`).
 
 The one exception is Google's MCP servers (Gmail, Drive, Docs, Sheets, Slides, Calendar). OpenBot brings its
 own Google sign-in app for them ([`google-mcp-sign-in.ts`](../../src/backend/google-mcp-sign-in.ts)):
@@ -681,10 +704,12 @@ sign-in, on the host, so they also work on a joined server: `send_gmail_draft`
 ([`gmail-attachments.ts`](../../src/backend/gmail-attachments.ts)). Before it reads a token for an
 attachment, the host checks that the agent has access to that Gmail account. The tool reads a
 thread or, if no thread has the ID, a message. It saves up to 10 files and 50 MB in `email-files/`
-in the agent's workspace. Each call also limits separate attachment downloads to 10 requests and
-50 MB. Repeated files count toward the download limits. Files with the same name and content are
-saved once per call. The MCP meter excludes these REST calls. Both tools refuse requests
-from external chats. `bun run test:gmail-attachments` checks the download.
+in the agent's workspace. Files come first and pictures in the text of the emails, such as signature
+images, come last, so a picture never takes the place of a document in these limits. Each call also
+limits separate attachment downloads to 10 requests and 50 MB. Repeated files count toward the
+download limits. Files with the same name and content are saved once per call. The MCP meter
+excludes these REST calls. Both tools refuse requests from external chats.
+`bun run test:gmail-attachments` checks the download.
 
 A server that does not register OpenBot by itself needs a **sign-in app**: an OAuth app that the
 admin registers with the provider. The user enters its client ID in the "Sign-in app" section of the
@@ -810,7 +835,7 @@ state on each of them.
 To add a connector:
 
 1. Add the IPC contract in `packages/contracts/src/ipc-<name>-connector.ts`, the handlers in
-   `src/main/ipc/<name>-connector-handlers.ts` (read [src/main/ipc/AGENTS.md](../../src/main/ipc/AGENTS.md)),
+   `src/main/ipc/<name>-connector-handlers.ts` (read [src/main/AGENTS.md](../../src/main/AGENTS.md)),
    the preload decoders and the preview mock.
 2. Add the service in `src/main/<name>-connector-service.ts`. Keep its secret in encrypted storage,
    and call `registerSecretValue` on every token before the first log line.
@@ -1241,6 +1266,10 @@ There are three parts:
   shows no `<time datetime>`, so the time comes from the status ID in the post link (an X ID holds its
   creation time). In the reply dialog the post has no link; the script then takes the ID from
   `in_reply_to` in the page address when the address has one.
+  The reply dialog of the earlier app shows a `pic.x.com` text in place of the picture. When the post in
+  the dialog has no picture, the script looks for the same post on the page behind the dialog: by the ID,
+  or by the author and the exact time. It takes the picture links, and the link when it is missing, only
+  when one post matches.
 - **Worker** (`src/background.ts`). It answers the selectors, and keeps each post in a queue
   (`src/x-outbox.ts`, `chrome.storage.local`) until the server has it. Each post keeps one
   `clientMessageId`, and the host answers a repeated id with the first receipt for a day, so a retry
@@ -1300,12 +1329,14 @@ The extension is a remote client, so no new data channel is necessary:
   `chrome:<member key>:<Chrome key>:<tab id>`; the member key is a short hash of the member id, and the
   Chrome key a short hash of the session that shares the tab, so a command reaches only the Chrome that
   listed the tab (else `not-found`). Only a turn with a message from a session that shares Chrome tabs
-  reaches the tabs that the person opened: the Team API request context sets `fromChrome` from the hub, the routes pass it to
-  `sendMessage` and `startTask`, and the agent service keeps those delivery ids in memory (the newest
-  200; a message that waits through a host restart counts as an app message). Such a turn gets a note
+  reaches the tabs that the person opened: the Team API request context sets `fromChrome` from the hub (the Chrome key
+  of the session that sent the message), the routes pass it to `sendMessage` and `startTask`, and the agent service keeps
+  it with those delivery ids in memory (the newest 200; a message that waits through a host restart counts as an app message). Such a turn gets a note
   in its prompt to work in that Chrome, and `list_tabs` adds the shared tabs of each Chrome of the one
-  person who requested it (`#turnRequesters`). `open` with `browser: "chrome"` opens a tab in that
-  person's newest shared Chrome.
+  person who requested it (`#turnRequesters`), the Chrome that sent the message first. `open` with
+  `browser: "chrome"` opens a tab, and shows its approval card, in that same Chrome (#44802). The newest message decides
+  when a turn has messages from two Chromes. When that Chrome is gone, or the message came from the app, the Chrome
+  that connected last gets the tab.
 - **Turns from the app.** A message that the person sends in a direct chat or thread from the desktop
   app, the web app or the phone can open pages in that person's Chrome while the extension shares tabs
   with this host (#17281). `#chromeTurnOf` in `openbot-tool-router.ts` decides it: the turn has a
@@ -1332,6 +1363,14 @@ The extension is a remote client, so no new data channel is necessary:
   tools use the same check (`#chromeTurnOf`). The approvals in the extension are the same
   for each kind of turn. There is no protocol change, so a released extension works with it. A person
   with no connected extension gets the text of #16239, which does not name an extension.
+- **Local addresses.** `localhost`, `127.0.0.1` and `::1` mean the computer that the person's Chrome runs on, which can
+  be a different computer than the host. When `open`, `navigate` or a script ends on a local address and the snapshot
+  shows Chrome's error page (`URL: chrome-error://…`) with a code that says that no server answered, such as
+  `ERR_CONNECTION_REFUSED`, the host gives a failed result with both possible causes, and the agent asks if it can use
+  the OpenBot browser, which runs on the host (#45024). A redirect loop, a wrong `https` address or an `HTTP ERROR` code
+  shows that the server answered, and gets no such text. The
+  finish check then waits for the person's answer (`localPageRefusedLast`), and it asks for the question when the
+  agent left it out. The host reads the error page from the snapshot text, so it works with a released extension.
 - **Channels and commands.** In a channel, the route passes `fromChrome` with the command, and only the first agent that gets the
   person's message gets the tabs; work that this agent gives to another agent does not. A channel turn
   that another person corrected, or a task that has a message from another person, counts as a turn of
@@ -1366,30 +1405,43 @@ The extension (`apps/browser-extension`) shares the user's open web tabs while t
 and the "Share browser tabs" switch in Settings is on. The switch is stored in
 `openbot.client-browser.sharing-enabled.v1`; only a stored `false` turns sharing off, so sharing stays
 on after an update until the user turns it off. While it is off, the presence has no tabs, a command
-gets `not-shared`, and the offscreen page closes when it is idle. A tab that an agent works in joins the Chrome tab group "OpenBot" of its
-window.
+gets `not-shared`, and the offscreen page closes when it is idle. A tab that an agent opens is in the Chrome tab group
+"OpenBot" of its window while the agent works in it. The user's own tabs never join the group, so they
+keep their place and stay pinned.
 
 - **Worker** (`src/client-browser-worker.ts`). Only the worker can use `chrome.debugger`, so it owns the
   group, the approvals and the commands. `openbot.client-browser.sharing.v1` keeps
-  only the ID of the OpenBot group, and the worker ignores an `{ off: true }` that an older version
-  stored. The worker
+  only the ID of the OpenBot group while the extension has tabs in it, and the worker ignores an
+  `{ off: true }` that an older version stored. The worker
   answers the presence (the open web tabs, the active tab first, at most 50), and tells the page with
-  the connection when a tab opens, closes or changes. A command groups its tab on attach, unless the tab
-  is in another group. The presence also has the tabs that a page of a site made with a script, such as
-  a report or a print view: a `blob:` tab of a web origin (sent as `blob:<origin>`), and an
-  `about:blank` tab that another tab opened. It does not attach to a tab to make the list. Chrome gives
+  the connection when a tab opens, closes or changes. The presence also has the tabs that a page of a
+  site made with a script, such as a report or a print view: a `blob:` tab of a web origin (sent as
+  `blob:<origin>`), and an `about:blank` tab that another tab opened. It does not attach to a tab to make the list. Chrome gives
   `openerTabId` when a page makes a tab, but clears it when another tab opens or the opener closes. So the
   worker keeps the IDs of opened tabs in `chrome.storage.session` until they close. A blank tab that
   the person opens has no opener and is not in the list.
+- **Tab group** (`src/client-browser-worker.ts`). Only `open` puts a tab into the group. Chrome also
+  puts a tab there when a page in the group opens it. `openbot.client-browser.grouped-tabs.v1` in the
+  session storage keeps the IDs of both, and the worker takes only these tabs out, and only from a
+  group with the title "OpenBot". A tab leaves when the debugger detaches (30 s with no command,
+  Chrome's Cancel bar), after 30 s when there was no debugger, before `close_tab`, and when sharing
+  goes off. It does not join again. A new worker takes out the tabs that a stopped worker left. After
+  a browser restart or an extension update the IDs are gone: when the group ID is still stored, the
+  worker empties each pink "OpenBot" group once. This also cleans up the groups of older versions.
 - **Connection** (`src/client-browser-link.ts`). The page that holds the server connection (the side
   panel, else the offscreen page) sends the presence when it changes (at most once in 5 s, and an
   unchanged presence only every 30 s) and at once after a reconnection. It passes each `client-browser-command` event to the worker and posts the worker's
   answer to `/v1/client-browser/result`. While sharing is on, the offscreen page does not close when it
   is idle, and the worker opens it when the last panel closes or the browser starts.
-- **Commands** (`src/client-browser-executor.ts`). CDP 1.3 on any open web tab: it attaches on demand,
-  puts the tab into the OpenBot group of its window, and detaches after 30 s with no command. Page
+- **Commands** (`src/client-browser-executor.ts`). CDP 1.3 on any open web tab: it attaches on demand
+  and detaches after 30 s with no command. Page
   scripts run in one isolated world per tab, made again after a navigation. `snapshot` keeps a map from
-  each `ref` to its element in that world, where page scripts cannot change it. A command gets `not-found` for a closed tab.
+  each `ref` to its element in that world, where page scripts cannot change it. It also keeps the role and
+  name of the element, without text that a person or agent typed. A command with a `ref` does nothing when they
+  changed, because a list can use one element again for another option. In the next snapshot, an element with the
+  same role and name keeps its `ref`; all others get a number that was not used before. The last number is in
+  `chrome.storage.session`, because the refs of a page stay when Chrome stops the worker.
+  A command gets `not-found` for a closed tab.
   A command on a tab that a script made uses the origin of the page as its address for each approval.
   For `about:blank`, the executor attaches with no group and no overlay and reads `window.origin` in
   the isolated world: `securityOrigin` of the frame tree is empty until the page is written. A page
@@ -1397,6 +1449,13 @@ window.
   each approval, the executor reads the origin again, and stops when the tab went to another site.
   `reload` is refused there, because it can erase the page. `scripts/browser-extension-frames-e2e.ts`
   checks this in Chromium.
+  A `click` on an element (not on a point) checks in the page which element the press reaches, before it
+  releases the button. When the page moved and the press reaches another element of the same frame, the
+  executor stops the press events, measures the same element again and clicks again, at most 3 times, then
+  fails. It also fails when the element has another name or link by then, because the approvals were for
+  the first one. An element that covered the target when it was measured still gets the click. The
+  executor does not see a press that lands in another frame, and a capture listener that the page put on
+  `window` still sees a stopped press. The same script checks this.
   `select` sets the option in the page and sends `input` and `change`. It does not click, because
   Chrome can show the list of a `<select>` outside the page. It finds an option by the text that the
   snapshot shows, then by its value, because the agent does not see the values. It fails on a missing,
@@ -1408,6 +1467,11 @@ window.
   such a field, the exact name of a dropdown refuses the text. `snapshot` lists at most 30 options of
   each dropdown, except for a payment field. `scripts/browser-extension-select-e2e.ts` checks this in
   Chromium.
+  When Chrome detaches the debugger before an action is complete, the command fails and does not retry. Its text says
+  that the action may have happened. A wait for a page load goes on without the debugger, so an `open` or a `navigate`
+  that worked does not fail. For `canceled_by_user` the text tells the agent to ask the person; otherwise it names
+  the usual cause, another extension that adds its own frame to the page (a password manager menu), and the steps to
+  turn that extension off for the site.
   A page dialog (`alert`, `confirm`, `prompt`, `beforeunload`, also from a frame) stops the tab. The
   executor never answers it: each command on that tab except `close_tab` then fails at once, also a
   `navigate`, which would close the dialog for the person. The text first tells the
@@ -1451,7 +1515,9 @@ window.
   While a card waits, the OpenBot toolbar icon shows the badge "!". The card waits 100 s, then the
   command fails with `timeout`. The host replaces the released text of that timeout
   (`APPROVAL_UNANSWERED` in `client-browser-tools.ts`) with the steps to open the side panel, so the
-  extension must keep that text. A side panel that opens closes the offscreen page. When a command of
+  extension must keep that text. The waiting cards are in `chrome.storage.session`, because Chrome can refuse a write to
+  `chrome.storage.local`, for example when it is full, and then no card showed (#44802). When Chrome refuses that write too, the command
+  fails at once with `failed` and a text that says that the person was not asked. A side panel that opens closes the offscreen page. When a command of
   that page still runs, the worker keeps its answer for 120 s, and the side panel, which uses the same
   remote session, sends it. Only a page with the same server and account gets the answer. A command also has a deadline 10 s before the host gives up on it
   (120 s from its arrival): after the deadline it does not act, so the agent is never told "timeout"
@@ -1499,7 +1565,7 @@ Chrome Web Store permission notes (for the store listing):
 | --- | --- |
 | `debugger` | When the user shares tabs, the user's own agents read and use the user's open tabs (page text, screenshots, clicks and typing), after the user allows each site. Chrome shows its debugging bar while it is attached. |
 | `tabs` | Lists the address and title of the user's open tabs for the user's agents, and opens or closes a tab when an agent asks. |
-| `tabGroups` | Puts the tabs that an agent works in into the "OpenBot" tab group, so the user sees them. |
+| `tabGroups` | Puts the tabs that an agent opens into the "OpenBot" tab group while the agent works in them, so the user sees them, and takes them out after that. |
 | `scripting` | After an install or update, loads the X reply script into the x.com and twitter.com tabs that are already open, so a mention works there without a page reload. Chrome shows no warning for it, and x.com and twitter.com in `host_permissions` are the hosts of the content script, so Chrome shows no new host warning. |
 | `downloads` | Holds a download that starts on a site where the user's agent works until the user allows it in the side panel, and cancels it when the user denies it. When Chrome saved the file before the user denied it, the extension deletes that file. It reads only the state of that download, and does not read, open or list the user's files. |
 
@@ -1533,6 +1599,8 @@ data channel is necessary. The model is the same as for the member's Chrome (abo
   when the setting changes, and every 30 s. `ClientComputerHub` (`src/main/client-computer-hub.ts`) keeps
   it per member and logical session, with these end rules: `sharing: false`, the
   last event connection of the session closes and does not come back in 10 s, or 75 s with no presence.
+  A presence post can list a computer whose event connection is down. A command for it then waits up to
+  10 s for the connection and runs when it comes back; else it fails and the session ends.
   A member can share more than one computer. The hub lists them newest first, one per computer id, and
   sends each command to the session of the computer that the tool chose.
 - **Commands.** The hub sends each command as the `client-computer-command` event to the event
@@ -1563,12 +1631,12 @@ data channel is necessary. The model is the same as for the member's Chrome (abo
 - **Wait line.** The question opens only on the shared computer. When an action on a computer in "Ask each
   time" mode has no answer after 3 s, the host sends a `turn-progress` event, so the activity line of the
   chat says which computer to look at. The host sends it again when another tool of the turn ends while
-  the action still waits. The host cannot know if a question is open ("Always allow this agent" is kept on
+  the action still waits. The host cannot know if a question is open ("Allow this agent until you stop sharing" is kept on
   the desktop), so the line says "if". There is no line for `computer_tools`, in "Full access" mode, or
   for a turn that ended. In the "classic" response style, the newest comment of the agent shows in place
   of the line. The timeout text names the computer and its screen.
 - **Approval.** In "Ask each time" mode, the desktop shows one question at a time (Deny / Allow /
-  "Always allow this agent") in its own window (`src/main/client-computer-approval-window.ts`) with the agent, the server and
+  "Allow this agent until you stop sharing") in its own window (`src/main/client-computer-approval-window.ts`) with the agent, the server and
   the full command, target or written text. The text wraps and the window grows to show it, up to 85% of the
   screen height. Longer text scrolls, with a scrollbar that is always visible and a "Scroll down" marker until the end is in
   view. The three buttons stay in view, and only the first click counts. Closing the window, Escape or a window that
@@ -1576,7 +1644,7 @@ data channel is necessary. The model is the same as for the member's Chrome (abo
   written text with a format character or a control character other than tab and line breaks, or a `cwd` or `path` longer than 1,500 characters or with any control or format character (a line break included), fails with no question, and the agent is told to write in
   parts with `append: true` and to put a long command in a script file. Commands, paths and targets
   that hold NUL or a format character (`\p{Cf}`, such as a bidirectional control) are refused on the
-  host and on the desktop, and so is NUL in a written text, so hidden text cannot change what the person reads. "Always allow this agent" lasts for that agent
+  host and on the desktop, and so is NUL in a written text, so hidden text cannot change what the person reads. "Allow this agent until you stop sharing" lasts for that agent
   and server until the app quits, the mode changes or sharing stops. The approval deadline counts from
   the arrival of the command, so a question that waits behind another one cannot run a command that the
   host already stopped waiting for. Turning sharing off closes the open questions and stops the running
@@ -1597,10 +1665,19 @@ data channel is necessary. The model is the same as for the member's Chrome (abo
   tools, or the input schema of one tool, with no approval; `computer_use` sends `{ tool, arguments }`
   (a name of at most 64 characters, arguments of at most 200,000 characters as JSON) and needs the
   same approval as the other actions. The host refuses both with "not shared" for a computer without
-  the flag, because an older desktop cannot decode them. The desktop (`src/main/client-computer-use.ts`)
+  the flag, because an older desktop cannot decode them. While it runs, the hub remembers which computer
+  of which member had the flag (the last 1000). When such a computer loses the flag, a call waits on the
+  hub until the flag is back, for at most 35 s from the loss. This covers the first four driver restarts
+  (2, 5, 15 and 30 s). The wait also ends before the tool limit of the agent's provider
+  (`mcpToolCallLimitMs`, else `heldCallLimitMs`, less a margin): after 25 s for Hermes, and at once for
+  OpenCode 1.x, which never gets a late answer. The call that waited never runs: the tool says that
+  Computer Use is back and to read the window again. When it does not come back in time, the tool names
+  Settings > Computer Use on that computer. The wait ends when the turn stops or the computer goes away.
+  A computer that never had the flag gets the update and setup text at once. The
+  desktop (`src/main/client-computer-use.ts`)
   sends the call through the tap socket of the agent session `remote:<serverId>:<agentId>`, so the
   member sees the agent cursor, the rim glow and the agent name and color (`agentColor` in the command
-  event) as for a local agent. In "Ask" mode, "Allow" covers one call, and "Always allow this agent"
+  event) as for a local agent. In "Ask" mode, "Allow" covers one call, and "Allow this agent until you stop sharing"
   covers the agent until sharing stops. The approval shows the tool name and the arguments as JSON,
   with the same 1,500-character and hidden-character limits as `run`. One agent's calls run one at a
   time on its session. The tray "Stop" item stops the agent and ends its session; the next call

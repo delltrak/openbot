@@ -461,6 +461,44 @@ async function openOnMac(screen: "asleep" | "locked") {
   }
 }
 
+async function refuseOnLinux(session: "x11" | "wayland", runtimeInstalled: boolean) {
+  const gateway = new RemoteScreenGateway({
+    platform: "linux",
+    sessionEnvironment:
+      session === "x11"
+        ? { XDG_SESSION_TYPE: "x11", DISPLAY: ":0" }
+        : { XDG_SESSION_TYPE: "wayland", WAYLAND_DISPLAY: "wayland-0", DISPLAY: ":0" },
+    unattended: false,
+    runtimePaths: runtimeInstalled
+      ? { sunshine: "/fake/sunshine", moonlightWebServer: "/fake/web", moonlightStreamer: "/fake/streamer" }
+      : null,
+    runtimeStateDirectory: join(tmpdir(), "openbot-linux-refusal-unused"),
+    getRuntimeCredentials: () => Effect.succeed({ username: "openbot-e2e", password: "openbot-local-e2e-only" }),
+    getIceServers: () => Effect.succeed([]),
+  });
+  try {
+    const reason = sourceText(runtimeInstalled ? "error.remote.linuxNeedsX11" : "error.remote.runtimeMissing");
+    await assert.rejects(
+      runCauseEffect(
+        gateway.createSession({
+          serverId: "linux-refusal-e2e",
+          memberId: "first",
+          teamSessionId: "first",
+          teamSessionExpiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+          publicHttpBaseUrl: "http://127.0.0.1",
+        }),
+      ),
+      { message: reason },
+    );
+    assert.equal(gateway.capabilities().ready, false);
+    assert.equal(gateway.needsX11Session(), runtimeInstalled);
+    logger.info(`Linux ${session}, runtime installed ${runtimeInstalled}: ${reason}`);
+    return { session, runtimeInstalled, reason };
+  } finally {
+    await runCauseEffect(gateway.stop());
+  }
+}
+
 await mkdir(OUT, { recursive: true });
 const report = {
   unpairedSlotOnOldPort: await scenario("unpaired", "openbot-remote-slot-1"),
@@ -471,6 +509,9 @@ const report = {
   windowsScreenLockedTwoMonitors: await startOnWindows("locked", 2),
   macScreenAsleep: await openOnMac("asleep"),
   macScreenLocked: await openOnMac("locked"),
+  linuxWaylandWithoutRuntime: await refuseOnLinux("wayland", false),
+  linuxX11WithoutRuntime: await refuseOnLinux("x11", false),
+  linuxWaylandWithRuntime: await refuseOnLinux("wayland", true),
 };
 await writeFile(join(OUT, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 logger.info(`Remote desktop start E2E passed. Report: ${join(OUT, "report.json")}`);

@@ -6,6 +6,11 @@ export const messages = {
   "status.agent.followUpsFailedReason": "בדיקת GitHub נכשלה בקומיט האחרון.",
   "status.agent.followUpsMeetingReason": "עם {people}",
   "status.agent.mcpToolApproval": "שימוש באפליקציה {app}: {tool}",
+  "status.agent.choiceLimit": {
+    one: "יש לבחור אפשרות אחת בלבד.",
+    two: "אפשר לבחור עד שתי אפשרויות.",
+    other: "אפשר לבחור עד {count} אפשרויות.",
+  },
   "status.agent.mcpConsentAllowOnce": "אישור פעם אחת",
   "status.agent.mcpConsentAllowOnceDetail": "אישור הבקשה הזו של {name}.",
   "status.agent.mcpConsentAllowAlways": "אישור תמיד",
@@ -32,6 +37,7 @@ export const messages = {
     "דולגה ריצה: הריצה הקודמת ממתינה למשאבים פנויים במחשב שמריץ את OpenBot",
   "status.agent.routineSkippedRunWaitsProvider": "דולגה ריצה: הריצה הקודמת ממתינה להפעלת הספק",
   "status.agent.routineSkippedUsageLimit": "דולגה ריצה: הגעת למכסת השימוש",
+  "status.agent.routineSkippedTooLate": "דולגה ריצה: מועד ההפעלה הבא הגיע לפני שהריצה הזו יכלה להתחיל",
   "status.agent.routineSkippedNotRunning": "דולגה ריצה: OpenBot לא פעל",
   "status.agent.routineSkippedFailures":
     "דולגה ריצה: הריצות האחרונות נכשלו, ולכן OpenBot מריץ את השגרה הזו לעיתים רחוקות יותר",
@@ -74,6 +80,8 @@ export const messages = {
   "status.agent.modelSwitchedForNoAnswer": "{previous} סיים את התור בלי תשובה. עבר אל {model}.",
   "status.agent.modelSwitchedForSpentBalance":
     "ל-{previous} לא נשארו קרדיטים. עבר ל-{model}. כדי להשתמש בו שוב, הוסף קרדיטים ואז בחר בו.",
+  "status.agent.modelSwitchedForSpentKey":
+    "למפתח ה-API השמור של Gemini לא נשארו קרדיטים. עבר ל-{model}. המפתח משמש במקום תוכנית Google שלך. יש להוסיף קרדיטים למפתח, או להסיר את המפתח בהגדרות כדי להשתמש בתוכנית Google שלך. אחר כך יש לבחור שוב ב-{previous}.",
   "status.agent.modelSwitchedForDisabledAccount":
     "Google השביתה את חשבון Google הזה עבור Gemini. עבר ל-{model}. כדי לבקש מ-Google להפעיל שוב את החשבון: {link}",
   "status.agent.modelSwitchedForNoLicense":
@@ -96,6 +104,8 @@ export const messages = {
   "status.agent.creditVideoApproval": "יצירת סרטון עם {model}. זה עולה {credits} קרדיטים.",
   "status.agent.creditMediaChannel": "התוצאה מוצגת בערוץ {channel}, וכל חבר בשרת הזה שקורא את הערוץ יכול לראות אותה.",
   "status.agent.creditsHoldBalance": "זה משתמש ב-{credits} קרדיטים, והיתרה היא {balance} קרדיטים.",
+  "status.agent.creditsHoldPaidOnly":
+    "זה משתמש ב-{credits} קרדיטים, והיתרה היא {balance} קרדיטים. אי אפשר לשלם על {model} בקרדיטים חינמיים ({free}).",
   "status.agent.creditsHoldAgentsOff": "סוכנים בשרת הזה לא יכולים להשתמש בקרדיטים.",
   "status.agent.screenCapturePermissionNext": "לאחר מכן macOS עשוי לבקש ממך לאפשר ל-OpenBot את Screen Recording.",
   "status.agent.screenCaptureDisplay": "צילום התצוגה {name} ושליחת התמונה אל המודל של הסוכן.",
@@ -179,6 +189,7 @@ export const messages = {
   "status.agent.meetStepOpen": "פותח את הפגישה.",
   "status.agent.meetStepName": "מזין את שם האורח {guest}.",
   "status.agent.meetStepRequest": "מבקש גישה ל-Google Meet בשם {guest}.",
+  "status.agent.meetRefused": "Google Meet דחה את האורח ולא ציין סיבה. יש לבחור ב-“Reconnect” כדי לנסות שוב.",
   "status.agent.meetNotStarted": "שיחת Google Meet לא התחילה. אפשר לנסות שוב בעוד כמה דקות.",
   "status.agent.meetStoppedAt": "Google Meet נעצר בשלב הזה: {detail}",
   "status.agent.meetStoppedWaiting": "Google Meet נעצר בזמן ש-{guest} המתין להצטרף.",
@@ -254,6 +265,7 @@ export const messages = {
   "status.agent.teammateAnswered": "התשובה לשאלה הזאת התקבלה מ-{name}.",
   "status.agent.uiBlockClosedByMessage": "נסגר בגלל הודעה חדשה",
   "status.agent.emailClosedByMessage": "האימייל לא נשלח. נסגר בגלל הודעה חדשה.",
+  "status.agent.emailNotSent": "OpenBot לא שלח את האימייל הזה. {reason}",
   "status.agent.vaultAdded": "נשמר בכספת: {name}",
   "status.agent.vaultUpdated": "שונה בכספת: {name}",
   "status.agent.vaultDeleted": "נמחק מהכספת: {name}",
@@ -272,6 +284,9 @@ export const messages = {
   "status.agent.health.submit": "שליחה",
   "status.agent.health.shared": "נתוני הבריאות שותפו",
   "status.agent.health.saved": "נשמר ב״בריאות״",
+  "status.agent.health.lateDenied": "אין הרשאה ב״בריאות״: {entries}",
+  "status.agent.health.lateFailed": "לא נשמר ב״בריאות״: {entries}",
+  "status.agent.health.lateTyped": "הקלדתי תשובה בכרטיס. אפשר לשאול אותי עליה בצ'אט הזה.",
   "status.agent.vaultExpiryHint": "MM/YY",
   "status.agent.vaultField.website": "אתר",
   "status.agent.vaultField.username": "שם משתמש או אימייל",
@@ -334,6 +349,12 @@ export const messages = {
   "status.agent.gmailSend.cancel": "לא לשלוח",
   "status.agent.gmailSend.sendAlways": "לשלוח ולא לשאול שוב",
   "status.agent.gmailSend.automaticTitle": "האימייל הזה נשלח",
+  "status.agent.emailSend.signature": "חתימה",
+  "status.agent.emailSend.noSignature": "אין. לתיבת הדואר הזו אין חתימת ברירת מחדל.",
+  "status.agent.emailSend.signatureUnread": "אין. OpenBot לא הצליח לקרוא את החתימות.",
+  "status.agent.emailSend.original": "ההודעה המקורית",
+  "status.agent.emailSend.originalNewPeople": "לא נכללה. אחד הנמענים לא מופיע באימייל המקורי.",
+  "status.agent.emailSend.originalTooLong": "לא נכללה. אין מספיק מקום.",
   "status.agent.questionLateSkipped": "דילגתי על השאלה הזו.",
   "status.agent.channelAssignedTo": "הוקצה ל{name}.",
   "status.agent.channelContinuedWith": "{name} ממשיך את העבודה הקיימת.",

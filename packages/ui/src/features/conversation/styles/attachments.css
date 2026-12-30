@@ -1,6 +1,8 @@
 .message-attachments {
   display: grid;
-  width: min(100%, 320px);
+  width: fit-content;
+  min-width: min(100%, 320px);
+  max-width: min(100%, 440px);
   gap: var(--openbot-space-1-5);
   margin-top: 10px;
 }
@@ -48,7 +50,9 @@
 
 .message-attachments-group {
   display: grid;
-  width: min(100%, 320px);
+  width: fit-content;
+  min-width: min(100%, 320px);
+  max-width: min(100%, 440px);
   margin-top: var(--openbot-space-2);
   gap: var(--openbot-space-1-5);
 }
@@ -325,6 +329,7 @@
 .message-attachments-group:has(.message-attachment[data-player="video"]),
 .message-attachments:has(.message-attachment[data-player="video"]) {
   width: min(100%, 480px);
+  max-width: 100%;
 }
 
 .message-entry .ui-bubble:has(.message-attachment[data-player="video"]) {

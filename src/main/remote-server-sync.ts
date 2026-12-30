@@ -81,7 +81,11 @@ import {
   conversationPageFromSync,
   conversationSyncWindowStale,
 } from "@openbot/team-client/sync-pages";
-import { type SyncWriteScope, WriteBarrierTracker } from "@openbot/team-client/sync-write-scope";
+import {
+  CHAT_PAGE_BARRIER_LIMIT_MS,
+  type SyncWriteScope,
+  WriteBarrierTracker,
+} from "@openbot/team-client/sync-write-scope";
 import { decodeRemoteWorkflowList } from "@openbot/team-client/workflow-decoding";
 import { Effect } from "effect";
 import {
@@ -100,6 +104,7 @@ import { addRemotePreviewUrls } from "./remote-server-urls";
 const logger = createOpenBotLogger("remote-sync");
 
 const REMOTE_SYNC_SCOPES_PER_SERVER = 8;
+const CHAT_PAGE_READERS: ReadonlySet<string> = new Set(["conversation-page", "channel-page"]);
 export const REMOTE_SYNC_CONVERSATION_ROWS = 50;
 const REMOTE_SYNC_CONVERSATION_PAGE_ROWS = 100;
 const REMOTE_SYNC_CHANNEL_ROWS = 100;
@@ -253,9 +258,11 @@ class PrependedOrder {
 interface RemoteSyncedListOptions {
   readonly order?: PrependedOrder;
   readonly lazy?: boolean;
+  readonly onDemand?: boolean;
 }
 
 const LAZY: RemoteSyncedListOptions = { lazy: true };
+const ON_DEMAND: RemoteSyncedListOptions = { lazy: true, onDemand: true };
 
 function retainListedScopes(...targets: { retain(serverId: string, ids: ReadonlySet<string>): void }[]) {
   return (serverId: string, rows: readonly { id: string }[]) => {
@@ -270,6 +277,7 @@ class RemoteSyncedList<Entity> implements RemoteSyncRegistration {
   readonly #spec: DesktopSpec<Entity>;
   readonly #order: PrependedOrder | null;
   readonly #lazy: boolean;
+  readonly #onDemand: boolean;
   readonly #handles = new Map<string, SyncCollection<Entity>>();
   readonly #pending = new Map<string, PendingList>();
   readonly #arranged = new Map<string, ArrangedList<Entity>>();
@@ -286,6 +294,7 @@ class RemoteSyncedList<Entity> implements RemoteSyncRegistration {
     this.#spec = spec;
     this.#order = options.order ?? null;
     this.#lazy = options.lazy ?? false;
+    this.#onDemand = options.onDemand ?? false;
   }
 
   open(serverId: string, client: SyncClient, changed: (name: string) => void): void {
@@ -293,7 +302,8 @@ class RemoteSyncedList<Entity> implements RemoteSyncRegistration {
     else this.#start(serverId, client, changed);
   }
 
-  activate(serverId: string): void {
+  activate(serverId: string, force = false): void {
+    if (this.#onDemand && !force) return;
     const pending = this.#pending.get(serverId);
     if (!pending) return;
     this.#pending.delete(serverId);
@@ -332,7 +342,7 @@ class RemoteSyncedList<Entity> implements RemoteSyncRegistration {
   }
 
   values(serverId: string): Entity[] | null {
-    this.activate(serverId);
+    this.activate(serverId, true);
     const handle = this.#handles.get(serverId);
     if (handle?.status() !== "synced") return null;
     return [...this.#arrange(serverId, handle, this.#spec(serverId).key)];
@@ -822,7 +832,7 @@ export class RemoteServerSync {
             ),
           newestFirst,
         ),
-      LAZY,
+      ON_DEMAND,
     ),
   );
 
@@ -841,7 +851,7 @@ export class RemoteServerSync {
             ).customers,
           (left, right) => left.number - right.number,
         ),
-      LAZY,
+      ON_DEMAND,
     ),
   );
 
@@ -980,7 +990,8 @@ export class RemoteServerSync {
       const value = read();
       if (value === null || !entry?.writes.pending(scope, reader)) return Effect.succeed(value);
       if (!entry.online) return Effect.succeed(null);
-      return Effect.promise(() => entry.writes.settle(scope, reader, () => entry.client.barrier())).pipe(
+      const limitMs = CHAT_PAGE_READERS.has(reader) ? CHAT_PAGE_BARRIER_LIMIT_MS : undefined;
+      return Effect.promise(() => entry.writes.settle(scope, reader, () => entry.client.barrier(), limitMs)).pipe(
         Effect.map((settled) => (settled && this.#servers.get(serverId) === entry ? read() : null)),
       );
     });

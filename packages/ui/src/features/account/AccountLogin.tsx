@@ -41,6 +41,7 @@ interface AccountLoginProps {
   embedHumanCheck?: boolean;
   consent?: JSX.Element;
   notice?: JSX.Element;
+  recoveryMessage?: string | undefined;
   language?: TranslatedLocale;
   onChangeLanguage?: () => void;
   inviteField?: boolean;
@@ -602,7 +603,7 @@ export function AccountLogin(props: AccountLoginProps) {
           <Show when={!props.scene}>
             <AccountBrand variant={props.variant} />
           </Show>
-          <SignInCopy state={transition.copyState()} />
+          <SignInCopy state={transition.copyState()} recoveryMessage={props.recoveryMessage} />
 
           <Show when={connecting()}>{waiting(() => t("account.login.connectingSecurely"))}</Show>
 

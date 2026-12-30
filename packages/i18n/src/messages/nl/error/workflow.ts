@@ -25,6 +25,8 @@ export const messages = {
   "error.workflow.agentStepEnded": "Het bericht van de agent voor deze stap is verwijderd voordat de agent antwoordde.",
   "error.workflow.agentStepStopped":
     "De agent is gestopt voordat hij deze stap beantwoordde. Voer de stap opnieuw uit.",
+  "error.workflow.questionClosed":
+    "De vraag van deze stap is gesloten voordat iemand antwoordde. Voer de stap opnieuw uit.",
   "error.workflow.conditionUnclear": "Het model antwoordde niet met ja of nee.",
   "error.workflow.answerInvalid":
     "Het antwoord had niet de velden die deze stap vraagt: {fields}. Voer de stap opnieuw uit.",
@@ -113,6 +115,10 @@ export const messages = {
     "De mailserver heeft de e-mail geweigerd. Controleer de adressen en de grootte van de e-mail.",
   "error.workflow.emailUncertain":
     "De e-mail is onderweg gestopt. Mogelijk is hij verstuurd. Kijk in de map Verzonden voordat je het opnieuw probeert.",
+  "error.workflow.emailSecretDraft":
+    "OpenBot heeft de e-mail niet verstuurd, omdat er een opgeslagen wachtwoord of sleutel in staat. De e-mail staat in Concepten, met [redacted] op die plek. Controleer het concept en verstuur het daarvandaan.",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot heeft de e-mail niet verstuurd, omdat er een opgeslagen wachtwoord of sleutel in staat. OpenBot kon ook geen concept opslaan. Haal het wachtwoord of de sleutel uit de workflow en probeer het opnieuw.",
   "error.workflow.emailDisabled":
     "E-mail staat uit op deze server. Een eigenaar of beheerder kan het aanzetten in de serverinstellingen.",
   "error.workflow.outputConnectionOff":

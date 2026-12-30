@@ -292,6 +292,7 @@ const workflowTools: WorkflowTools = {
   stepRanAs: unusedInCheck,
   stepWait: unusedInCheck,
   giveAnswer: unusedInCheck,
+  githubAccess: unusedInCheck,
 };
 const agents = new AgentService({
   store,

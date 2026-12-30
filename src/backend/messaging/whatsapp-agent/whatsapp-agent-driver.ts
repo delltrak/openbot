@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { extname } from "node:path";
 import type { MessagingConnectionState } from "@openbot/contracts/ipc";
 import { sourceTranslateFor, type TranslatedLocale } from "@openbot/i18n/source-languages";
-import { Effect, Fiber, Result } from "effect";
+import { Effect, Fiber, Result, Semaphore } from "effect";
 import type { MessagingAnswerFile } from "../messaging-threads";
 import {
   type ConnectionIdentity,
@@ -23,6 +23,7 @@ import {
   type StatusReaction,
   type TransportSink,
 } from "../messaging-types";
+import { whatsAppAnswerButton, whatsAppApprovalMenu } from "../whatsapp/whatsapp-menu";
 import { whatsAppChunks, whatsAppText } from "../whatsapp/whatsapp-render";
 import {
   WHATSAPP_AGENT_LIMITS,
@@ -415,15 +416,26 @@ class WhatsAppAgentAdapter implements MessagingAdapter {
     this.#state.remember({ id, authorName: "OpenBot", text, sentAt: new Date().toISOString() });
   }
 
-  #statusText(body: MessageBody): string {
-    const actions = new Set(body.buttons?.map((button) => button.action));
+  fits(body: MessageBody): boolean {
+    return whatsAppText(body.text).length <= this.#textRoom(this.#menuLines(body));
+  }
+
+  #menuLines(body: MessageBody): string[] {
     const t = sourceTranslateFor(this.#locale());
-    const menu = [
-      actions.has("accept") && actions.has("decline") ? t("status.messaging.whatsappApprovalMenu") : "",
-      actions.has("stop") ? t("status.messaging.whatsappStopMenu") : "",
+    const approvalMenu = whatsAppApprovalMenu(body);
+    return [
+      approvalMenu ? t(approvalMenu) : "",
+      body.buttons?.some((button) => button.action === "stop") ? t("status.messaging.whatsappStopMenu") : "",
     ].filter(Boolean);
-    const room = WHATSAPP_AGENT_LIMITS.text - menu.reduce((total, line) => total + line.length + 2, 0);
-    return [whatsAppText(body.text).slice(0, Math.max(0, room)), ...menu].join("\n\n");
+  }
+
+  #textRoom(menu: readonly string[]): number {
+    return Math.max(0, WHATSAPP_AGENT_LIMITS.text - menu.reduce((total, line) => total + line.length + 2, 0));
+  }
+
+  #statusText(body: MessageBody): string {
+    const menu = this.#menuLines(body);
+    return [whatsAppText(body.text).slice(0, this.#textRoom(menu)), ...menu].join("\n\n");
   }
 }
 
@@ -434,6 +446,11 @@ interface WhatsAppAgentTransportOptions {
   workspaceId: string;
 }
 
+interface UnsettledPage {
+  offset: number;
+  messages: number;
+}
+
 class WhatsAppAgentTransport implements MessagingTransport {
   readonly #api: WhatsAppAgentApi;
   readonly #runtime: WhatsAppAgentRuntime;
@@ -442,11 +459,15 @@ class WhatsAppAgentTransport implements MessagingTransport {
   #sink: TransportSink | null = null;
   #fiber: Fiber.Fiber<void> | null = null;
   #reported: MessagingConnectionState | null = null;
+  #unsettled: UnsettledPage[] = [];
+  #savedOffset: number | null;
+  readonly #saving = Semaphore.makeUnsafe(1);
 
   constructor(options: WhatsAppAgentTransportOptions) {
     this.#api = options.api;
     this.#runtime = options.runtime;
     this.#state = options.state;
+    this.#savedOffset = options.state.offset;
     this.#workspaceId = options.workspaceId;
   }
 
@@ -469,6 +490,8 @@ class WhatsAppAgentTransport implements MessagingTransport {
     const fiber = this.#fiber;
     this.#fiber = null;
     if (fiber) yield* Fiber.interrupt(fiber);
+    this.#unsettled = [];
+    yield* this.#saveOffset();
   });
 
   #poll(): Effect.Effect<void> {
@@ -509,23 +532,47 @@ class WhatsAppAgentTransport implements MessagingTransport {
   readonly #receive = Effect.fnUntraced(function* (this: WhatsAppAgentTransport, updates: WhatsAppAgentUpdates) {
     for (const [userId, name] of updates.names) this.#state.names.set(userId, name);
     let ownerChanged = false;
+    const page = { offset: this.#state.offset ?? updates.nextOffset, messages: 0 };
+    this.#unsettled.push(page);
     for (const message of updates.messages) {
       if (message.from !== this.#state.ownerId) {
         this.#state.ownerId = message.from;
         ownerChanged = true;
       }
       const event = this.#event(message);
-      if (event?.type === "message") this.#sink?.message(event.message);
-      else if (event?.type === "action") this.#sink?.action(event.action);
+      if (event?.type === "message" && this.#sink) {
+        page.messages += 1;
+        this.#sink.message(event.message, () => {
+          page.messages -= 1;
+          if (this.#sink) Effect.runFork(this.#saveOffset());
+        });
+      } else if (event?.type === "action") this.#sink?.action(event.action);
     }
-    const offsetChanged = updates.nextOffset !== this.#state.offset;
     this.#state.offset = updates.nextOffset;
-    if (ownerChanged || offsetChanged)
-      yield* this.#runtime.save(this.#workspaceId, {
-        offset: updates.nextOffset,
-        ...(ownerChanged && this.#state.ownerId ? { ownerId: this.#state.ownerId } : {}),
-      });
+    yield* this.#saveOffset(ownerChanged);
   });
+
+  #saveOffset(ownerChanged = false): Effect.Effect<void> {
+    return this.#saving.withPermit(
+      Effect.suspend(() => {
+        this.#unsettled = this.#unsettled.filter((page) => page.messages > 0);
+        const offset = this.#unsettled[0]?.offset ?? this.#state.offset;
+        if (offset === null || (offset === this.#savedOffset && !ownerChanged)) return Effect.void;
+        return this.#runtime
+          .save(this.#workspaceId, {
+            offset,
+            ...(ownerChanged && this.#state.ownerId ? { ownerId: this.#state.ownerId } : {}),
+          })
+          .pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                this.#savedOffset = offset;
+              }),
+            ),
+          );
+      }),
+    );
+  }
 
   #event(
     message: WhatsAppAgentMessage,
@@ -548,7 +595,7 @@ class WhatsAppAgentTransport implements MessagingTransport {
     const approve = APPROVE_TEXT.test(text.trim());
     if (files.length === 0 && (approve || DECLINE_TEXT.test(text.trim()))) {
       const menu = this.#state.latestMenu(message.from);
-      const button = menu?.menu.buttons.find((candidate) => candidate.action === (approve ? "accept" : "decline"));
+      const button = whatsAppAnswerButton(menu?.menu.buttons, approve);
       if (menu && button)
         return {
           type: "action",
@@ -606,6 +653,7 @@ function inboundFile(type: MediaType, payload: WhatsAppAgentMediaPayload): Inbou
     mimeType,
     size: 0,
     url: payload.id,
+    ...(payload.voice ? { voice: true as const } : {}),
   };
 }
 

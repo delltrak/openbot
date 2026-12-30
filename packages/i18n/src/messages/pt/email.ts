@@ -168,7 +168,9 @@ export const messages = {
   "email.rules.noMatch": "Nenhuma regra corresponde a “{query}”",
   "email.toast.undo": "Desfazer",
   "email.toast.moved": "Movido para {folder}",
+  "email.toast.archiving": "Arquivando…",
   "email.toast.archived": "Arquivado",
+  "email.toast.archiveFailed": "Não foi possível arquivar a mensagem.",
   "email.toast.deleted": "{name} excluído",
   "email.toast.senderTo": "E-mails de {name} vão para {folder}",
   "email.toast.senderInbox": "E-mails de {name} ficam na Caixa de entrada",
@@ -228,6 +230,13 @@ export const messages = {
   "email.compose.senderReplaced": "Enviado de {address}",
   "email.compose.senderReplacedHint":
     "O Gmail não usou {alias}. No Gmail, verifique se ele foi adicionado e confirmado em Configurações > Contas > Enviar e-mail como.",
+  "email.compose.notInSent": "Não salvo em Enviados",
+  "email.compose.notInSentHint":
+    "Seu e-mail para {recipient} foi enviado. Não envie de novo. O OpenBot não conseguiu salvar uma cópia em Enviados.",
+  "email.compose.notInSentCopyHint":
+    "Seu e-mail para {recipient} foi enviado. Não envie de novo. O OpenBot não conseguiu salvar uma cópia em Enviados. Há uma cópia em Arquivo.",
+  "email.compose.notInSentDraftHint":
+    "Seu e-mail para {recipient} foi enviado. Não envie de novo. O OpenBot não conseguiu salvar uma cópia em Enviados. O último rascunho salvo está em Arquivo.",
   "email.compose.failed": "Não foi possível enviar o e-mail.",
   "email.compose.tooManyRecipients": "Use no máximo {limit} endereços em Para, Cc e Cco.",
   "email.compose.invalidRecipients": "Corrija os endereços em vermelho.",
@@ -303,10 +312,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "Senha",
   "email.connect.appPassword": "Senha de app",
-  "email.connect.found": "Configurações de {provider} encontradas.",
-  "email.connect.foundServer": "Configurações do servidor encontradas.",
   "email.connect.notFound": "O OpenBot não encontrou as configurações do servidor. Digite-as abaixo.",
-  "email.connect.appPasswordNeeded": "Esta conta precisa de uma senha de app.",
   "email.connect.appPasswordLink": "Criar uma senha de app",
   "email.connect.servers": "Configurações do servidor",
   "email.connect.username": "Nome de usuário",
@@ -331,4 +337,12 @@ export const messages = {
     "O OpenBot não encontra este e-mail. Ele foi excluído ou está em uma caixa que você não pode ver.",
   "email.link.openFailed": "Não foi possível abrir o e-mail.",
   "email.link.noServer": "Você não é membro do servidor OpenBot deste e-mail.",
+  "email.signIn.failed": "O login com a Microsoft não funcionou. Tente de novo.",
+  "email.signIn.ended": "A Microsoft encerrou o login em {address}. O OpenBot não consegue receber novos e-mails.",
+  "email.signIn.again": "Entrar de novo",
+  "email.signIn.waiting": "Aguardando o navegador",
+  "email.signIn.onPage": "Você digita na página da Microsoft",
+  "email.signIn.openAgain": "Abrir de novo",
+  "email.signIn.open": "Abrir página",
+  "email.signIn.notBack": "O navegador não voltou?",
 } as const satisfies PartialTranslation<typeof source>;

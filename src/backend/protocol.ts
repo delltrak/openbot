@@ -214,6 +214,7 @@ export interface ModelListResponse {
     reasoningEffortConfigurable?: boolean;
     reasoningEffortsPending?: boolean;
     hidden?: boolean;
+    retired?: boolean;
     upgrade?: string;
     serviceTiers?: Array<{ id: string; name?: string }>;
     additionalSpeedTiers?: string[];
@@ -236,6 +237,7 @@ export function decodeModelListResponse(value: unknown): ModelListResponse {
       ...(isString(item.displayName) ? { displayName: item.displayName } : {}),
       ...(isString(item.defaultReasoningEffort) ? { defaultReasoningEffort: item.defaultReasoningEffort } : {}),
       ...(isBoolean(item.hidden) ? { hidden: item.hidden } : {}),
+      ...(item.retired === true ? { retired: true } : {}),
       ...(isString(item.upgrade) ? { upgrade: item.upgrade } : {}),
       ...(item.steersTurns === true ? { steersTurns: true } : {}),
       ...(item.hearsAudio === true ? { hearsAudio: true } : {}),
@@ -567,9 +569,15 @@ export function bridgedToolName(item: ThreadItem): string | null {
   const tool = getString(item, "tool") ?? getString(item, "name");
   if (tool !== "tool_call" && tool !== "mcp__openbot__tool_call" && piOpenBotToolName(tool) !== "tool_call")
     return null;
-  const args = getRecord(item, "arguments");
-  const name = getString(args, "name") ?? getString(args, "tool");
+  const name = calledToolName(item.arguments);
   return name === null ? null : qualifiedToolName(name);
+}
+
+const OPENBOT_TOOL_NAME = /^openbot(?:_browser)?\./;
+
+export function calledToolName(call: unknown): string | null {
+  const given = [getString(call, "name"), getString(call, "tool")].filter((name) => name !== null);
+  return given.find((name) => OPENBOT_TOOL_NAME.test(qualifiedToolName(name))) ?? given[0] ?? null;
 }
 
 export function qualifiedToolName(name: string): string {

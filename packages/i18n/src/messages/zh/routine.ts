@@ -315,6 +315,8 @@ export const messages = {
 
   "routine.webhook.hostRemoved":
     "本 OpenBot 已从你的账户中移除，因此该端点已失效。请重新连接以获取新端点，并将其提供给发送方。",
+  "routine.webhook.secretUnreadable":
+    "OpenBot 无法读取该自动化任务的签名密钥，因此会拒绝每个请求。请重新生成密钥，并将新密钥提供给发送方。",
   "routine.webhook.connectAgain": "重新连接",
   "routine.webhook.connectAgainFailed": "无法重新连接本 OpenBot。请重试。",
   "routine.webhook.events": "触发事件",
@@ -355,6 +357,16 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "发送方密钥",
   "routine.webhook.senderSecretConfirm": "使用密钥",
   "routine.webhook.senderSecretFailed": "无法保存发送方的密钥。",
+  "routine.webhook.verifyNotion": "验证 Notion Webhook",
+  "routine.webhook.notionTitle": "验证 Notion Webhook",
+  "routine.webhook.notionWaiting":
+    "使用此例程的端点在 Notion 中创建 Webhook 订阅。OpenBot 会在此等待 Notion 的验证令牌。",
+  "routine.webhook.notionReady": "将此令牌粘贴到 Notion 中以完成验证。OpenBot 已将其保存为签名密钥。",
+  "routine.webhook.notionToken": "验证令牌",
+  "routine.webhook.notionCopyToken": "复制验证令牌",
+  "routine.webhook.notionFailed": "无法开始 Notion Webhook 验证。",
+  "routine.webhook.notionExpired": "验证已超时。请重新开始以等待 Notion。",
+  "routine.webhook.notionRetry": "重试",
   "routine.webhook.giveSecret": "将签名密钥转交给 {name}",
   "routine.webhook.giveSecretTitle": "将新的签名密钥转交给 {name}？",
   "routine.webhook.giveSecretDescription":
@@ -392,6 +404,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "等待并在重置后运行",
   "routine.settings.limitPolicy.skip": "这次不运行",
   "routine.settings.missedPolicy": "OpenBot 在计划时间处于关闭状态时",
+  "routine.settings.missedPolicyBusy": "OpenBot 在计划时间处于关闭或忙碌状态时",
   "routine.settings.missedPolicy.skip": "这次不运行",
   "routine.settings.missedPolicy.runOnce": "OpenBot 打开时运行一次",
 

@@ -66,6 +66,7 @@ export const messages = {
   "account.update.downloadingLabel": "Güncelleme indiriliyor (%{percent})",
   "account.update.restartingLabel": "Güncelleme için yeniden başlıyor",
   "account.update.retryLabel": "Güncellemeyi yeniden dene. {reason}",
+  "account.update.manualDownloadLabel": "OpenBot’u indir. {reason}",
   "account.update.restartLabel": "Güncellemek için yeniden başlatın. Güncelleme hazır.",
   "account.update.downloadLabel": "Güncellemeyi indir. Yeni güncelleme var.",
   "account.update.available": "Yeni güncelleme var",

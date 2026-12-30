@@ -441,6 +441,8 @@ export const messages = {
   "routine.webhook.relayOffline": "المضيف غير متصل. تفشل الطلبات إلى نقطة النهاية هذه حتى يتصل.",
   "routine.webhook.hostRemoved":
     "أُزيل OpenBot هذا من حسابك، لذا توقفت نقطة النهاية هذه عن العمل. أعد توصيله للحصول على نقطة نهاية جديدة، ثم أعطها للمرسِل.",
+  "routine.webhook.secretUnreadable":
+    "لا يستطيع OpenBot قراءة سر التوقيع لهذه المهمة الدورية، لذا يرفض كل طلب. أعد إنشاء السر، ثم أعطِ السر الجديد للمرسِل.",
   "routine.webhook.connectAgain": "إعادة التوصيل",
   "routine.webhook.connectAgainFailed": "تعذّرت إعادة توصيل OpenBot هذا. حاول مرة أخرى.",
   "routine.webhook.events": "الأحداث",
@@ -489,6 +491,16 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "سر المُرسِل",
   "routine.webhook.senderSecretConfirm": "استخدام السر",
   "routine.webhook.senderSecretFailed": "تعذّر حفظ سر المُرسِل.",
+  "routine.webhook.verifyNotion": "التحقق من webhook في Notion",
+  "routine.webhook.notionTitle": "التحقق من webhook في Notion",
+  "routine.webhook.notionWaiting":
+    "أنشئ اشتراك الويب هوك في Notion باستخدام نقطة نهاية هذا الروتين. ينتظر OpenBot هنا رمز التحقق من Notion.",
+  "routine.webhook.notionReady": "الصق هذا الرمز في Notion لإكمال التحقق. حفظه OpenBot كسر للتوقيع.",
+  "routine.webhook.notionToken": "رمز التحقق",
+  "routine.webhook.notionCopyToken": "نسخ رمز التحقق",
+  "routine.webhook.notionFailed": "تعذر بدء التحقق من webhook في Notion.",
+  "routine.webhook.notionExpired": "انتهت مهلة التحقق. ابدأ مجددًا للانتظار من Notion.",
+  "routine.webhook.notionRetry": "حاول مجددًا",
   "routine.webhook.giveSecret": "إعطاء سر التوقيع إلى {name}",
   "routine.webhook.giveSecretTitle": "هل تريد إعطاء سر توقيع جديد إلى {name}؟",
   "routine.webhook.giveSecretDescription":
@@ -528,6 +540,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "الانتظار والتشغيل بعد إعادة التعيين",
   "routine.settings.limitPolicy.skip": "تخطي هذا التشغيل",
   "routine.settings.missedPolicy": "إذا كان OpenBot مغلقًا في الوقت المجدول",
+  "routine.settings.missedPolicyBusy": "إذا كان OpenBot مغلقًا أو مشغولًا في الوقت المجدول",
   "routine.settings.missedPolicy.skip": "تخطي هذا التشغيل",
   "routine.settings.missedPolicy.runOnce": "التشغيل مرة واحدة عند فتح OpenBot",
   "routine.settings.runInThread": "التشغيل في سلسلة منفصلة",

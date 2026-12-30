@@ -344,6 +344,8 @@ export const messages = {
   "routine.webhook.relayOffline": "המארח לא מחובר. בקשות לנקודת הקצה הזו ייכשלו עד שיתחבר.",
   "routine.webhook.hostRemoved":
     "ה-OpenBot הזה הוסר מהחשבון שלך, ולכן נקודת הקצה הזו הפסיקה לעבוד. יש לחבר אותו שוב כדי לקבל נקודת קצה חדשה ולמסור אותה לשולח.",
+  "routine.webhook.secretUnreadable":
+    "OpenBot לא יכול לקרוא את סוד החתימה של השגרה הזו, ולכן הוא דוחה כל בקשה. יש ליצור את הסוד מחדש ולמסור את הסוד החדש לשולח.",
   "routine.webhook.connectAgain": "חיבור מחדש",
   "routine.webhook.connectAgainFailed": "לא ניתן לחבר שוב את ה-OpenBot הזה. יש לנסות שוב.",
   "routine.webhook.events": "אירועים",
@@ -384,6 +386,16 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "הסוד של השולח",
   "routine.webhook.senderSecretConfirm": "שימוש בסוד",
   "routine.webhook.senderSecretFailed": "לא ניתן לשמור את הסוד של השולח.",
+  "routine.webhook.verifyNotion": "אימות webhook של Notion",
+  "routine.webhook.notionTitle": "אימות webhook של Notion",
+  "routine.webhook.notionWaiting":
+    "צור את מנוי ה-webhook ב-Notion עם נקודת הקצה של שגרה זו. OpenBot ממתין כאן לאסימון האימות של Notion.",
+  "routine.webhook.notionReady": "הדבק את האסימון הזה ב-Notion כדי להשלים את האימות. OpenBot שמר אותו כסוד החתימה.",
+  "routine.webhook.notionToken": "אסימון אימות",
+  "routine.webhook.notionCopyToken": "העתקת אסימון אימות",
+  "routine.webhook.notionFailed": "לא ניתן היה להתחיל את אימות ה-webhook של Notion.",
+  "routine.webhook.notionExpired": "זמן האימות פג. התחל שוב כדי להמתין ל-Notion.",
+  "routine.webhook.notionRetry": "נסה שוב",
   "routine.webhook.giveSecret": "מסירת סוד החתימה ל-{name}",
   "routine.webhook.giveSecretTitle": "למסור סוד חתימה חדש ל-{name}?",
   "routine.webhook.giveSecretDescription":
@@ -421,6 +433,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "להמתין ולהריץ אחרי האיפוס",
   "routine.settings.limitPolicy.skip": "לדלג על הריצה הזו",
   "routine.settings.missedPolicy": "אם OpenBot היה סגור בזמן המתוזמן",
+  "routine.settings.missedPolicyBusy": "אם OpenBot היה סגור או עסוק בזמן המתוזמן",
   "routine.settings.missedPolicy.skip": "לדלג על הריצה הזו",
   "routine.settings.missedPolicy.runOnce": "להריץ פעם אחת כש-OpenBot נפתח",
   "routine.settings.runInThread": "הרצה בשרשור נפרד",

@@ -540,7 +540,7 @@ export class WorkflowRunStore {
     return (
       this.#database.connection
         .prepare(
-          "UPDATE workflow_steps SET delivery_id = ?, turn_id = NULL, updated_at = ? WHERE step_id = ? AND delivery_id = ? AND status = 'running'",
+          "UPDATE workflow_steps SET delivery_id = ?, turn_id = NULL, output = NULL, updated_at = ? WHERE step_id = ? AND delivery_id = ? AND status = 'running'",
         )
         .run(nextDeliveryId, now.toISOString(), stepId, deliveryId).changes > 0
     );

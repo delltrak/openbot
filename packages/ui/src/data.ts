@@ -3,6 +3,7 @@ import type { FeedbackOutcome } from "@openbot/contracts/feedback";
 import type { GoogleApp, GoogleAppsStop } from "@openbot/contracts/google-apps-usage";
 import type {
   AgentAccess,
+  AgentAutomationLevel,
   AgentExchangeSummary,
   AgentInstructionsChange,
   AgentModelId,
@@ -65,6 +66,7 @@ export type AgentStep =
 export interface AgentStepsFacts {
   durationMs: number;
   failed: number;
+  failedApps: string[];
   closesTurn: boolean;
 }
 
@@ -74,6 +76,8 @@ export type TraceSpanIcon = "agent" | "thinking" | "text" | "search" | "read" | 
 
 export interface TraceSpan {
   id: string;
+  modelRequests?: number;
+  durationMs?: number | null;
   parentId: string | null;
   name: string;
   detail?: string;
@@ -322,6 +326,7 @@ export interface AgentProfile {
   access?: AgentAccess | undefined;
   computerUse?: boolean | undefined;
   allowAutomation?: boolean | undefined;
+  automationLevel?: AgentAutomationLevel | undefined;
   allowNewChat?: boolean | undefined;
   quickAcknowledgement?: boolean | undefined;
   autoContinue?: boolean | undefined;

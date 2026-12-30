@@ -290,6 +290,8 @@ export const messages = {
   "routine.webhook.relayOffline": "โฮสต์ออฟไลน์อยู่ คำขอไปยังเอนด์พอยต์นี้จะล้มเหลวจนกว่าโฮสต์จะเชื่อมต่อ",
   "routine.webhook.hostRemoved":
     "OpenBot นี้ถูกนำออกจากบัญชีของคุณแล้ว เอนด์พอยต์นี้จึงใช้งานไม่ได้ เชื่อมต่ออีกครั้งเพื่อรับเอนด์พอยต์ใหม่ แล้วส่งให้ผู้ส่ง",
+  "routine.webhook.secretUnreadable":
+    "OpenBot อ่านรหัสลับสำหรับลงนามของงานประจำนี้ไม่ได้ จึงปฏิเสธทุกคำขอ สร้างรหัสลับใหม่ แล้วส่งรหัสลับใหม่ให้ผู้ส่ง",
   "routine.webhook.connectAgain": "เชื่อมต่ออีกครั้ง",
   "routine.webhook.connectAgainFailed": "เชื่อมต่อ OpenBot นี้อีกครั้งไม่สำเร็จ ลองอีกครั้ง",
   "routine.webhook.events": "เหตุการณ์",
@@ -329,6 +331,15 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "รหัสลับของผู้ส่ง",
   "routine.webhook.senderSecretConfirm": "ใช้รหัสลับ",
   "routine.webhook.senderSecretFailed": "บันทึกรหัสลับของผู้ส่งไม่สำเร็จ",
+  "routine.webhook.verifyNotion": "ยืนยันเว็บบุ๊ก Notion",
+  "routine.webhook.notionTitle": "ยืนยันเว็บบุ๊ก Notion",
+  "routine.webhook.notionWaiting": "สร้างการสมัครรับเว็บบุ๊กใน Notion ด้วยปลายทางของรูทีนนี้ OpenBot จะรอโทเค็นยืนยันจาก Notion ที่นี่",
+  "routine.webhook.notionReady": "วางโทเค็นนี้ใน Notion เพื่อยืนยันให้เสร็จสมบูรณ์ OpenBot บันทึกไว้เป็นรหัสลับสำหรับลงนามแล้ว",
+  "routine.webhook.notionToken": "โทเค็นยืนยัน",
+  "routine.webhook.notionCopyToken": "คัดลอกโทเค็นยืนยัน",
+  "routine.webhook.notionFailed": "ไม่สามารถเริ่มการยืนยันเว็บบุ๊ก Notion ได้",
+  "routine.webhook.notionExpired": "หมดเวลายืนยัน เริ่มใหม่อีกครั้งเพื่อรอ Notion",
+  "routine.webhook.notionRetry": "ลองอีกครั้ง",
   "routine.webhook.giveSecret": "ให้รหัสลับสำหรับลงนามแก่ {name}",
   "routine.webhook.giveSecretTitle": "ให้รหัสลับสำหรับลงนามใหม่แก่ {name} ไหม",
   "routine.webhook.giveSecretDescription":
@@ -365,6 +376,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "รอและทำงานหลังรีเซ็ต",
   "routine.settings.limitPolicy.skip": "ข้ามการทำงานครั้งนี้",
   "routine.settings.missedPolicy": "หาก OpenBot ปิดอยู่ในเวลาที่กำหนด",
+  "routine.settings.missedPolicyBusy": "หาก OpenBot ปิดอยู่หรือไม่ว่างในเวลาที่กำหนด",
   "routine.settings.missedPolicy.skip": "ข้ามการทำงานครั้งนี้",
   "routine.settings.missedPolicy.runOnce": "ทำงานหนึ่งครั้งเมื่อ OpenBot เปิด",
   "routine.settings.runInThread": "ทำงานในเธรดแยก",

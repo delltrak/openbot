@@ -1,4 +1,9 @@
-import { type AgentRuntimeSnapshot, agentProviderName, isAgentProvider } from "@openbot/contracts/ipc";
+import {
+  type AgentRuntimeSnapshot,
+  type AgentTasksSnapshot,
+  agentProviderName,
+  isAgentProvider,
+} from "@openbot/contracts/ipc";
 import { matchingSourceKeys } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { redactText } from "@openbot/logging";
@@ -18,6 +23,12 @@ const RETRY_NOTICE_KEYS: ReadonlySet<string> = new Set([
   "error.backend.providerRetryingLargeContext",
   "error.backend.providerModelAtCapacity",
   "error.backend.turnStartUnconfirmed",
+]);
+
+const WAITING_NOTICE_KEYS: ReadonlySet<string> = new Set([
+  "error.agent.lowMemory",
+  "error.agent.lowMemoryServer",
+  "error.agent.lowMemoryComputer",
 ]);
 
 const REROUTE_NOTICE_KEYS: ReadonlySet<string> = new Set([
@@ -59,6 +70,10 @@ function isRetryNotice(message: string): boolean {
   return matchingSourceKeys(message.trim()).some((sourceKey) => RETRY_NOTICE_KEYS.has(sourceKey));
 }
 
+function isWaitingNotice(message: string): boolean {
+  return matchingSourceKeys(message.trim()).some((sourceKey) => WAITING_NOTICE_KEYS.has(sourceKey));
+}
+
 function isRerouteNotice(message: string): boolean {
   return matchingSourceKeys(message.trim()).some((sourceKey) => REROUTE_NOTICE_KEYS.has(sourceKey));
 }
@@ -71,8 +86,20 @@ function isCompactionRetryNotice(message: string): boolean {
   return matchingSourceKeys(message.trim()).includes(COMPACTION_RETRY_NOTICE_KEY);
 }
 
+const SEEN_TURN_LIMIT = 1_000;
+
+interface StartedTurn {
+  agentId: string;
+  turnId: string;
+}
+
+export function runningThreadTurns({ agentId, tasks }: AgentTasksSnapshot): StartedTurn[] {
+  return tasks.flatMap(({ activeTurnId }) => (activeTurnId ? [{ agentId, turnId: activeTurnId }] : []));
+}
+
 export function createTurnErrorBanners() {
   const retryNotices = new Map<string, string>();
+  const waitingNotices = new Map<string, string>();
   const errors = new Map<string, string>();
   const errorsBeforeTurn = new Map<string, string>();
   const compactions = new Map<string, { running: boolean; mainCompactionId: string | undefined }>();
@@ -81,6 +108,20 @@ export function createTurnErrorBanners() {
     { readable: string; seenRunning: boolean; mainCompactionBefore: string | undefined }
   >();
   const keptThroughNextTurn = new Set<string>();
+  const seenTurns = new Set<string>();
+  function clearNotice<Run extends { message: string }>(
+    notices: Map<string, string>,
+    key: string,
+    setErrors: BannerUpdate<string>,
+    setRuns: BannerUpdate<Run>,
+  ): void {
+    const notice = notices.get(key);
+    if (notice === undefined) return;
+    notices.delete(key);
+    if (errors.get(key) === notice) errors.delete(key);
+    setErrors((current) => (current[key] === notice ? withoutBanner(current, key) : current));
+    setRuns((current) => (current[key]?.message === notice ? withoutBanner(current, key) : current));
+  }
   return {
     forgetErrors(): void {
       errors.clear();
@@ -97,6 +138,8 @@ export function createTurnErrorBanners() {
       const compactionNotice = isCompactionRetryNotice(message);
       if (isRetryNotice(message) && !compactionNotice) retryNotices.set(key, readable);
       else retryNotices.delete(key);
+      if (isWaitingNotice(message)) waitingNotices.set(key, readable);
+      else waitingNotices.delete(key);
       if (!compactionNotice) {
         compactionNotices.delete(key);
         return;
@@ -140,6 +183,20 @@ export function createTurnErrorBanners() {
         setRuns((current) => (current[key]?.message === notice.readable ? withoutBanner(current, key) : current));
       }
     },
+    clearAtNewTurn<Run extends { message: string }>(
+      turns: readonly StartedTurn[],
+      keyOf: (agentId: string) => string,
+      setErrors: BannerUpdate<string>,
+      setRuns: BannerUpdate<Run>,
+    ): void {
+      for (const { agentId, turnId } of turns) {
+        if (seenTurns.has(turnId)) continue;
+        seenTurns.add(turnId);
+        const [oldest] = seenTurns;
+        if (oldest !== undefined && seenTurns.size > SEEN_TURN_LIMIT) seenTurns.delete(oldest);
+        clearNotice(waitingNotices, keyOf(agentId), setErrors, setRuns);
+      }
+    },
     noteTurnStarted(key: string): void {
       if (keptThroughNextTurn.delete(key)) return;
       const error = errors.get(key);
@@ -150,12 +207,7 @@ export function createTurnErrorBanners() {
       setErrors: BannerUpdate<string>,
       setRuns: BannerUpdate<Run>,
     ): void {
-      const notice = retryNotices.get(key);
-      if (notice === undefined) return;
-      retryNotices.delete(key);
-      if (errors.get(key) === notice) errors.delete(key);
-      setErrors((current) => (current[key] === notice ? withoutBanner(current, key) : current));
-      setRuns((current) => (current[key]?.message === notice ? withoutBanner(current, key) : current));
+      clearNotice(retryNotices, key, setErrors, setRuns);
     },
     clearAtTurnEnd<Run extends { message: string }>(
       key: string,
@@ -190,6 +242,7 @@ function withoutBanner<T>(banners: Record<string, T>, key: string): Record<strin
 const ERROR_DESCRIPTION_LIMIT = 300;
 const ERROR_DETAILS_LIMIT = 2_000;
 const ERROR_TOAST_DEDUPE_MS = 30_000;
+const ERROR_TOAST_CACHE_LIMIT = 200;
 const lastErrorToastAt = new Map<string, number>();
 
 export function remoteAgentError(message: string): string {
@@ -226,7 +279,17 @@ export function providerErrorTitle(code: string): string {
 
 export function claimErrorToast(text: string): boolean {
   const now = Date.now();
+  for (const [key, timestamp] of lastErrorToastAt) {
+    if (timestamp + ERROR_TOAST_DEDUPE_MS < now) lastErrorToastAt.delete(key);
+    else break;
+  }
   if ((lastErrorToastAt.get(text) ?? 0) + ERROR_TOAST_DEDUPE_MS >= now) return false;
+  lastErrorToastAt.delete(text);
   lastErrorToastAt.set(text, now);
+  while (lastErrorToastAt.size > ERROR_TOAST_CACHE_LIMIT) {
+    const oldest = lastErrorToastAt.keys().next().value;
+    if (oldest === undefined) break;
+    lastErrorToastAt.delete(oldest);
+  }
   return true;
 }

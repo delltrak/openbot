@@ -167,7 +167,9 @@ export const messages = {
   "email.rules.noMatch": "“{query}”와 일치하는 규칙이 없습니다",
   "email.toast.undo": "실행 취소",
   "email.toast.moved": "{folder}(으)로 이동했어요",
+  "email.toast.archiving": "보관 중…",
   "email.toast.archived": "보관했어요",
+  "email.toast.archiveFailed": "메일을 보관하지 못했어요.",
   "email.toast.deleted": "{name} 삭제됨",
   "email.toast.senderTo": "{name}의 메일은 {folder}(으)로 가요",
   "email.toast.senderInbox": "{name}의 메일은 받은편지함에 남아요",
@@ -226,6 +228,13 @@ export const messages = {
   "email.compose.senderReplaced": "{address}에서 보냈어요",
   "email.compose.senderReplacedHint":
     "Gmail이 {alias} 주소를 사용하지 않았어요. Gmail의 설정 > 계정 > 다른 주소에서 메일 보내기에서 주소가 추가되고 인증되었는지 확인하세요.",
+  "email.compose.notInSent": "보낸편지함에 저장되지 않음",
+  "email.compose.notInSentHint":
+    "{recipient} 주소로 이메일을 보냈습니다. 다시 보내지 마세요. OpenBot이 보낸편지함에 사본을 저장하지 못했습니다.",
+  "email.compose.notInSentCopyHint":
+    "{recipient} 주소로 이메일을 보냈습니다. 다시 보내지 마세요. OpenBot이 보낸편지함에 사본을 저장하지 못했습니다. 사본은 보관함에 있습니다.",
+  "email.compose.notInSentDraftHint":
+    "{recipient} 주소로 이메일을 보냈습니다. 다시 보내지 마세요. OpenBot이 보낸편지함에 사본을 저장하지 못했습니다. 마지막으로 저장된 임시본은 보관함에 있습니다.",
   "email.compose.failed": "이메일을 보낼 수 없어요.",
   "email.compose.tooManyRecipients": "받는 사람, 참조, 숨은 참조에 주소를 {limit}개 이하로 입력하세요.",
   "email.compose.invalidRecipients": "빨간색 주소를 수정하세요.",
@@ -301,10 +310,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "비밀번호",
   "email.connect.appPassword": "앱 비밀번호",
-  "email.connect.found": "{provider} 설정을 찾았어요.",
-  "email.connect.foundServer": "서버 설정을 찾았어요.",
   "email.connect.notFound": "OpenBot이 서버 설정을 찾지 못했어요. 아래에 입력하세요.",
-  "email.connect.appPasswordNeeded": "이 계정에는 앱 비밀번호가 필요해요.",
   "email.connect.appPasswordLink": "앱 비밀번호 만들기",
   "email.connect.servers": "서버 설정",
   "email.connect.username": "사용자 이름",
@@ -328,4 +334,12 @@ export const messages = {
   "email.link.notFound": "OpenBot이 이 메일을 찾을 수 없습니다. 삭제되었거나 볼 수 없는 메일함에 있습니다.",
   "email.link.openFailed": "메일을 열 수 없습니다.",
   "email.link.noServer": "이 메일의 OpenBot 서버 멤버가 아닙니다.",
+  "email.signIn.failed": "Microsoft 로그인에 실패했어요. 다시 시도하세요.",
+  "email.signIn.ended": "Microsoft가 {address} 로그인을 종료했어요. OpenBot이 새 메일을 가져올 수 없어요.",
+  "email.signIn.again": "다시 로그인",
+  "email.signIn.waiting": "브라우저를 기다리는 중",
+  "email.signIn.onPage": "Microsoft 페이지에서 입력해요",
+  "email.signIn.openAgain": "다시 열기",
+  "email.signIn.open": "페이지 열기",
+  "email.signIn.notBack": "브라우저가 돌아오지 않았나요?",
 } as const satisfies PartialTranslation<typeof source>;

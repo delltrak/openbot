@@ -257,10 +257,31 @@ function legacyThreadId(agent: BrowserTabOwner): string | null {
   return agent.threadId.replace(agent.id, legacyAgentId(agent.id));
 }
 
+export const SCRIPTED_SITE_LIMIT = 500;
+
+export interface StoredScriptedSites {
+  partition: string;
+  origins: string[];
+}
+
+function storedScriptedSites(value: unknown): StoredScriptedSites[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((saved) => {
+    if (!isRecord(saved) || !isString(saved.partition) || !Array.isArray(saved.origins)) return [];
+    const origins = saved.origins.filter(isWebOrigin).slice(-SCRIPTED_SITE_LIMIT);
+    return origins.length === 0 ? [] : [{ partition: saved.partition, origins }];
+  });
+}
+
+function isWebOrigin(value: unknown): value is string {
+  return isString(value) && isPersistableBrowserUrl(value) && new URL(value).origin === value;
+}
+
 export interface StoredBrowserStateV2<Environment = BrowserTabEnvironment> {
   version: 2;
   activeTabId: string | null;
   tabs: Array<Omit<StoredBrowserTab, "environment"> & { environment: Environment }>;
+  scriptedSites?: StoredScriptedSites[];
 }
 const BROWSER_STATE_FORMAT: VersionedJsonFormat<StoredBrowserStateV2> = {
   current: 2,
@@ -284,10 +305,12 @@ function browserStateFromFile(file: DynamicRecord, version: 1 | 2): StoredBrowse
           environment: (version === 2 ? tab.environment : undefined) ?? defaultBrowserEnvironment(),
         }))
     : [];
+  const scriptedSites = storedScriptedSites(file.scriptedSites);
   return {
     version: 2,
     activeTabId: isString(file.activeTabId) ? file.activeTabId : null,
     tabs: tabs.filter((tab, index) => tabs.findIndex((candidate) => candidate.id === tab.id) === index),
+    ...(scriptedSites.length === 0 ? {} : { scriptedSites }),
   };
 }
 

@@ -1,5 +1,5 @@
 import { itemTypeCountsAsUnread } from "@openbot/contracts/conversation-read";
-import type { RespondToPromptInput } from "@openbot/contracts/ipc";
+import type { ConversationMessage, RespondToPromptInput } from "@openbot/contracts/ipc";
 import { router, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAgentSteers } from "@/features/agents/model/use-agent-steers";
@@ -65,6 +65,21 @@ import { useQuestionPrompt } from "./use-question-prompt";
 
 const NO_MESSAGE_IDS: ReadonlySet<string> = new Set();
 const OPENING_MESSAGE_WAIT_MS = 2_000;
+const UNREAD_PLACE_WAIT_MS = 5_000;
+const UNREAD_READ_AROUND = 20;
+const NEWER_RETRY_MS = 2_000;
+const HISTORY_RETRY_MS = 1_000;
+const HISTORY_RETRY_LIMIT_MS = 15_000;
+
+function reachesUnread(
+  saved: readonly ConversationMessage[],
+  lastReadId: string | null | undefined,
+  changedAt: string | null,
+): boolean {
+  if (lastReadId !== undefined) return saved.some((message) => message.id === lastReadId);
+  const newestAt = saved.at(-1)?.createdAt;
+  return newestAt !== undefined && changedAt !== null && Date.parse(newestAt) < Date.parse(changedAt);
+}
 
 export function MobileChatView({
   agent,
@@ -84,6 +99,8 @@ export function MobileChatView({
   const loadConversationAround = useMobileWorkspaceSelector((current) => current.loadConversationAround);
   const loadLatestMessages = useMobileWorkspaceSelector((current) => current.loadLatestMessages);
   const loadOlderMessages = useMobileWorkspaceSelector((current) => current.loadOlderMessages);
+  const loadNewerMessages = useMobileWorkspaceSelector((current) => current.loadNewerMessages);
+  const liveState = useMobileWorkspaceSelector((current) => current.liveState);
   const markAgentRead = useMobileWorkspaceSelector((current) => current.markAgentRead);
   const markAgentUnreadFrom = useMobileWorkspaceSelector((current) => current.markAgentUnreadFrom);
   const canMarkUnreadFrom = useMobileWorkspaceSelector((current) => {
@@ -116,12 +133,18 @@ export function MobileChatView({
     (turnId: string) => workspace().interruptTurn(agent.id, turnId, agent.serverId),
     [agent.id, agent.serverId, workspace],
   );
+  useState(() => {
+    if (!focusMessageId && firstUnreadMessageId) conversationStore.openAtUnread(agent.id, firstUnreadMessageId);
+  });
   const storedConversation = useSyncExternalStore(subscribe, snapshot);
   const online = server?.state === "online";
   const [focus, setFocus] = useState<{ messageId: string; loaded: boolean; unread: boolean } | null>(() => {
     const messageId = focusMessageId ?? firstUnreadMessageId;
     return messageId ? { messageId, loaded: false, unread: !focusMessageId } : null;
   });
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  const focusEnded = useRef(false);
   const [openingAtMessage, setOpeningAtMessage] = useState(Boolean(focusMessageId) && online);
   const waitsForMessage =
     openingAtMessage &&
@@ -134,7 +157,34 @@ export function MobileChatView({
     const timer = setTimeout(() => setOpeningAtMessage(false), OPENING_MESSAGE_WAIT_MS);
     return () => clearTimeout(timer);
   }, [openingAtMessage]);
-  const conversation = waitsForMessage ? undefined : storedConversation;
+  const waitsForUnread =
+    online &&
+    focus?.unread === true &&
+    !focus.loaded &&
+    !storedConversation?.messages.some((message) => message.id === focus.messageId);
+  const rowsApartFromUnread =
+    waitsForUnread &&
+    !reachesUnread(
+      storedConversation?.messages ?? [],
+      liveState.get().lastReadMessageIds[agent.id],
+      conversationStore.isUpToDate(agent.id)
+        ? null
+        : (workspace().agentRecords.get(agent.serverId, agent.id)?.updatedAt ?? agent.updatedAt),
+    );
+  const [beforeUnread, setBeforeUnread] = useState(rowsApartFromUnread ? undefined : storedConversation);
+  if (!waitsForUnread && beforeUnread !== storedConversation) setBeforeUnread(storedConversation);
+  const [openedOffline] = useState(!online);
+  if (rowsApartFromUnread && openedOffline) setFocus(null);
+  useEffect(() => {
+    if (!waitsForUnread) return;
+    const timer = setTimeout(() => {
+      focusEnded.current = true;
+      focusRef.current = null;
+      setFocus(null);
+    }, UNREAD_PLACE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [waitsForUnread]);
+  const conversation = waitsForMessage ? undefined : waitsForUnread ? beforeUnread : storedConversation;
   const serverAgents = useMemo(
     () => agents.filter((item) => item.serverId === agent.serverId),
     [agents, agent.serverId],
@@ -269,19 +319,19 @@ export function MobileChatView({
   );
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
   const [catchingUp, setCatchingUp] = useState(false);
-  const focusRef = useRef(focus);
-  focusRef.current = focus;
-  const focusEnded = useRef(false);
   const clearFocus = useCallback(() => {
     focusEnded.current = true;
     focusRef.current = null;
     setFocus(null);
   }, []);
   const request = useRef(0);
+  const retryDelay = useRef(HISTORY_RETRY_MS);
+  const [historyRetry, setHistoryRetry] = useState<number | null>(null);
   const fetchHistory = useCallback(() => {
     if (!online) return;
     const id = ++request.current;
     setHistoryLoadFailed(false);
+    setHistoryRetry(null);
     const pending = focusRef.current?.loaded === false ? focusRef.current : null;
     const messageId = pending?.messageId ?? null;
     const stored = () =>
@@ -300,21 +350,16 @@ export function MobileChatView({
       }
     };
     const load = async () => {
-      if (pending?.unread && stored()) {
-        setFocus((current) => (current?.messageId === pending.messageId ? { ...current, loaded: true } : current));
-        await readLatest();
-        if (stillFocused() && !stored() && !(await readAround(pending.messageId)) && stillFocused()) setFocus(null);
-        return;
-      }
       if (pending?.unread) {
-        await readLatest();
-        if (!stillFocused()) return;
-        if (!stored() && !(await readAround(pending.messageId))) {
-          if (stillFocused()) setFocus(null);
-          return;
-        }
-        if (request.current === id)
-          setFocus((current) => (current?.messageId === pending.messageId ? { ...current, loaded: true } : current));
+        conversationStore.keepPlace(agent.id, pending.messageId);
+        const latest = readLatest();
+        latest.catch(() => undefined);
+        const readsAround = !stored() && (liveState.get().unreadCounts[agent.id] ?? 0) > UNREAD_READ_AROUND;
+        if (!stored() && !readsAround) await latest;
+        const placed = stored() || !stillFocused() || (await readAround(pending.messageId));
+        if (stillFocused())
+          setFocus((current) => (current?.messageId === messageId && placed ? { ...current, loaded: true } : null));
+        await latest;
         return;
       }
       if (messageId && !stored()) {
@@ -329,11 +374,18 @@ export function MobileChatView({
         setFocus((current) => (current?.messageId === messageId ? { ...current, loaded: true } : current));
       await readLatest();
     };
-    void load().catch(() => {
-      if (request.current !== id) return;
-      setHistoryLoadFailed(true);
-      setFocus(null);
-    });
+    void load().then(
+      () => {
+        retryDelay.current = HISTORY_RETRY_MS;
+      },
+      () => {
+        if (request.current !== id) return;
+        setHistoryLoadFailed(true);
+        setFocus(null);
+        setHistoryRetry(retryDelay.current);
+        retryDelay.current = Math.min(retryDelay.current * 2, HISTORY_RETRY_LIMIT_MS);
+      },
+    );
   }, [
     agent.id,
     agent.serverId,
@@ -342,7 +394,13 @@ export function MobileChatView({
     loadConversation,
     loadConversationAround,
     loadLatestMessages,
+    liveState,
   ]);
+  useEffect(() => {
+    if (historyRetry === null || !isFocused || !foreground) return;
+    const timer = setTimeout(fetchHistory, historyRetry);
+    return () => clearTimeout(timer);
+  }, [historyRetry, isFocused, foreground, fetchHistory]);
   useEffect(() => {
     fetchHistory();
     return () => {
@@ -383,6 +441,14 @@ export function MobileChatView({
   const loadOlder = useCallback(() => {
     void loadOlderMessages(agent.id, agent.serverId);
   }, [agent.id, agent.serverId, loadOlderMessages]);
+  const newerRetry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const loadNewer = useCallback(() => {
+    clearTimeout(newerRetry.current);
+    loadNewerMessages(agent.id, agent.serverId).catch(() => {
+      if (viewingChat.current) newerRetry.current = setTimeout(loadNewer, NEWER_RETRY_MS);
+    });
+  }, [agent.id, agent.serverId, loadNewerMessages]);
+  useEffect(() => () => clearTimeout(newerRetry.current), []);
   const target = useMemo(() => ({ ...agent, kind: "agent" as const }), [agent]);
   const liveConversation = useMemo(
     () => ({ messages: conversation?.messages ?? [], activeTurnId: conversation?.activeTurnId ?? null }),
@@ -679,6 +745,7 @@ export function MobileChatView({
       olderLoading={conversation?.olderLoading ?? false}
       olderError={conversation?.olderError ?? false}
       loadOlder={loadOlder}
+      loadNewer={loadNewer}
       focusMessageId={focus && (focus.unread || canPlaceFocus) ? focus.messageId : null}
       focusUnread={focus?.unread ?? false}
       focusPending={Boolean(focus) && !canPlaceFocus}

@@ -91,6 +91,8 @@ export const messages = {
     "傳輸檔案必須小於 64 GB，且不超過 500,000 個檔案。請關閉工作區檔案，或匯出更少的助手。",
   "error.import.transferHostUpdate":
     "此伺服器只接受小於 2 GB 且不超過 50,000 個檔案的傳輸檔案。請更新伺服器以傳送更大的檔案。",
+  "error.import.transferCopyHistoryUnavailable":
+    "其中一台伺服器無法複製對話記錄。請在該伺服器上更新 OpenBot，或關閉「對話記錄」。",
   "error.import.transferMessagesHostUpdate":
     "此伺服器執行的是舊版 OpenBot，無法匯入對話和頻道訊息。要保留這些訊息，請先更新伺服器，再匯入此檔案。",
   "error.import.transferAgentInvalid": "檔案中的助手 {number} 無效，因此已跳過。",

@@ -28,7 +28,6 @@ export const messages = {
   "mobile.auth.signIn.helpStep3": "3. בוחרים באפשרות הוספת טלפון ← כן, התחברות, וסורקים את הקוד כאן.",
   "mobile.auth.signIn.helpEmail":
     "אם אתה משתמש ב-OpenBot בדפדפן או בשרת, הקש על המשך עם אימייל. השתמש באימייל של חשבון OpenBot שלך.",
-  "mobile.auth.signIn.emailButton": "המשך עם אימייל",
   "mobile.auth.done.title": "מחובר",
   "mobile.auth.done.body": "התחברת בהצלחה.",
   "mobile.auth.email.title": "התחברות עם אימייל",

@@ -64,6 +64,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "Impossible de copier depuis la page.",
   "mobile.browser.notice.copyTooLarge": "La sélection est trop longue pour être copiée.",
   "mobile.browser.notice.clipboardEmpty": "Votre presse-papiers est vide.",
+  "mobile.browser.appLink.title": "App non ouverte",
+  "mobile.browser.appLink.description":
+    "Cette page a essayé d’ouvrir une app, mais le navigateur d’OpenBot ne peut pas ouvrir d’apps. Si la page permet de continuer dans le navigateur, choisissez cette option. Sinon, recommencez sur un appareil où l’app est installée.",
   "mobile.browser.notice.pasteFailed": "Impossible de lire votre presse-papiers.",
   "mobile.browser.notice.handBackFailed": "Impossible de rendre le navigateur. Réessayez.",
   "mobile.browser.notice.navigateFailed": "La page n’a pas répondu. Réessayez.",

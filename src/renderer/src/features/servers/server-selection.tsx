@@ -20,6 +20,7 @@ import { usePlatform } from "../../platform";
 import { createSimpleContext } from "../../simple-context";
 import { useTurns } from "../../turns";
 import { useAuth } from "../account/account-context";
+import { answerAgentPicture } from "../agents/agent-picture-requests";
 import { agentTakeoverTabIds } from "../agents/agent-thread-attention";
 import { useAgents } from "../agents/agents-context";
 import { cancelChatLinkRequest, requestChatLink, setChatLinkOpener } from "../chat-links/chat-link-requests";
@@ -215,6 +216,12 @@ const ServerSelection = createSimpleContext({
     onSettled(() =>
       serversPort().notifications.onOpened((event) => {
         void openNotifiedAgent(event).catch(() => undefined);
+      }),
+    );
+
+    onSettled(() =>
+      serversPort().notifications.onAgentPictureRequested((request) => {
+        void answerAgentPicture(request, serversPort().notifications);
       }),
     );
 

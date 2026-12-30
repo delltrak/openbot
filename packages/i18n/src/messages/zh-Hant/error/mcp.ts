@@ -8,7 +8,7 @@ export const messages = {
   "error.mcp.linkCheckFailed": "OpenBot 無法驗證伺服器帳號。請稍後重試。",
   "error.mcp.linkUnavailable": "此伺服器無法與其他伺服器關聯。請先將它發布到你的帳號。",
   "error.mcp.linkUnpublished":
-    "{name} 無法與其他伺服器關聯。請在該伺服器所在的電腦上開啟伺服器設定 > 成員管理，然後開啟「發布此伺服器」。",
+    "{name} 無法與其他伺服器關聯。請在該伺服器所在的電腦上開啟伺服器選項 > 成員管理，然後開啟「發布此伺服器」。",
   "error.mcp.linkCallNotSent":
     "呼叫未執行，因為此伺服器無法連線到已關聯的伺服器。可以安全地重試。如果問題持續，請檢查另一台伺服器是否線上，以及在「Server links」中是否仍處於關聯狀態。",
   "error.mcp.linkCallUnconfirmed":

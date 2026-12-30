@@ -15,9 +15,6 @@ export const messages = {
   "mobile.settings.dictation.language": "Idioma del dictado",
   "mobile.settings.about.development": "Desarrollo",
   "mobile.settings.about.openFailed": "No se pudo abrir el enlace. Vuelve a intentarlo.",
-  "mobile.settings.about.resources": "Recursos",
-  "mobile.settings.about.website": "Sitio web",
-  "mobile.settings.about.privacy": "Política de privacidad",
   "mobile.settings.home.profile": "Perfil",
   "mobile.settings.home.about": "Acerca de OpenBot",
   "mobile.settings.home.support": "Ayuda",
@@ -47,6 +44,8 @@ export const messages = {
     other: "{amount} servidores tienen créditos",
   },
   "mobile.settings.credits.yours": "Cuenta personal",
+  "mobile.settings.credits.activity.license": "Créditos de licencia",
+  "mobile.settings.credits.activity.licenseExpired": "Créditos de licencia caducados",
   "mobile.settings.credits.move.serverHas": {
     one: "{name} tiene {amount} crédito",
     other: "{name} tiene {amount} créditos",
@@ -55,8 +54,6 @@ export const messages = {
   "mobile.settings.credits.move.to": "A",
   "mobile.settings.credits.move.swap": "Cambiar dirección",
   "mobile.settings.support.help": "Obtener ayuda",
-  "mobile.settings.support.discord": "Abrir un ticket en Discord",
-  "mobile.settings.support.discordHint": "La forma más rápida de obtener ayuda",
   "mobile.settings.support.message": "Escríbenos en X",
   "mobile.settings.support.issues": "Informar de un problema en GitHub",
   "mobile.settings.support.helpFooter":
@@ -96,6 +93,8 @@ export const messages = {
   "mobile.settings.dictation.footer":
     "«Automático» usa el idioma del teclado con el que escribes y, si no, el primer idioma de los ajustes del teléfono que admite.",
   "mobile.settings.dictation.serviceFooter": "Con «Automático», el servicio de voz detecta el idioma.",
+  "mobile.settings.dictation.modelFooter":
+    "Con «Automático», el modelo detecta el idioma. Si eliges un idioma, lo que digas en otros idiomas también puede escribirse en él.",
   "mobile.settings.dictation.automatic": "Automático",
   "mobile.settings.dictation.otherEngineInUse":
     "{model} está en uso para el reconocimiento de voz. No usa el idioma del dictado. Para dictar en este idioma, usa el reconocimiento del teléfono.",
@@ -382,7 +381,6 @@ export const messages = {
   "mobile.settings.profile.addPhoto": "Añadir foto de perfil",
   "mobile.settings.profile.name": "Nombre",
   "mobile.settings.profile.namePlaceholder": "Añade tu nombre",
-  "mobile.settings.profile.email": "Correo electrónico",
   "mobile.settings.profile.accountSessions": "Sesiones de la cuenta",
   "mobile.settings.profile.signOutTitle": "¿Cerrar sesión?",
   "mobile.settings.profile.signOutBody": "Vuelve a conectarte escaneando un nuevo código desde OpenBot en tu equipo.",
@@ -521,6 +519,8 @@ export const messages = {
   "mobile.settings.voice.models.noSuggested": "Ningún modelo de aquí conoce bien todos tus idiomas.",
   "mobile.settings.voice.models.gradeHelp":
     "Las notas son la estimación de OpenBot de lo bien que un modelo conoce cada uno de tus idiomas, de A (la mejor) a C. Con 3 o más idiomas, la fila muestra la nota más baja. Un guion significa que el modelo no admite el idioma.",
+  "mobile.settings.voice.models.gptLiveOn":
+    "GPT Live Voice está activado. Cuando un servidor lo admite, las conversaciones de voz con un agente usan GPT Live Voice y no esta voz de respuesta. Para usar ahí la voz de respuesta, desactiva GPT Live Voice en Ajustes > Voz.",
   "mobile.settings.voice.models.gradeUnknown": "depende del servidor",
   "mobile.settings.voice.models.notSupported": "no compatible",
   "mobile.settings.voice.models.allLanguages": "Todos",
@@ -564,10 +564,13 @@ export const messages = {
     "Menos errores que Parakeet v3, en los mismos 25 idiomas europeos.",
   "mobile.settings.voice.models.description.zipformerThai": "Solo tailandés. Pequeño y rápido.",
   "mobile.settings.voice.models.description.lomasubOpen": "Solo tailandés. Menos errores que Zipformer Thai.",
+  "mobile.settings.voice.models.description.tinyAsr":
+    "65 idiomas con una descarga pequeña por idioma. Detecta el idioma hablado o puedes elegir uno.",
   "mobile.settings.voice.models.description.senseVoice": "Chino, cantonés, japonés, coreano e inglés. Rápido.",
   "mobile.settings.voice.recognition.parakeetUltra": "Parakeet Ultra",
   "mobile.settings.voice.recognition.zipformerThai": "Zipformer Thai",
   "mobile.settings.voice.recognition.lomasubOpen": "Lomasub-open",
+  "mobile.settings.voice.recognition.tinyAsr": "TinyASR",
   "mobile.settings.voice.recognition.senseVoice": "SenseVoice Small",
   "mobile.settings.voice.models.description.scribe": "Más de 90 idiomas. Envía tu voz a ElevenLabs.",
   "mobile.settings.voice.models.description.serverListen":
@@ -599,6 +602,12 @@ export const messages = {
   "mobile.settings.voice.gptLive.status.offline": "Sin conexión",
   "mobile.settings.voice.gptLive.status.update": "Necesita un OpenBot más reciente en su ordenador",
   "mobile.settings.voice.gptLive.status.signIn": "Inicia sesión en Codex con ChatGPT",
+  "mobile.settings.voice.geminiLive.title": "Gemini Live Voice",
+  "mobile.settings.voice.geminiLive.footer":
+    "En una conversación de voz con un agente, Gemini Live Voice escucha y habla en lugar de este teléfono. Usa la clave de API de Gemini del servidor, y Google cobra al propietario de la clave. Tu voz va entre este teléfono y Google, y Google dice las respuestas del agente. Los demás servidores usan la voz de este teléfono.",
+  "mobile.settings.voice.geminiLive.serversFooter":
+    "Un propietario o administrador guarda la clave de API de Gemini en los ajustes del servidor de OpenBot en un ordenador.",
+  "mobile.settings.voice.geminiLive.status.key": "Necesita una clave de API de Gemini",
   "mobile.settings.voice.server.title": "Servidor de voz",
   "mobile.settings.voice.server.footer":
     "Tu propio servidor con las rutas /v1/audio de OpenAI, como Speaches o Kokoro-FastAPI, igual que en el escritorio. OpenBot envía tus grabaciones y el texto de las respuestas solo a su dirección, y el teléfono debe poder llegar a ella, por ejemplo en la misma red.",
@@ -630,6 +639,8 @@ export const messages = {
   "mobile.settings.agents.defaults": "Predeterminados",
   "mobile.settings.agents.on": "Activado",
   "mobile.settings.agents.off": "Desactivado",
+  "mobile.settings.agents.viewOnly": "Solo lectura",
+  "mobile.settings.agents.full": "Completo",
   "mobile.settings.agents.count": "Activado para {on} de {total}",
   "mobile.settings.agents.followDefault": "Predeterminado ({value})",
   "mobile.settings.agents.default": "Predeterminado",
@@ -818,7 +829,7 @@ export const messages = {
   "mobile.settings.voice.carPlay.needsProfile":
     "Las conversaciones por voz en {car} siguen desactivadas hasta que grabes tu voz con el micrófono del coche. Ese micrófono oye tu voz de forma distinta al teléfono, así que OpenBot guarda una grabación aparte para el coche.",
   "mobile.settings.voice.carPlay.connect":
-    "Conecta este teléfono a {car} para grabar con el micrófono del coche. Hazlo con el coche aparcado.",
+    "Conecta este teléfono a {car} y abre OpenBot en la pantalla del coche. Luego graba aquí con el micrófono del coche, con el coche aparcado.",
   "mobile.settings.voice.carPlay.deleteBody":
     "Las conversaciones por voz en {car} siguen desactivadas hasta que vuelvas a grabar tu voz en el coche.",
 } as const satisfies PartialTranslation<typeof source>;

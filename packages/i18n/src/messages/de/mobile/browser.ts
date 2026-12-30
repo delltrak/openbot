@@ -64,6 +64,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "Von der Seite konnte nicht kopiert werden.",
   "mobile.browser.notice.copyTooLarge": "Die Auswahl ist zu lang zum Kopieren.",
   "mobile.browser.notice.clipboardEmpty": "Deine Zwischenablage ist leer.",
+  "mobile.browser.appLink.title": "App nicht geöffnet",
+  "mobile.browser.appLink.description":
+    "Diese Seite wollte eine App öffnen, aber der OpenBot-Browser kann keine Apps öffnen. Wenn du auf der Seite im Browser fortfahren kannst, nutze diese Option. Beginne sonst noch einmal auf einem Gerät mit dieser App.",
   "mobile.browser.notice.pasteFailed": "Deine Zwischenablage konnte nicht gelesen werden.",
   "mobile.browser.notice.handBackFailed": "Der Browser konnte nicht zurückgegeben werden. Versuche es erneut.",
   "mobile.browser.notice.navigateFailed": "Die Seite hat nicht reagiert. Versuche es erneut.",

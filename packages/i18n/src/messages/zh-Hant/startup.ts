@@ -12,24 +12,19 @@ export const messages = {
     "另一個程式更改了 OpenBot 的檔案 app.asar。OpenBot 現在仍在執行，但退出後將無法再次開啟。\n\n要修復 OpenBot，請重新安裝。你的本機資料會保留。",
   "startup.archiveChangedDownload": "下載 OpenBot",
   "startup.filesDamagedBody": "部分 OpenBot 檔案已損壞或缺失。\n\n要修復 OpenBot，請重新安裝。你的本機資料會保留。",
-  "startup.newerDataUpdatingTitle": "正在更新 OpenBot",
-  "startup.newerDataUpdatingBody":
-    "較新版本的 OpenBot 儲存了你的資料。OpenBot 將安裝最新版本，然後重新開啟。\n\n你的本機資料未被重置或覆蓋。",
   "startup.newerDataTitle": "請安裝最新版 OpenBot",
   "startup.newerDataBody":
     "較新版本的 OpenBot 儲存了你的資料，此版本（{version}）無法開啟這些資料。請安裝最新版本以開啟你的資料。\n\n你的本機資料未被重置或覆蓋。",
   "startup.newerDataDownload": "下載 OpenBot",
   "startup.newerDataGuide": "開啟指南",
   "startup.newerDataQuit": "退出",
-  "startup.newerDataLoopTitle": "最新版本的 OpenBot 未能開啟",
-  "startup.newerDataLoopBody":
-    "較新版本的 OpenBot 儲存了你的資料，此版本（{version}）無法開啟這些資料。OpenBot {loopVersion} 連續多次在開啟前停止，因此不會再次安裝它。\n\n請在有比 {loopVersion} 更新的版本時安裝它。如需幫助，請開啟指南。\n\n你的本機資料未被重置或覆蓋。",
-  "startup.newerDataReleases": "檢視版本",
+  "startup.missingDataTitle": "OpenBot 找不到你的智慧體和聊天",
+  "startup.missingDataBody":
+    "此電腦上有之前使用 OpenBot 時留下的智慧體資料夾，但 OpenBot 資料檔案缺失。如果繼續，OpenBot 啟動後將沒有智慧體和聊天。智慧體資料夾會保留。\n\n如果你有備份，請先退出 OpenBot 並恢復 OpenBot 資料資料夾。",
+  "startup.missingDataStart": "空白啟動",
   "startup.windowBlockedTitle": "OpenBot 無法開啟視窗",
   "startup.windowBlockedBody":
     "這台電腦上的安全軟體可能停止了 OpenBot 視窗。請安裝最新版本的 OpenBot，然後重新啟動。如果 OpenBot 仍然無法開啟，請在安全軟體中將 OpenBot.exe 新增為受信任的應用程式。Windows 安全中心的智慧應用控制沒有此設定。\n\n你的本機資料未被重置或覆蓋。",
-  "startup.windowBlockedUpdatingBody":
-    "這台電腦上的安全軟體可能停止了 OpenBot 視窗。OpenBot 將安裝最新版本，然後重新開啟。\n\n你的本機資料未被重置或覆蓋。",
   "startup.recoveryWindowTitle": "OpenBot 恢復",
   "startup.recoveryTitle": "OpenBot 未能開啟",
   "startup.recoveryBody": {
@@ -48,6 +43,10 @@ export const messages = {
   "startup.recoveryQuit": "退出",
   "startup.recoveryDiagnosticsSaved": "診斷檔案已儲存。",
   "startup.recoveryActionFailed": "OpenBot 無法執行此操作。",
-  "startup.databaseCheckTitle": "正在檢查資料庫",
-  "startup.databaseCheckBody": "OpenBot 會在開啟前檢查你的資料。資料庫較大時，這可能需要幾分鐘。",
+  "startup.databaseTitle": "正在準備你的資料",
+  "startup.databaseBody": "完成後 OpenBot 會自動開啟。",
+  "startup.databaseReading": "正在讀取你的資料",
+  "startup.databaseReadAmount": "{read}，共 {total}",
+  "startup.databaseUpdating": "正在為此版本更新你的資料",
+  "startup.databaseChecking": "正在檢查你的資料是否損壞",
 } as const satisfies PartialTranslation<typeof source>;

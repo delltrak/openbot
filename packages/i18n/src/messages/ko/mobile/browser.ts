@@ -64,6 +64,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "페이지에서 복사할 수 없었어요.",
   "mobile.browser.notice.copyTooLarge": "선택한 내용이 너무 길어서 복사할 수 없어요.",
   "mobile.browser.notice.clipboardEmpty": "클립보드가 비어 있어요.",
+  "mobile.browser.appLink.title": "앱이 열리지 않음",
+  "mobile.browser.appLink.description":
+    "이 페이지가 앱을 열려고 했지만 OpenBot 브라우저에서는 앱을 열 수 없어요. 페이지에 브라우저에서 계속하는 옵션이 있으면 사용하세요. 없으면 그 앱이 있는 기기에서 다시 시작하세요.",
   "mobile.browser.notice.pasteFailed": "클립보드를 읽을 수 없었어요.",
   "mobile.browser.notice.handBackFailed": "브라우저를 돌려주지 못했어요. 다시 시도해 주세요.",
   "mobile.browser.notice.navigateFailed": "페이지가 응답하지 않아요. 다시 시도해 주세요.",

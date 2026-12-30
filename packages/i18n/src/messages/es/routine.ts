@@ -328,6 +328,8 @@ export const messages = {
     "El host está desconectado. Las solicitudes a este endpoint fallan hasta que se conecte.",
   "routine.webhook.hostRemoved":
     "Este OpenBot se quitó de tu cuenta, así que este endpoint dejó de funcionar. Vuelve a conectarlo para obtener un endpoint nuevo y dáselo al remitente.",
+  "routine.webhook.secretUnreadable":
+    "OpenBot no puede leer el secreto de firma de esta rutina, así que rechaza cada solicitud. Regenera el secreto y dale el nuevo secreto al remitente.",
   "routine.webhook.connectAgain": "Volver a conectar",
   "routine.webhook.connectAgainFailed": "No se pudo volver a conectar este OpenBot. Inténtalo de nuevo.",
   "routine.webhook.events": "Eventos",
@@ -372,6 +374,17 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "Secreto del remitente",
   "routine.webhook.senderSecretConfirm": "Usar secreto",
   "routine.webhook.senderSecretFailed": "No se pudo guardar el secreto del remitente.",
+  "routine.webhook.verifyNotion": "Verificar webhook de Notion",
+  "routine.webhook.notionTitle": "Verificar un webhook de Notion",
+  "routine.webhook.notionWaiting":
+    "Crea la suscripción de webhook en Notion con el punto de enlace de esta rutina. OpenBot espera aquí el token de verificación de Notion.",
+  "routine.webhook.notionReady":
+    "Pega este token en Notion para completar la verificación. OpenBot lo guardó como secreto de firma.",
+  "routine.webhook.notionToken": "Token de verificación",
+  "routine.webhook.notionCopyToken": "Copiar token de verificación",
+  "routine.webhook.notionFailed": "No se pudo iniciar la verificación del webhook de Notion.",
+  "routine.webhook.notionExpired": "Se agotó el tiempo de verificación. Empieza de nuevo para esperar a Notion.",
+  "routine.webhook.notionRetry": "Reintentar",
   "routine.webhook.giveSecret": "Dar el secreto de firma a {name}",
   "routine.webhook.giveSecretTitle": "¿Dar un nuevo secreto de firma a {name}?",
   "routine.webhook.giveSecretDescription":
@@ -391,6 +404,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "Esperar y ejecutar cuando se restablezca el límite",
   "routine.settings.limitPolicy.skip": "Omitir ejecución",
   "routine.settings.missedPolicy": "Si OpenBot estaba cerrado a la hora programada",
+  "routine.settings.missedPolicyBusy": "Si OpenBot estaba cerrado u ocupado a la hora programada",
   "routine.settings.missedPolicy.skip": "Omitir ejecución",
   "routine.settings.missedPolicy.runOnce": "Ejecutar una vez al abrir OpenBot",
   "routine.settings.runInThread": "Ejecutar en un hilo aparte",

@@ -20,6 +20,7 @@ import {
   isImageCountDiagnostic,
   isImageTooLargeDiagnostic,
   isImageTooSmallDiagnostic,
+  isModelServerContextFull,
   isRequestBodyLimitDiagnostic,
   isUnreadableContentDiagnostic,
   isUsageLimitDiagnostic,
@@ -63,11 +64,29 @@ function openCodeHeaderWaitFactor(modelId: string | null): number {
     : 1;
 }
 
-function openCodeFinishedCompaction(update: SessionUpdate): string | null {
+interface OpenCodeCompactionMarker {
+  readonly status?: unknown;
+  readonly messageId?: unknown;
+  readonly error?: unknown;
+}
+
+function openCodeCompaction(update: SessionUpdate): OpenCodeCompactionMarker | null {
   if (update.sessionUpdate !== "session_info_update" || !isRecord(update._meta)) return null;
   const compaction = update._meta["opencode/compaction"];
-  if (!isRecord(compaction) || compaction.status !== "completed") return null;
+  return isRecord(compaction) ? compaction : null;
+}
+
+function openCodeFinishedCompaction(update: SessionUpdate): string | null {
+  const compaction = openCodeCompaction(update);
+  if (compaction?.status !== "completed") return null;
   return typeof compaction.messageId === "string" && compaction.messageId ? compaction.messageId : null;
+}
+
+function isOpenCodeCompactionNoOp(update: SessionUpdate): boolean {
+  const compaction = openCodeCompaction(update);
+  return (
+    compaction?.status === "failed" && isRecord(compaction.error) && compaction.error.type === "compaction.unavailable"
+  );
 }
 
 function isOpenCodeAttemptRetry(update: SessionUpdate): boolean {
@@ -139,6 +158,16 @@ export function endpointConnectionFailure(
     host: endpoint.host,
     detail,
   });
+}
+
+export function contextOverflowText(endpoint: { readonly name: string; readonly hosted?: boolean } | null): string {
+  const withoutName = sourceText("error.provider.contextOverflow");
+  if (!endpoint) return withoutName;
+  if (endpoint.hosted) return sourceText("error.provider.customEndpointContextTooSmall");
+  return userErrorMessage(
+    sourceText("error.provider.customEndpointContextOverflow", { provider: endpoint.name }),
+    withoutName,
+  );
 }
 
 function nextRetryTime(value: unknown): { nextRetryAt?: number } {
@@ -287,6 +316,26 @@ function endpointRefusal(provider: string, savedReason: string): string {
   return userErrorMessage(withReason, withoutReason) === withReason ? withReason : withoutReason;
 }
 
+const PROVIDER_REFUSAL_ROOM = 140;
+
+function storedKeyRefusal(
+  provider: string,
+  refused: AcpProviderRefusal | null,
+  redact: (text: string) => string,
+): string {
+  const withoutReason = sourceText(
+    refused?.status === 401 ? "error.provider.opencodeProviderKeyRefused" : "error.provider.opencodeProviderRefused",
+    { provider },
+  );
+  const reason = readableRefusalReason(redact(refused?.reason ?? ""));
+  if (reason === null || isOneWord(reason)) return withoutReason;
+  const withReason = sourceText("error.provider.opencodeProviderRefusedReason", {
+    provider,
+    detail: shownFailureDetail(reason, PROVIDER_REFUSAL_ROOM - provider.length),
+  });
+  return userErrorMessage(withReason, withoutReason) === withReason ? withReason : withoutReason;
+}
+
 const GO_REFUSAL_ROOM = 175;
 
 function isOneWord(text: string): boolean {
@@ -311,6 +360,12 @@ function ownGoKeyRefusal(
   if (refused?.status === 403) return goRefusal(redact(reason), sourceText("error.provider.opencodeGoRequestRefused"));
   if (refused?.status !== 401 || (!hasKey && SIGN_IN_REQUIRED.test(reason))) return null;
   return goRefusal(redact(reason), sourceText("error.provider.opencodeKeyRefused"));
+}
+
+const ACCOUNT_RENEWAL_FAILED = /\/auth\/device\/token\b|^Operation timed out\b/iu;
+
+function isAccountRenewalFailure(refused: AcpProviderRefusal | null): boolean {
+  return refused !== null && refused.status === null && ACCOUNT_RENEWAL_FAILED.test(refused.reason ?? "");
 }
 
 function openCodeAuthRequired(
@@ -340,13 +395,14 @@ function openCodeAuthRequired(
   const provider = model?.includes("/") ? model.slice(0, model.indexOf("/")) : "";
   if (!provider) return sourceText("error.provider.opencodeAuthRequiredUnknown");
   const hasKey = providerKeyStored(provider);
+  if (provider.toLowerCase() === "opencode-go" && isAccountRenewalFailure(refusal()))
+    return sourceText("error.provider.opencodeAccountRenewalFailed");
   if (provider.toLowerCase() === "opencode-go")
     return (
       ownGoKeyRefusal(refusal(), hasKey, redact) ?? sourceText("error.provider.opencodeAuthRequired", { provider })
     );
   if (!hasKey) return sourceText("error.provider.opencodeAuthRequired", { provider });
-  if (refusal()?.status === 401) return sourceText("error.provider.opencodeProviderKeyRefused", { provider });
-  return sourceText("error.provider.opencodeProviderRefused", { provider });
+  return storedKeyRefusal(provider, refusal(), redact);
 }
 
 const NVIDIA_MODEL_NOT_SERVED = /\bFunction '[^']*': Not found for account\b/u;
@@ -533,6 +589,29 @@ const MISSING_ADDRESS =
 const MISSING_MODEL =
   /^(?:the )?(?:requested )?models?[:/ ]\s*\S+ (?:(?:is|was) not found|not found|does(?: not|n't) exist)\b|^model: \S+$|^(?:unknown|no such) model\b|^no endpoints found for \S/iu;
 
+const API_PATH_START = String.raw`(?:(?:post|the|endpoint)\s+){0,3}["']?[\w.:/-]{0,120}`;
+const OTHER_API_PATH = String.raw`${API_PATH_START}(?:\bv\d\w{0,8}/(?:messages|responses)|:(?:stream)?generateContent)\b`;
+const ANY_API_PATH = String.raw`${API_PATH_START}(?:\bv\d\w{0,8}/(?:messages|responses)|\bchat/completions)\b`;
+
+const MODEL_NEEDS_OTHER_API = [
+  String.raw`\bmust (?:be (?:called|used|accessed|requested)|use)(?: (?:via|through|with|on|at|using))? ${OTHER_API_PATH}`,
+  `(?:^|[.;,:] )(?:please )?(?:use|switch to|call) ${OTHER_API_PATH}`,
+  String.raw`\b(?:is|are) (?:only )?(?:served|available|supported|accessible) (?:only )?(?:on|in|at|via|through) ${OTHER_API_PATH}`,
+  String.raw`\bmodels?\b.{0,80}\bnot (?:served|available|supported|accessible) (?:on|in|at|via|through) ${ANY_API_PATH}`,
+  String.raw`(?:改用|[请請]使用|[请請][调調]用)\s*${OTHER_API_PATH}`,
+].map((pattern) => new RegExp(pattern, "iu"));
+
+const NAMES_REQUEST_CONTENT =
+  /\b(?:images?|files?|audio|videos?|pdfs?|documents?|attachments?|param(?:eter)?s?|fields?|propert(?:y|ies)|encrypted|reasoning\w*|call_id)\b|\b(?:messages|input|tools)(?:\[|\.)\d/iu;
+
+function needsOtherApi(error: RequestError, reason: string): boolean {
+  if (!isOpenCodeInvalidRequest(error)) return false;
+  if (refusedSessionFailure("opencode", reason) !== null || REFUSED_CHAT_CONTENT.test(reason)) return false;
+  return !NAMES_REQUEST_CONTENT.test(reason) && MODEL_NEEDS_OTHER_API.some((pattern) => pattern.test(reason));
+}
+
+const OTHER_API_REASON_LIMIT = 150;
+
 const UNREAD_NOT_FOUND_BODY = /^Provider request failed with HTTP 404\b/u;
 
 const REFUSED_CHAT_CONTENT = /\bwith id\b|\bno endpoints (?:found|available)\b(?! for\b)/iu;
@@ -623,7 +702,11 @@ function openCodeRequestFailure(
   }
   if (isContextTooSmallFailure(reason)) {
     log(`OpenCode request does not fit the model's context window: ${reason}`);
-    return sourceText("error.provider.opencodeContextTooSmall");
+    return contextOverflowText(endpoint);
+  }
+  if (isModelServerContextFull(reason)) {
+    logger.warn("A model server had no free context for an OpenCode request.", { reason: redact(reason) });
+    return sourceText("error.provider.modelServerContextFull");
   }
   const thinkingTokens = thinkingTokensOverLimit(reason);
   if (thinkingTokens) {
@@ -665,6 +748,12 @@ function openCodeRequestFailure(
     (matched === undefined && errorName === "provider.rate-limit")
   )
     return openCodeRateLimitText(isRecord(error.data) ? error.data.retryAfterMs : undefined, redact(reason));
+  if (needsOtherApi(error, reason)) {
+    logger.warn("A model provider serves this model only with another API.", { reason: redact(reason) });
+    return sourceText("error.provider.opencodeModelNeedsOtherApi", {
+      detail: shownFailureDetail(redact(reason), OTHER_API_REASON_LIMIT),
+    });
+  }
   if (!matched && namesMissingModelOrAddress(error, reason))
     return requestNotFound(shownFailureDetail(redact(reason), NOT_FOUND_REASON_LIMIT), endpoint);
   const key =
@@ -764,6 +853,7 @@ const OPENCODE_REPLY_COUNTS_WHOLE_TURN_SINCE = "2.0.0";
 const OPENCODE_DEFAULT_CONTEXT_WINDOW = 200_000;
 
 export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
+  detachedHelper: (args) => args.includes("serve") && args.includes("--stdio"),
   sessionEffortGone: isOpenCodeEffortGone,
   toolPlan: (name, update) =>
     name === "todowrite" && update.status === "completed" ? acpToolPlanSteps(update.rawOutput) : null,
@@ -889,6 +979,7 @@ export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
   backgroundJobTurns: true,
   backgroundTurnsSentSince: { tasks: "2.4.0", jobs: "2.6.7" },
   contextCompaction: "events",
+  usageOnlyAtTurnEnd: true,
   reopenKeepsPrompts: true,
   keepsFailedPrompts: true,
   modelRetryUpdate: isOpenCodeTimeoutRetry,
@@ -896,6 +987,7 @@ export const OPENCODE_ACP_FLAVOR: AcpFlavor = {
   retryUpdate: openCodeRetryUpdate,
   attemptRetry: isOpenCodeAttemptRetry,
   finishedCompaction: openCodeFinishedCompaction,
+  compactionNoOp: isOpenCodeCompactionNoOp,
   messagePerId: true,
   mcpServersPerDirectory: true,
   sessionProcessesBefore: OPENCODE_CALL_NAMES_SESSION_SINCE,

@@ -21,7 +21,7 @@ export function endedSubagentsFromNotification(params: unknown): ConversationSub
   return isRecord(params) && isConversationSubagents(params.ended) ? params.ended : undefined;
 }
 
-function subagentToolStep(name: string, input: unknown): { kind: ConversationSubagentStepKind; text: string } {
+export function subagentToolStep(name: string, input: unknown): { kind: ConversationSubagentStepKind; text: string } {
   const fields = isRecord(input) ? input : {};
   const field = (key: string) => (isString(fields[key]) ? fields[key] : "");
   switch (name) {
@@ -196,6 +196,7 @@ export function foldClaudeSubagentCall(
   return startSubagent(state, turnId, {
     id: call.id,
     title: isString(input.description) ? input.description : (agentType ?? ""),
+    provider: "claude",
     agentType,
     prompt: isString(input.prompt) ? input.prompt : null,
     status: "running",
@@ -297,6 +298,7 @@ function resumeClaudeSubagent(
   return startSubagent(state, id, {
     id,
     title: isString(message.description) ? message.description : "",
+    provider: "claude",
     agentType: null,
     prompt: null,
     steps: [],
@@ -315,8 +317,10 @@ export function mergeResumedSubagents(
     const runStepIds = new Set(run.steps.map(({ id }) => id));
     const earlier = subagent.status === "running" ? subagent.steps : earlierRunSteps(subagent);
     const steps = [...earlier.filter(({ id }) => !runStepIds.has(id)), ...run.steps];
+    const provider = subagent.provider ?? run.provider;
     return {
       ...subagent,
+      ...(provider ? { provider } : {}),
       status,
       startedAt,
       endedAt,
@@ -417,6 +421,7 @@ export function foldCodexSubagentItem(
       subagents.push({
         id: receiver,
         title: prompt?.trim().split("\n", 1)[0] ?? "",
+        provider: "codex",
         agentType: isString(item.model) ? item.model : null,
         prompt,
         status: "running",
@@ -459,6 +464,7 @@ export function foldCodexSubagentActivity(
     subagents.push({
       id,
       title: codexAgentName(item.agentPath) ?? id,
+      provider: "codex",
       agentType: isString(item.model) ? item.model : null,
       prompt: null,
       status: "running",

@@ -3,19 +3,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { text } from "node:stream/consumers";
-import { MCP_SIGN_IN_RETURN_URLS } from "@openbot/contracts/mcp-sign-in-return";
+import { MCP_OAUTH_RELAY_URL, MCP_SIGN_IN_RETURN_URLS } from "@openbot/contracts/mcp-sign-in-return";
 import { translateFor } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { Effect } from "effect";
 import { z } from "zod";
 import { runCauseEffect } from "../src/backend/effect-boundary";
-import {
-  MCP_OAUTH_RELAY_URL,
-  McpOAuth,
-  type McpOAuthRecord,
-  type McpSignIn,
-  mcpOAuthAccountKey,
-} from "../src/backend/mcp-oauth-provider";
+import { McpOAuth, type McpOAuthRecord, type McpSignIn, mcpOAuthAccountKey } from "../src/backend/mcp-oauth-provider";
 import { inspectMcpServer } from "../src/backend/mcp-probe";
 import { startMcpOAuthRedirectServer } from "../src/main/mcp-oauth-redirect-server";
 import { listenOnLoopback } from "./electron-fixture";
@@ -466,6 +460,9 @@ async function newRelicCase(
     hostedRefused = false,
     localhostRefused = false,
     pageBlocksLoopbackIp = false,
+    firewallBlocksLoopback = false,
+    httpsReturnsOnly = false,
+    savedApp = false,
     ownPort = 28_417,
   }: {
     issuer?: string;
@@ -480,6 +477,9 @@ async function newRelicCase(
     hostedRefused?: boolean;
     localhostRefused?: boolean;
     pageBlocksLoopbackIp?: boolean;
+    firewallBlocksLoopback?: boolean;
+    httpsReturnsOnly?: boolean;
+    savedApp?: boolean;
     ownPort?: number;
   },
 ): Promise<Case> {
@@ -508,13 +508,24 @@ async function newRelicCase(
           ...(scopesSupported ? { scopes_supported: scopesSupported } : {}),
           response_types_supported: ["code"],
           code_challenge_methods_supported: ["S256"],
-          grant_types_supported: ["authorization_code", "refresh_token"],
+          grant_types_supported: httpsReturnsOnly ? ["authorization_code"] : ["authorization_code", "refresh_token"],
           token_endpoint_auth_methods_supported: ["none"],
+          ...(httpsReturnsOnly ? { client_id_metadata_document_supported: true } : {}),
         });
       if (target.href === NEW_RELIC_REGISTRATION && init?.method === "POST") {
         const asked = registrationRequest.parse(JSON.parse(String(init.body)));
         registrations.push(asked.token_endpoint_auth_method ?? null);
         redirects.push(`register ${asked.redirect_uris.join(" ")}`);
+        if (firewallBlocksLoopback && asked.redirect_uris.some((address) => address.startsWith("http://")))
+          return new Response("<html><h1>403 Forbidden</h1></html>", {
+            status: 403,
+            headers: { "content-type": "text/html" },
+          });
+        if (httpsReturnsOnly && asked.redirect_uris.some((address) => !address.startsWith("https://")))
+          return Response.json(
+            { error: "invalid_client_metadata", error_description: "Redirect URI must be an HTTPS/SSL URI." },
+            { status: 400 },
+          );
         const refused = [
           ...(hostedRefused ? ["https://openbot.run/mcp-sign-in/"] : []),
           ...(localhostRefused ? ["http://localhost"] : []),
@@ -568,6 +579,8 @@ async function newRelicCase(
       signInTimeoutMs: 10_000,
       lookup: () => Effect.succeed(["162.247.241.14"]),
     });
+    if (savedApp)
+      await runCauseEffect(oauth.saveSignInApp(mcpUrl, { clientId: "e2e-saved-app", clientSecret: null, scope: "" }));
     let attempt = 0;
     const relayed = async (page: string) => {
       pages.push(page);
@@ -614,9 +627,11 @@ async function newRelicCase(
   }
 }
 
-async function runTradingViewCases(): Promise<{ entry: Case; expected: string[]; error: string | null }[]> {
-  const tradingView = { mcpUrl: "https://mcp.tradingview.com/mcp", issuer: "https://www.tradingview.com" };
-  const here = { ...tradingView, offeredRedirect: "openbot://mcp-auth", openedHere: true };
+async function runSiteReturnCases(
+  service: string,
+  server: { mcpUrl: string; issuer: string; firewallBlocksLoopback?: boolean; httpsReturnsOnly?: boolean },
+): Promise<{ entry: Case; expected: string[]; error: string | null }[]> {
+  const here = { ...server, offeredRedirect: "openbot://mcp-auth", openedHere: true };
   const relay = MCP_OAUTH_RELAY_URL;
   const { web } = MCP_SIGN_IN_RETURN_URLS;
   const loopback = "http://127.0.0.1:28417/callback";
@@ -626,7 +641,7 @@ async function runTradingViewCases(): Promise<{ entry: Case; expected: string[];
     options: Parameters<typeof newRelicCase>[1],
     expected: string[],
     error: string | null = null,
-  ) => ({ entry: await newRelicCase(`tradingview-${name}`, options), expected, error });
+  ) => ({ entry: await newRelicCase(`${service}-${name}`, options), expected, error });
   return [
     await signInCase("first-try-returns-through-the-site", here, signedIn(relay)),
     await signInCase("every-later-try-returns-through-the-site", { ...here, attempts: 3 }, [
@@ -636,10 +651,10 @@ async function runTradingViewCases(): Promise<{ entry: Case; expected: string[];
     ]),
     await signInCase(
       "joined-desktop-returns-through-the-site",
-      { ...tradingView, offeredRedirect: "openbot://mcp-auth" },
+      { ...server, offeredRedirect: "openbot://mcp-auth" },
       signedIn(relay),
     ),
-    await signInCase("client-without-the-link-returns-through-the-site", tradingView, signedIn(relay)),
+    await signInCase("client-without-the-link-returns-through-the-site", server, signedIn(relay)),
     await signInCase("replaces-a-loopback-client", { ...here, storedClientRedirects: [loopback] }, signedIn(relay)),
     await signInCase(
       "replaces-a-link-client",
@@ -651,10 +666,15 @@ async function runTradingViewCases(): Promise<{ entry: Case; expected: string[];
       { ...here, attempts: 2, storedClientRedirects: [loopback], storedTokens: true },
       [`register ${relay}`, `page ${relay}`, ...signedIn(relay)],
     ),
-    await signInCase("web-client-keeps-its-return", { ...tradingView, offeredRedirect: web }, signedIn(web)),
+    await signInCase(
+      "saved-sign-in-app-returns-through-the-site",
+      { ...here, savedApp: true },
+      signedIn(relay).slice(1),
+    ),
+    await signInCase("web-client-keeps-its-return", { ...server, offeredRedirect: web }, signedIn(web)),
     await signInCase(
       "refused-web-return-goes-through-the-site",
-      { ...tradingView, offeredRedirect: web, hostedRefused: true },
+      { ...server, offeredRedirect: web, hostedRefused: true },
       [`register ${web}`, ...signedIn(relay)],
     ),
     await signInCase(
@@ -665,12 +685,12 @@ async function runTradingViewCases(): Promise<{ entry: Case; expected: string[];
     ),
     await signInCase(
       "taken-port-on-the-host-does-not-stop-a-joined-desktop",
-      { ...tradingView, ownPort: 28_999 },
+      { ...server, ownPort: 28_999 },
       signedIn(relay),
     ),
     await signInCase(
       "other-issuer-keeps-loopback",
-      { ...here, issuer: "https://signin.example.com" },
+      { ...here, issuer: "https://signin.example.com", firewallBlocksLoopback: false, httpsReturnsOnly: false },
       signedIn(loopback),
     ),
   ];
@@ -700,10 +720,52 @@ function occupyIpv6(server: Server, port: number): Promise<number> {
   });
 }
 
+const OTHER_SIGN_IN = "state-of-another-sign-in";
+
+async function localRefusalAnswers(): Promise<ListenerCase["answers"]> {
+  const server = await fakeServer(["none"], false, null);
+  const relayed: string[] = [];
+  const pageStatuses: number[] = [];
+  const listener = await startMcpOAuthRedirectServer({
+    deliver: () => false,
+    refuse: (state) => oauth.refuseAuthorization(state),
+    relayRefusal: (state) => void relayed.push(state),
+    language: { locale: "en", translate: translateFor("en") },
+  });
+  const oauth: McpOAuth = new McpOAuth({
+    storage: memoryOAuthStorage(new Map<string, McpOAuthRecord>()),
+    openExternal: async (page) => {
+      const { searchParams } = new URL(page);
+      for (const state of [OTHER_SIGN_IN, searchParams.get("state") ?? ""]) {
+        const back = new URL(searchParams.get("redirect_uri") ?? "");
+        back.search = new URLSearchParams({ error: "access_denied", state }).toString();
+        pageStatuses.push((await fetch(back)).status);
+      }
+    },
+    redirectUrl: listener.redirectUrl,
+    signInTimeoutMs: 10_000,
+  });
+  try {
+    const signIn = oauth.signIn(server.url);
+    assert.ok(signIn, "the sign-in starts");
+    const error = await signInError(signIn);
+    return {
+      refusedSignIn: error ?? "signed in",
+      refusedPages: pageStatuses.join(),
+      relayedRefusals: relayed.join(),
+    };
+  } finally {
+    await runCauseEffect(oauth.close());
+    await listener.close();
+    await server.close();
+  }
+}
+
 async function listenerCase(): Promise<ListenerCase> {
   const start = (preferredPort?: number) =>
     startMcpOAuthRedirectServer({
       deliver: () => true,
+      refuse: () => false,
       relayRefusal: () => undefined,
       language: { locale: "en", translate: translateFor("en") },
       ...(preferredPort === undefined ? {} : { preferredPort }),
@@ -724,6 +786,7 @@ async function listenerCase(): Promise<ListenerCase> {
   answers.ipv4WithIpv6Taken = await callbackStatus("127.0.0.1", taken, `localhost:${taken}`);
   await second.close();
   await new Promise<void>((done) => other.close(() => done()));
+  Object.assign(answers, await localRefusalAnswers());
   const expected = {
     ipv4: 200,
     ipv6: 200,
@@ -731,6 +794,9 @@ async function listenerCase(): Promise<ListenerCase> {
     ipv6AfterClose: "ECONNREFUSED",
     keepsPort: 200,
     ipv4WithIpv6Taken: 200,
+    refusedSignIn: sourceText("error.backend.mcpSignInRefused"),
+    refusedPages: "400,400",
+    relayedRefusals: OTHER_SIGN_IN,
   };
   return {
     answers,
@@ -1365,7 +1431,23 @@ async function main(): Promise<void> {
       report.cases.push(entry);
     }
 
-    for (const { entry, expected, error } of await runTradingViewCases()) {
+    const siteReturnCases = [
+      ...(await runSiteReturnCases("tradingview", {
+        mcpUrl: "https://mcp.tradingview.com/mcp",
+        issuer: "https://www.tradingview.com",
+      })),
+      ...(await runSiteReturnCases("nocfo", {
+        mcpUrl: "https://mcp.nocfo.io/",
+        issuer: "https://login.nocfo.io",
+        firewallBlocksLoopback: true,
+      })),
+      ...(await runSiteReturnCases("found", {
+        mcpUrl: "https://my.found.com/api/mcp",
+        issuer: "https://my.found.com",
+        httpsReturnsOnly: true,
+      })),
+    ];
+    for (const { entry, expected, error } of siteReturnCases) {
       check(entry, entry.attempts.at(-1)?.error === error, `the sign-in ended with ${entry.attempts.at(-1)?.error}`);
       check(entry, entry.redirects.join() === expected.join(), `the addresses were ${entry.redirects.join()}`);
       check(entry, entry.signedIn === (error === null), "the stored sign-in does not match the result");
@@ -1384,6 +1466,11 @@ async function main(): Promise<void> {
       scopesSupported: ["read"],
     };
     const swiggy = { issuer: "https://mcp.swiggy.com/auth", scopesSupported: ["mcp:tools"] };
+    const base44 = {
+      mcpUrl: "https://app.base44.com/mcp",
+      issuer: "https://app.base44.com",
+      scopesSupported: ["apps:read"],
+    };
     const link = "openbot://mcp-auth";
     const tries = (...addresses: string[]) =>
       addresses.flatMap((address) => [`register ${address}`, `page ${address}`]).concat(`token ${addresses.at(-1)}`);
@@ -1553,6 +1640,17 @@ async function main(): Promise<void> {
           scope: null,
         });
       }
+    }
+    for (const client of ["web", "app"] as const) {
+      octoparseCases.push({
+        entry: await newRelicCase(`base44-${client}-skips-hosted-return`, {
+          ...base44,
+          offeredRedirect: MCP_SIGN_IN_RETURN_URLS[client],
+          storedClientRedirects: [MCP_SIGN_IN_RETURN_URLS[client]],
+        }),
+        expected: tries(loopback),
+        scope: null,
+      });
     }
     for (const { entry, expected, scope } of octoparseCases) {
       check(entry, entry.attempts.at(-1)?.error === null, `the sign-in failed: ${entry.attempts.at(-1)?.error}`);
@@ -1942,6 +2040,12 @@ async function main(): Promise<void> {
       registers: false,
       asksOffer: true,
     };
+    const atlas = {
+      mcpUrl: "https://mcp.mongodb.com/",
+      issuer: "https://authorize.mongodb.com",
+      registers: false,
+      asksOffer: true,
+    };
     for (const { name, options } of [
       { name: "godaddy-new-client-opens-no-page", options: goDaddy },
       { name: "godaddy-document-client-opens-no-page", options: { ...goDaddy, stored: "document" as const } },
@@ -1950,6 +2054,12 @@ async function main(): Promise<void> {
       {
         name: "xero-web-client-opens-no-page",
         options: { ...xero, offeredRedirect: MCP_SIGN_IN_RETURN_URLS.web },
+      },
+      { name: "atlas-new-client-opens-no-page", options: atlas },
+      { name: "atlas-document-client-opens-no-page", options: { ...atlas, stored: "document" as const } },
+      {
+        name: "atlas-web-client-opens-no-page",
+        options: { ...atlas, offeredRedirect: MCP_SIGN_IN_RETURN_URLS.web },
       },
     ]) {
       const entry = await heyGenCase(name, options);
@@ -1965,6 +2075,7 @@ async function main(): Promise<void> {
     for (const { name, options } of [
       { name: "godaddy-sign-in-app-signs-in", options: { ...goDaddy, stored: "app" as const } },
       { name: "xero-sign-in-app-signs-in", options: { ...xero, stored: "app" as const } },
+      { name: "atlas-sign-in-app-signs-in", options: { ...atlas, stored: "app" as const } },
       {
         name: "godaddy-address-with-another-sign-in-server-signs-in",
         options: { ...goDaddy, issuer: "https://sign-in.e2e.example" },

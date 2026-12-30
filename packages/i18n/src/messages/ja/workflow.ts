@@ -428,6 +428,9 @@ export const messages = {
   "workflow.github.alert.missing": "OpenBot は GitHub 上の {repository} を参照できません。",
   "workflow.github.alert.readOnly": "OpenBot は {repository} の Issue とプルリクエストを変更できません。",
   "workflow.github.alert.eventsOff": "GitHub はまだ {repository} のイベントを送信していません。",
+  "workflow.github.alert.hostRemoved": "この OpenBot はアカウントから削除されたため、GitHub イベントを受信できません。",
+  "workflow.github.alert.reconnecting":
+    "現在 {repository} のイベントが届いていません。OpenBot が自動で再接続を試みています。",
   "workflow.github.alert.notReceiving":
     "OpenBot は現在 {repository} のイベントを受信していません。再接続するまで、新しいイベントで実行は始まりません。",
   "workflow.github.alert.noEvent":
@@ -770,11 +773,6 @@ export const messages = {
   "workflow.canvas.deleteUndo.action": "元に戻す",
   "workflow.canvas.deleteConfirm.title": "{name} を削除しますか？",
   "workflow.canvas.deleteConfirm.body": "ワークフローとその実行履歴は、サーバーのすべてのメンバーから削除されます。",
-  "workflow.canvas.none.lead": "手順の設定は一度だけ。",
-  "workflow.canvas.none.title": "あとは{run}だけ。",
-  "workflow.canvas.none.run": "動かす",
-  "workflow.canvas.none.trigger": "トリガーがワークフローを開始します。",
-  "workflow.canvas.none.handoff": "各ステップが結果を次のステップに渡します。",
   "workflow.builder.minimize": "ワークフローチャットを最小化",
   "workflow.builder.expand": "ワークフローチャットを展開",
   "workflow.builder.title": "ワークフローのチャット",

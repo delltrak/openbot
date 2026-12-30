@@ -8,11 +8,13 @@ export const messages = {
   "error.update.downloadStalled": "La descarga de la actualización dejó de responder. Inténtalo de nuevo.",
   "error.update.downloadStopped":
     "La descarga de la actualización se detuvo. Comprueba la conexión a internet y vuelve a intentarlo.",
+  "error.update.downloadNotChecked":
+    "OpenBot descargó la actualización, pero no pudo terminar de comprobarla. Inténtalo de nuevo.",
   "error.update.installFailed":
     "No se pudo instalar la actualización. Cierra y vuelve a abrir OpenBot e inténtalo de nuevo.",
   "error.update.notInstalled": "El último reinicio no instaló la actualización. Reinicia para intentarlo de nuevo.",
   "error.update.notInstalledAgain":
-    "La actualización volvió a no instalarse. Reinicia para abrir la página de descarga e instala OpenBot desde allí.",
+    "La actualización volvió a no instalarse. Descarga OpenBot de openbot.run/download e instálalo manualmente.",
   "error.update.needsAdministrator":
     "OpenBot no pudo instalar la actualización por sí solo, porque macOS pide una contraseña de administrador para reemplazar OpenBot. Haz clic en Reiniciar en este ordenador y luego introduce la contraseña.",
   "error.update.downloadFailed": "No se pudo descargar la actualización. Inténtalo de nuevo.",

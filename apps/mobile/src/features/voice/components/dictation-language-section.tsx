@@ -9,6 +9,7 @@ import {
   saveDictationLanguage,
   useDictationLanguage,
 } from "@/features/settings/model/dictation-language";
+import { type LanguageModel, modelLanguage, modelLanguages } from "@/features/voice/model/recognition-language";
 import { SaveError } from "@/shared/components/save-error";
 import { layoutPreview } from "@/shared/lib/expo-go";
 import { haptics } from "@/shared/lib/haptics";
@@ -20,10 +21,12 @@ export function DictationLanguageSection({
   title,
   footer,
   serviceLanguages,
+  model = null,
 }: {
   title?: string;
   footer?: string;
   serviceLanguages?: readonly string[];
+  model?: LanguageModel | null;
 }) {
   const { theme } = useUniwind();
   const dark = theme === "dark";
@@ -46,12 +49,14 @@ export function DictationLanguageSection({
   }, []);
   if (!speechRecognition && !layoutPreview) return null;
   const chosen = language.value === AUTOMATIC_DICTATION_LANGUAGE ? null : language.value;
-  const listed = serviceLanguages ?? supported;
+  const listed = model ? modelLanguages(model) : (serviceLanguages ?? supported);
   const selected =
     chosen &&
-    (serviceLanguages
-      ? serviceLanguage(chosen, serviceLanguages)
-      : recognizerLanguage(chosen, supported, phoneLanguages()));
+    (model
+      ? modelLanguage(model, chosen)
+      : serviceLanguages
+        ? serviceLanguage(chosen, serviceLanguages)
+        : recognizerLanguage(chosen, supported, phoneLanguages()));
   const options = dictationLanguageOptions(listed, selected, t);
   return (
     <>

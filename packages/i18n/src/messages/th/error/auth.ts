@@ -3,7 +3,6 @@ import type { messages as source } from "../../en/error/auth";
 
 export const messages = {
   "error.auth.serviceUnavailable": "OpenBot ไม่สามารถเชื่อมต่อบริการบัญชีได้ ตรวจสอบว่า API กำลังทำงานอยู่ แล้วลองอีกครั้ง",
-  "error.auth.sessionTimeout": "OpenBot ไม่ตอบกลับภายในเวลาที่กำหนด ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต แล้วลองอีกครั้ง",
   "error.auth.networkBlocked":
     "ไฟร์วอลล์หรือพร็อกซีในเครือข่ายนี้บล็อกไม่ให้ OpenBot เชื่อมต่อ {host} ขอให้ผู้ดูแลเครือข่ายอนุญาต {host} แล้วลองอีกครั้ง",
   "error.auth.signInFirst": "ลงชื่อเข้าใช้ OpenBot ก่อน",

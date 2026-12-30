@@ -10,6 +10,7 @@ import {
   describeChallenge,
   httpSignInChallenge,
   insecureHttpSignInChallenge,
+  PICTURE_VENDOR,
   TURNSTILE_SELF_PASS_MS,
 } from "./browser-challenge";
 import { BrowserInputHold, type BrowserOperationError, browserFailure, browserSync } from "./browser-effects";
@@ -34,7 +35,8 @@ const EVALUATION_NAVIGATION_STOPPED =
   "Browser evaluate timed out after the script ran: the page that it opened did not arrive in time, so the tab still shows the previous page. Check the page before you run the script again.";
 const PAINT_NUDGE_FIRST_MS = 250;
 const PAINT_NUDGE_LONGEST_MS = 2_000;
-const PAINT_NUDGES_IN_FLIGHT = 2;
+const PAINT_NUDGES_IN_FLIGHT = 1;
+const PAINT_NUDGE_AREA = { x: 0, y: 0, width: 1, height: 1 };
 const NUDGES_UNDRAWN_PAGES = process.platform === "darwin" || process.platform === "win32";
 const paintNudgesInFlight = new WeakMap<WebContents, number>();
 const SILENT_PAGE_ADVICE =
@@ -261,7 +263,10 @@ export const readTabSnapshot = Effect.fn("BrowserTab.readTabSnapshot")(function*
   const clickOffer = tab.challengeClick?.document === tab.documents ? tab.challengeClick : undefined;
   if (clickOffer && !clickOffer.waited) {
     clickOffer.waited = true;
-    yield* waitWhile((challenge) => challenge.kind !== "block" && !challenge.puzzle, CHALLENGE_CLICK_WAIT_MS);
+    yield* waitWhile(
+      (challenge) => challenge.kind !== "block" && !challenge.puzzle && challenge.vendor !== PICTURE_VENDOR,
+      CHALLENGE_CLICK_WAIT_MS,
+    );
   }
   if (!clickOffer && current.result.challenge?.vendor === "turnstile" && current.result.challenge.checkbox)
     yield* waitWhile((challenge) => challenge.vendor === "turnstile" && !challenge.puzzle, TURNSTILE_SELF_PASS_MS);
@@ -278,7 +283,7 @@ export const readTabSnapshot = Effect.fn("BrowserTab.readTabSnapshot")(function*
           ? priorWaitMs
           : 0;
     const checking = CHALLENGE_WAIT_MS - sharedWaitMs > CHALLENGE_POLL_MS;
-    const detected = result.challenge;
+    const detected = result.challenge?.answered ? null : result.challenge;
     const origin = URL.canParse(result.snapshot.url) ? new URL(result.snapshot.url).origin : "";
     if (detected) tab.checkOrigin = origin;
     else delete tab.checkOrigin;
@@ -301,11 +306,15 @@ export const readTabSnapshot = Effect.fn("BrowserTab.readTabSnapshot")(function*
       clickOnce,
       afterTakeover,
     );
-    if (!detected) tab.triedCheckOrigin = undefined;
+    if (!result.challenge) tab.triedCheckOrigin = undefined;
+    else if (result.challenge.answered) tab.triedCheckOrigin = origin;
     tab.untriedCheckOrigin = challenge?.status === "needs-user" && tab.triedCheckOrigin !== origin ? origin : undefined;
+    tab.untriedPicture = detected?.vendor === PICTURE_VENDOR;
     if (challenge) result.snapshot.challenge = challenge;
     else if (tab.httpSignIn || tab.insecureHttpSignIn) {
-      result.snapshot.challenge = tab.httpSignIn ? httpSignInChallenge() : insecureHttpSignInChallenge();
+      result.snapshot.challenge = tab.httpSignIn
+        ? httpSignInChallenge(tab.httpSignIn.held !== undefined)
+        : insecureHttpSignInChallenge();
       delete result.snapshot.emptyPageNote;
     }
   }
@@ -379,18 +388,19 @@ export const readActionStatus: ActionResultReader<BrowserActionStatus> = Effect.
 
 function nudgePaint(tab: BrowserHostTab): void {
   const contents = tab.contents;
-  if (tab.closing || contents.isDestroyed()) return;
+  if (tab.closing || contents.isDestroyed() || tab.engine.hasActiveScreencast) return;
   const inFlight = paintNudgesInFlight.get(contents) ?? 0;
   if (inFlight >= PAINT_NUDGES_IN_FLIGHT) return;
   paintNudgesInFlight.set(contents, inFlight + 1);
   const settled = () => paintNudgesInFlight.set(contents, (paintNudgesInFlight.get(contents) ?? 1) - 1);
-  contents.capturePage().then(settled, settled);
+  contents.capturePage(PAINT_NUDGE_AREA).then(settled, settled);
 }
 
 const keepPageDrawing = (tab: BrowserHostTab, delayMs = PAINT_NUDGE_FIRST_MS): Effect.Effect<never> =>
   Effect.sleep(delayMs).pipe(
     Effect.andThen(
       Effect.suspend(() => {
+        if (tab.closing || tab.contents.isDestroyed() || tab.engine.hasActiveScreencast) return Effect.never;
         nudgePaint(tab);
         return keepPageDrawing(tab, Math.min(delayMs * 2, PAINT_NUDGE_LONGEST_MS));
       }),
@@ -398,7 +408,7 @@ const keepPageDrawing = (tab: BrowserHostTab, delayMs = PAINT_NUDGE_FIRST_MS): E
   );
 
 function keepDrawnDuring<A, E>(tab: BrowserHostTab, wait: Effect.Effect<A, E>): Effect.Effect<A, E> {
-  return NUDGES_UNDRAWN_PAGES ? Effect.raceFirst(wait, keepPageDrawing(tab)) : wait;
+  return NUDGES_UNDRAWN_PAGES && !tab.engine.hasActiveScreencast ? Effect.raceFirst(wait, keepPageDrawing(tab)) : wait;
 }
 
 export const boundEngineOperation = Effect.fn("BrowserTab.boundOperation")(function* <A>(
@@ -483,6 +493,7 @@ export const runTabAction = Effect.fn("BrowserTab.action")(
           const timeoutMessage = `Browser ${action} timed out.`;
           let actionRecorded = false;
           let dispatched = false;
+          let documentAtClick: number | undefined;
           let cancellationConfirmed = false;
           let pageKeepsLoading = false;
           let pageSettled = false;
@@ -504,6 +515,7 @@ export const runTabAction = Effect.fn("BrowserTab.action")(
                   deadline,
                   () => {
                     dispatched = true;
+                    if (action === "click") documentAtClick = tab.engine.documentGeneration;
                   },
                   () => {
                     pageKeepsLoading = true;
@@ -572,7 +584,14 @@ export const runTabAction = Effect.fn("BrowserTab.action")(
                     const cause = error instanceof TimeoutError ? error : error.cause;
                     if (!isTimeoutError(cause)) return yield* browserFailure(cause);
                     stalledSettle = settle;
-                    if (tab.contents.isLoading()) yield* tab.engine.stopLoading().pipe(Effect.ignore);
+                    if (!tab.contents.isLoading()) return;
+                    if (
+                      documentAtClick !== undefined &&
+                      tab.engine.documentArrived &&
+                      tab.engine.documentGeneration > documentAtClick
+                    )
+                      pageKeepsLoading = true;
+                    else yield* tab.engine.stopLoading().pipe(Effect.ignore);
                   }),
                 ),
               );
@@ -599,6 +618,7 @@ export const runTabAction = Effect.fn("BrowserTab.action")(
           }).pipe(
             Effect.onInterrupt(() =>
               Effect.sync(() => {
+                if (action === "click") pageKeepsLoading = false;
                 cancellationConfirmed = tab.engine.cancelPendingCommands();
                 if (cancellationConfirmed) completion.interruptUnsafe();
                 keepQueueBlocked(Fiber.await(completion));

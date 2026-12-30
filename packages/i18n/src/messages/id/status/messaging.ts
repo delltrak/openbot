@@ -37,6 +37,8 @@ export const messages = {
   "status.messaging.requestInactive": "Permintaan ini sudah tidak aktif.",
   "status.messaging.onlyRequester": "Hanya {user} yang dapat melakukannya. Host OpenBot juga dapat menjawab.",
   "status.messaging.hostOnly": "Hanya host OpenBot yang dapat menjawab permintaan ini.",
+  "status.messaging.approvalTooLong":
+    "Permintaan ini terlalu panjang untuk ditampilkan di sini. Baca seluruhnya di OpenBot, di host OpenBot, untuk mengizinkannya.",
   "status.messaging.filesSkipped": "Beberapa file tidak terkirim: {names}.",
   "status.messaging.orchestratorName": "Slack Orchestrator",
   "status.messaging.orchestratorTitle": "Membalas di Slack dan bertanya kepada tim",
@@ -67,8 +69,9 @@ export const messages = {
   "status.messaging.telegramOrchestratorTitle": "Membalas di Telegram dan bertanya kepada tim",
   "status.messaging.whatsappGroupFailed": "Saya gagal menyelesaikan permintaan Anda.",
   "status.messaging.whatsappNoAgent":
-    "Belum ada agen yang dapat menjawab di sini. Tambahkan WhatsApp Orchestrator di OpenBot.",
+    "Belum ada agen yang dapat menjawab di sini. Di OpenBot, buka Marketplace > Aplikasi > WhatsApp dan tambahkan WhatsApp Orchestrator.",
   "status.messaging.whatsappApprovalMenu": "Balas 1 untuk menyetujui atau 2 untuk menolak.",
+  "status.messaging.whatsappDenyMenu": "Balas 2 untuk menolak.",
   "status.messaging.whatsappStopMenu": "Balas stop untuk menghentikan.",
   "status.messaging.whatsappQuotedMedia": "Lampiran",
   "status.messaging.whatsappPairingCode":

@@ -158,6 +158,8 @@ export const messages = {
     "Koneksi terputus saat agen memadatkan konteksnya sehingga tugas berhenti. Periksa koneksi internet, lalu kirim pesan untuk melanjutkan.",
   "error.agent.compactionConnectionLostAddress":
     "Koneksi terputus saat agen memadatkan konteksnya sehingga tugas berhenti. Periksa koneksi internet. Pastikan juga nilai {variable} di bagian Variabel dalam pengaturan {provider} adalah alamat API layanan model Anda, yang biasanya berakhiran /v1. Lalu kirim pesan.",
+  "error.agent.offlineRunsAgain":
+    "{provider} tidak dapat membalas karena komputer ini tidak memiliki koneksi internet. Pesan akan dijalankan lagi saat koneksi kembali.",
   "error.agent.compactionLoopStopped":
     "{provider} berkali-kali memadatkan konteks, tetapi konteks tetap terlalu penuh untuk melanjutkan. OpenBot menghentikan giliran ini. Pilih model dengan jendela konteks yang lebih besar. Jika Anda atau agen mengubah waktu pemadatan {provider}, batalkan perubahan itu.",
   "error.agent.compactionLoopFreshSession":
@@ -250,6 +252,7 @@ export const messages = {
     "{detail}\n\nTidak ada model cadangan yang mengambil alih: tidak ada yang tersedia saat ini. Periksa Model cadangan di pengaturan agen.",
   "error.agent.taskLimitLocalOnly": "Batas tugas hanya dapat diatur di komputer yang menjalankan agen.",
   "error.agent.localScriptsOff": "Agen ini tidak mengizinkan skrip lokal.",
+  "error.agent.localScriptsViewOnly": "Agen ini hanya mengizinkan skrip lokal melihat nama, avatar, dan statusnya.",
   "error.agent.localScriptsRateLimited":
     "Dalam satu jam terakhir, skrip lokal mengirim {limit} permintaan pesan atau rutinitas ke agen ini. Coba lagi nanti.",
   "error.agent.automationOff": "Agen ini tidak mengizinkan skrip lokal menjalankan rutinitasnya.",
@@ -319,6 +322,8 @@ export const messages = {
     "Area tersebut tidak berada dalam satu layar. Gunakan titik desktop di dalam batas satu layar dari list_capture_sources.",
   "error.agent.screenCapturePermissionMissing":
     "OpenBot tidak memiliki izin Perekaman Layar. Minta pengguna membuka Pengaturan Sistem > Privasi & Keamanan > Perekaman Layar & Audio Sistem, mengaktifkan OpenBot, lalu menutup dan membuka kembali OpenBot.",
+  "error.agent.screenPermissionForUser":
+    "Izinkan Perekaman Layar untuk OpenBot di Pengaturan Sistem. Lalu tutup dan buka kembali OpenBot.",
   "error.agent.screenCaptureListPermission":
     "OpenBot belum memiliki izin Perekaman Layar sehingga tidak dapat menampilkan daftar jendela. Untuk mengambil tangkapan layar, panggil capture_screen dengan target screen. Pengguna menyetujui pengambilan gambar terlebih dahulu, lalu macOS dapat meminta izin tersebut.",
   "error.agent.screenCaptureEmptyWindows":
@@ -336,4 +341,8 @@ export const messages = {
   "error.agent.retryWorksAgain": "Agen bekerja lagi. Pesan tidak dikirim ulang.",
   "error.agent.retryModelUnavailable": "Model ini belum tersedia untuk agen ini.",
   "error.agent.memorySourceAccount": "Masuk dahulu ke aplikasi memori untuk agen ini.",
+  "error.agent.subagentTimedOut": "Waktu subagen habis.",
+  "error.agent.subagentStartFailed": "Gagal memulai thread subagen.",
+  "error.agent.subagentDisconnected": "Penyedia subagen terputus.",
+  "error.agent.subagentFailed": "Subagen gagal.",
 } as const satisfies PartialTranslation<typeof source>;

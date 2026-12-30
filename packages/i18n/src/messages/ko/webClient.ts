@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "OpenBot 로딩이 평소보다 오래 걸립니다",
   "webClient.slowLoad.body": "인터넷 연결을 확인한 다음 페이지를 새로고침하세요.",
   "webClient.slowLoad.reload": "새로고침",
-  "webClient.login.failed": "로그인하지 못했어요.",
   "webClient.login.requestFailed": "계정 요청에 실패했어요.",
   "webClient.login.sessionFailed": "이 세션을 확인할 수 없었어요.",
-  "webClient.login.wait": "잠시 기다린 후 코드를 다시 요청해 주세요.",
   "webClient.login.accountInvalid": "계정 응답이 올바르지 않아요.",
   "webClient.login.responseInvalid": "로그인 응답이 올바르지 않아요.",
   "webClient.phoneApp.title": "OpenBot 앱 사용하기",
@@ -57,7 +55,9 @@ export const messages = {
   "webClient.voice.notUnderstood":
     "OpenBot이 이 녹음을 알아듣지 못했어요. 다시 말해 주세요. 계속 이러면 이 서버의 소유자나 관리자가 서버 설정 → 에이전트 → 음성 인식에서 다른 모델을 선택할 수 있어요.",
   "webClient.voice.liveTimedOut":
-    "Codex 라이브 음성이 제시간에 시작되지 않았어요. 인터넷 연결을 확인하고 다시 시도하세요.",
+    "GPT 라이브 음성이 제시간에 시작되지 않았어요. 인터넷 연결을 확인하고 다시 시도하세요.",
+  "webClient.voice.liveUnavailable":
+    "OpenAI가 라이브 음성을 시작하지 못했습니다. 이 서버의 ChatGPT 계정이나 OpenAI 측 문제가 원인일 수 있습니다. 나중에 다시 시도하거나, 이 서버에서 다른 ChatGPT 계정을 사용하세요.",
   "webClient.settings.preferences.title": "환경설정",
   "webClient.settings.preferences.description": "이 브라우저에서 OpenBot의 언어와 소리를 선택하세요.",
   "webClient.error.checkConversation": "다시 보내기 전에 대화를 확인해 주세요.",

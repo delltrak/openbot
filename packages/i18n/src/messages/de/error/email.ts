@@ -14,6 +14,12 @@ export const messages = {
     "Der Anbieter hat den Benutzernamen oder das App-Passwort nicht akzeptiert. Prüfe beides: Ein normales Passwort funktioniert nicht, und der Benutzername unter „Servereinstellungen“ kann sich von deiner E-Mail-Adresse unterscheiden.",
   "error.email.oauthOnly":
     "Dieser Anbieter akzeptiert nur seine eigene Anmeldung, kein Passwort. OpenBot kann sich noch nicht damit verbinden.",
+  "error.email.signInAgain":
+    "Microsoft hat die Anmeldung bei diesem Postfach beendet. Melde dich auf der E-Mail-Seite neu an.",
+  "error.email.microsoftRefused":
+    "Microsoft hat dieses Postfach nicht geöffnet. Wähle das Microsoft-Konto dieser Adresse und prüfe, ob IMAP in den Outlook-Einstellungen aktiviert ist. Bitte bei einem Geschäfts- oder Schulkonto deinen Admin, IMAP zu aktivieren.",
+  "error.email.microsoftDeclined":
+    "Die Microsoft-Anmeldung wurde nicht abgeschlossen. Bei einem Geschäfts- oder Schulkonto muss ein Admin OpenBot eventuell zuerst genehmigen.",
   "error.email.network":
     "OpenBot kann keine Verbindung zum Mailserver herstellen. Prüfe den Servernamen, den Port und die Internetverbindung.",
   "error.email.tls":

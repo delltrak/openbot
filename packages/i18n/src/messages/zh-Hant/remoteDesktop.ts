@@ -79,7 +79,7 @@ export const messages = {
   "remoteDesktop.host.startedBody": "{name} 正在控制此電腦。",
   "remoteDesktop.host.publishedForPhoneTitle": "你的手機可以使用此電腦了",
   "remoteDesktop.host.publishedForPhoneBody":
-    "OpenBot 已為你帳號中的手機發布此電腦。如需停止，請在伺服器設定 > 成員中關閉發布該伺服器。",
+    "OpenBot 已為你帳號中的手機發布此電腦。如需停止，請在伺服器選項 > 成員管理中關閉「發布此伺服器」。",
   "remoteDesktop.host.trayTooltip": "OpenBot：遠端控制已開啟",
   "remoteDesktop.host.trayControlledBy": "{name} 正在控制此電腦",
   "remoteDesktop.host.stopAll": "停止所有遠端控制",

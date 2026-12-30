@@ -241,6 +241,7 @@ function EmailThreadRowContent({
               icon: <Archive color={String(accentForeground)} size={22} />,
               background: String(warning),
               foreground: accentForeground,
+              leaves: true,
               onCommit: archive,
             }
           : undefined

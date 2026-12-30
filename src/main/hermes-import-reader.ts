@@ -13,6 +13,7 @@ import { isDynamicRecord, isString } from "@openbot/contracts/runtime-values";
 import { sourceText } from "@openbot/i18n/source";
 import { Effect, Result } from "effect";
 import { parse as parseYaml } from "yaml";
+import { hermesEnvironment, readSavedHermesHome } from "../backend/cli";
 import { EXPORT_SKILL_NAME } from "./agent-import-manifest";
 import { type ArchiveOperationError, archiveCall, archiveFailure } from "./archive-effects";
 import { createRedaction } from "./instance-transfer-service";
@@ -65,16 +66,22 @@ export interface HermesProfileData {
   hasHistory: boolean;
 }
 
-export function hermesRoot(): string {
+function hermesRoot(): string {
+  const env = hermesEnvironment();
   const home = homedir();
-  const configured = process.env.HERMES_HOME?.trim();
+  const configured = env.HERMES_HOME?.trim();
   if (configured)
     return profileRoot(
       configured === "~" || configured.startsWith("~/") ? join(home, configured.slice(1)) : configured,
     );
-  if (process.platform === "win32" && process.env.LOCALAPPDATA) return join(process.env.LOCALAPPDATA, "hermes");
+  if (process.platform === "win32" && env.LOCALAPPDATA) return join(env.LOCALAPPDATA, "hermes");
   return join(home, ".hermes");
 }
+
+export const hermesImportRoot = Effect.fn("HermesImport.root")(function* () {
+  yield* readSavedHermesHome();
+  return hermesRoot();
+});
 
 export function profileRoot(directory: string): string {
   return basename(dirname(directory)) === "profiles" ? dirname(dirname(directory)) : directory;

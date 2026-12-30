@@ -83,7 +83,7 @@ export const messages = {
   "remoteDesktop.host.startedBody": "{name} está controlando este computador agora.",
   "remoteDesktop.host.publishedForPhoneTitle": "Seu telefone pode usar este computador",
   "remoteDesktop.host.publishedForPhoneBody":
-    "O OpenBot publicou este computador para o telefone da sua conta. Para interromper, desative Publicar este servidor em Configurações do servidor > Membros.",
+    "O OpenBot publicou este computador para o telefone da sua conta. Para interromper, desative “Tornar este servidor público” em Configurações de servidor > Membros.",
   "remoteDesktop.host.trayTooltip": "OpenBot: controle remoto ativo",
   "remoteDesktop.host.trayControlledBy": "{name} está controlando este computador",
   "remoteDesktop.host.stopAll": "Parar todo o controle remoto",

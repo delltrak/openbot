@@ -13,6 +13,10 @@ export const messages = {
   "error.email.appPasswordRefused":
     "供應商不接受此使用者名稱或應用專用密碼。請檢查這兩項：普通密碼無法使用，而且「伺服器設定」中的使用者名稱可能與你的電子郵件地址不同。",
   "error.email.oauthOnly": "此供應商只接受自己的登入方式，不接受密碼。OpenBot 暫時無法連線它。",
+  "error.email.signInAgain": "Microsoft 已結束此電子郵件的登入。請在郵件頁面重新登入。",
+  "error.email.microsoftRefused":
+    "Microsoft 未開啟此電子郵件。請選擇此地址對應的 Microsoft 帳戶，並檢查 Outlook 設定中是否已開啟 IMAP。如果是工作或學校帳戶，請讓管理員開啟 IMAP。",
+  "error.email.microsoftDeclined": "Microsoft 登入未完成。如果是工作或學校帳戶，可能需要管理員先批准 OpenBot。",
   "error.email.network": "OpenBot 無法連線到郵件伺服器。請檢查伺服器名稱、埠和網路連線。",
   "error.email.tls": "郵件伺服器沒有提供有效的安全連線。請檢查伺服器名稱和安全設定。",
   "error.email.timeout": "郵件伺服器沒有及時響應。請重試。",

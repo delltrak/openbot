@@ -15,9 +15,6 @@ export const messages = {
   "mobile.settings.dictation.language": "Dicteertaal",
   "mobile.settings.about.development": "Ontwikkeling",
   "mobile.settings.about.openFailed": "Kan de link niet openen. Probeer het opnieuw.",
-  "mobile.settings.about.resources": "Bronnen",
-  "mobile.settings.about.website": "Website",
-  "mobile.settings.about.privacy": "Privacybeleid",
   "mobile.settings.home.profile": "Profiel",
   "mobile.settings.home.about": "Over OpenBot",
   "mobile.settings.home.support": "Ondersteuning",
@@ -47,6 +44,8 @@ export const messages = {
     other: "{amount} servers hebben credits",
   },
   "mobile.settings.credits.yours": "Persoonlijk account",
+  "mobile.settings.credits.activity.license": "Licentiecredits",
+  "mobile.settings.credits.activity.licenseExpired": "Licentiecredits verlopen",
   "mobile.settings.credits.move.serverHas": {
     one: "{name} heeft {amount} credit",
     other: "{name} heeft {amount} credits",
@@ -55,8 +54,6 @@ export const messages = {
   "mobile.settings.credits.move.to": "Naar",
   "mobile.settings.credits.move.swap": "Richting omkeren",
   "mobile.settings.support.help": "Hulp krijgen",
-  "mobile.settings.support.discord": "Open een ticket op Discord",
-  "mobile.settings.support.discordHint": "De snelste weg naar hulp",
   "mobile.settings.support.message": "Stuur ons een bericht op X",
   "mobile.settings.support.issues": "Meld een probleem op GitHub",
   "mobile.settings.support.helpFooter": "Voeg het ondersteuningslogbestand toe aan je Discord-ticket of GitHub-issue.",
@@ -92,6 +89,8 @@ export const messages = {
   "mobile.settings.dictation.footer":
     "Automatisch gebruikt de taal van het toetsenbord waarmee je typt, en anders de eerste ondersteunde taal uit de instellingen van je telefoon.",
   "mobile.settings.dictation.serviceFooter": "Bij Automatisch herkent de spraakdienst de taal zelf.",
+  "mobile.settings.dictation.modelFooter":
+    "Bij Automatisch herkent het model de taal zelf. Als je een taal kiest, kan spraak in andere talen ook in die taal worden geschreven.",
   "mobile.settings.dictation.automatic": "Automatisch",
   "mobile.settings.dictation.otherEngineInUse":
     "{model} wordt gebruikt voor spraakherkenning. Het gebruikt de dicteertaal niet. Gebruik Phone recognizer om in deze taal te dicteren.",
@@ -373,7 +372,6 @@ export const messages = {
   "mobile.settings.profile.addPhoto": "Profielfoto toevoegen",
   "mobile.settings.profile.name": "Naam",
   "mobile.settings.profile.namePlaceholder": "Voeg je naam toe",
-  "mobile.settings.profile.email": "E-mail",
   "mobile.settings.profile.accountSessions": "Accountsessies",
   "mobile.settings.profile.signOutTitle": "Uitloggen?",
   "mobile.settings.profile.signOutBody":
@@ -449,6 +447,8 @@ export const messages = {
   "mobile.settings.voice.models.noSuggested": "Geen model hier kent al je talen goed.",
   "mobile.settings.voice.models.gradeHelp":
     "De cijfers zijn de schatting van OpenBot van hoe goed een model elk van je talen kent, van A (best) tot C. Met 3 of meer talen toont de rij het zwakste cijfer. Een streepje betekent dat het model de taal niet ondersteunt.",
+  "mobile.settings.voice.models.gptLiveOn":
+    "GPT live voice staat aan. Als een server het ondersteunt, gebruiken spraakgesprekken met een agent GPT live voice en niet deze antwoordstem. Zet GPT live voice uit in Instellingen > Stem om daar de antwoordstem te gebruiken.",
   "mobile.settings.voice.models.gradeUnknown": "hangt af van de server",
   "mobile.settings.voice.models.notSupported": "niet ondersteund",
   "mobile.settings.voice.models.allLanguages": "Alle",
@@ -492,10 +492,13 @@ export const messages = {
     "Minder fouten dan Parakeet v3, in dezelfde 25 Europese talen.",
   "mobile.settings.voice.models.description.zipformerThai": "Alleen Thai. Klein en snel.",
   "mobile.settings.voice.models.description.lomasubOpen": "Alleen Thai. Minder fouten dan Zipformer Thai.",
+  "mobile.settings.voice.models.description.tinyAsr":
+    "65 talen met een kleine download per taal. Herkent de gesproken taal, of je kunt er een kiezen.",
   "mobile.settings.voice.models.description.senseVoice": "Chinees, Kantonees, Japans, Koreaans en Engels. Snel.",
   "mobile.settings.voice.recognition.parakeetUltra": "Parakeet Ultra",
   "mobile.settings.voice.recognition.zipformerThai": "Zipformer Thai",
   "mobile.settings.voice.recognition.lomasubOpen": "Lomasub-open",
+  "mobile.settings.voice.recognition.tinyAsr": "TinyASR",
   "mobile.settings.voice.recognition.senseVoice": "SenseVoice Small",
   "mobile.settings.voice.models.description.scribe": "Meer dan 90 talen. Stuurt je spraak naar ElevenLabs.",
   "mobile.settings.voice.models.description.serverListen": "Draait op je eigen spraakserver, zoals Whisper.",
@@ -515,6 +518,8 @@ export const messages = {
   "mobile.settings.agents.defaults": "Standaarden",
   "mobile.settings.agents.on": "Aan",
   "mobile.settings.agents.off": "Uit",
+  "mobile.settings.agents.viewOnly": "Alleen lezen",
+  "mobile.settings.agents.full": "Volledig",
   "mobile.settings.agents.count": "{on} van {total} aan",
   "mobile.settings.agents.followDefault": "Standaard ({value})",
   "mobile.settings.agents.default": "Standaard",
@@ -701,7 +706,7 @@ export const messages = {
   "mobile.settings.voice.carPlay.needsProfile":
     "Spraakgesprekken in {car} blijven uit tot je je stem opneemt met de automicrofoon. Die microfoon hoort je stem anders dan de telefoon, dus OpenBot bewaart een aparte opname voor de auto.",
   "mobile.settings.voice.carPlay.connect":
-    "Verbind deze telefoon met {car} om op te nemen met de automicrofoon. Doe dit als de auto stilstaat.",
+    "Verbind deze telefoon met {car} en open OpenBot op het autoscherm. Neem daarna hier op met de automicrofoon terwijl de auto stilstaat.",
   "mobile.settings.voice.carPlay.deleteBody":
     "Spraakgesprekken in {car} blijven uit tot je je stem opnieuw opneemt in de auto.",
 } as const satisfies PartialTranslation<typeof source>;

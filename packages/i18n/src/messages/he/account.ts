@@ -63,6 +63,7 @@ export const messages = {
   "account.update.downloadingLabel": "מוריד עדכון, {percent}%",
   "account.update.restartingLabel": "מופעל מחדש לצורך עדכון",
   "account.update.retryLabel": "ניסיון חוזר לעדכון. {reason}",
+  "account.update.manualDownloadLabel": "הורדת OpenBot. {reason}",
   "account.update.restartLabel": "הפעלה מחדש לצורך עדכון. העדכון מוכן.",
   "account.update.downloadLabel": "הורדת העדכון. יש עדכון חדש.",
   "account.update.available": "יש עדכון חדש",

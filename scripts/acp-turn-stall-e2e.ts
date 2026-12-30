@@ -12,6 +12,7 @@ import { AcpAgentClient } from "../src/backend/acp-client";
 import {
   type AcpCustomEndpoint,
   type AcpFlavor,
+  COPILOT_ACP_FLAVOR,
   CURSOR_ACP_FLAVOR,
   customAgentFlavor,
   DEVIN_ACP_FLAVOR,
@@ -25,7 +26,8 @@ import { RATE_LIMIT_RETRY_METHOD } from "../src/backend/agent/usage-limit-gate";
 import { type AgentClient, ProviderSessionBusyError } from "../src/backend/agent-client";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { acceptsConnections } from "../src/backend/network-address";
-import { type AppServerNotification, getString, isRecord } from "../src/backend/protocol";
+import { countOpenCodeFailedReplies } from "../src/backend/opencode-usage";
+import { type AppServerNotification, getRecord, getString, isRecord } from "../src/backend/protocol";
 import {
   idleAgentBrowser,
   installFakeAgent,
@@ -99,6 +101,7 @@ interface Report {
     failedError: string | null;
     failedElapsedMs: number;
     statuses: string[];
+    noticeLimits: (number | null)[];
   };
   tool?: { status: string | null; elapsedMs: number };
   openTool?: { longToolStatus: string | null; hangStatus: string | null; error: string | null; elapsedMs: number };
@@ -178,6 +181,7 @@ interface ActiveSessionReport {
 }
 
 const root = await mkdtemp(join(tmpdir(), "openbot-acp-turn-stall-e2e-"));
+const openCodeDatabase = join(root, "opencode.db");
 process.env.CURSOR_DATA_DIR = join(root, "cursor-data");
 const report: Report = { passed: false };
 const clients: AgentClient[] = [];
@@ -200,6 +204,7 @@ async function open(
     FAKE_LOG: log,
     FAKE_TOOL_MS: String(TOOL_MS),
     FAKE_CHUNK_GAP_MS: String(CHUNK_GAP_MS),
+    FAKE_OPENCODE_DB: openCodeDatabase,
     ...env,
   });
   const client = new AcpAgentClient({ executable, version: "99.0.0", source: "managed" }, requestTimeoutMs, {
@@ -212,6 +217,17 @@ async function open(
     ...(customEndpoint ? { customEndpoint } : {}),
     ...(firstUpdateMs ? { firstUpdateMs } : {}),
     ...(endpointCheckMs ? { endpointCheckMs } : {}),
+    ...(provider === "opencode"
+      ? {
+          failedReplies: (sessionId: string, callIds: readonly string[], sinceMs: number) =>
+            Effect.runSync(
+              countOpenCodeFailedReplies(sessionId, callIds, sinceMs, {
+                ...process.env,
+                OPENCODE_DB: openCodeDatabase,
+              }),
+            ),
+        }
+      : {}),
   });
   clients.push(client);
   client.start();
@@ -555,20 +571,40 @@ try {
 
   const repeating = await open("opencode", OPENCODE_ACP_FLAVOR, join(root, "same-step.jsonl"));
   report.sameStep = {};
-  for (const input of ["empty", "input"]) {
-    for (const [shape, stopped] of [
-      ["1x6", false],
-      ["7x1", true],
-      ["7x2", true],
-    ] as const) {
-      const repeatThread = await startThread(repeating, { cwd: workspace });
-      const text = `same-step:${input}:${shape}`;
-      const { status, reply, error } = await runTurn(repeating, repeatThread, { text, timeoutMs: STALL_MS * 10 });
-      report.sameStep[text] = { status, reply, error };
-      assert.equal(status, stopped ? "failed" : "completed", `${text}: only a step repeated in later replies stops.`);
-      if (stopped) assert.equal(error, sourceText("error.agent.toolLoopStopped", { provider: "OpenCode" }));
-      else assert.equal(reply, "Recovered answer", "The answer after equal failed steps of one reply is kept.");
-    }
+  for (const [step, stopped] of [
+    ["empty:1x6", false],
+    ["empty:7x1", true],
+    ["empty:7x2", true],
+    ["input:1x6", false],
+    ["input:7x1", true],
+    ["input:7x2", true],
+    ["changing:1x12", false],
+    ["changing:7x2", false],
+    ["changing:10x1", true],
+    ["changing:10x2", true],
+    ["streamed:1x12", false],
+    ["streamed:7x3", false],
+    ["streamed:10x3", true],
+    ["mixed:12x1", false],
+    ["shell:12x1", false],
+    ["reused:10x12", false],
+  ] as const) {
+    const repeatThread = await startThread(repeating, { cwd: workspace });
+    const text = `same-step:${step}`;
+    const { status, reply, error } = await runTurn(repeating, repeatThread, { text, timeoutMs: STALL_MS * 10 });
+    report.sameStep[text] = { status, reply, error };
+    assert.equal(status, stopped ? "failed" : "completed", `${text}: only a step that fails reply after reply stops.`);
+    if (stopped) assert.equal(error, sourceText("error.agent.toolLoopStopped", { provider: "OpenCode" }));
+    else assert.equal(reply, "Recovered answer", "The answer after failed steps that are no loop is kept.");
+  }
+  const reusedThread = await startThread(repeating, { cwd: workspace });
+  for (const step of [...Array.from({ length: 8 }, () => "reused:1x1"), "reused:1x12"]) {
+    const { status, error } = await runTurn(repeating, reusedThread, {
+      text: `same-step:${step}`,
+      timeoutMs: STALL_MS * 10,
+    });
+    report.sameStep[`earlier-turns:${step}`] = { status, reply: "", error };
+    assert.equal(status, "completed", "Failed steps of earlier turns with the same call IDs do not count.");
   }
 
   const hermes = await open("hermes", HERMES_ACP_FLAVOR, join(root, "hermes.jsonl"));
@@ -803,6 +839,20 @@ try {
   assert.ok(hermesLimit && hermesLimit > 10 * 60_000, "Hermes can finish ten minutes of silent compression.");
   assert.equal(customAgentFlavor("hermes").turnStallMs, hermesLimit, "A custom Hermes agent has the same limit.");
 
+  for (const flavor of [
+    COPILOT_ACP_FLAVOR,
+    ...["copilot", "codebuddy", "omp", "kimi", "kiro-cli", "droid", "opencode", "agy"].map((command) =>
+      customAgentFlavor(command),
+    ),
+  ])
+    assert.equal(flavor.turnStallMs, 15 * 60_000, "Copilot and custom agents wait 15 minutes for a silent model.");
+  assert.equal(customAgentFlavor("devin").turnStallMs, DEVIN_ACP_FLAVOR.turnStallMs, "A custom Devin keeps its limit.");
+  assert.equal(
+    customAgentFlavor("cursor-agent").turnStallMs,
+    CURSOR_ACP_FLAVOR.turnStallMs,
+    "A custom Cursor keeps its limit.",
+  );
+
   report.longHeaderModels = [];
   for (const modelId of ["opencode-go/deepseek-v4.1-flash", "openrouter/google/gemini-4-argon/high"]) {
     const longLog = join(root, `long-header-${report.longHeaderModels.length}.jsonl`);
@@ -911,9 +961,15 @@ try {
     FAKE_COMPACT_MS: String(STALL_MS * 3),
   });
   const compactionStatuses: string[] = [];
+  const compactionNoticeLimits: (number | null)[] = [];
+  let grokTurnId = "";
   grok.on("notification", (notification: AppServerNotification) => {
+    if (notification.method === "turn/started")
+      grokTurnId = getString(getRecord(notification.params, "turn"), "id") ?? "";
     if (notification.method !== "openbot/context-compaction") return;
     compactionStatuses.push(getString(notification.params, "status") ?? "");
+    const threadId = getString(notification.params, "threadId") ?? "";
+    compactionNoticeLimits.push(grok.turnSilence?.(threadId, grokTurnId)?.noticeAfterMs ?? null);
   });
   const grokThread = await startThread(grok, { cwd: workspace });
   const compacted = await timed(() => runTurn(grok, grokThread, { text: "compact-slow", timeoutMs: STALL_MS * 10 }));
@@ -929,6 +985,7 @@ try {
     failedError: compactionFailed.value.error,
     failedElapsedMs: compactionFailed.elapsedMs,
     statuses: compactionStatuses,
+    noticeLimits: compactionNoticeLimits,
   };
   assert.equal(compacted.value.status, "completed", "A Grok turn is not ended while Grok compacts its context.");
   assert.equal(compacted.value.reply, "ok", "The answer after the compaction is the turn's answer.");
@@ -948,6 +1005,14 @@ try {
     ["running", "completed", "running", "failed"],
     "Grok's compaction notices show as context compaction.",
   );
+  const [slowLimit, completedLimit, failingLimit, failedLimit] = compactionNoticeLimits;
+  assert.deepEqual(
+    [slowLimit, failingLimit],
+    [5 * 60_000, 5 * 60_000],
+    "A silent compaction shows the no-answer notice after 5 minutes.",
+  );
+  assert.equal(failedLimit, 2 * 60_000, "The usual notice limit applies after a failed compaction.");
+  assert.notEqual(completedLimit, 5 * 60_000, "The compaction limit ends with the compaction.");
 
   const tool = await timed(() => runTurn(client, thread, { text: "tool" }));
   report.tool = { status: tool.value.status, elapsedMs: tool.elapsedMs };

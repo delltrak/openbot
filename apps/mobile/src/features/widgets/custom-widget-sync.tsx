@@ -8,7 +8,10 @@ import {
   healthWidgetRefreshedAt,
   refreshHealthWidget,
 } from "@/features/custom-widgets/model/health-widget-refresh";
-import { useCustomWidgetServers } from "@/features/custom-widgets/model/use-custom-widgets";
+import {
+  useCustomWidgetServers,
+  useServersWithoutCustomWidgets,
+} from "@/features/custom-widgets/model/use-custom-widgets";
 import { supportLog, supportLogValue } from "@/features/support/model/support-log";
 import { useMobileWorkspaceActions } from "@/features/workspace/context/workspace-store";
 import type { MobileServer } from "@/features/workspace/model/workspace-types";
@@ -127,6 +130,7 @@ export function CustomWidgetSync({
   const saved = useSavedCustomWidgets();
   const savedLoaded = saved.loadedFrom === kit.dir;
   const groups = useCustomWidgetServers(!locked);
+  const serverOutdated = useServersWithoutCustomWidgets().length > 0;
   const loadedRef = useRef(new Map<string, readonly CustomWidget[]>());
   const [files, setFiles] = useState<ReadonlySet<string>>(NO_FILES);
   const artRunsInProgress = useRef(0);
@@ -244,11 +248,13 @@ export function CustomWidgetSync({
     const props = buildCustomWidgetProps({
       status: locked ? "locked" : "ready",
       appLockOn,
+      serverOutdated,
       servers: shown,
       androidChoice: locked ? "" : saved.androidChoice,
       now,
       text,
       dir: kit.dir,
+      ...(Platform.OS === "android" ? { fontScale: PixelRatio.getFontScale() } : {}),
       design: (serverId, widget) =>
         widget.body.layout !== "design"
           ? null
@@ -263,7 +269,7 @@ export function CustomWidgetSync({
             }),
     });
     return { props, requests: plan.requests, used: plan.used };
-  }, [locked, appLockOn, shown, saved.androidChoice, text, kit.dir, files]);
+  }, [locked, appLockOn, serverOutdated, shown, saved.androidChoice, text, kit.dir, files]);
   const { props } = built;
 
   useEffect(() => {

@@ -6,6 +6,11 @@ import {
 } from "@openbot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
 import {
+  BROWSER_APP_LINKS_CAPABILITY,
+  BROWSER_APP_LINKS_ROUTES,
+  decodeBrowserAppLinksSnapshot,
+} from "@openbot/contracts/team-protocol/browser-app-links-v1";
+import {
   BROWSER_ELEMENT_NOTES_CAPABILITY,
   BROWSER_ELEMENT_NOTES_ROUTES,
   decodeBrowserElementNotesChange,
@@ -29,6 +34,10 @@ import {
   decodeBrowserPermissionAnswer,
   decodeBrowserPermissionsSnapshot,
 } from "@openbot/contracts/team-protocol/browser-permissions-v1";
+import {
+  BROWSER_SIGN_IN_SITE_CAPABILITY,
+  BROWSER_SIGN_IN_SITE_ROUTES,
+} from "@openbot/contracts/team-protocol/browser-sign-in-site-v1";
 import {
   BROWSER_SIGN_IN_STORAGE_CAPABILITY,
   BROWSER_SIGN_IN_STORAGE_ROUTES,
@@ -224,6 +233,20 @@ export function browserIpcHandlers({
         : tab;
     };
   };
+  const appLinksUpdate = async (serverId: string): Promise<TabUpdate> => {
+    if (!remoteServers.supportsCapability(serverId, BROWSER_APP_LINKS_CAPABILITY)) return keepTab;
+    const snapshot = await runCauseEffect(
+      remoteServers.request(serverId, BROWSER_APP_LINKS_ROUTES.state, decodeBrowserAppLinksSnapshot, {
+        method: "POST",
+        body: {},
+      }),
+    );
+    const notices = new Map(snapshot.tabs.map((notice) => [notice.tabId, notice.id]));
+    return (tab) => {
+      const id = notices.get(tab.id);
+      return id ? { ...tab, appLink: { id } } : tab;
+    };
+  };
   const elementNotesUpdate = async (serverId: string): Promise<TabUpdate> => {
     if (!remoteServers.supportsCapability(serverId, BROWSER_ELEMENT_NOTES_CAPABILITY)) return keepTab;
     const snapshot = await runCauseEffect(
@@ -239,11 +262,13 @@ export function browserIpcHandlers({
     };
   };
   const withTabState = async (serverId: string, tabs: BrowserTab[]): Promise<BrowserTab[]> => {
+    if (tabs.length === 0) return [];
     const updates = await Promise.all([
       userControlUpdate(serverId),
       pageStateUpdate(serverId),
       permissionsUpdate(serverId),
       httpSignInUpdate(serverId),
+      appLinksUpdate(serverId),
       elementNotesUpdate(serverId),
     ]);
     return tabs.map((tab) => updates.reduce((updated, update) => update(updated), tab));
@@ -351,7 +376,7 @@ export function browserIpcHandlers({
       ),
       close: payloadHandler(stringPayload("tabId"), (tabId) =>
         routeToServer(remoteServers.activeServerId, {
-          local: () => runCauseEffect(browser.close(tabId)),
+          local: () => runCauseEffect(browser.close(tabId, "person")),
           remote: (serverId) =>
             runCauseEffect(
               remoteServers.request(serverId, TEAM_API_ROUTES.browser.close, decodeVoid, {
@@ -477,15 +502,17 @@ export function browserIpcHandlers({
           await runCauseEffect(localSignIn.discard());
           return null;
         }
-        const cookies = await runCauseEffect(localSignIn.collect());
-        const withStorage = remoteServers.supportsCapability(target.serverId, BROWSER_SIGN_IN_STORAGE_CAPABILITY);
+        const wholeSite = remoteServers.supportsCapability(target.serverId, BROWSER_SIGN_IN_SITE_CAPABILITY);
+        const cookies = await runCauseEffect(localSignIn.collect(wholeSite));
+        const withStorage =
+          wholeSite || remoteServers.supportsCapability(target.serverId, BROWSER_SIGN_IN_STORAGE_CAPABILITY);
         const storage = withStorage ? await runCauseEffect(localSignIn.collectStorage()) : null;
         if (cookies.length === 0 && !storage?.entries.length) return { cookies: 0, signedIn: false };
         const set = withStorage
           ? await runCauseEffect(
               remoteServers.request(
                 target.serverId,
-                BROWSER_SIGN_IN_STORAGE_ROUTES.import,
+                wholeSite ? BROWSER_SIGN_IN_SITE_ROUTES.import : BROWSER_SIGN_IN_STORAGE_ROUTES.import,
                 decodeBrowserSignInStorageResult,
                 { method: "POST", body: { tabId: target.tabId, cookies, storage } },
               ),

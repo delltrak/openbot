@@ -38,6 +38,10 @@ export const messages = {
     "{provider} nie wczytał narzędzi OpenBot w tym czacie, więc agent nie może tu skontaktować się z członkami zespołu, użyć przeglądarki ani załączyć plików. Rozpocznij nowy czat, aby wczytać je ponownie.",
   "error.provider.acpRefusesOpenBotTools":
     "{provider} nie przyjmuje narzędzi OpenBot, więc ten agent działa bez nich. Nie może skontaktować się z członkami zespołu, użyć przeglądarki, załączyć plików ani użyć Twoich serwerów MCP.",
+  "error.provider.acpToolsUnreached":
+    "{provider} nie połączył się z narzędziami OpenBot, więc ten agent nie może kontaktować się z członkami zespołu, używać przeglądarki ani dołączać plików. Sprawdź, czy agent może używać serwerów MCP przez HTTP, a potem rozpocznij nowy czat.",
+  "error.provider.acpToolsUnreachedWsl":
+    "{provider} działa w WSL i nie może dotrzeć do narzędzi OpenBot, więc ten agent nie może kontaktować się z członkami zespołu, używać przeglądarki ani dołączać plików. Otwórz WSL Settings, ustaw Networking mode na Mirrored, uruchom ponownie komputer, a potem rozpocznij nowy czat.",
   "error.provider.acpOwnMcpServerFailed":
     "{provider} nie mógł uruchomić serwera MCP {name}, więc odpowiedź została przerwana. Ten serwer jest w Twoich ustawieniach {provider}, a nie w OpenBot. Usuń go tam lub napraw, a potem rozpocznij nowy czat.",
   "error.provider.endpointsReadOnly":
@@ -235,6 +239,8 @@ export const messages = {
     "{provider} nie zakończył uruchamiania w ciągu {seconds} s. Komputer może być zajęty.",
   "error.provider.acpModelsTimedOut":
     "{provider} nie podał listy modeli w ciągu {seconds} s. Komputer może być zajęty.",
+  "error.provider.acpChatUnsupported":
+    "{provider} nie może rozpocząć czatu. Ta wersja {provider} nie obsługuje czatów w OpenBot. Otwórz Dostawcy, wybierz {provider} i usuń go. Możesz zainstalować go ponownie, gdy jego twórca wyda nową wersję.",
   "error.provider.startStopped":
     "{provider} kilka razy z rzędu się nie uruchomił, więc OpenBot przestał próbować. Odśwież dostawców, aby spróbować ponownie.",
   "error.provider.startPaused":
@@ -283,6 +289,8 @@ export const messages = {
     "Dostawca modelu „{provider}” odrzucił żądanie. OpenCode ma klucz do tego dostawcy, więc przyczyną może być Twoja sieć: niektórzy dostawcy blokują VPN, serwery proxy lub niektóre kraje. Wyłącz VPN albo użyj innej sieci, a potem spróbuj ponownie. Jeśli błąd się powtarza, klucz może być nieprawidłowy: uruchom `opencode auth login` w terminalu i wpisz klucz ponownie.",
   "error.provider.opencodeProviderKeyRefused":
     "Dostawca modelu „{provider}” odrzucił klucz API, który OpenCode ma dla niego zapisany. Uruchom `opencode auth login` w terminalu i wpisz prawidłowy klucz tego dostawcy. Potem spróbuj ponownie.",
+  "error.provider.opencodeProviderRefusedReason":
+    "Dostawca modelu „{provider}” odrzucił żądanie. Sprawdź u niego plan, saldo i klucz API lub wybierz inny model. Powód:\n{detail}",
   "error.provider.opencodeFreeModelRefused":
     "OpenCode odrzucił ten darmowy model. Niektóre darmowe modele nie są dostępne w każdym kraju. Wybierz inny model z etykietą Darmowy albo wklej klucz OpenCode Go w ustawieniach OpenCode i wybierz model OpenCode Go.",
   "error.provider.customEndpointKeyRefused":
@@ -319,6 +327,8 @@ export const messages = {
     "OpenCode Go odrzucił żądanie. Nowy klucz API tego nie naprawi. Twój plan OpenCode Go może być nieaktywny albo OpenCode Go może blokować Twoją sieć: niektóre usługi blokują VPN, serwery proxy lub niektóre kraje. Sprawdź w OpenCode Console, czy plan jest aktywny, albo wyłącz VPN, a potem spróbuj ponownie. Możesz też wybrać inny model.",
   "error.provider.opencodeGoRefusalReason":
     "OpenCode Go odrzucił żądanie. Sprawdź swój plan i klucz API w OpenCode Console albo wybierz inny model.\n{detail}",
+  "error.provider.opencodeAccountRenewalFailed":
+    "OpenCode nie mógł teraz odnowić logowania do Twojego konta OpenCode. Za chwilę wyślij wiadomość ponownie. Jeśli błąd się powtarza, sprawdź połączenie internetowe komputera, na którym działa agent.",
   "error.provider.opencodeServiceFailure":
     "OpenCode nie ukończył tej tury, ponieważ jego lokalna usługa uległa awarii. Spróbuj ponownie. Jeśli błąd się powtarza, połącz ponownie OpenCode w Ustawieniach.",
   "error.provider.opencodeStorageFailure":
@@ -342,10 +352,16 @@ export const messages = {
     "Ten model nie może odczytać pliku lub obrazu w tym czacie. OpenBot rozpoczął nową sesję OpenCode z historią czatu. Wyślij wiadomość ponownie bez pliku albo wybierz model, który odczytuje pliki. Jeśli ten model dodano do własnego dostawcy, odznacz „Obrazy” przy „Przyjmuje” w jego ustawieniach.",
   "error.provider.opencodeOutOfMemory":
     "Serwerowi modelu zabrakło pamięci na ten czat. Zacznij nowy czat albo wczytaj model z mniejszą długością kontekstu i wpisz to samo okno w ustawieniach jego dostawcy w OpenBot.",
+  "error.provider.modelServerContextFull":
+    "Serwerowi modelu zabrakło wolnego kontekstu, prawdopodobnie dlatego, że w tym samym czasie używały go inne czaty. Poczekaj, aż skończą, i spróbuj ponownie. Jeśli to się powtórzy, a model uruchamiasz samodzielnie, wczytaj go z większą długością kontekstu.",
   "error.provider.opencodeContextTooSmall":
     "Ten czat nie mieści się w oknie kontekstu modelu. W Ollama lub LM Studio wczytaj model z większą długością kontekstu i wpisz to samo okno w ustawieniach jego dostawcy w OpenBot. Możesz też wybrać większy model.",
   "error.provider.customEndpointContextTooSmall":
     "Ten czat nie mieści się w oknie kontekstu modelu. Wpisz prawdziwe okno kontekstu modelu w ustawieniach jego dostawcy w OpenBot albo wybierz model z większym oknem.",
+  "error.provider.customEndpointContextOverflow":
+    "Instrukcje i narzędzia agenta oraz ten czat nie mieszczą się w oknie kontekstu „{provider}”. Wczytaj tam model z większą długością kontekstu i wpisz to samo okno w OpenBot. Możesz też wybrać większy model.",
+  "error.provider.contextOverflow":
+    "Instrukcje i narzędzia agenta oraz ten czat nie mieszczą się w oknie kontekstu modelu. Wybierz większy model. Jeśli uruchamiasz model u siebie, możesz też wczytać go z większą długością kontekstu i wpisać to samo okno w ustawieniach jego dostawcy w OpenBot.",
   "error.provider.opencodeTokensPerMinuteTooSmall":
     "Plan dostawcy modelu przyjmuje tylko {limit} tokenów na minutę. Ta wiadomość potrzebuje {requested} tokenów, bo zawiera też instrukcje i narzędzia agenta. Czekanie ani krótsza wiadomość tego nie naprawi. Wybierz inny model albo większy plan na koncie dostawcy.",
   "error.provider.opencodeFreeLimit":
@@ -388,6 +404,8 @@ export const messages = {
     "Ten czat wypełnił okno kontekstu modelu, więc model nie miał już miejsca na odpowiedź. Skompaktuj kontekst lub rozpocznij nowy czat, a potem wyślij wiadomość ponownie.",
   "error.provider.opencodeReasoningOverlap":
     "OpenCode nie mógł odczytać rozumowania tego modelu przy tym poziomie wysiłku. Wybierz niższy wysiłek lub inny model, a potem wyślij wiadomość ponownie.",
+  "error.provider.opencodeModelNeedsOtherApi":
+    "Ten model nie działa przez tego dostawcę. Wybierz inny model, a potem wyślij wiadomość ponownie.\n{detail}",
   "error.provider.opencodeModelNotServed":
     "Dostawca modelu nie udostępnia teraz tego modelu Twojemu kontu. Wybierz inny model, a następnie wyślij wiadomość ponownie.",
   "error.provider.opencodeToolFormatRefused":
@@ -425,6 +443,8 @@ export const messages = {
     "Ustawienia zabezpieczeń systemu Windows, takie jak Inteligentna kontrola aplikacji, nie pozwoliły uruchomić tego dostawcy. Użyj innego dostawcy.",
   "error.provider.windowsBlockedStart":
     "System Windows lub program zabezpieczający na komputerze, na którym działa OpenBot, mógł nie pozwolić uruchomić {provider}, na przykład Inteligentna kontrola aplikacji lub program antywirusowy. Spróbuj ponownie. Jeśli znów się nie uda, użyj innego dostawcy.",
+  "error.provider.processLimitStart":
+    "Nie udało się uruchomić {provider}, ponieważ komputer lub serwer, na którym działa OpenBot, nie może teraz uruchomić więcej procesów. Poczekaj, aż inni agenci skończą, i spróbuj ponownie. Jeśli to się powtarza, uruchom ponownie OpenBot albo zwiększ limit procesów tego komputera lub serwera.",
   "error.provider.windowsBlockedUpdate":
     "System Windows lub program zabezpieczający na tym komputerze, taki jak Inteligentna kontrola aplikacji lub program antywirusowy, zablokował plik nowej wersji {provider}. OpenBot nadal używa obecnej wersji.",
   "error.provider.opencodeDatabaseNewer":
@@ -451,6 +471,8 @@ export const messages = {
     "{provider} wykonał kilka kroków, ale nie odpowiedział. Zanim spróbujesz ponownie, zapytaj agenta, co zrobił.",
   "error.provider.routineNoReport":
     "{provider} wykonał kilka kroków, ale nie wysłał raportu. Zanim uruchomisz rutynę ponownie, otwórz to uruchomienie i sprawdź, co zrobił agent.",
+  "error.provider.workflowStepNoAnswer":
+    "{provider} wykonał część pracy, ale nie napisał odpowiedzi dla tego kroku. Zanim uruchomisz krok ponownie, otwórz czat agenta i sprawdź, co zrobił.",
   "error.provider.acpRefusedNoReason": "{provider} zatrzymał się bez odpowiedzi. Wyślij wiadomość ponownie.",
   "error.provider.channelNoAnswer":
     "{provider} zakończył turę bez odpowiedzi. Na kanale kliknij Dalej, aby uruchomić zadanie ponownie, albo Przekaż, aby dać je innemu członkowi.",
@@ -504,6 +526,8 @@ export const messages = {
     "Gemini odrzucił to żądanie i nie podał przyczyny. OpenBot rozpoczął nową sesję Gemini z historią czatu. Spróbuj ponownie. Jeśli błąd się powtarza, wybierz inny model.",
   "error.provider.antigravityHistoryUnreadable":
     "Gemini nie mógł odczytać zapisanej historii tego czatu. OpenBot uruchomił nową sesję Gemini z historią czatu. Wyślij wiadomość ponownie.",
+  "error.provider.antigravityStoppedInNewSession":
+    "Gemini zatrzymał się przed odpowiedzią, także w nowej sesji Gemini. Przyczyną może być program, który Gemini uruchamia na komputerze, na którym działa ten agent. Wybierz inny model lub innego dostawcę, a potem wyślij wiadomość ponownie.",
   "error.provider.acpTurnStuck":
     "{provider} nie zakończył poprzedniej tury, więc nie przyjął tej wiadomości. OpenBot rozpoczął nową sesję {provider} z historią czatu. Wyślij wiadomość ponownie.",
   "error.provider.antigravityLicenseRefused":
@@ -518,6 +542,10 @@ export const messages = {
     "Grok nie może połączyć się ze swoją usługą. Sprawdź połączenie z internetem, a potem wyślij wiadomość ponownie.",
   "error.provider.grokRefused":
     "Model Grok odmówił wykonania tej prośby. Zmień prośbę albo wybierz inny model dla tego agenta, a potem spróbuj ponownie.\n{detail}",
+  "error.provider.grokRequestRefused":
+    "Dostawca modelu odrzucił ten czat. OpenBot rozpoczął nową sesję Grok z historią czatu. Jeśli ten błąd pojawi się ponownie, wyślij wiadomość w nowym wątku albo wybierz inny model.\n{detail}",
+  "error.provider.kiroNeedsV3Engine":
+    "{provider} nie może używać narzędzi tego agenta w starszym silniku. Edytuj tego własnego agenta ACP, dodaj „--agent-engine=v3” na końcu Argumentów i wyślij wiadomość ponownie. Potrzebujesz Kiro CLI 2.36 lub nowszego.",
   "error.provider.antigravityRemoteWindowsSignIn":
     "Na hoście z Windows Gemini otwiera stronę Google na samym hoście. Połącz Gemini na komputerze hosta.",
   "error.provider.cursorArchivePath": "Archiwum Cursor zawiera nieoczekiwany plik.",
@@ -586,6 +614,10 @@ export const messages = {
     "Hermes utracił połączenie podczas tej wiadomości, więc nie wie, czy praca się zakończyła. Sprawdź, co zrobił agent, zanim wyślesz wiadomość ponownie.",
   "error.provider.hermesModelSwitchFailed":
     "Hermes nie mógł przełączyć się na ten model. Sprawdź nazwy modelu i dostawcy w wiadomości albo wybierz model dla tego agenta w selektorze modeli.",
+  "error.provider.hermesBackgroundTaskOff":
+    "Hermes nie może się uruchomić, ponieważ jego zadanie w tle jest wyłączone w systemie Windows. Otwórz Harmonogram zadań, kliknij prawym przyciskiem zadanie Hermes i wybierz Włącz. Następnie uruchom ponownie OpenBot.",
+  "error.provider.hermesBackgroundServiceUnavailable":
+    "Hermes nie może uruchomić swojej usługi w tle, więc agenci Hermes nie mogą teraz działać. Twoi pozostali agenci nadal działają. Sprawdź instalację Hermes na komputerze, na którym działa, a potem uruchom ponownie OpenBot.",
   "error.provider.copilotThinkingRejected":
     "GitHub Copilot nie mógł użyć tego modelu: model nie przyjął jego ustawienia myślenia. Wybierz inny model dla tego agenta, a potem wyślij wiadomość ponownie.",
   "error.provider.copilotAnswerIncomplete":
@@ -741,6 +773,8 @@ export const messages = {
     "Gemini odrzucił zapisany klucz API. Zastąp lub usuń klucz w Ustawieniach, a następnie połącz ponownie.",
   "error.provider.geminiKeyRateLimited":
     "Gemini odrzucił żądanie, ponieważ zapisany klucz API Gemini osiągnął limit zapytań lub swój limit użycia. Klucz jest używany zamiast Twojego planu Google. Zaczekaj kilka minut lub wybierz inny model, a potem spróbuj ponownie. Aby używać planu Google, usuń klucz w Ustawieniach.\n{detail}",
+  "error.provider.geminiKeyCreditsDepleted":
+    "Zapisany klucz API Gemini nie ma już środków. Klucz jest używany zamiast Twojego planu Google. Doładuj klucz w AI Studio lub usuń klucz w Ustawieniach, aby używać planu Google.\n{detail}",
   "error.provider.geminiKeyQuotaZero":
     "Zapisany klucz API Gemini nie ma limitu użycia dla tego modelu. Klucz jest używany zamiast Twojego planu Google. Wybierz inny model lub usuń klucz w Ustawieniach, aby używać planu Google.\n{detail}",
   "error.provider.geminiAccountSettingsUnreadable":

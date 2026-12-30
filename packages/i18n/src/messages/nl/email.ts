@@ -168,7 +168,9 @@ export const messages = {
   "email.rules.noMatch": "Geen regels voor ‘{query}’",
   "email.toast.undo": "Ongedaan maken",
   "email.toast.moved": "Verplaatst naar {folder}",
+  "email.toast.archiving": "Bezig met archiveren…",
   "email.toast.archived": "Gearchiveerd",
+  "email.toast.archiveFailed": "Kan het bericht niet archiveren.",
   "email.toast.deleted": "{name} verwijderd",
   "email.toast.senderTo": "E-mail van {name} gaat naar {folder}",
   "email.toast.senderInbox": "E-mail van {name} blijft in Inbox",
@@ -228,6 +230,13 @@ export const messages = {
   "email.compose.senderReplaced": "Verstuurd vanaf {address}",
   "email.compose.senderReplacedHint":
     "Gmail heeft {alias} niet gebruikt. Controleer in Gmail of het adres is toegevoegd en geverifieerd via Instellingen > Accounts > E-mail verzenden als.",
+  "email.compose.notInSent": "Niet bewaard in Verzonden",
+  "email.compose.notInSentHint":
+    "Je e-mail aan {recipient} is verzonden. Verstuur hem niet opnieuw. OpenBot kon geen kopie bewaren in Verzonden.",
+  "email.compose.notInSentCopyHint":
+    "Je e-mail aan {recipient} is verzonden. Verstuur hem niet opnieuw. OpenBot kon geen kopie bewaren in Verzonden. Er staat een kopie in Archief.",
+  "email.compose.notInSentDraftHint":
+    "Je e-mail aan {recipient} is verzonden. Verstuur hem niet opnieuw. OpenBot kon geen kopie bewaren in Verzonden. Het laatst bewaarde concept staat in Archief.",
   "email.compose.failed": "Kan de e-mail niet versturen.",
   "email.compose.tooManyRecipients": "Gebruik maximaal {limit} adressen in Aan, Cc en Bcc.",
   "email.compose.invalidRecipients": "Corrigeer de rode adressen.",
@@ -304,10 +313,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "Wachtwoord",
   "email.connect.appPassword": "App-wachtwoord",
-  "email.connect.found": "Instellingen voor {provider} gevonden.",
-  "email.connect.foundServer": "Serverinstellingen gevonden.",
   "email.connect.notFound": "OpenBot heeft de serverinstellingen niet gevonden. Vul ze hieronder in.",
-  "email.connect.appPasswordNeeded": "Dit account heeft een app-wachtwoord nodig.",
   "email.connect.appPasswordLink": "App-wachtwoord maken",
   "email.connect.servers": "Serverinstellingen",
   "email.connect.username": "Gebruikersnaam",
@@ -332,4 +338,13 @@ export const messages = {
     "OpenBot kan deze e-mail niet vinden. Hij is verwijderd of staat in een mailbox die je niet kunt zien.",
   "email.link.openFailed": "De e-mail kan niet worden geopend.",
   "email.link.noServer": "Je bent geen lid van de OpenBot-server van deze e-mail.",
+  "email.signIn.failed": "Inloggen met Microsoft is niet gelukt. Probeer het opnieuw.",
+  "email.signIn.ended":
+    "Microsoft heeft de aanmelding bij {address} beëindigd. OpenBot kan geen nieuwe e-mail ophalen.",
+  "email.signIn.again": "Opnieuw inloggen",
+  "email.signIn.waiting": "Wachten op je browser",
+  "email.signIn.onPage": "Je voert het in op de Microsoft-pagina",
+  "email.signIn.openAgain": "Opnieuw openen",
+  "email.signIn.open": "Pagina openen",
+  "email.signIn.notBack": "Browser niet teruggekomen?",
 } as const satisfies PartialTranslation<typeof source>;

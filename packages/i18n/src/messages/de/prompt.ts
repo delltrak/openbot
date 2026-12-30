@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "Ablehnen",
   "prompt.approval.cut":
     "Diese Karte zeigt nur den Anfang der Anfrage und bietet daher nur Ablehnen an. Wenn Erlauben nicht bald erscheint, aktualisiere OpenBot auf dem Server.",
+  "prompt.approval.loadingWhole": "Vollständige Anfrage wird geladen …",
+  "prompt.approval.wholeFailed":
+    "OpenBot konnte die vollständige Anfrage nicht laden. Sie ist möglicherweise zu lang, um sie anzuzeigen. Versuche es erneut, oder lehne sie ab und bitte den Agenten um eine kürzere Anfrage.",
+  "prompt.approval.wholeInChat":
+    "Diese Karte zeigt nur den Anfang der Anfrage und bietet deshalb nur Ablehnen an. Öffne den Chat des Agenten, um die vollständige Anfrage zu laden.",
   "prompt.approval.skill.replaceTitle": "Fähigkeit {skill} durch v{version} ersetzen?",
   "prompt.approval.skill.removeTitle": "Fähigkeit {skill} entfernen?",
   "prompt.approval.skill.editsLost": "Deine Änderungen in {files} gehen verloren.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot konnte das Passwort oder den Code nicht vollständig eingeben. Die Felder können wieder leer sein. Gib alle Werte erneut ein und schließe jede Prüfung auf der Seite ab. Schließe die Anmeldung ab und lade die Browserseite neu, bevor du „Fertig“ wählst. Die Seitenprüfung bleibt gesperrt, bis die Seite neu geladen wurde.",
   "prompt.browser.continuing": "{name} fährt fort.",
   "prompt.browser.cancelledBody": "Der Browserschritt wurde abgebrochen.",
+  "prompt.browser.pageStopped": "Die Seite ist abgestürzt. Lade sie neu, um fortzufahren.",
   "prompt.browser.pendingBody":
     "Öffne die Seite, um die Anmeldung, Verifizierung oder Zustimmung abzuschließen. Lass {name} danach fortfahren.",
   "prompt.browser.openPage": "{title} öffnen",
   "prompt.browser.openFailed": "Die Seite konnte nicht im Hauptfenster geöffnet werden. Versuche es erneut.",
+  "prompt.browser.inTask.title": "„{task}“ braucht dich im Browser",
+  "prompt.browser.inTask.open": "Aufgabe öffnen",
   "prompt.browser.done": "Fertig",
   "prompt.browser.pageFallback": "Browserseite",
   "prompt.browser.hostFallback": "dem Browser",
@@ -108,6 +116,8 @@ export const messages = {
     other: "Diese {count} Videos kosten {cost}. Du hast {balance}.",
   },
   "prompt.creditsHold.mixedCost": "Diese Bilder und Videos kosten {cost}. Du hast {balance}.",
+  "prompt.creditsHold.freeNotForModel": "Kostenlose Credits ({free}) gelten nicht für {model}.",
+  "prompt.creditsHold.freeNotForModels": "Kostenlose Credits ({free}) gelten nicht für diese Modelle.",
   "prompt.creditsHold.agentsOffAdmin":
     "Agenten auf diesem Server können keine Credits verwenden. Schalte das ein, um fortzufahren.",
   "prompt.creditsHold.agentsOffMember":

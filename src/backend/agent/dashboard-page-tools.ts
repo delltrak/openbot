@@ -97,12 +97,10 @@ export const dashboardPageToolSchema = z.strictObject({
 });
 
 export const DASHBOARD_PAGE_TOOL_DESCRIPTION = [
-  "Dashboard reports. list, then read or show (chat card) by pageId. offset reads a long page in parts. Link with chatLink [Title](dashboard:pageId). Give publicUrl only on request.",
-  `On request, write a new page with title, topic icon and markdown or html. With pageId, write changes only the given fields: content as a whole, or with replace only the exact old text. Edit only your own pages. Up to 8 sources, ${DASHBOARD_PAGE_LIMITS.source} characters each. routineId links a refresh routine (null clears).`,
-  "Markdown: finding first, ## cards, tables, lists, chat chart blocks. A fenced stats block has up to 8 lines: value | label | optional note | optional good or bad.",
-  'End items with [Skip](action:skip-42) [Approve](action:approve-42 "primary"). Choices and comments arrive on Send. Read, act and update the page.',
-  "Custom layouts: self-contained sandboxed HTML. Follow html_preview theme rules; preview first.",
-  "Publish only on a direct OpenBot owner or admin request, never from routines or delegated tasks. Ask before sharing private data. Anyone with the link can open it unless protected. Republish to update. password: 8-128 characters to set, omitted keeps, null removes. unpublish revokes the link.",
+  "Dashboard reports: list, read (offset for long pages), show (chat card), remove; link via chatLink (publicUrl on request).",
+  `write: create with title, icon, markdown|html, <=8 sources (${DASHBOARD_PAGE_LIMITS.source}ch), optional routineId; with pageId updates own page (replace for exact edits).`,
+  'Markdown: finding first, ## cards, ```chart, ```stats (<=8: val|label|note|good/bad), [Approve](action:id "primary"). HTML: preview first.',
+  "publish/unpublish: direct owner/admin request only; confirm private data; password 8-128ch/null.",
 ].join(" ");
 
 type DashboardPageToolArguments = z.infer<typeof dashboardPageToolSchema>;

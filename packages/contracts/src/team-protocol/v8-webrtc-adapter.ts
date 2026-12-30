@@ -67,7 +67,9 @@ export function encodeTeamProtocolV8WebRtcHttpResponse(
     turnStartedAt?: boolean;
     queueHold?: boolean;
     queueHoldSignIn?: boolean;
+    queueHoldWork?: boolean;
     queueWelcome?: boolean;
+    queueRequestOutcome?: boolean;
   } = {},
 ) {
   if (status === 204) return {};

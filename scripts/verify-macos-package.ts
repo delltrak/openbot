@@ -5,6 +5,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { createOpenBotLogger } from "@openbot/logging";
+import koffi from "koffi";
+import {
+  macWebRtcSleepBlock,
+  preventMacAppNap,
+  WEBRTC_SLEEP_BLOCK_NAME,
+  WEBRTC_SLEEP_BLOCK_TYPE,
+} from "../src/main/mac-webrtc-sleep-block";
 import {
   assertAbsent,
   assertNoVoiceModels,
@@ -45,7 +52,12 @@ const packagedIconCatalogPath = resolve(resourcesPath, "Assets.car");
 const sourceIconCatalogPath = resolve("build/macos/Assets.car");
 const plistPath = resolve(contentsPath, "Info.plist");
 const voiceRuntimePath = resolve(resourcesPath, "voice/runtime");
-const voiceRuntimeLibraries = ["sherpa-onnx.node", "libsherpa-onnx-c-api.dylib", "libonnxruntime.dylib"];
+const voiceRuntimeLibraries = [
+  "sherpa-onnx.node",
+  "libsherpa-onnx-c-api.dylib",
+  "libonnxruntime.dylib",
+  "libtinyasr.dylib",
+];
 const voiceSessionSettingsPath = resolve(voiceRuntimePath, "no-arena.cfg");
 const remoteRuntimePath = resolve(resourcesPath, "remote-desktop-runtime/darwin", architecture);
 const cuaDriverPath = resolve(resourcesPath, "cua-driver/darwin", architecture);
@@ -59,6 +71,8 @@ const nodePtyPath = resolve(resourcesPath, `app.asar.unpacked/node_modules/@lyde
 await Promise.all([
   access(executablePath),
   access(resolve(resourcesPath, "app.asar.unpacked/node_modules/effect/package.json")),
+  access(resolve(resourcesPath, "app.asar.unpacked/node_modules/koffi/index.cjs")),
+  access(resolve(resourcesPath, "app.asar.unpacked/node_modules/koffi/src/koffi/index.cjs")),
   access(resolve(resourcesPath, "app.asar.unpacked/node_modules/effect/dist/index.js")),
   access(resolve(nodePtyPath, "pty.node")),
   access(resolve(nodePtyPath, "spawn-helper"), constants.X_OK),
@@ -75,16 +89,19 @@ await Promise.all([
   access(resolve(resourcesPath, "licenses/LICENSES.chromium.html")),
   access(resolve(resourcesPath, "licenses/THIRD-PARTY-LICENSES.txt")),
   access(resolve(resourcesPath, "licenses/sherpa-onnx-LICENSE")),
+  access(resolve(resourcesPath, "licenses/Smart-Turn-v3.2-LICENSE")),
   access(resolve(resourcesPath, "licenses/onnxruntime-LICENSE")),
   access(resolve(resourcesPath, "licenses/NVIDIA-Parakeet-TDT-0.6B-v3-LICENSE")),
   access(resolve(resourcesPath, "licenses/NVIDIA-Parakeet-Unified-EN-0.6B-LICENSE")),
   access(resolve(resourcesPath, "licenses/Underdog-Bark-3.0-Plus-LICENSE")),
   access(resolve(resourcesPath, "licenses/OpenAI-Whisper-LICENSE")),
   access(resolve(resourcesPath, "licenses/Cohere-Transcribe-LICENSE")),
+  access(resolve(resourcesPath, "licenses/Telegram-TinyASR-LICENSE")),
   access(resolve(resourcesPath, "licenses/Supertone-Supertonic-3-LICENSE")),
   ...voiceRuntimeLibraries.map((name) => access(resolve(voiceRuntimePath, name))),
   access(voiceSessionSettingsPath),
   access(resolve(voiceRuntimePath, "silero_vad_v5.onnx")),
+  access(resolve(voiceRuntimePath, "smart-turn-v3.2-int8.onnx")),
   access(databaseHostPath),
   access(voiceHostPath),
   access(speechHostPath),
@@ -145,7 +162,7 @@ if (!Array.isArray(plist.NSUserActivityTypes) || !plist.NSUserActivityTypes.incl
 if (!plist.ElectronAsarIntegrity) throw new Error("ASAR integrity metadata is missing.");
 expectEqual(
   plist.NSMicrophoneUsageDescription,
-  "OpenBot uses the microphone to transcribe voice prompts locally on this Mac.",
+  "OpenBot uses the microphone to transcribe your voice prompts.",
   "microphone usage description",
 );
 for (const key of ["NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription"] as const) {
@@ -189,12 +206,22 @@ await assertNoVoiceModels(resourcesPath);
 for (const name of ["pty.node", "spawn-helper"]) {
   run("codesign", ["--verify", "--strict", "--verbose=2", resolve(nodePtyPath, name)]);
 }
+run("codesign", [
+  "--verify",
+  "--strict",
+  "--verbose=2",
+  resolve(
+    resourcesPath,
+    `app.asar.unpacked/node_modules/@koromix/koffi-darwin-${architecture}/darwin_${architecture}/koffi.node`,
+  ),
+]);
 for (const name of ["Sunshine.app", "web-server", "streamer"]) {
   run("codesign", ["--verify", "--strict", "--verbose=2", resolve(remoteRuntimePath, name)]);
 }
 
 await verifyFuses(executablePath);
 
+await verifyWebRtcSleepBlockTurnsOff();
 await verifyLaunch({
   executable: executablePath,
   lockName: "SingletonLock",
@@ -211,6 +238,30 @@ logger.info(`Verified ${appPath}`);
 logger.info(
   `OpenBot ${String(packageJson.version)} · ${machOArchitecture} · icon · GPL remote runtime · WebRTC remote stack · ASAR integrity · hardened fuses · launch`,
 );
+
+async function verifyWebRtcSleepBlockTurnsOff(): Promise<void> {
+  const power = koffi.load("/System/Library/Frameworks/IOKit.framework/IOKit");
+  const cf = koffi.load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
+  const makeString = cf.func("void *CFStringCreateWithCString(void *, const char *, uint32_t)");
+  const create = power.func("int32_t IOPMAssertionCreateWithName(void *, uint32_t, void *, _Out_ uint32_t *)");
+  const release = power.func("int32_t IOPMAssertionRelease(uint32_t)");
+  const ownBlock = () =>
+    run("pmset", ["-g", "assertions"])
+      .split("\n")
+      .some((line) => line.includes(`pid ${process.pid}(`) && line.includes(WEBRTC_SLEEP_BLOCK_NAME));
+  const id = [0];
+  const [type, name] = [WEBRTC_SLEEP_BLOCK_TYPE, WEBRTC_SLEEP_BLOCK_NAME].map((text) =>
+    makeString(null, text, 0x08000100),
+  );
+  expectEqual(create(type, 255, name, id), 0, "Create a WebRTC sleep block");
+  expectEqual(ownBlock(), true, "WebRTC sleep block is active");
+  preventMacAppNap("Check the OpenBot package");
+  const block = macWebRtcSleepBlock();
+  expectEqual(await block.turnOff(), 1, "WebRTC sleep blocks turned off");
+  expectEqual(ownBlock(), false, "WebRTC sleep block is still active");
+  expectEqual(await block.turnOff(), 0, "WebRTC sleep blocks left");
+  expectEqual(release(id[0]), 0, "Release a WebRTC sleep block that is off");
+}
 
 async function verifyPackagedIcon(packagedPath: string, sourcePath: string): Promise<void> {
   const [packagedIcon, sourceIcon] = await Promise.all([readFile(packagedPath), readFile(sourcePath)]);

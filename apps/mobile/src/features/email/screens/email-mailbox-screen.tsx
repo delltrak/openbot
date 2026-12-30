@@ -58,6 +58,7 @@ import { AndroidBlurTarget } from "@/shared/components/android-header-blur";
 import { LargeTitleBar, useLargeTitleScroll } from "@/shared/components/large-title";
 import type { MenuAction } from "@/shared/components/menu-view";
 import { toolbarMenuItems } from "@/shared/components/toolbar-menu-items";
+import { EASE_OUT, MOTION_MS } from "@/shared/lib/motion-values";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
 import { type MobileText, useText } from "@/shared/lib/text";
 import { CircleAlert, Ellipsis, Inbox, ListFilter, Mail, SquarePen } from "@/shared/ui/icons";
@@ -65,7 +66,7 @@ import { CircleAlert, Ellipsis, Inbox, ListFilter, Mail, SquarePen } from "@/sha
 const ROW_HEIGHT = 102;
 const DRAW_DISTANCE = 600;
 const NO_KEYS: ReadonlySet<string> = new Set();
-const ROW_LAYOUT = LinearTransition.duration(260);
+const ROW_LAYOUT = LinearTransition.duration(MOTION_MS.move).easing(EASE_OUT);
 const KEEP_POSITION = { data: true };
 const itemKey = (item: EmailListItem) => item.key;
 

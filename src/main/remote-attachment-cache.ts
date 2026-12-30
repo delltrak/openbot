@@ -4,7 +4,7 @@ import { PermitGate } from "./permit-gate";
 import type { RemoteWorkflowError } from "./remote-service-effects";
 
 const REMOTE_ATTACHMENT_CACHE_BYTES = 64 * 1024 * 1024;
-const REMOTE_ATTACHMENT_CACHE_ENTRY_BYTES = 16 * 1024 * 1024;
+const REMOTE_ATTACHMENT_CACHE_ENTRY_BYTES = 64 * 1024 * 1024;
 
 export function canAnswerRemoteRanges(attachment: RemoteAttachment): boolean {
   return (
@@ -113,7 +113,7 @@ export class RemoteAttachmentCache {
           const previousFiber = pending.fiber;
           pending.fiber = yield* Effect.forkDetach(
             Effect.interruptible(
-              self.#settle(key, serverId, generation, pending.request, download(), preview).pipe(Effect.ignore),
+              self.#settle(key, serverId, generation, pending.request, download()).pipe(Effect.ignore),
             ),
             { startImmediately: true },
           );
@@ -141,9 +141,7 @@ export class RemoteAttachmentCache {
             )
           : download();
         next.fiber = yield* Effect.forkDetach(
-          Effect.interruptible(
-            self.#settle(key, serverId, generation, request, transfer, preview, next).pipe(Effect.ignore),
-          ),
+          Effect.interruptible(self.#settle(key, serverId, generation, request, transfer, next).pipe(Effect.ignore)),
           { startImmediately: true },
         );
         return yield* self.#awaitPending(key, next, restore);
@@ -176,14 +174,12 @@ export class RemoteAttachmentCache {
     generation: string,
     request: Deferred.Deferred<RemoteAttachment, RemoteWorkflowError>,
     transfer: Effect.Effect<RemoteAttachment, RemoteWorkflowError>,
-    preview: boolean,
     owner?: PendingDownload,
   ): Effect.Effect<RemoteAttachment, RemoteWorkflowError> {
     return transfer.pipe(
       Effect.tap((attachment) =>
         Effect.sync(() => {
-          if (!owner?.takenOver && this.#generation(serverId) === generation)
-            this.#store(key, serverId, attachment, preview);
+          if (!owner?.takenOver && this.#generation(serverId) === generation) this.#store(key, serverId, attachment);
         }),
       ),
       Effect.onExit((exit) => (owner?.takenOver ? Effect.void : Deferred.done(request, exit))),
@@ -251,9 +247,9 @@ export class RemoteAttachmentCache {
     }
   }
 
-  #store(key: string, serverId: string, attachment: RemoteAttachment, preview = false): void {
+  #store(key: string, serverId: string, attachment: RemoteAttachment): void {
     const size = attachment.bytes.byteLength;
-    if (size > REMOTE_ATTACHMENT_CACHE_ENTRY_BYTES && !(preview && canAnswerRemoteRanges(attachment))) return;
+    if (size > REMOTE_ATTACHMENT_CACHE_ENTRY_BYTES) return;
     this.#removeExpired();
     const previous = this.#entries.get(key);
     if (previous) this.#delete(key, previous);

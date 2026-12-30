@@ -67,9 +67,15 @@ import { createDraftSlots } from "./email-draft-slots";
 import type { EmailChangeCause, EmailFeatures, EmailHost, EmailLinkTarget } from "./email-port";
 
 const CHANGE_DELAY_MS = 200;
+const NOT_IN_SENT_HINT = {
+  copy: "email.compose.notInSentCopyHint",
+  draft: "email.compose.notInSentDraftHint",
+  none: "email.compose.notInSentHint",
+} as const;
 const SEARCH_DELAY_MS = 300;
 const UNDO_SEND_MS = 5_000;
 const SENDER_REPLACED_MS = 15_000;
+const warnedMissingCopies = new Set<string>();
 const INBOX: EmailPlace = { kind: "inbox" };
 const PLACE_CACHE_SIZE = 30;
 const THREAD_CACHE_SIZE = 40;
@@ -718,6 +724,7 @@ export function createEmailController(
         }
       });
       showSync();
+      warnMissingCopies(overview);
       return placeChanged;
     } catch (error) {
       if (disposed || run !== overviewRun) return false;
@@ -974,6 +981,17 @@ export function createEmailController(
       .catch(() => undefined);
   }
 
+  function warnMissingCopies({ missingCopies = [] }: EmailOverview): void {
+    for (const { messageId, recipient, inArchive } of missingCopies) {
+      if (warnedMissingCopies.has(messageId)) continue;
+      warnedMissingCopies.add(messageId);
+      toast.warning(t("email.compose.notInSent"), {
+        description: t(NOT_IN_SENT_HINT[inArchive ?? "none"], { recipient }),
+        duration: Number.POSITIVE_INFINITY,
+      });
+    }
+  }
+
   function deliver(entry: QueuedSend, leaving = false): void {
     if (!queuedSends.delete(entry)) return;
     clearTimeout(entry.timer);
@@ -1131,13 +1149,20 @@ export function createEmailController(
     pending.delete(entry);
   }
 
-  async function send(change: EmailChange): Promise<EmailApplyResult | null> {
+  async function send(
+    change: EmailChange,
+    onFailure?: (description: string) => void,
+  ): Promise<EmailApplyResult | null> {
     try {
       const result = await host.apply(change);
-      if (!result.ok) refused(result.error);
+      if (!result.ok) {
+        if (onFailure) onFailure(t(EMAIL_ERROR_KEYS[result.error]));
+        else refused(result.error);
+      }
       return result;
     } catch (error) {
-      failed(error);
+      if (onFailure) onFailure(errorMessage(error, t("error.email.server")));
+      else failed(error);
       return null;
     }
   }
@@ -1203,7 +1228,11 @@ export function createEmailController(
     });
   }
 
-  async function moveGroups(groups: readonly MovedGroup[], to: string | null): Promise<MovedGroup[] | null> {
+  async function moveGroups(
+    groups: readonly MovedGroup[],
+    to: string | null,
+    onFailure?: (description: string) => void,
+  ): Promise<MovedGroup[] | null> {
     const moved: MovedGroup[] = [];
     for (const group of groups) {
       for (const refs of chunks(group.refs, EMAIL_LIMITS.refs)) {
@@ -1211,7 +1240,7 @@ export function createEmailController(
           to === null
             ? { kind: "archive", accountId: group.accountId, refs }
             : { kind: "move", accountId: group.accountId, refs, to };
-        const result = await send(change);
+        const result = await send(change, onFailure);
         if (!result?.ok) return moved.length > 0 ? moved : null;
         moved.push({ accountId: group.accountId, folderPath: group.folderPath, refs: result.refs });
       }
@@ -1249,15 +1278,15 @@ export function createEmailController(
     };
   }
 
-  function relocate(keys: readonly string[], to: string | null): Relocation {
+  function relocate(keys: readonly string[], to: string | null, onFailure?: (description: string) => void): Relocation {
     const { entries, saved } = hideItems(keys);
     if (saved.length === 0) return { saved, entries, done: Promise.resolve([]) };
     const counts = editOverview(moveCounts(saved, to, 1));
-    const done = holdRefresh(() => moveGroups(groupsOf(saved), to)).then((moved) => {
+    const done = holdRefresh(() => moveGroups(groupsOf(saved), to, onFailure)).then((moved) => {
       if (disposed) return moved;
       settleOverview(counts, moved !== null);
       if (moved === null) {
-        restoreItems(entries, saved);
+        if (entries.some((entry) => pending.has(entry))) restoreItems(entries, saved);
         return null;
       }
       for (const entry of entries) if (pending.has(entry)) settle(entry);
@@ -1278,7 +1307,7 @@ export function createEmailController(
     });
   }
 
-  function relocateWithUndo(keys: readonly string[], to: string | null, message: string): void {
+  function relocateWithUndo(keys: readonly string[], to: string, message: string): void {
     const relocation = relocate(keys, to);
     if (relocation.saved.length === 0) return;
     const toastId = toast(message, {
@@ -1286,6 +1315,31 @@ export function createEmailController(
     });
     void relocation.done.then((moved) => {
       if (moved === null) toast.dismiss(toastId);
+    });
+  }
+
+  function archive(key: string): void {
+    let undone = false;
+    let failure: string | undefined;
+    const relocation = relocate([key], null, (description) => {
+      failure = description;
+    });
+    if (relocation.saved.length === 0) return;
+    const action = {
+      label: t("email.toast.undo"),
+      onClick: () => {
+        undone = true;
+        undoRelocation(relocation, null);
+      },
+    };
+    const id = toast.loading(t("email.toast.archiving"), { action });
+    void relocation.done.then(() => {
+      if (undone) return;
+      if (failure !== undefined) {
+        toast.error(t("email.toast.archiveFailed"), { id, description: failure, action: null });
+      } else {
+        toast(t("email.toast.archived"), { id, action });
+      }
     });
   }
 
@@ -1845,9 +1899,7 @@ export function createEmailController(
       if (!target || target.folderPath === folderPath) return;
       relocateWithUndo([key], folderPath, t("email.toast.moved", { folder: folderName(target.accountId, folderPath) }));
     },
-    archive(key) {
-      relocateWithUndo([key], null, t("email.toast.archived"));
-    },
+    archive,
     fileSender(accountId, address, folderPath) {
       void fileSender(accountId, address, folderPath);
     },
@@ -1962,6 +2014,18 @@ export function createEmailController(
       } catch {
         return { ok: false, error: "server" };
       }
+    },
+    async signIn(address, onRelay) {
+      try {
+        await host.signIn(address, onRelay);
+      } catch (error) {
+        return errorMessage(error, t("email.signIn.failed"));
+      }
+      if (disposed) return null;
+      toast.success(t("email.connect.connected", { address }));
+      forgetCache();
+      await reset();
+      return null;
     },
     connectDraft() {
       const kept = connectDrafts.get(host)?.get(serverId) ?? null;

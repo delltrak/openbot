@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "Geri çevir",
   "prompt.approval.cut":
     "Bu kart isteğin yalnızca başını gösterdiği için yalnızca Reddet sunuyor. İzin ver yakında görünmezse sunucudaki OpenBot'u güncelleyin.",
+  "prompt.approval.loadingWhole": "Tam istek yükleniyor…",
+  "prompt.approval.wholeFailed":
+    "OpenBot tam isteği yükleyemedi. İstek gösterilemeyecek kadar uzun olabilir. Tekrar deneyin veya reddedip ajandan daha kısa bir istek isteyin.",
+  "prompt.approval.wholeInChat":
+    "Bu kart isteğin yalnızca başını gösteriyor, bu yüzden yalnızca reddedebilirsiniz. Tam isteği yüklemek için ajanın sohbetini açın.",
   "prompt.approval.skill.replaceTitle": "{skill} becerisi v{version} ile değiştirilsin mi?",
   "prompt.approval.skill.removeTitle": "{skill} becerisi kaldırılsın mı?",
   "prompt.approval.skill.editsLost": "{files} içindeki düzenlemelerin kaybolacak.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot parola veya kodu girmeyi tamamlayamadı. Alanlar yeniden boş olabilir. Tüm değerleri yeniden yazın ve sayfadaki doğrulamaları tamamlayın. Oturum açmayı bitirin, ardından “Bitirdim” seçeneğini seçmeden önce tarayıcı sayfasını yeniden yükleyin. Sayfa yeniden yüklenene kadar sayfa incelemesi engelli kalır.",
   "prompt.browser.continuing": "{name} sürdürüyor.",
   "prompt.browser.cancelledBody": "Tarayıcıdaki adımdan vazgeçildi.",
+  "prompt.browser.pageStopped": "Sayfa durdu. Devam etmek için yeniden yükleyin.",
   "prompt.browser.pendingBody":
     "Oturum açma, doğrulama veya onay adımını bitirmek için sayfayı açın. Sonra {name} devam etsin.",
   "prompt.browser.openPage": "{title} aç",
   "prompt.browser.openFailed": "Sayfa ana pencerede açılamadı. Yeniden deneyin.",
+  "prompt.browser.inTask.title": "“{task}” tarayıcıda seni bekliyor",
+  "prompt.browser.inTask.open": "Görevi aç",
   "prompt.browser.done": "Bitirdim",
   "prompt.browser.pageFallback": "Tarayıcıdaki sayfa",
   "prompt.browser.hostFallback": "tarayıcı",
@@ -108,6 +116,8 @@ export const messages = {
     other: "Bu {count} videonun maliyeti {cost}. Bakiyeniz {balance}.",
   },
   "prompt.creditsHold.mixedCost": "Bu görsellerin ve videoların maliyeti {cost}. Bakiyeniz {balance}.",
+  "prompt.creditsHold.freeNotForModel": "Ücretsiz krediler ({free}) {model} için geçerli değil.",
+  "prompt.creditsHold.freeNotForModels": "Ücretsiz krediler ({free}) bu modeller için geçerli değil.",
   "prompt.creditsHold.agentsOffAdmin": "Bu sunucudaki ajanlar kredi kullanamaz. Devam etmek için bunu açın.",
   "prompt.creditsHold.agentsOffMember":
     "Bu sunucudaki ajanlar kredi kullanamaz. Sunucunun bir sahibinden veya yöneticisinden bunu açmasını isteyin.",

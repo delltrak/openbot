@@ -179,7 +179,7 @@ export class McpToolCheck {
     const wait = Math.max(0, check.answerBy - Date.now());
     const result = yield* Deferred.await(check.refused).pipe(Effect.timeoutOption(wait));
     if (Option.isSome(result)) return result.value;
-    return this.kind === "muse" ? PENDING : refusal(check.found, true);
+    return refusal(check.found, true) ?? (this.kind === "muse" ? PENDING : null);
   });
 
   readonly #refusedTools = Effect.fn("McpToolCheck.refusedTools")(function* (
@@ -189,7 +189,7 @@ export class McpToolCheck {
     found: Map<string, RefusedTool>,
   ) {
     const rule = rules[this.kind];
-    if (this.kind === "muse" || this.kind === "opencode") {
+    if (this.kind === "opencode") {
       const tool = yield* findUnsupportedMcpTool(server, limit, rule);
       return tool ? { tools: [tool] as const, othersWork: false } : tool;
     }

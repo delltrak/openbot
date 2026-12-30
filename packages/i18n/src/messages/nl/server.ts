@@ -2,6 +2,8 @@ import type { PartialTranslation } from "../../message";
 import type { messages as source } from "../en/server";
 
 export const messages = {
+  "server.mcp.apps": "Gekoppelde apps van agenten gebruiken",
+  "server.mcp.appsShort": "Apps",
   "server.mcp.place": "Waar de app draait",
   "server.mcp.placeLocal": "Op de computer van deze server",
   "server.mcp.placeLocalHint": "Gebruikt een lokaal adres. Andere computers kunnen geen verbinding maken.",
@@ -113,6 +115,10 @@ export const messages = {
   "server.add.billing.monthly": "Maandelijks",
   "server.add.billing.yearly": "Jaarlijks",
   "server.add.billing.save": "Bespaar {percent}%",
+  "server.add.license.minimum": {
+    one: "Er is nu {count} licentie toegewezen, dus je kunt niet minder kiezen.",
+    other: "Er zijn nu {count} licenties toegewezen, dus je kunt niet minder kiezen.",
+  },
   "server.add.billedMonthly": "Maandelijks gefactureerd",
   "server.add.billedYearly": "{price} jaarlijks gefactureerd",
   "server.add.yearlySaving": "Bespaar {amount}",
@@ -139,6 +145,8 @@ export const messages = {
     "OpenBot stopt de server en verplaatst de agents, chats en bestanden ervan naar de prullenbak.",
   "server.local.deleteDefaultDescription":
     "OpenBot start opnieuw op. Na 30 dagen verplaatst OpenBot de database, chats en agentmappen naar de prullenbak van het systeem. Gedeelde bestanden, downloads en andere servers blijven staan.",
+  "server.local.deleteSharedDescription":
+    "OpenBot start opnieuw op en verwijdert deze server uit je account. Een ander account op deze computer gebruikt de server nog, dus de agents, chats en bestanden blijven op deze computer staan.",
   "server.local.pairingHost": "Mobile Connect gebruikt {name}.",
   "server.local.pairingUnavailable":
     "Selecteer een eigen server om een telefoon te koppelen of meld je aan op je telefoon.",
@@ -147,6 +155,10 @@ export const messages = {
   "server.local.restore": "Server herstellen",
   "server.local.restoreDescription":
     "OpenBot herstelt de lokale bestanden en start opnieuw op. Mogelijk moet je leden opnieuw uitnodigen.",
+  "server.local.leftDescription":
+    "Een ander account op deze computer gebruikt de agents, chats en bestanden van deze server nog. Je kunt de server weer aan je account toevoegen.",
+  "server.local.rejoinDescription":
+    "OpenBot toont deze server weer in je account en start opnieuw op. Mogelijk moet je leden opnieuw uitnodigen.",
   "server.local.discard": "Naar prullenbak",
   "server.local.discardDescription":
     "OpenBot verplaatst de bestanden nu naar de prullenbak van het systeem. Je kunt deze server daarna niet meer herstellen in OpenBot.",
@@ -498,7 +510,8 @@ export const messages = {
   "server.settings.turnLimitUnlimited": "Geen limiet",
   "server.settings.turnLimitsLoadFailed": "Kan de threadlimieten van deze server niet laden.",
   "server.settings.agentTaskLimit": "Parallelle threads per agent",
-  "server.settings.agentTaskLimitDescription": "Hoeveel threads elke agent zonder eigen limiet tegelijk kan draaien.",
+  "server.settings.agentTaskLimitDescription":
+    "Hoeveel threads elke agent zonder eigen limiet tegelijk kan draaien. Boven 8 kan een agent ook zelf meer threads starten.",
   "server.settings.agentTaskLimitDefault": "Standaard ({count})",
   "server.settings.agentLimit": "Agents op deze server",
   "server.settings.agentLimitDescription": {
@@ -688,6 +701,21 @@ export const messages = {
   "server.invite.description":
     "Eenmalige uitnodigingen verlopen na 24 uur. Een permanente link verloopt nooit en werkt voor iedereen die hem heeft.",
   "server.invite.method": "Uitnodigingsmethode",
+  "server.organization.owner": "Deze server hoort bij {name}",
+  "server.organization.access": "Alleen personen met een licentie kunnen deelnemen.",
+  "server.organization.inviteDescription":
+    "Eenmalige uitnodigingen verlopen na 24 uur. Een permanente link verloopt nooit.",
+  "server.organization.emailHint":
+    "Alleen de eigenaar of een beheerder van de organisatie kan een persoon zonder licentie uitnodigen. Die krijgt een vrije licentie.",
+  "server.organization.linkHint":
+    "Met een link kunnen alleen personen deelnemen die al een licentie hebben. Nodig iemand per e-mail uit om die persoon een licentie te geven.",
+  "server.organization.guest": "Gast",
+  "server.organization.guestLicense": "Licentie van een andere organisatie",
+  "server.organization.noLicense": "Geen licentie",
+  "server.organization.unlicensed":
+    "Personen zonder licentie houden hun toegang. Geef ze een licentie bij de facturering in de instellingen.",
+  "server.organization.unlicensedAdmin":
+    "Personen zonder licentie houden hun toegang. Een beheerder van de organisatie kan ze een licentie geven.",
   "server.invite.email": "E-mail",
   "server.invite.link": "Uitnodigingslink",
   "server.invite.permaLink": "Vaste link",
@@ -715,13 +743,16 @@ export const messages = {
     other:
       "Het abonnement van deze server staat {count} leden toe, inclusief de eigenaar. Wijzig het abonnement bij Facturering om meer mensen uit te nodigen.",
   },
+  "server.invite.fullLicense": {
+    one: "Deze server heeft het maximum van {count} lid. Neem meer licenties in Instellingen > Facturering om meer mensen uit te nodigen. Je server kan dan één persoon per licentie hebben.",
+    other:
+      "Deze server heeft het maximum van {count} leden. Neem meer licenties in Instellingen > Facturering om meer mensen uit te nodigen. Je server kan dan één persoon per licentie hebben.",
+  },
   "server.invite.planFullAskOwner": {
     one: "Het abonnement van deze server staat {count} lid toe, inclusief de eigenaar. Vraag de eigenaar het abonnement te wijzigen om meer mensen uit te nodigen.",
     other:
       "Het abonnement van deze server staat {count} leden toe, inclusief de eigenaar. Vraag de eigenaar het abonnement te wijzigen om meer mensen uit te nodigen.",
   },
-  "server.invite.planFullLicense":
-    "Je licentie heeft geen vrije gebruiker, dus een nieuwe persoon voegt ook 1 gebruiker toe aan je licentie.",
   "server.invite.qrLabel": "QR-code van uitnodiging",
   "server.invite.qrDescription": "Scan deze code in OpenBot Mobile om lid te worden van deze server.",
   "server.invite.accepted": "Uitnodiging geaccepteerd",
@@ -1004,7 +1035,7 @@ export const messages = {
     "Gebruik de muis, het toetsenbord en het scherm van deze computer: {tool}\n\n{arguments}",
   "server.computer.approve.deny": "Weigeren",
   "server.computer.approve.allow": "Toestaan",
-  "server.computer.approve.always": "Deze agent altijd toestaan",
+  "server.computer.approve.always": "Deze agent toestaan tot je het delen uitzet",
   "server.settings.computerName": "Computernaam",
   "server.settings.computerNameDescription":
     "Agents gebruiken deze naam voor deze computer. Alle servers waarmee je hem deelt, zien dezelfde naam. Laat het leeg om de systeemnaam te gebruiken.",

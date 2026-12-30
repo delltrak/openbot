@@ -22,6 +22,7 @@ export const messages = {
   "error.workflow.handoffFailed": "OpenBot이 이 단계를 에이전트에 보내지 못했어요.",
   "error.workflow.agentStepEnded": "에이전트가 답하기 전에 이 단계의 메시지가 삭제됐어요.",
   "error.workflow.agentStepStopped": "에이전트가 이 단계에 답하기 전에 멈췄어요. 단계를 다시 실행해 주세요.",
+  "error.workflow.questionClosed": "아무도 답하기 전에 이 단계의 질문이 닫혔어요. 단계를 다시 실행해 주세요.",
   "error.workflow.conditionUnclear": "모델이 ‘예’ 또는 ‘아니요’로 답하지 않았어요.",
   "error.workflow.answerInvalid": "답에 이 단계가 요구하는 필드가 없었어요: {fields}. 단계를 다시 실행해 주세요.",
   "error.workflow.answerSetup":
@@ -99,6 +100,10 @@ export const messages = {
   "error.workflow.emailRefused": "메일 서버가 이메일을 거부했어요. 주소와 이메일 크기를 확인하세요.",
   "error.workflow.emailUncertain":
     "이메일이 전송 중에 멈췄어요. 이미 보내졌을 수 있어요. 다시 시도하기 전에 보낸편지함을 확인하세요.",
+  "error.workflow.emailSecretDraft":
+    "저장된 비밀번호나 키가 들어 있어서 OpenBot이 이메일을 보내지 않았어요. 이메일은 임시보관함에 있고, 그 자리에는 [redacted]가 있어요. 초안을 확인하고 거기에서 보내세요.",
+  "error.workflow.emailSecretNoDraft":
+    "저장된 비밀번호나 키가 들어 있어서 OpenBot이 이메일을 보내지 않았어요. 초안도 저장하지 못했어요. 워크플로에서 비밀번호나 키를 지우고 다시 시도하세요.",
   "error.workflow.emailDisabled":
     "이 서버에서 이메일이 꺼져 있습니다. 소유자 또는 관리자가 서버 설정에서 켤 수 있습니다.",
   "error.workflow.outputConnectionOff": "이 출력의 메시징 연결이 꺼져 있거나 삭제됐어요. 위치를 다시 선택하세요.",

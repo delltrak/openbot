@@ -24,6 +24,8 @@ export const messages = {
   "error.workflow.handoffFailed": "O OpenBot não conseguiu enviar esta etapa ao agente.",
   "error.workflow.agentStepEnded": "A mensagem ao agente foi removida antes da resposta.",
   "error.workflow.agentStepStopped": "O agente parou antes de responder a esta etapa. Execute a etapa novamente.",
+  "error.workflow.questionClosed":
+    "A pergunta desta etapa foi fechada antes de alguém responder. Execute a etapa novamente.",
   "error.workflow.conditionUnclear": "O modelo não respondeu sim ou não.",
   "error.workflow.answerInvalid":
     "A resposta não tinha os campos que esta etapa pede: {fields}. Execute a etapa novamente.",
@@ -110,6 +112,10 @@ export const messages = {
   "error.workflow.emailRefused": "O servidor de e-mail recusou o e-mail. Verifique os endereços e o tamanho do e-mail.",
   "error.workflow.emailUncertain":
     "O e-mail parou no caminho. Ele pode ter sido enviado. Veja a pasta Enviados antes de tentar novamente.",
+  "error.workflow.emailSecretDraft":
+    "O OpenBot não enviou o e-mail porque ele contém uma senha ou chave salva. O e-mail está em Rascunhos, com [redacted] nesse lugar. Confira o rascunho e envie-o de lá.",
+  "error.workflow.emailSecretNoDraft":
+    "O OpenBot não enviou o e-mail porque ele contém uma senha ou chave salva. Também não foi possível salvar um rascunho. Remova a senha ou a chave do fluxo de trabalho e tente novamente.",
   "error.workflow.emailDisabled":
     "O e-mail está desativado neste servidor. Um proprietário ou administrador pode ativá-lo nas configurações do servidor.",
   "error.workflow.outputConnectionOff":

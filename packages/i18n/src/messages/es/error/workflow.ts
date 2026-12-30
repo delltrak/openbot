@@ -24,6 +24,8 @@ export const messages = {
   "error.workflow.handoffFailed": "OpenBot no pudo enviar este paso a su agente.",
   "error.workflow.agentStepEnded": "El mensaje al agente se eliminó antes de que respondiera.",
   "error.workflow.agentStepStopped": "El agente se detuvo antes de responder a este paso. Ejecuta el paso de nuevo.",
+  "error.workflow.questionClosed":
+    "La pregunta de este paso se cerró antes de que alguien respondiera. Ejecuta el paso de nuevo.",
   "error.workflow.conditionUnclear": "El modelo no respondió sí o no.",
   "error.workflow.answerInvalid":
     "La respuesta no tenía los campos que pide este paso: {fields}. Ejecuta el paso de nuevo.",
@@ -106,6 +108,10 @@ export const messages = {
     "El servidor de correo rechazó el correo. Revisa las direcciones y el tamaño del correo.",
   "error.workflow.emailUncertain":
     "El correo se detuvo por el camino. Es posible que se haya enviado. Mira en la carpeta Enviados antes de volver a intentarlo.",
+  "error.workflow.emailSecretDraft":
+    "OpenBot no envió el correo porque contiene una contraseña o una clave guardada. El correo está en Borradores, con [redacted] en ese lugar. Revisa el borrador y envíalo desde allí.",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot no envió el correo porque contiene una contraseña o una clave guardada. Tampoco pudo guardar un borrador. Quita la contraseña o la clave del flujo de trabajo e inténtalo de nuevo.",
   "error.workflow.emailDisabled":
     "El correo está desactivado en este servidor. Un propietario o administrador puede activarlo en los ajustes del servidor.",
   "error.workflow.outputConnectionOff":

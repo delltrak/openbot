@@ -242,6 +242,23 @@ export const Finished: Story = {
   ),
 };
 
+export const MeasuredCalls: Story = {
+  render: () => {
+    const spans: TraceSpan[] = [
+      { id: "turn", name: "Mira", parentId: null, kind: "model", icon: "agent", start: 0, end: 9000, modelRequests: 3 },
+      { id: "read", name: "Read", parentId: "turn", kind: "tool", start: 0, end: 200, durationMs: 200 },
+      { id: "wait", name: "Waiting", parentId: "turn", kind: "waiting", start: 200, end: 7000 },
+      { id: "search", name: "Search", parentId: "turn", kind: "tool", start: 7000, end: 7000, durationMs: null },
+      { id: "answer", name: "Answer", parentId: "turn", kind: "model", start: 7000, end: 9000 },
+    ];
+    return (
+      <div style={{ width: "1000px", height: "640px", display: "flex" }}>
+        <TraceWaterfall spans={spans} now={9000} keyboard="pc" />
+      </div>
+    );
+  },
+};
+
 export const Live: Story = {
   render: () => {
     const now = createStoryClock();
@@ -287,7 +304,12 @@ export const FromStepsRow: Story = {
         steps={STEPS}
         defaultOpen={false}
         trace={{ spans: () => FINISHED, keyboard: "mac" }}
-        facts={{ durationMs: TURN_LENGTH, failed: FINISHED.filter((span) => span.failed).length, closesTurn: true }}
+        facts={{
+          durationMs: TURN_LENGTH,
+          failed: FINISHED.filter((span) => span.failed).length,
+          failedApps: [],
+          closesTurn: true,
+        }}
       />
     </div>
   ),
@@ -297,7 +319,12 @@ function ChannelAnswer(props: { id: string; agent: number; body: string; first: 
   const agent = STORY_AGENTS[props.agent];
   const message = { id: props.id, author: "agent" as const, body: props.body, time: "09:31", kind: "text" as const };
   const control = createAgentStepsControl(() => false);
-  const facts = { durationMs: TURN_LENGTH, failed: FINISHED.filter((span) => span.failed).length, closesTurn: true };
+  const facts = {
+    durationMs: TURN_LENGTH,
+    failed: FINISHED.filter((span) => span.failed).length,
+    failedApps: ["github"],
+    closesTurn: true,
+  };
   return (
     <div class="virtual-chat-list-static">
       <div class="virtual-chat-row" data-grouped={props.first ? undefined : "sender"}>

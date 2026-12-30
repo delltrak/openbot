@@ -3,33 +3,38 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseEmailLink } from "@openbot/contracts/email-links";
-import type {
-  ConversationSnapshot,
-  EmailAccount,
-  EmailChange,
-  EmailDomainRule,
-  EmailDraftInput,
-  EmailErrorCode,
-  EmailFolder,
-  EmailListInput,
-  EmailLocateInput,
-  EmailMessage,
-  EmailMessageRef,
-  EmailOrder,
-  EmailOverview,
-  EmailRule,
-  EmailSendInput,
-  EmailSignatureCardEntry,
-  EmailTag,
-  EmailTemplateLibrary,
-  EmailThreadSummary,
+import { emailQuote, joinEmailQuote, splitEmailQuote } from "@openbot/contracts/email-quote";
+import {
+  type ConversationSnapshot,
+  EMAIL_TEMPLATE_DESIGNS,
+  type EmailAccount,
+  type EmailChange,
+  type EmailDomainRule,
+  type EmailDraftInput,
+  type EmailErrorCode,
+  type EmailFolder,
+  type EmailListInput,
+  type EmailLocateInput,
+  type EmailMessage,
+  type EmailMessageRef,
+  type EmailOrder,
+  type EmailOverview,
+  type EmailRule,
+  type EmailSendInput,
+  type EmailSignatureCardEntry,
+  type EmailTag,
+  type EmailTemplateLibrary,
+  type EmailThreadSummary,
 } from "@openbot/contracts/ipc";
 import { type UiBlockSpec, uiBlockActionIsPrivileged, uiBlockAnswersFromResponse } from "@openbot/contracts/ui-blocks";
 import { sourceText } from "@openbot/i18n/source";
 import { redactPostText, registerSecretValue } from "@openbot/logging";
 import { decodeRemoteEmailListPage } from "@openbot/team-client/email-decoding";
 import { Effect } from "effect";
+import PostalMime from "postal-mime";
 import { z } from "zod";
+import * as mobileText from "../apps/mobile/src/features/email/compose/model/compose-text";
+import * as desktopText from "../packages/ui/src/features/email/email-model";
 import { AttentionRegistry, type PromptResponder } from "../src/backend/agent/attention-registry";
 import {
   type AgentEmail,
@@ -40,11 +45,13 @@ import {
   EMAIL_TOOL_NAMES,
   type EmailSendCard,
   emailSendCardSpec,
+  emailSendFailure,
 } from "../src/backend/agent/email-tool";
 import { CodexAppServerClient } from "../src/backend/app-server-client";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { OPENBOT_TOOL_DEFINITIONS } from "../src/backend/openbot-tools";
 import type { RequestId } from "../src/backend/protocol";
+import { type ComposeInput, composeMessage, noTemplatePictures } from "../src/main/email/email-send";
 import { makeResultStep, type ResultStep } from "./e2e-report";
 import { idleAttentionOptions, refusalOf } from "./provider-fakes/host";
 
@@ -57,6 +64,7 @@ const MEMBER: PromptResponder = { sender: { id: "member-1", name: "Mia" }, privi
 const ADMIN: PromptResponder = { sender: { id: "admin-1", name: "Ada" }, privileged: true };
 
 registerSecretValue(SECRET);
+const LINED_SECRET = "first part of it\nsecond part of it";
 
 const server = (host: string) => ({ host, port: 993, security: "tls" as const });
 const account = (id: string, address: string, name: string, aliases: string[]): EmailAccount => ({
@@ -165,6 +173,7 @@ for (let index = 0; index < 3; index += 1)
 interface Calls {
   list: number;
   thread: number;
+  tries: number;
   apply: EmailChange[];
   sent: EmailSendInput[];
   senderChecks: EmailLocateInput[];
@@ -172,11 +181,15 @@ interface Calls {
 }
 
 const SENT_ID = "<sent-e2e@acme.test>";
-const calls: Calls = { list: 0, thread: 0, apply: [], sent: [], senderChecks: [], drafts: [] };
+const calls: Calls = { list: 0, thread: 0, tries: 0, apply: [], sent: [], senderChecks: [], drafts: [] };
 const live: {
   enabled: boolean;
-  sendError: "auth" | null;
+  sendError: EmailErrorCode | null;
+  refusals: EmailErrorCode[];
+  lateAnswers: boolean;
+  stepId: string | null;
   shownSender: string | null | undefined;
+  sentCopy: "missing" | "unconfirmed" | undefined;
   staleTotals: boolean;
   requestedByAdministrator: boolean;
   mailboxErrors: Map<string, EmailErrorCode>;
@@ -188,7 +201,11 @@ const live: {
   listRecovers: false,
   unsearchable: new Set(),
   sendError: null,
+  refusals: [],
+  lateAnswers: false,
+  stepId: null,
   shownSender: undefined,
+  sentCopy: undefined,
   staleTotals: false,
   requestedByAdministrator: true,
 };
@@ -412,11 +429,17 @@ const mail: AgentEmail = {
       if (change.kind === "tags") for (const entry of found) entry.tags = [...entry.tags, ...change.add];
       return { ok: true, id: null, refs: found.map((entry) => entry.ref) } as const;
     }),
-  send: (input) =>
+  sendAndFile: (input) =>
     Effect.sync(() => {
-      if (live.sendError) return { ok: false, error: live.sendError } as const;
+      calls.tries += 1;
+      const refusal = live.refusals.shift() ?? live.sendError;
+      if (refusal) return { ok: false, error: refusal } as const;
       calls.sent.push(input);
-      return live.shownSender === undefined ? { ok: true } : { ok: true, sentId: SENT_ID };
+      return {
+        ok: true,
+        ...(live.shownSender === undefined ? {} : { sentId: SENT_ID }),
+        ...(live.sentCopy === undefined ? {} : { sentCopy: live.sentCopy }),
+      } as const;
     }),
   sentFrom: (input) => {
     calls.senderChecks.push(input);
@@ -587,6 +610,7 @@ interface TemplateArgs {
 const mailboxesSchema = z.object({
   mailboxes: z.array(
     z.object({
+      id: z.string(),
       address: z.string(),
       aliases: z.array(z.string()).optional(),
       default: z.boolean().optional(),
@@ -660,8 +684,24 @@ const snapshot: ConversationSnapshot = {
   revision: 0,
   messages: [],
 };
+const retryDelays = [20, 20, 20];
+const lateAnswers: string[] = [];
+const answeredSteps: (string | undefined)[] = [];
 const registry = new AttentionRegistry({
   ...idleAttentionOptions,
+  autoAnswerRetryDelaysMs: retryDelays,
+  userAnswerLimitMs: 50,
+  lateAnswerTarget: () => (live.lateAnswers ? {} : null),
+  routines: {
+    ...idleAttentionOptions.routines,
+    workflowStepOfTurn: () => live.stepId,
+    workflowStepRuns: (stepId) => stepId === live.stepId,
+  },
+  sendLateAnswer: (_agentId, target, text) => {
+    lateAnswers.push(text);
+    answeredSteps.push(target.workflowStepId);
+    changed();
+  },
   conversation: {
     agentForThread: (threadId) => (threadId === THREAD ? AGENT : undefined),
     publicThreadId: (_agentId, threadId) => threadId,
@@ -676,14 +716,25 @@ const registry = new AttentionRegistry({
 
 let nextRequest = 1;
 
-function showCard(card: EmailSendCard, letter: EmailSendInput, members: boolean, automaticAfterMs?: number) {
+function showCard(
+  card: EmailSendCard,
+  letter: EmailSendInput,
+  members: boolean,
+  automaticAfterMs?: number,
+  callLimitMs?: number,
+) {
   const automatic = automaticAfterMs !== undefined;
   const spec = emailSendCardSpec(card, automatic ? "automatic" : "ask");
   assert.ok(spec, "the contract refused the card");
   const id = nextRequest++;
   registry.surfaceUiBlock(
     client,
-    { id, method: "item/tool/call", params: { threadId: THREAD, turnId: `turn-${id}` } },
+    {
+      id,
+      method: "item/tool/call",
+      params: { threadId: THREAD, turnId: `turn-${id}` },
+      ...(callLimitMs === undefined ? {} : { detachAfterMs: callLimitMs }),
+    },
     {
       blockId: `block-${id}`,
       spec,
@@ -692,6 +743,7 @@ function showCard(card: EmailSendCard, letter: EmailSendInput, members: boolean,
         actionId: EMAIL_SEND_ACTION_ID,
         ...(members ? { members: true as const } : {}),
         run: (responder) => (responder?.automatic ? tools.sendWithoutAsking(AGENT, letter) : tools.send(letter)),
+        failure: emailSendFailure,
         ...(automatic
           ? {}
           : {
@@ -974,13 +1026,262 @@ try {
       assert.deepEqual(result.letter.cc, [CAROL.address]);
       assert.equal(result.letter.subject, "Re: Order 42");
       assert.ok(result.letter.replyTo, "the reply has no message to answer");
-      assert.equal(result.letter.text, "It ships today. Ref [redacted]\n\n-- \nAcme Support\nsupport@acme.test");
+      assert.equal(
+        result.letter.text,
+        [
+          "It ships today. Ref [redacted]",
+          "",
+          "-- ",
+          "Acme Support",
+          "support@acme.test",
+          "",
+          "-----Original Message-----",
+          "From: Bob Client <bob@client.test>",
+          "Sent: Tue, 01 Dec 2026 09:08:00 GMT",
+          "To: Help <help@acme.test>",
+          "Cc: Carol Client <carol@client.test>, support@acme.test",
+          "Subject: Re: Order 42",
+          "",
+          "> Where is order 42? My token is [redacted].",
+          ">",
+          "> Thanks,",
+          "> Bob",
+          "> -- ",
+          "> Bob Client | Client Inc.",
+          ">",
+          "> On Mon, Dec 1, 2026 Acme Support wrote:",
+          ">> Your order is packed.",
+          ">> Regards",
+        ].join("\n"),
+      );
+      assert.equal(result.card.text, result.letter.text, "the card shows other text than the email");
+      assert.equal(result.note, undefined);
       assert.equal(calls.sent.length, 0, "the plan sent mail");
       replyCard = showCard(result.card, result.letter, true);
       assert.ok(uiBlockActionIsPrivileged(replyCard.spec, EMAIL_SEND_ACTION_ID), "Send is not privileged");
       return result.letter;
     },
   );
+
+  const cardFields = (spec: UiBlockSpec | null) =>
+    spec?.type === "confirm"
+      ? Object.fromEntries((spec.fields ?? []).map((field) => [field.label, "value" in field ? field.value : ""]))
+      : {};
+  const SIGNATURE_FIELD = sourceText("status.agent.emailSend.signature");
+  const ORIGINAL_FIELD = sourceText("status.agent.emailSend.original");
+  const MARKER = "-----Original Message-----";
+
+  await step("the agent can leave the original out, and a new recipient does not get it", async () => {
+    const without = await plan({ replyTo: orderId, text: "Short.", quote: false });
+    assert.equal(without.kind, "confirm");
+    if (without.kind !== "confirm") return;
+    assert.equal(without.letter.text, "Short.\n\n-- \nAcme Support\nsupport@acme.test");
+    assert.equal(without.note, undefined);
+    const notes = [];
+    for (const people of [{ cc: ["dana@client.test"] }, { to: ["dana@client.test"] }]) {
+      const added = await plan({ replyTo: orderId, text: "Dana, please help.", ...people });
+      assert.equal(added.kind, "confirm");
+      if (added.kind !== "confirm") return;
+      assert.ok(!added.letter.text.includes("order 42"), added.letter.text);
+      assert.equal(
+        cardFields(emailSendCardSpec(added.card, "automatic"))[ORIGINAL_FIELD],
+        sourceText("status.agent.emailSend.originalNewPeople"),
+      );
+      notes.push(added.note);
+    }
+    assert.ok(
+      notes.every((note) => note?.includes("a recipient is not in the original")),
+      notes.join(),
+    );
+    const own = await plan({ replyTo: orderId, text: "Copy to us.", cc: ["help@acme.test"] });
+    assert.ok(own.kind === "confirm" && own.letter.text.includes(MARKER), "an own address counts as a new person");
+    Object.assign(SUPPORT, { catchAll: true });
+    const colleague = await plan({ replyTo: orderId, text: "Mia, please help.", cc: ["mia@acme.test"] });
+    Object.assign(SUPPORT, { catchAll: false });
+    assert.ok(colleague.kind === "confirm" && !colleague.letter.text.includes(MARKER), "a colleague got the old mail");
+    return notes;
+  });
+
+  await step("a long original is cut with a mark, and the email still fits on the card", async () => {
+    const long = addMessage(SUPPORT.id, "t-long", {
+      from: BOB,
+      subject: "Long history",
+      text: `Start of it.\n${"A long ``````` line with 😀 text. ".repeat(3_000)}`,
+    });
+    const cut = addMessage(SUPPORT.id, "t-cut", { from: BOB, subject: "Cut mail", text: "Part one.", truncated: true });
+    try {
+      const idOf = async (query: string) => {
+        const id = found((await call("email_find", { mailbox: SUPPORT.address, query })).json).threads[0]?.id;
+        assert.ok(id, `${query} is missing`);
+        return id;
+      };
+      const longId = await idOf("Long history");
+      const lengths = [];
+      for (const size of [10, 3_000, 6_000]) {
+        const result = await plan({ replyTo: longId, text: "x".repeat(size) });
+        assert.equal(result.kind, "confirm");
+        if (result.kind !== "confirm") return;
+        const spec = emailSendCardSpec(result.card);
+        assert.ok(spec?.type === "confirm" && spec.preview, `no card with ${size} characters`);
+        assert.ok(spec.preview.includes(result.letter.text), "the card does not show the whole email");
+        assert.ok(result.letter.text.includes("> Start of it."), "the original is missing");
+        assert.ok(result.letter.text.endsWith("\n> […]"), result.letter.text.slice(-40));
+        assert.ok(!/[\uD800-\uDFFF]/u.test(result.letter.text), "the cut broke a character");
+        lengths.push(spec.preview.length);
+      }
+      long.message = { ...long.message, text: `> Start of it.\n${"A long line. ".repeat(3_000)}` };
+      const bottomPosted = await plan({ replyTo: longId, text: "Hi." });
+      assert.ok(bottomPosted.kind === "confirm" && bottomPosted.letter.text.includes(">> Start of it."));
+      const cutId = await idOf("Cut mail");
+      const server = await plan({ replyTo: cutId, text: "Hi." });
+      assert.ok(server.kind === "confirm" && server.letter.text.endsWith("> Part one.\n> […]"));
+      const keyLine = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
+      registerSecretValue(LINED_SECRET);
+      cut.message = {
+        ...cut.message,
+        text: `Use ${LINED_SECRET} now.\n-----BEGIN PRIVATE KEY-----\n${keyLine}\n${keyLine}`,
+      };
+      const masked = await plan({ replyTo: cutId, text: "Hi." });
+      assert.ok(masked.kind === "confirm" && masked.letter.text.includes("> Use [redacted] now."));
+      assert.ok(!masked.letter.text.includes(keyLine), "the original shows a private key with no end line");
+      assert.equal(masked.card.text, masked.letter.text);
+      const signature = library.signatures.find((entry) => entry.id === "sig-1");
+      assert.ok(signature);
+      const before = signature.text;
+      signature.text = "s".repeat(1_950);
+      const full = await plan({ replyTo: longId, text: "x".repeat(6_000) });
+      signature.text = before;
+      assert.equal(full.kind, "confirm");
+      if (full.kind !== "confirm") return;
+      const fullCard = emailSendCardSpec(full.card);
+      assert.ok(fullCard, "the original stopped an email that fits without it");
+      assert.equal(cardFields(fullCard)[ORIGINAL_FIELD], sourceText("status.agent.emailSend.originalTooLong"));
+      assert.ok(!full.letter.text.includes(MARKER));
+      return { lengths, note: full.note };
+    } finally {
+      for (const entry of [long, cut]) store.splice(store.indexOf(entry), 1);
+    }
+  });
+
+  await step("the card and the answer say when no signature was added", async () => {
+    const send = (extra: { draft?: boolean; mailbox?: string }) =>
+      plan({ to: ["dana@client.test"], subject: "Hi", text: "Hi.", mailbox: BILLING.address, ...extra });
+    const none = await send({});
+    assert.equal(none.kind, "confirm");
+    if (none.kind !== "confirm") return;
+    assert.equal(
+      cardFields(emailSendCardSpec(none.card))[SIGNATURE_FIELD],
+      sourceText("status.agent.emailSend.noSignature"),
+    );
+    live.shownSender = null;
+    const sent = await Effect.runPromise(tools.send(none.letter, none.note));
+    live.shownSender = undefined;
+    calls.sent.pop();
+    assert.ok(sent.note?.includes("no default signature"), sent.note);
+    assert.ok(sent.note?.includes("The sender is not confirmed"), sent.note);
+    const draft = await send({ draft: true });
+    calls.drafts.pop();
+    assert.ok(draft.kind === "result" && textOf(draft.response).includes("no default signature"));
+    const templates = mail.templates;
+    try {
+      mail.templates = () => Effect.fail(missing());
+      const unread = await send({ mailbox: SUPPORT.address });
+      assert.equal(unread.kind, "confirm");
+      if (unread.kind !== "confirm") return;
+      assert.equal(
+        cardFields(emailSendCardSpec(unread.card))[SIGNATURE_FIELD],
+        sourceText("status.agent.emailSend.signatureUnread"),
+      );
+      mail.templates = () => Effect.succeed({ templates: [], signatures: [], defaults: [] });
+      const unused = await send({});
+      assert.equal(unused.kind, "confirm");
+      if (unused.kind !== "confirm") return;
+      assert.equal(cardFields(emailSendCardSpec(unused.card))[SIGNATURE_FIELD], undefined);
+      assert.ok(unused.note?.includes("no default signature"));
+    } finally {
+      mail.templates = templates;
+    }
+    const signed = await send({ mailbox: SUPPORT.address });
+    assert.ok(signed.kind === "confirm" && signed.note === undefined && signed.card.missing?.length === 0);
+    return sent;
+  });
+
+  await step("the original stays apart from the signature in the sent mail, a design and a changed draft", async () => {
+    const result = await plan({ replyTo: orderId, text: "Hello,\n\nIt ships today." });
+    assert.equal(result.kind, "confirm");
+    if (result.kind !== "confirm") return;
+    const { text } = result.letter;
+    const stored = { ...SUPPORT, aliasesFound: true };
+    const style = { design: "letter", color: "#7c5cbf", logo: null, picture: null } as const;
+    const build = (extra: Partial<ComposeInput>) =>
+      Effect.runPromise(
+        composeMessage(
+          stored,
+          { ...result.letter, ...extra },
+          { inReplyTo: "<a@b>", references: ["<a@b>"] },
+          [],
+          noTemplatePictures,
+        ),
+      ).then((message) => PostalMime.parse(message.raw));
+    const plain = await build({});
+    assert.equal(plain.text?.trimEnd(), text);
+    assert.equal(plain.html, undefined);
+    const card = cards[0]?.card;
+    assert.ok(card);
+    for (const design of EMAIL_TEMPLATE_DESIGNS) {
+      const html = (await build({ template: { ...style, design } })).html ?? "";
+      const [own = "", quoted = ""] = html.split('class="gmail_quote"');
+      assert.ok(own.includes("Acme Support") && own.includes("It ships today."), design);
+      assert.ok(!own.includes("Original Message") && !own.includes("Bob Client |"), design);
+      assert.ok(quoted.includes("Original Message") && quoted.includes("Bob Client | Client Inc."), design);
+    }
+    const carded = (await build({ card })).html ?? "";
+    assert.ok(carded.indexOf("Dana Lee") < carded.indexOf("Original Message"), "the card is not above the original");
+    const { quote } = splitEmailQuote(text);
+    const signature = "Acme Support\nsupport@acme.test";
+    for (const model of [desktopText, mobileText]) {
+      assert.equal(model.replacedSignature(text, "New"), `Hello,\n\nIt ships today.\n\n-- \nNew${quote}`);
+      assert.equal(model.replacedSignature(text, ""), `Hello,\n\nIt ships today.${quote}`);
+      assert.equal(model.resignedText(text, signature, "New", false), model.replacedSignature(text, "New"));
+      assert.equal(model.withoutSignature(text, signature), "Hello,\n\nIt ships today.");
+      assert.equal(model.bodyBeforeSignature("Own mail\n-- \nMe"), "Own mail");
+    }
+    const bare = quote.trimStart();
+    for (const model of [desktopText, mobileText]) {
+      for (const signed of [text, bare, `\n\n-- \n${signature}${quote}`])
+        assert.ok(model.hasMailText(signed, signature));
+      assert.ok(model.hasMailText(bare, ""));
+      for (const blank of ["", `\n\n-- \n${signature}`]) assert.ok(!model.hasMailText(blank, signature));
+    }
+    assert.equal(desktopText.replacedSignature(bare, "New"), `\n\n-- \nNew${quote}`);
+    assert.equal(mobileText.replacedBody(bare, "", "Dictated"), `Dictated${quote}`);
+    assert.equal(mobileText.replacedBody(text, signature, "Dictated"), `Dictated\n\n-- \n${signature}${quote}`);
+    assert.equal(joinEmailQuote("Own", bare), `Own${quote}`);
+    assert.equal(
+      desktopText.restoredDraftText(text, "New\n\n-- \nMe"),
+      `Hello,\n\nIt ships today.\n\nNew\n\n-- \nMe${quote}`,
+    );
+    assert.equal(desktopText.restoredDraftText(text, "Hello,\n\nIt ships today."), `Hello,\n\nIt ships today.${quote}`);
+    assert.equal(desktopText.restoredDraftText("Old", `New${quote}`), `Old\n\nNew${quote}`);
+    const original = { from: BOB, to: [], cc: [], subject: "Order", at: "2026-12-01T09:08:00Z", truncated: false };
+    const answered = `${quote.replace("\n>\n", "\n>\nIt left at noon.\n\n>\n")}\nSee you then.`;
+    assert.notEqual(answered, `${quote}\nSee you then.`);
+    for (const model of [desktopText, mobileText]) {
+      const inline = `Hello,\n\n-- \n${signature}${answered}`;
+      assert.equal(model.replacedSignature(inline, "New"), `Hello,\n\n-- \nNew${answered}`);
+      assert.equal(model.resignedText(inline, signature, "New", false), `Hello,\n\n-- \nNew${answered}`);
+      const signedBelow = `Hello,${answered}\n\n-- \nMe`;
+      assert.equal(model.replacedSignature(signedBelow, "New"), `Hello,${answered}\n\n-- \nNew`);
+    }
+    const separated = emailQuote({ ...original, text: "Hi\u2028--\u2028Name\u2029-- \u2029End" });
+    for (const model of [desktopText, mobileText])
+      assert.equal(model.replacedSignature(`Hello,\n\n-- \nMe${separated}`, "New"), `Hello,\n\n-- \nNew${separated}`);
+    const inlineHtml = (await build({ text: `Hello,\n\n-- \n${signature}${answered}`, card })).html ?? "";
+    assert.ok(inlineHtml.indexOf("Dana Lee") < inlineHtml.indexOf("It left at noon."), "the typed answer is lost");
+    const pasted = `See below\n\n${MARKER}\nFrom: a@b.test\n\nNot quoted\n\n-- \nMe`;
+    assert.deepEqual(splitEmailQuote(pasted), { own: pasted, quote: "" });
+    return { quote: quote.length };
+  });
 
   await step("a reply to a contact form email goes to its Reply-To address, not to the form sender", async () => {
     const form = addMessage(SUPPORT.id, "t-contact-form", {
@@ -1009,6 +1310,10 @@ try {
       all.mailboxes.map((entry) => entry.address),
       [SUPPORT.address, BILLING.address],
     );
+    assert.deepEqual(
+      all.mailboxes.map((entry) => entry.id),
+      [SUPPORT.id, BILLING.id],
+    );
     const support = all.mailboxes[0];
     assert.ok(support);
     assert.deepEqual(support.aliases, ["help@acme.test"]);
@@ -1017,6 +1322,10 @@ try {
     assert.ok(inbox && inbox.total > 0 && (inbox.unread ?? 0) > 0, "the inbox counts are missing");
     assert.deepEqual(all.tags, [{ tag: "VIP", color: "red" }]);
     const one = mailboxesSchema.parse((await call("email_mailboxes", { mailbox: "Acme Billing" })).json);
+    assert.deepEqual(
+      one.mailboxes.map((entry) => entry.id),
+      [BILLING.id],
+    );
     assert.deepEqual(
       one.mailboxes.map((entry) => entry.address),
       [BILLING.address],
@@ -1292,6 +1601,50 @@ try {
     return message;
   });
 
+  await step("a send has the default signature card, but only while its text is the approved text", async () => {
+    const cardSignature = library.signatures.find((entry) => entry.id === "sig-card");
+    assert.ok(cardSignature);
+    const { text: savedText } = cardSignature;
+    const { defaults } = library;
+    library.defaults = [...defaults, { accountId: BILLING.id, signatureId: cardSignature.id }];
+    const write = async () => {
+      const result = await plan({ to: ["dana@client.test"], subject: "Offer", text: "Hi.", mailbox: BILLING.address });
+      if (result.kind !== "confirm") throw new Error("no card");
+      assert.equal(result.letter.text, `Hi.\n\n-- \n${savedText}`);
+      return result.letter;
+    };
+    try {
+      const unchanged = await Effect.runPromise(tools.send(await write()));
+      assert.equal(calls.sent.pop()?.signature, cardSignature.id);
+      assert.equal(unchanged.note, undefined);
+      const waiting = await write();
+      for (const changedText of ["Dana Smith\nAcme", ""]) {
+        cardSignature.text = changedText;
+        const changed = await Effect.runPromise(tools.send(waiting));
+        const sent = calls.sent.pop();
+        assert.equal(sent?.signature, undefined);
+        assert.equal(sent?.text, waiting.text);
+        assert.match(changed.note ?? "", /signature changed/u);
+      }
+      cardSignature.text = savedText;
+      library.defaults = [{ accountId: SUPPORT.id, signatureId: cardSignature.id }];
+      const reply = await plan({ replyTo: orderId, text: "It ships today." });
+      if (reply.kind !== "confirm") throw new Error("no card");
+      assert.ok(reply.letter.text.includes(MARKER), "the reply has no original");
+      const answered = await Effect.runPromise(tools.send(reply.letter));
+      assert.equal(calls.sent.pop()?.signature, cardSignature.id);
+      assert.equal(answered.note, undefined);
+      cardSignature.text = "Dana Smith\nAcme";
+      const late = await Effect.runPromise(tools.send(reply.letter));
+      assert.equal(calls.sent.pop()?.signature, undefined);
+      assert.match(late.note ?? "", /signature changed/u);
+      return waiting.text;
+    } finally {
+      cardSignature.text = savedText;
+      library.defaults = defaults;
+    }
+  });
+
   await step("draft saves in Drafts and shows no card", async () => {
     const result = await plan({ replyTo: orderId, text: "Draft answer.", draft: true });
     assert.equal(result.kind, "result");
@@ -1372,6 +1725,25 @@ try {
     },
   );
 
+  await step("a workflow email that sends has the same consent rule, and knows the watched folders", async () => {
+    const access = (turnId: string) => tools.workflowAccess({ ...context, turnId });
+    assert.equal(access("turn-workflow").sendRefusal(), null);
+    const afterMail = access(context.turnId).sendRefusal();
+    assert.ok(afterMail?.includes("You read mail in this turn"), String(afterMail));
+    live.requestedByAdministrator = false;
+    const routine = access("turn-workflow").sendRefusal();
+    live.requestedByAdministrator = true;
+    assert.ok(routine?.includes("a message from an owner or admin"), String(routine));
+    const mailboxes = await Effect.runPromise(access("turn-workflow").mailboxes());
+    const support = mailboxes?.find((entry) => entry.accountId === SUPPORT.id);
+    assert.ok(support);
+    const watched = new Set(setup.rules.filter((rule) => rule.accountId === SUPPORT.id).map((rule) => rule.folderPath));
+    const paths = support.folders.map((folder) => folder.path);
+    assert.ok(paths.some((path) => path.toUpperCase() === "INBOX"));
+    assert.ok(paths.every((path) => path.toUpperCase() === "INBOX" || watched.has(path)));
+    return { afterMail, routine, paths };
+  });
+
   await step("the user turns automatic sending on in the chat, and off again", async () => {
     const on = await sendMode({ sendMode: "automatic" }, "turn-on");
     assert.equal(on.ok, true, on.text);
@@ -1411,6 +1783,24 @@ try {
       results.push(sent);
     }
     return results;
+  });
+
+  await step("the send result says when Sent has no copy yet, and that the email must not go again", async () => {
+    const notes: (string | undefined)[] = [];
+    for (const sentCopy of ["missing", "unconfirmed", undefined] as const) {
+      const result = await plan({ to: ["dana@client.test"], subject: "Copy", text: "Hi." });
+      assert.equal(result.kind, "confirm");
+      if (result.kind !== "confirm") return;
+      const card = showCard(result.card, result.letter, true);
+      live.sentCopy = sentCopy;
+      await press(card.id, card.spec, EMAIL_SEND_ACTION_ID, ADMIN);
+      live.sentCopy = undefined;
+      const sent = sentAnswer(card.id);
+      assert.equal(sent.note !== undefined, sentCopy !== undefined);
+      if (sentCopy !== undefined) assert.ok(sent.note?.includes("The email is sent. Do not send it again."), sent.note);
+      notes.push(sent.note);
+    }
+    return notes;
   });
 
   await step("Send, don't ask again sends the email and lets the agent send without asking", async () => {
@@ -1466,8 +1856,16 @@ try {
     assert.equal(calls.sent.length, before);
     assert.ok(!client.answers.has(card.id), "the agent got an answer");
     await press(card.id, card.spec, "cancel", MEMBER);
+    live.lateAnswers = true;
+    const inChat = showCard(result.card, result.letter, true, 20);
+    const released = await waitFor("the end of the wait for a person", () => client.answers.get(inChat.id));
+    live.lateAnswers = false;
+    assert.ok(released.includes("waiting"), released);
+    assert.equal(cardState(inChat.id)?.status, "pending");
+    await press(inChat.id, inChat.spec, "cancel", MEMBER);
+    assert.equal(calls.sent.length, before);
     sendsWithoutAsking.add(AGENT);
-    return state;
+    return { state, released };
   });
 
   await step("with consent, the card sends by itself after the countdown and stays in the chat", async () => {
@@ -1513,24 +1911,162 @@ try {
     return cardState(card.id)?.status;
   });
 
-  await step("a failed automatic send leaves a normal card that a person can press", async () => {
-    const result = await plan({ to: ["dana@client.test"], subject: "Retry", text: "Second try." });
-    assert.equal(result.kind, "confirm");
-    if (result.kind !== "confirm") return;
-    const before = calls.sent.length;
-    live.sendError = "auth";
-    const card = showCard(result.card, result.letter, true, 20);
-    const state = await waitFor("the end of the countdown", () => {
-      const current = cardState(card.id);
-      return current && !current.autoAnswer ? current : undefined;
+  const automaticCard = async (subject: string, afterMs = 20, callLimitMs?: number) => {
+    const result = await plan({ to: ["dana@client.test"], subject, text: "News." });
+    assert.ok(result.kind === "confirm");
+    const { card, letter } = result;
+    return {
+      before: { sent: calls.sent.length, tries: calls.tries },
+      ...showCard(card, letter, true, afterMs, callLimitMs),
+    };
+  };
+  const closedCard = async (requestId: number) => {
+    const answer = await waitFor("the answer to the agent", () => client.answers.get(requestId));
+    const state = await waitFor("the closed card", () => {
+      const current = cardState(requestId);
+      return current?.status === "closed" ? current : undefined;
     });
-    live.sendError = null;
-    assert.equal(state.status, "pending");
-    assert.ok(!client.answers.has(card.id), "the agent got an answer");
-    await press(card.id, card.spec, EMAIL_SEND_ACTION_ID, MEMBER);
-    assert.equal(calls.sent.length, before + 1);
-    sendsWithoutAsking.clear();
+    assert.ok(answer.includes('"success":false'), answer);
+    assert.equal(registry.requestWaits(requestId), false);
+    return { answer, outcome: state.outcome };
+  };
+
+  await step("a temporary refusal is tried again, and the email goes one time", async () => {
+    live.refusals = ["busy", "network"];
+    const card = await automaticCard("Retry");
+    const firstAt = cardState(card.id)?.autoAnswer?.at;
+    await waitFor("the automatic send", () => client.answers.get(card.id));
+    assert.equal(sentBy(card.id), "countdown");
+    assert.equal(calls.sent.length, card.before.sent + 1);
+    assert.equal(calls.tries, card.before.tries + 3);
+    const state = cardState(card.id);
+    assert.equal(state?.autoAnswer?.done, true);
+    assert.notEqual(state?.autoAnswer?.at, firstAt);
     return state;
+  });
+
+  await step("a refusal that does not end closes the card and answers the agent", async () => {
+    live.sendError = "busy";
+    const card = await automaticCard("Busy");
+    const closed = await closedCard(card.id);
+    live.sendError = null;
+    assert.equal(calls.tries, card.before.tries + 1 + retryDelays.length);
+    assert.equal(calls.sent.length, card.before.sent);
+    assert.equal(closed.outcome, sourceText("error.email.busy"));
+    return closed;
+  });
+
+  await step("an agent with a call limit gets the tries that fit before the limit", async () => {
+    const callLimitMs = 12_000;
+    live.refusals = ["busy"];
+    const card = await automaticCard("Limit", 20, callLimitMs);
+    await waitFor("the automatic send", () => client.answers.get(card.id));
+    assert.equal(sentBy(card.id), "countdown");
+    assert.equal(calls.tries, card.before.tries + 2);
+    retryDelays[1] = callLimitMs / 2;
+    live.sendError = "busy";
+    const busy = await automaticCard("Limit busy", 20, callLimitMs);
+    const closed = await closedCard(busy.id);
+    live.sendError = null;
+    retryDelays[1] = 20;
+    assert.equal(calls.tries, busy.before.tries + 2);
+    assert.equal(calls.sent.length, busy.before.sent);
+    return closed;
+  });
+
+  await step("a lasting refusal closes the card at the first try", async () => {
+    live.refusals = ["auth"];
+    const card = await automaticCard("Sign-in");
+    const closed = await closedCard(card.id);
+    assert.equal(calls.tries, card.before.tries + 1);
+    assert.equal(closed.outcome, sourceText("status.agent.emailNotSent", { reason: sourceText("error.email.auth") }));
+    return closed;
+  });
+
+  await step("a failed automatic send goes to the workflow step that waits for the card", async () => {
+    const result = await plan({ to: ["dana@client.test"], subject: "Step", text: "News." });
+    assert.ok(result.kind === "confirm");
+    live.lateAnswers = true;
+    live.stepId = "step-email";
+    live.sendError = "auth";
+    const answered = answeredSteps.length;
+    const card = showCard(result.card, result.letter, false, 100);
+    registry.releaseForUserMessage(AGENT, THREAD, `turn-${card.id}`, false);
+    assert.equal(registry.workflowStepCard("step-email"), "open");
+    await waitFor("the failure to reach the agent", () => answeredSteps.length > answered || undefined);
+    const sent = answeredSteps.at(-1);
+    const whileSent = registry.workflowStepCard("step-email");
+    registry.workflowStepAnswerEnded("step-email", true);
+    const afterwards = registry.workflowStepCard("step-email");
+    live.lateAnswers = false;
+    live.stepId = null;
+    live.sendError = null;
+    assert.deepEqual({ sent, whileSent, afterwards }, { sent: "step-email", whileSent: "open", afterwards: null });
+    return { sent, text: lateAnswers.at(-1) };
+  });
+
+  await step("an email that may be sent is never sent again", async () => {
+    live.refusals = ["maybe-sent"];
+    const card = await automaticCard("Unclear");
+    const closed = await closedCard(card.id);
+    assert.equal(calls.tries, card.before.tries + 1);
+    assert.equal(closed.outcome, sourceText("error.email.maybeSent"));
+    assert.ok(closed.answer.includes("Do not send it again."), closed.answer);
+    assert.ok(!closed.answer.includes("was not sent"), closed.answer);
+    live.refusals = ["maybe-sent"];
+    const pressed = await automaticCard("Unclear press", 60_000);
+    await refusalOf(press(pressed.id, pressed.spec, EMAIL_SEND_ACTION_ID, MEMBER));
+    assert.equal(cardState(pressed.id)?.autoAnswer, undefined);
+    assert.equal(cardState(pressed.id)?.status, "pending");
+    await press(pressed.id, pressed.spec, "cancel", MEMBER);
+    return closed;
+  });
+
+  await step("an agent that stopped waiting gets the failure as a late answer", async () => {
+    lateAnswers.length = 0;
+    const texts: string[] = [];
+    for (const refusal of ["busy", "maybe-sent"] as const) {
+      live.lateAnswers = true;
+      const card = await automaticCard("Late", 60);
+      registry.cancelRequest(client, card.id, true);
+      assert.ok(client.answers.get(card.id)?.includes("waiting"), client.answers.get(card.id));
+      live.sendError = refusal;
+      const text = await waitFor("the late answer", () => lateAnswers.shift());
+      live.sendError = null;
+      live.lateAnswers = false;
+      assert.ok(text.includes(sourceText(refusal === "busy" ? "error.email.busy" : "error.email.maybeSent")), text);
+      assert.equal(calls.tries, card.before.tries + (refusal === "busy" ? 1 + retryDelays.length : 1));
+      assert.equal(cardState(card.id)?.status, "closed");
+      texts.push(text);
+    }
+    return texts;
+  });
+
+  await step("between two tries, a person can stop the email, and the consent is read again", async () => {
+    const waitsForRetry = (requestId: number, tries: number) =>
+      waitFor("the wait for the next try", () => {
+        const at = cardState(requestId)?.autoAnswer?.at;
+        return calls.tries > tries && at && Date.parse(at) > Date.now() ? at : undefined;
+      });
+    retryDelays[0] = 60_000;
+    live.refusals = ["busy"];
+    const stopped = await automaticCard("Stop");
+    await waitsForRetry(stopped.id, stopped.before.tries);
+    assert.equal(registry.requestWaits(stopped.id), false);
+    await press(stopped.id, stopped.spec, "cancel", MEMBER);
+    assert.ok(client.answers.get(stopped.id)?.includes("cancel"));
+    retryDelays[0] = 500;
+    live.refusals = ["busy"];
+    const revoked = await automaticCard("Consent");
+    await waitsForRetry(revoked.id, revoked.before.tries);
+    sendsWithoutAsking.clear();
+    await waitFor("the wait for a person", () => (registry.requestWaits(revoked.id) ? true : undefined));
+    retryDelays[0] = 20;
+    assert.equal(calls.tries, revoked.before.tries + 1);
+    assert.equal(calls.sent.length, stopped.before.sent);
+    await press(revoked.id, revoked.spec, EMAIL_SEND_ACTION_ID, MEMBER);
+    assert.equal(sentBy(revoked.id), "person");
+    return cardState(revoked.id);
   });
 
   await step("email_read adds the HTML text when it says much more, and never loses the plain text", async () => {
@@ -1562,6 +2098,11 @@ try {
     const malformed = await read("Html malformed", { text: `${HEADERS}\n\n${STUB}`, html: DIGEST });
     assert.equal(malformed.text, STUB);
     assert.equal(malformed.htmlText, stub.htmlText);
+    const cleaned = await plan({ replyTo: malformed.id, text: "Thanks." });
+    assert.ok(
+      cleaned.kind === "confirm" && cleaned.letter.text.endsWith(`\n\n> ${STUB}`),
+      "the quote has MIME headers",
+    );
     const headersOnly = await read("Html headers", { text: HEADERS, html: "<p>Shipped.</p>" });
     assert.deepEqual([headersOnly.text, headersOnly.htmlText], ["", "Shipped."]);
     const request = 'Content-Type: application/json\n\n{"name": "garden"}';

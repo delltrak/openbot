@@ -55,6 +55,7 @@ export interface AcpModel {
   usesModelReasoningEffort: boolean | null;
   reasoningEffortsPending?: true;
   unlisted?: { config: Readonly<Record<string, string>> };
+  retired?: true;
 }
 
 export interface AcpConfigurationState {
@@ -225,6 +226,7 @@ export class AcpConfiguration {
           },
           schedule: Schedule.spaced(PROBE_START_RETRY_MS),
         }),
+        Effect.mapError((failure) => plainChatRefusal(failure, this.options.provider, this.options.label())),
       );
     });
     const kept = this.#probe && (newProcess || this.#probe.connection === connection) ? this.#probe.sessionId : null;
@@ -730,6 +732,18 @@ const METHOD_NOT_FOUND = -32601;
 
 export function isMethodNotFound(error: unknown): boolean {
   return error instanceof RequestError && error.code === METHOD_NOT_FOUND;
+}
+
+export function plainChatRefusal(
+  failure: ProviderClientOperationError,
+  provider: AgentProvider,
+  agent: string,
+): ProviderClientOperationError {
+  if (provider !== "acp" || !isMethodNotFound(failure.cause)) return failure;
+  logger.warn("A custom ACP agent has no method that opens a session.", { provider });
+  return providerFailure(
+    new RequestError(METHOD_NOT_FOUND, sourceText("error.provider.acpChatUnsupported", { provider: agent })),
+  );
 }
 
 function closeLater<A, E>(close: Effect.Effect<A, E>, delayMs: number | undefined): Effect.Effect<A, E> {

@@ -701,12 +701,18 @@ const Settings = createSimpleContext({
         .getApprovalAutomation()
         .then(setApprovalAutomation)
         .catch(() => undefined);
-      if (platform.secondaryWindow) return;
-      void settingsPort()
-        .dynamicIsland.getBuiltInDisplayGeometry()
-        .then((geometry) => setBuiltInDisplayGeometry(geometry))
-        .catch(() => undefined);
     });
+
+    createEffect(
+      () => appSettingsOpen() && !platform.secondaryWindow,
+      (load) => {
+        if (!load) return;
+        void settingsPort()
+          .dynamicIsland.getBuiltInDisplayGeometry()
+          .then((geometry) => setBuiltInDisplayGeometry(geometry))
+          .catch(() => undefined);
+      },
+    );
 
     async function turnOnKeepAwake(): Promise<boolean> {
       appBehaviorChanged.add("keepAwake");

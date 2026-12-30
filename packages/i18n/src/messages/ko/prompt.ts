@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "거부",
   "prompt.approval.cut":
     "이 카드에는 요청의 앞부분만 표시되어 거부만 할 수 있어요. 허용 버튼이 곧 나타나지 않으면 서버의 OpenBot을 업데이트해 주세요.",
+  "prompt.approval.loadingWhole": "전체 요청을 불러오는 중…",
+  "prompt.approval.wholeFailed":
+    "전체 요청을 불러오지 못했어요. 너무 길어서 표시할 수 없을 수도 있어요. 다시 시도하거나, 거부한 뒤 에이전트에게 더 짧은 요청을 부탁하세요.",
+  "prompt.approval.wholeInChat":
+    "이 카드에는 요청의 앞부분만 표시되어 거부만 할 수 있어요. 에이전트 채팅을 열면 전체 요청을 불러올 수 있어요.",
   "prompt.approval.skill.replaceTitle": "{skill} 스킬을 v{version}(으)로 바꿀까요?",
   "prompt.approval.skill.removeTitle": "{skill} 스킬을 제거할까요?",
   "prompt.approval.skill.editsLost": "{files}에서 편집한 내용이 사라집니다.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot이 비밀번호 또는 코드를 끝까지 입력하지 못했어요. 입력란이 다시 비어 있을 수 있어요. 모든 값을 다시 입력하고 페이지의 확인 단계를 마쳐 주세요. 로그인을 마친 다음 “완료했어요”를 선택하기 전에 브라우저 페이지를 새로 고쳐 주세요. 페이지를 새로 고칠 때까지 페이지 검사가 차단돼요.",
   "prompt.browser.continuing": "{name}이(가) 이어서 진행하는 중이에요.",
   "prompt.browser.cancelledBody": "브라우저 단계가 취소되었어요.",
+  "prompt.browser.pageStopped": "페이지가 멈췄어요. 계속하려면 새로고침해 주세요.",
   "prompt.browser.pendingBody":
     "페이지를 열어 로그인, 인증 또는 동의를 완료해 주세요. 그런 다음 {name}이(가) 이어서 진행하게 해 주세요.",
   "prompt.browser.openPage": "{title} 열기",
   "prompt.browser.openFailed": "기본 창에서 페이지를 열 수 없어요. 다시 시도해 주세요.",
+  "prompt.browser.inTask.title": "'{task}' 작업이 브라우저에서 확인을 기다려요",
+  "prompt.browser.inTask.open": "작업 열기",
   "prompt.browser.done": "완료했어요",
   "prompt.browser.pageFallback": "브라우저 페이지",
   "prompt.browser.hostFallback": "브라우저",
@@ -106,6 +114,8 @@ export const messages = {
     other: "동영상 {count}개의 비용은 {cost}입니다. 보유한 크레딧은 {balance}입니다.",
   },
   "prompt.creditsHold.mixedCost": "이미지와 동영상의 비용은 {cost}입니다. 보유한 크레딧은 {balance}입니다.",
+  "prompt.creditsHold.freeNotForModel": "무료 크레딧({free})은 {model}에 사용할 수 없습니다.",
+  "prompt.creditsHold.freeNotForModels": "무료 크레딧({free})은 이 모델들에 사용할 수 없습니다.",
   "prompt.creditsHold.agentsOffAdmin": "이 서버의 에이전트는 크레딧을 사용할 수 없습니다. 계속하려면 켜세요.",
   "prompt.creditsHold.agentsOffMember":
     "이 서버의 에이전트는 크레딧을 사용할 수 없습니다. 서버의 소유자나 관리자에게 켜 달라고 요청하세요.",

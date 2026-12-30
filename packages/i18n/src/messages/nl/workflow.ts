@@ -420,6 +420,9 @@ export const messages = {
   "workflow.github.alert.missing": "OpenBot kan {repository} niet zien op GitHub.",
   "workflow.github.alert.readOnly": "OpenBot kan issues en pull requests in {repository} niet wijzigen.",
   "workflow.github.alert.eventsOff": "GitHub stuurt nog geen events van {repository}.",
+  "workflow.github.alert.hostRemoved": "Deze OpenBot is uit je account verwijderd en ontvangt geen GitHub-events.",
+  "workflow.github.alert.reconnecting":
+    "Er komen nu geen events van {repository}. OpenBot probeert opnieuw te verbinden.",
   "workflow.github.alert.notReceiving":
     "OpenBot ontvangt nu geen events van {repository}. Nieuwe events starten geen runs tot de verbinding terug is.",
   "workflow.github.alert.noEvent":
@@ -760,11 +763,6 @@ export const messages = {
   "workflow.canvas.deleteUndo.action": "Ongedaan maken",
   "workflow.canvas.deleteConfirm.title": "{name} verwijderen?",
   "workflow.canvas.deleteConfirm.body": "De workflow en zijn runs worden verwijderd voor elk lid van de server.",
-  "workflow.canvas.none.lead": "Stel de stappen één keer in.",
-  "workflow.canvas.none.title": "Laat hem {run}.",
-  "workflow.canvas.none.run": "draaien",
-  "workflow.canvas.none.trigger": "Een trigger start de workflow.",
-  "workflow.canvas.none.handoff": "Elke stap geeft zijn resultaat door aan de volgende.",
   "workflow.builder.minimize": "Workflowchat minimaliseren",
   "workflow.builder.expand": "Workflowchat uitvouwen",
   "workflow.builder.title": "Workflowchat",

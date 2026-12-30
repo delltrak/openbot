@@ -329,6 +329,8 @@ export const messages = {
     "Der Host ist offline. Anfragen an diesen Endpunkt schlagen fehl, bis er sich verbindet.",
   "routine.webhook.hostRemoved":
     "Dieser OpenBot wurde aus deinem Konto entfernt, daher funktioniert dieser Endpunkt nicht mehr. Verbinde ihn erneut, um einen neuen Endpunkt zu erhalten, und gib ihn dem Absender.",
+  "routine.webhook.secretUnreadable":
+    "OpenBot kann das Signaturgeheimnis dieser Routine nicht lesen und lehnt daher jede Anfrage ab. Erstelle das Geheimnis neu und gib das neue Geheimnis dem Absender.",
   "routine.webhook.connectAgain": "Neu verbinden",
   "routine.webhook.connectAgainFailed": "Dieser OpenBot konnte nicht neu verbunden werden. Versuche es erneut.",
   "routine.webhook.events": "Ereignisse",
@@ -373,6 +375,17 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "Geheimnis des Absenders",
   "routine.webhook.senderSecretConfirm": "Verwenden",
   "routine.webhook.senderSecretFailed": "Das Geheimnis des Absenders konnte nicht gespeichert werden.",
+  "routine.webhook.verifyNotion": "Notion-Webhook verifizieren",
+  "routine.webhook.notionTitle": "Notion-Webhook verifizieren",
+  "routine.webhook.notionWaiting":
+    "Erstelle das Webhook-Abo in Notion mit dem Endpunkt dieser Routine. OpenBot wartet hier auf das Bestätigungstoken von Notion.",
+  "routine.webhook.notionReady":
+    "Füge dieses Token in Notion ein, um die Verifizierung abzuschließen. OpenBot hat es als Signaturgeheimnis gespeichert.",
+  "routine.webhook.notionToken": "Bestätigungstoken",
+  "routine.webhook.notionCopyToken": "Bestätigungstoken kopieren",
+  "routine.webhook.notionFailed": "Die Notion-Webhook-Verifizierung konnte nicht gestartet werden.",
+  "routine.webhook.notionExpired": "Zeitüberschreitung bei der Verifizierung. Starte erneut, um auf Notion zu warten.",
+  "routine.webhook.notionRetry": "Erneut",
   "routine.webhook.giveSecret": "Signaturgeheimnis an {name} weitergeben",
   "routine.webhook.giveSecretTitle": "Neues Signaturgeheimnis an {name} weitergeben?",
   "routine.webhook.giveSecretDescription":
@@ -392,6 +405,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "Warten und nach dem Zurücksetzen ausführen",
   "routine.settings.limitPolicy.skip": "Diese Ausführung überspringen",
   "routine.settings.missedPolicy": "Wenn OpenBot zur geplanten Zeit geschlossen war",
+  "routine.settings.missedPolicyBusy": "Wenn OpenBot zur geplanten Zeit geschlossen oder beschäftigt war",
   "routine.settings.missedPolicy.skip": "Diese Ausführung überspringen",
   "routine.settings.missedPolicy.runOnce": "Einmal ausführen, wenn OpenBot öffnet",
   "routine.settings.runInThread": "In einem eigenen Thread ausführen",

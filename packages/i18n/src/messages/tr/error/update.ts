@@ -8,10 +8,11 @@ export const messages = {
   "error.update.downloadStalled": "Güncelleme indirmesi yanıt vermeyi bıraktı. Tekrar deneyin.",
   "error.update.downloadStopped":
     "Güncelleme indirmesi durdu. İnternet bağlantısını kontrol edin, ardından yeniden deneyin.",
+  "error.update.downloadNotChecked": "OpenBot güncellemeyi indirdi ancak denetimini tamamlayamadı. Tekrar deneyin.",
   "error.update.installFailed": "Güncelleme kurulamadı. OpenBot'tan çıkıp yeniden açın, sonra tekrar deneyin.",
   "error.update.notInstalled": "Son yeniden başlatma güncellemeyi yüklemedi. Tekrar denemek için yeniden başlatın.",
   "error.update.notInstalledAgain":
-    "Güncelleme yine yüklenmedi. İndirme sayfasını açmak için yeniden başlatın ve OpenBot'u oradan yükleyin.",
+    "Güncelleme yine yüklenmedi. OpenBot’u openbot.run/download adresinden indirip elle yükleyin.",
   "error.update.needsAdministrator":
     "macOS, OpenBot'u değiştirmek için yönetici parolası istediğinden OpenBot güncellemeyi kendisi yükleyemedi. Bu bilgisayarda Yeniden başlat'a tıklayın, ardından parolayı girin.",
   "error.update.downloadFailed": "Güncelleme indirilemedi. Yeniden deneyin.",

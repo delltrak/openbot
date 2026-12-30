@@ -1,5 +1,95 @@
 [
   {
+    "version": "0.98.0",
+    "date": "2026-12-30",
+    "notices": [
+      "Mettez à jour le serveur que vous avez rejoint en version 0.98.0 pour utiliser les nouvelles fonctionnalités et corrections du serveur.",
+      "Si vous partagez une application avec des salons, une liste partagée, un classement ou un sondage, ouvrez sa fenêtre de partage dans App Studio et vérifiez sa taille d’utilisation. Avec « Gratuit », ces parties se mettent en pause lorsque la petite quantité gratuite du mois est épuisée.",
+      "Si vous avez une licence Team, vérifiez dans Réglages › Facturation que les bonnes personnes ont une licence. OpenBot attribue les licences d’abord à vous, puis aux membres de vos serveurs.",
+      "Si vous utilisez Control+Space pour une autre action, comme la langue du clavier, modifiez le raccourci de Glide dans Réglages › Glide."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Ouvrez Glide au-dessus de n’importe quelle application avec Control+Space sur Mac ou Ctrl+Space sous Windows et Linux. Parlez ou écrivez pour obtenir des réponses, des dessins sur votre écran et de l’aide pour les clics et la saisie.",
+          "Trouvez des applications créées par d’autres personnes dans App Studio. Ouvrez « Explorer », essayez une application et créez votre propre version lorsque son auteur l’autorise.",
+          "Gérez une application partagée dans une seule fenêtre. Copiez le lien, publiez vos nouvelles modifications, choisissez une taille d’utilisation mensuelle ou arrêtez le partage.",
+          "Attribuez des licences Team à des personnes par e-mail dans Réglages › Facturation. Vous pouvez transférer une licence à une autre personne et permettre à d’autres membres de gérer les licences.",
+          "Dictez avec TinyASR, un petit modèle vocal pour 65 langues qui fonctionne sur votre ordinateur. Les nouvelles installations l’utilisent par défaut, et vous pouvez le sélectionner dans Réglages › Voix.",
+          "Dictez dans n’importe quelle app sur cet ordinateur avec Wisper. Activez-le dans Réglages › Wisper, où vous trouverez aussi la touche pour parler.",
+          "Connectez Notion depuis Marketplace › Apps. Les agents peuvent travailler avec Notion AI et répondre aux commentaires et aux tâches de Notion.",
+          "Laissez un agent de confiance modifier les clients du CRM sans approbation. Choisissez « Modifier les clients » pour l’agent dans « Suggestions » sur la page CRM."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Les applications App Studio partagées n’expirent plus. Elles restent en ligne jusqu’à ce que vous arrêtiez de les partager, que vous supprimiez l’application ou votre compte.",
+          "App Studio affiche de nouveau des onglets, et chaque application a sa propre icône. Les applications que vous partagez se trouvent dans la section « En ligne », et le côté droit ne s’ouvre que lorsque votre application fonctionne.",
+          "La barre des pages commence avec moins de boutons. Sélectionnez « Plus » pour ouvrir toutes les autres pages, et épinglez une page pour l’ajouter à la barre.",
+          "Un workflow n’envoie plus d’e-mail contenant un mot de passe ou une clé enregistrée dans OpenBot. Il enregistre l’e-mail dans « Brouillons » et vous indique la raison.",
+          "OpenBot démarre plus vite, fait défiler les longues discussions plus en douceur et se connecte plus rapidement aux serveurs que vous avez rejoints. Il utilise aussi moins de processeur et de mémoire."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Un long fil affiche de nouveau les réponses de l’agent après la fermeture d’OpenBot pendant que l’agent travaillait. Aucun message n’a été perdu.",
+          "Un e-mail envoyé est désormais enregistré dans « Envoyés » lorsque la première tentative échoue. OpenBot réessaie et n’envoie jamais l’e-mail une deuxième fois.",
+          "Une discussion ChatGPT ne renvoie plus les images d’un message arrêté. Auparavant, la réponse suivante pouvait prendre très longtemps ou ne jamais arriver.",
+          "Lorsque votre microphone s’arrête pendant un appel vocal, OpenBot le rouvre et l’appel continue.",
+          "Un serveur que vous avez rejoint se reconnecte automatiquement après un bref problème réseau. Auparavant, vous deviez sélectionner « Réessayer ».",
+          "Les agents ouvrent de nouveau les sites web dans le navigateur d’OpenBot. Depuis la version 0.97.0, un agent avec Computer Use pouvait dire qu’aucun navigateur n’était disponible.",
+          "Dans une conversation vocale, OpenBot ne continue plus d’écouter à cause de la frappe, des clics ou d’autres bruits après que vous avez fini de parler. Votre message arrive plus vite à l’agent."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.97.0",
+    "date": "2026-12-29",
+    "notices": [
+      "Mettez à jour le serveur que vous avez rejoint en version 0.97.0 pour utiliser les nouvelles fonctionnalités et corrections du serveur.",
+      "Si vous avez dupliqué un agent réglé sur « Demander d’abord » avant cette version, réglez la copie sur « Demander d’abord » dans ses réglages, sous Accès. Vos discussions et fichiers existants ne sont pas affectés."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Utilisez plusieurs comptes OpenBot dans l’application de bureau. Ouvrez le menu du serveur en bas à gauche pour changer de compte ou en ajouter un.",
+          "Écrivez à un serveur que vous avez rejoint pendant qu’il est hors ligne. OpenBot conserve vos messages et les envoie dans l’ordre lorsque le serveur revient.",
+          "Voyez toutes les questions et approbations en attente au même endroit. Sélectionnez « Besoin de vous » dans la barre latérale pour répondre depuis la liste ou ouvrir la discussion.",
+          "Connectez des boîtes Outlook.com, Hotmail, Live et Microsoft 365 dans E-mail. Saisissez votre adresse, sélectionnez « Connecter » et connectez-vous sur la page Microsoft.",
+          "Organisez les cartes du Tableau de bord en onglets et ajoutez des boutons d’action aux cartes. Faites glisser une carte sur un onglet, recherchez dans tous les onglets ou demandez à un agent d’ajouter un bouton.",
+          "Créez des sondages et des jeux multijoueurs dans App Studio. Recueillez les réponses d’un sondage dans une feuille de calcul, invitez des amis avec un code de salle ou pointez n’importe quelle partie d’une application pour la modifier.",
+          "Les agents peuvent déléguer des tâches à d’autres fournisseurs et modèles connectés. La progression en direct et les logos des fournisseurs apparaissent directement dans la discussion.",
+          "Faites glisser la Dynamic Island à n’importe quel endroit de chaque écran. Sur un MacBook avec encoche, faites-la glisser vers l’extérieur pour la faire flotter ou ramenez-la près du centre en haut pour l’aimanter.",
+          "Les agents reçoivent désormais le texte des messages vocaux WhatsApp grâce à votre modèle vocal installé. Vous pouvez parler à un agent sur WhatsApp au lieu de taper."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "L’application de bureau installe désormais les mises à jour automatiquement lorsque vous êtes absent et que l’appareil est branché. Elle attend qu’aucun travail ne soit ouvert, et vous pouvez désactiver cela dans Réglages › Mises à jour.",
+          "Joignez jusqu’à 50 fichiers à un seul message. Auparavant, la limite était de 10.",
+          "OpenBot démarre plus vite, charge plus vite les images de discussion et les vignettes de la Bibliothèque, et utilise moins de CPU et de mémoire pendant les longues sessions.",
+          "Computer Use vous demande désormais d’activer vous-même le débogage à distance de Chrome sur chrome://inspect/#remote-debugging pour laisser un agent utiliser votre Chrome connecté."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "La duplication d’un agent réglé sur « Demander d’abord » conserve désormais « Demander d’abord » sur la copie. Avant, la copie démarrait avec « Accès complet ».",
+          "Les messages envoyés pendant qu’un agent travaille restent désormais dans le bon ordre en bas de la discussion au lieu d’apparaître au-dessus de précédents rapports de routine.",
+          "Les messages ne sont plus perdus lorsqu’un fournisseur refuse sa connexion ou atteint une limite de modèle gratuit. Ils attendent dans la file jusqu’à ce que vous vous connectiez ou choisissiez un autre modèle.",
+          "Les routines qui échouent de façon répétée ralentissent désormais et se mettent en pause avec un avis clair et un bouton pour corriger la cause.",
+          "Le texte ordinaire n’apparaît plus comme masqué lorsqu’un mot de passe ou une clé API enregistrée comporte de 1 à 3 caractères."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.9",
     "date": "2026-12-27",
     "notices": [

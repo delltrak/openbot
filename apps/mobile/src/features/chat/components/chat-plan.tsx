@@ -10,7 +10,6 @@ import {
 } from "react-native";
 import Animated, {
   cancelAnimation,
-  cubicBezier,
   Easing,
   interpolate,
   Keyframe,
@@ -31,6 +30,7 @@ import type { ChatMessage, ChatPlanStepState } from "@/features/chat/model/chat-
 import { useFontScale } from "@/shared/lib/font-scale";
 import { haptics } from "@/shared/lib/haptics";
 import { useLoopingMotion, useReducedMotion } from "@/shared/lib/motion";
+import { EASE_OUT, EASE_OUT_CSS } from "@/shared/lib/motion-values";
 import { useText } from "@/shared/lib/text";
 import { ChevronDown } from "@/shared/ui/icons";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
@@ -52,7 +52,6 @@ const OPEN_MS = 320;
 const CLOSE_MS = 200;
 const STAGGER_MS = 28;
 const STAGGER_ROWS = 8;
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 const EASE_CLOSE = Easing.bezier(0.32, 0.08, 0.24, 1);
 const TITLE_ENTER = new Keyframe({
   0: { opacity: 0, transform: [{ translateY: 4 }] },
@@ -406,7 +405,7 @@ export function ChatPlan({ message }: { message: PlanMessage }) {
               transform: [{ rotate: open ? "0deg" : "-90deg" }],
               transitionProperty: "transform",
               transitionDuration: reducedMotion ? 0 : 160,
-              transitionTimingFunction: cubicBezier(0.23, 1, 0.32, 1),
+              transitionTimingFunction: EASE_OUT_CSS,
             }}
           >
             <ChevronDown size={GLYPH} color={colors.muted} />

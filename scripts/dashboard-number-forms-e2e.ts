@@ -37,13 +37,20 @@ const dashboard: AgentDashboard = {
 
 const listedCardSchema = z.object({
   cardId: z.string(),
+  title: z.string().optional(),
+  kind: z.string().optional(),
+  preview: z.string().optional(),
+  cols: z.number().optional(),
+  rows: z.number().optional(),
+  madeByYou: z.boolean().optional(),
+  tab: z.string().optional(),
   change: z.object({ text: z.string(), direction: z.string(), tone: z.string() }).optional(),
   trend: z.array(z.number()).optional(),
   sparkline: dashboardToolSchema.shape.sparkline,
   progress: z.object({ shape: z.string() }).optional(),
   numbers: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
   text: z.string().optional(),
-  refresh: z.object({ lastRunFailed: z.string().optional() }).optional(),
+  refresh: z.object({ command: z.string().optional(), lastRunFailed: z.string().optional() }).optional(),
 });
 const toolResultSchema = z.object({
   cardId: z.string().optional(),
@@ -56,6 +63,7 @@ const toolResultSchema = z.object({
   schemaError: z.array(z.string()).optional(),
   card: listedCardSchema.optional(),
   cards: z.array(listedCardSchema).optional(),
+  tabs: z.array(z.string()).optional(),
 });
 type ToolResult = z.infer<typeof toolResultSchema>;
 
@@ -94,6 +102,44 @@ function shellJson(value: unknown): string {
 function printing(content: unknown) {
   return { command: shellJson(content), everySeconds: 3600 };
 }
+
+const buttoned = await call("add a text card with buttons", {
+  action: "add",
+  title: "Needs you",
+  text: "- Q4 brief [Approve](action:approve-brief)",
+  buttons: [{ label: "Approve  all", message: "Approve all.", primary: true }],
+  refresh: { command: "printf '%s' '- Q4 brief is late [Approve](action:approve-brief)'", everySeconds: 3600 },
+});
+assert.equal(buttoned.result.firstUpdate, "done");
+const buttonedId = buttoned.result.cardId;
+assert.deepEqual(card(buttonedId).buttons, [
+  { label: "Approve all", message: "Approve all.", place: "bottom", primary: true },
+]);
+assert.deepEqual(card(buttonedId).body, { kind: "text", text: "- Q4 brief is late [Approve](action:approve-brief)" });
+await call("move the button", {
+  action: "update",
+  cardId: buttonedId,
+  buttons: [{ label: "Approve all", message: "Approve all.", place: "top" }],
+});
+await runCauseEffect(refresher.runNow(buttonedId ?? ""));
+await call("change only the title", { action: "update", cardId: buttonedId, title: "Needs you today" });
+assert.deepEqual(card(buttonedId).buttons, [{ label: "Approve all", message: "Approve all.", place: "top" }]);
+assert.equal(storedVersion(join(userData, DASHBOARD_FILE)), 4);
+const buttonStore = new DashboardStore(join(userData, DASHBOARD_FILE));
+await runCauseEffect(buttonStore.initialize());
+assert.deepEqual(buttonStore.getSnapshot(), store.getSnapshot());
+for (const [step, buttons] of [
+  ["refuse four buttons", ["A", "B", "C", "D"].map((label) => ({ label, message: label }))],
+  ["refuse two buttons with one label", ["A", "A"].map((label) => ({ label, message: label }))],
+  ["refuse a blank message", [{ label: "A", message: " " }]],
+] as const) {
+  const refused = await call(step, { action: "update", cardId: buttonedId, buttons: [...buttons] });
+  assert.equal(refused.success, false);
+}
+await call("remove the buttons", { action: "update", cardId: buttonedId, buttons: [] });
+assert.equal(card(buttonedId).buttons, undefined);
+assert.equal(storedVersion(join(userData, DASHBOARD_FILE)), 1);
+await call("remove the card with buttons", { action: "remove", cardId: buttonedId });
 
 const missingRefresh = await call("refuse a card with no refresh command", {
   action: "add",
@@ -239,10 +285,30 @@ assert.deepEqual(single.result.schemaError, ["numbers"]);
 
 const listed = await call("list", { action: "list" });
 const byId = (id: string | undefined) => listed.result.cards?.find((entry) => entry.cardId === id);
-assert.deepEqual(byId(change.result.cardId)?.change, { text: "18%", direction: "up", tone: "good" });
-assert.equal(byId(trend.result.cardId)?.trend?.length, 8);
-assert.equal(byId(ring.result.cardId)?.progress?.shape, "ring");
-assert.equal(byId(numbers.result.cardId)?.numbers?.length, 4);
+assert.equal(byId(trend.result.cardId)?.trend, undefined);
+assert.equal(byId(trend.result.cardId)?.refresh, undefined);
+assert.ok((byId(change.result.cardId)?.preview?.length ?? 0) > 0);
+assert.ok((byId(change.result.cardId)?.preview?.length ?? 0) <= 200);
+assert.deepEqual(
+  (await call("list change card", { action: "list", cardId: change.result.cardId })).result.card?.change,
+  {
+    text: "18%",
+    direction: "up",
+    tone: "good",
+  },
+);
+assert.equal(
+  (await call("list trend card", { action: "list", cardId: trend.result.cardId })).result.card?.trend?.length,
+  8,
+);
+assert.equal(
+  (await call("list ring card", { action: "list", cardId: ring.result.cardId })).result.card?.progress?.shape,
+  "ring",
+);
+assert.equal(
+  (await call("list numbers card", { action: "list", cardId: numbers.result.cardId })).result.card?.numbers?.length,
+  4,
+);
 
 const refreshedStat = await call("refresh number from JSON", {
   action: "add",
@@ -517,6 +583,74 @@ await call("remove the sparkline and restore the old number format", {
 });
 assert.deepEqual(card(revenueId).body, original.body);
 await call("remove the test revenue card", { action: "remove", cardId: revenueId });
+
+const untabbed = await call("list cards with no tabs", { action: "list" });
+assert.equal(untabbed.result.tabs, undefined);
+assert.ok(untabbed.result.cards?.every((listed) => listed.tab === undefined));
+const grouped = await call("add a card in a new tab", {
+  action: "add",
+  title: "Uptime",
+  number: "99.98%",
+  tab: "Servers",
+  refresh: printing({ number: "99.98%" }),
+});
+const groupedId = grouped.result.cardId;
+const serversTab = store.getSnapshot().tabs?.[0];
+assert.equal(serversTab?.name, "Servers");
+assert.equal(card(groupedId).tabId, serversTab?.id);
+const second = await call("use the same tab with other letter case", {
+  action: "add",
+  title: "Disk",
+  number: "412 GB",
+  tab: "servers",
+  refresh: printing({ number: "412 GB" }),
+});
+assert.equal(store.getSnapshot().tabs?.length, 1);
+assert.equal(card(second.result.cardId).tabId, serversTab?.id);
+const listedTabs = await call("list the tabs", { action: "list" });
+assert.deepEqual(listedTabs.result.tabs, ["Overview", "Servers"]);
+assert.equal(listedTabs.result.cards?.find((listed) => listed.cardId === groupedId)?.tab, "Servers");
+const parallel = await Promise.all(
+  ["Plays", "Follows"].map((title) =>
+    call(`add ${title} to the same new tab at the same time`, {
+      action: "add",
+      title,
+      number: "1",
+      tab: "Podcast",
+      refresh: printing({ number: "1" }),
+    }),
+  ),
+);
+const podcastTabs = store.getSnapshot().tabs?.filter((tab) => tab.name === "Podcast") ?? [];
+assert.equal(podcastTabs.length, 1);
+for (const { result } of parallel) {
+  assert.equal(card(result.cardId).tabId, podcastTabs[0]?.id);
+  await call("remove a parallel card", { action: "remove", cardId: result.cardId });
+}
+await runCauseEffect(store.mutate({ type: "remove-tab", tabId: podcastTabs[0]?.id ?? "" }));
+const updatedAt = card(groupedId).updatedAt;
+await call("move the card to Overview", { action: "update", cardId: groupedId, tab: "Overview" });
+assert.equal(card(groupedId).tabId, undefined);
+assert.equal(card(groupedId).updatedAt, updatedAt);
+const blankTab = await call("refuse a blank tab", { action: "update", cardId: groupedId, tab: " " });
+assert.equal(blankTab.success, false);
+const misplaced = await call("refuse tab with move", { action: "move", cardId: groupedId, tab: "Servers" });
+assert.equal(misplaced.success, false);
+await runCauseEffect(refresher.runNow(second.result.cardId ?? ""));
+assert.equal(card(second.result.cardId).tabId, serversTab?.id);
+await runCauseEffect(store.flush());
+assert.equal(storedVersion(join(userData, DASHBOARD_FILE)), 5);
+const tabStore = new DashboardStore(join(userData, DASHBOARD_FILE));
+await runCauseEffect(tabStore.initialize());
+assert.deepEqual(tabStore.getSnapshot(), store.getSnapshot());
+await runCauseEffect(tabStore.removeAgent(agentId));
+assert.deepEqual(tabStore.getSnapshot().tabs, store.getSnapshot().tabs);
+await runCauseEffect(store.mutate({ type: "remove-tab", tabId: serversTab?.id ?? "" }));
+assert.equal(card(second.result.cardId).tabId, undefined);
+assert.deepEqual(store.getSnapshot().tabs, []);
+steps.push({ step: "a deleted tab keeps its cards", success: true, result: {} });
+await call("remove the uptime card", { action: "remove", cardId: groupedId });
+await call("remove the disk card", { action: "remove", cardId: second.result.cardId });
 
 await runCauseEffect(refresher.dispose());
 await runCauseEffect(store.flush());

@@ -462,6 +462,9 @@ export const messages = {
   "workflow.github.alert.missing": "OpenBot nie widzi {repository} w GitHub.",
   "workflow.github.alert.readOnly": "OpenBot nie może zmieniać zgłoszeń ani pull requestów w {repository}.",
   "workflow.github.alert.eventsOff": "GitHub nie wysyła jeszcze zdarzeń z {repository}.",
+  "workflow.github.alert.hostRemoved": "Ten OpenBot został usunięty z Twojego konta, więc nie odbiera zdarzeń GitHub.",
+  "workflow.github.alert.reconnecting":
+    "Zdarzenia z {repository} teraz nie docierają. OpenBot sam próbuje połączyć się ponownie.",
   "workflow.github.alert.notReceiving":
     "OpenBot nie odbiera teraz zdarzeń z {repository}. Nowe zdarzenia nie uruchomią przebiegów, dopóki połączenie nie wróci.",
   "workflow.github.alert.noEvent": "Wyzwalacz nie jest zdarzeniem GitHub. Wybierz repozytorium i weź numer z wejścia.",
@@ -827,11 +830,6 @@ export const messages = {
   "workflow.canvas.deleteUndo.action": "Cofnij",
   "workflow.canvas.deleteConfirm.title": "Usunąć {name}?",
   "workflow.canvas.deleteConfirm.body": "Przepływ i jego uruchomienia zostaną usunięte dla każdego członka serwera.",
-  "workflow.canvas.none.lead": "Ustaw kroki raz.",
-  "workflow.canvas.none.title": "Niech {run}.",
-  "workflow.canvas.none.run": "działa",
-  "workflow.canvas.none.trigger": "Wyzwalacz uruchamia przepływ.",
-  "workflow.canvas.none.handoff": "Każdy krok przekazuje wynik następnemu.",
   "workflow.builder.minimize": "Zminimalizuj czat przepływu pracy",
   "workflow.builder.expand": "Rozwiń czat przepływu pracy",
   "workflow.builder.title": "Czat przepływu",

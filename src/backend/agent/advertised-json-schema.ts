@@ -1,4 +1,4 @@
-import { isDynamicRecord } from "@openbot/contracts/runtime-values";
+import { type DynamicRecord, isDynamicRecord } from "@openbot/contracts/runtime-values";
 import { z } from "zod";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
@@ -7,7 +7,7 @@ export interface JsonObject {
 }
 type ObjectBranch = JsonObject & { properties: JsonObject };
 
-const MERGEABLE_KEYS = new Set(["type", "properties", "required", "additionalProperties"]);
+const MERGEABLE_KEYS = new Set(["type", "properties", "required", "additionalProperties", "description"]);
 
 const isObject = (value: JsonValue | undefined): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -121,6 +121,14 @@ function uniqueBranches(branches: readonly JsonValue[]): JsonValue[] {
   });
 }
 
+const isUnrestrictedAdditionalProperties = (key: string, value: unknown): boolean =>
+  key === "additionalProperties" && (value === true || (isDynamicRecord(value) && Object.keys(value).length === 0));
+
+const isFreeFormObject = (schema: DynamicRecord): boolean =>
+  isUnrestrictedAdditionalProperties("additionalProperties", schema.additionalProperties) &&
+  isDynamicRecord(schema.properties) &&
+  Object.keys(schema.properties).length === 0;
+
 function compact(schema: unknown): JsonValue | undefined {
   if (schema === null || typeof schema === "boolean" || typeof schema === "number" || typeof schema === "string")
     return schema;
@@ -128,7 +136,13 @@ function compact(schema: unknown): JsonValue | undefined {
   if (!isDynamicRecord(schema)) return undefined;
   let result: JsonObject = {};
   for (const [key, value] of Object.entries(schema)) {
-    if (key === "$schema" || VALIDATION_KEYS.has(key)) continue;
+    if (
+      key === "$schema" ||
+      VALIDATION_KEYS.has(key) ||
+      isUnrestrictedAdditionalProperties(key, value) ||
+      (!VALUE_KEYS.has(key) && (value === Number.MAX_SAFE_INTEGER || value === Number.MIN_SAFE_INTEGER))
+    )
+      continue;
     const compacted = VALUE_KEYS.has(key)
       ? plainJson(value)
       : SCHEMA_MAPS.has(key)
@@ -136,6 +150,7 @@ function compact(schema: unknown): JsonValue | undefined {
         : compact(value);
     if (compacted !== undefined) result[key] = compacted;
   }
+  if (isFreeFormObject(schema)) result.additionalProperties = true;
   if (Array.isArray(result.anyOf)) {
     result.anyOf = uniqueBranches(result.anyOf.flatMap((branch) => (isBareAnyOf(branch) ? branch.anyOf : [branch])));
     const [only] = result.anyOf;

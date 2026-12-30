@@ -168,7 +168,9 @@ export const messages = {
   "email.rules.noMatch": "Aucune règle ne correspond à « {query} »",
   "email.toast.undo": "Annuler",
   "email.toast.moved": "Déplacé vers {folder}",
+  "email.toast.archiving": "Archivage en cours…",
   "email.toast.archived": "Archivé",
+  "email.toast.archiveFailed": "Impossible d’archiver le message.",
   "email.toast.deleted": "{name} supprimé",
   "email.toast.senderTo": "Les e-mails de {name} vont dans {folder}",
   "email.toast.senderInbox": "Les e-mails de {name} restent dans la boîte de réception",
@@ -228,6 +230,13 @@ export const messages = {
   "email.compose.senderReplaced": "Envoyé depuis {address}",
   "email.compose.senderReplacedHint":
     "Gmail n’a pas utilisé {alias}. Dans Gmail, vérifiez que cette adresse est ajoutée et validée dans Paramètres > Comptes > Envoyer des e-mails en tant que.",
+  "email.compose.notInSent": "Non enregistré dans Envoyés",
+  "email.compose.notInSentHint":
+    "Votre e-mail à {recipient} a été envoyé. Ne l’envoyez pas une deuxième fois. OpenBot n’a pas pu enregistrer de copie dans Envoyés.",
+  "email.compose.notInSentCopyHint":
+    "Votre e-mail à {recipient} a été envoyé. Ne l’envoyez pas une deuxième fois. OpenBot n’a pas pu enregistrer de copie dans Envoyés. Une copie est dans Archives.",
+  "email.compose.notInSentDraftHint":
+    "Votre e-mail à {recipient} a été envoyé. Ne l’envoyez pas une deuxième fois. OpenBot n’a pas pu enregistrer de copie dans Envoyés. Le dernier brouillon enregistré est dans Archives.",
   "email.compose.failed": "Impossible d’envoyer l’e-mail.",
   "email.compose.tooManyRecipients": "Utilisez {limit} adresses au plus dans À, Cc et Cci.",
   "email.compose.invalidRecipients": "Corrigez les adresses en rouge.",
@@ -304,10 +313,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "Mot de passe",
   "email.connect.appPassword": "Mot de passe d’application",
-  "email.connect.found": "Réglages de {provider} trouvés.",
-  "email.connect.foundServer": "Réglages du serveur trouvés.",
   "email.connect.notFound": "OpenBot n’a pas trouvé les réglages du serveur. Saisissez-les ci-dessous.",
-  "email.connect.appPasswordNeeded": "Ce compte exige un mot de passe d’application.",
   "email.connect.appPasswordLink": "Créer un mot de passe d’application",
   "email.connect.servers": "Réglages du serveur",
   "email.connect.username": "Nom d’utilisateur",
@@ -332,4 +338,13 @@ export const messages = {
     "OpenBot ne trouve pas cet e-mail. Il a été supprimé ou se trouve dans une boîte que vous ne voyez pas.",
   "email.link.openFailed": "Impossible d’ouvrir l’e-mail.",
   "email.link.noServer": "Vous n’êtes pas membre du serveur OpenBot de cet e-mail.",
+  "email.signIn.failed": "La connexion avec Microsoft n’a pas fonctionné. Réessayez.",
+  "email.signIn.ended":
+    "Microsoft a mis fin à la connexion à {address}. OpenBot ne peut pas recevoir les nouveaux e-mails.",
+  "email.signIn.again": "Se reconnecter",
+  "email.signIn.waiting": "En attente du navigateur",
+  "email.signIn.onPage": "À saisir sur la page Microsoft",
+  "email.signIn.openAgain": "Rouvrir",
+  "email.signIn.open": "Ouvrir la page",
+  "email.signIn.notBack": "Le navigateur n’est pas revenu ?",
 } as const satisfies PartialTranslation<typeof source>;

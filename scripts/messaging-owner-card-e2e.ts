@@ -547,6 +547,9 @@ try {
   const phoneDictationQuery = "phone dictation language";
   const spokenLanguageQuery = "live voice wrong language";
   const phoneShortcutsQuery = "iPhone Shortcuts";
+  const phoneVoiceQuery = "voice settings";
+  const phoneVoiceIds = ["voice.dictation", "voice.speech-voice", "voice.codex-live", "voice.server"];
+  const phoneFontQuery = "font on phone app";
   await runCauseEffect(
     agents.sendMessage(
       {
@@ -558,6 +561,8 @@ try {
           phoneDictationQuery,
           spokenLanguageQuery,
           phoneShortcutsQuery,
+          phoneVoiceQuery,
+          phoneFontQuery,
         ]
           .map((setting) => `<<ARGS${JSON.stringify({ __tool: "show_setting", setting })}ARGS>>`)
           .join(" ")}`,
@@ -616,6 +621,33 @@ try {
       shortcutsPlace.includes(`${shortcutsRow} is directly in Settings`),
     shortcutsPlace,
   );
+  const phoneVoice: { matches: { id: string; place: string }[] } = JSON.parse(
+    (await logged(phoneVoiceQuery, placeStart + serverUpdateQueries.length + 5)).text,
+  );
+  const voicePlaces = phoneVoice.matches.filter(({ id }) => phoneVoiceIds.includes(id));
+  const voiceRow = `${phoneText("mobile.server.drawer.settings")} > ${phoneText("mobile.settings.voice.title")}`;
+  pass(
+    "A question about voice settings gives the way to Voice in the personal settings of the phone",
+    voicePlaces.length === phoneVoiceIds.length &&
+      voicePlaces.every(
+        ({ place }) =>
+          place.includes(`On the phone app: ${voiceRow} > `) &&
+          place.includes("not in Server settings") &&
+          place.includes(phoneText("mobile.agent.home.openServers")),
+      ),
+    JSON.stringify(voicePlaces),
+  );
+  const phoneFont: { matches: { id: string; place: string }[] } = JSON.parse(
+    (await logged(phoneFontQuery, placeStart + serverUpdateQueries.length + 6)).text,
+  );
+  const fontPlaces = ["appearance.interface-font", "appearance.code-font"].map(
+    (id) => phoneFont.matches.find((match) => match.id === id)?.place ?? "",
+  );
+  pass(
+    "A question about the font of the phone app says that the font settings are only on a computer",
+    fontPlaces.every((place) => place.includes("on a computer") && place.includes("not on the phone")),
+    fontPlaces.join(" "),
+  );
   const updated = await runCauseEffect(agents.readConversationFor(agent.id, PERSON.id));
   const cards = updated.messages.filter((message) => settingLinkEvent(message)?.settingId === "proactivity.enabled");
   pass("The localized names of Proactivity and Follow-ups find one setting and show one card", cards.length === 1);
@@ -624,10 +656,138 @@ try {
     "The phone offers the same settings link",
     mobile.some((row) => row.id === cards[0]?.id && row.kind === "proactivity-setting"),
   );
+  const analyticsQueries = ["link analytics to my account", "privacy usage data sharing"];
+  const usageQueries = ["usage by agent", "usage tokens cost", "usage", "tokens", "cost"];
+  const trackedUsageQueries = ["track token usage", "usage tracking", "usage analytics by agent"];
+  const keptQueries = ["credits", "api token", "usage limit", "claude usage"];
+  const lookups = [...analyticsQueries, ...usageQueries, ...trackedUsageQueries, ...keptQueries, "general.analytics"];
+  const lookupStart = toolLogs().length;
+  const callsForLookup = lookups.map((setting) => `<<ARGS${JSON.stringify({ __tool: "show_setting", setting })}ARGS>>`);
+  await runCauseEffect(
+    agents.sendMessage({ agentId: agent.id, text: `${CALL_MARK} ${callsForLookup.join(" ")}` }, PERSON),
+  );
+  for (const [index, query] of lookups.entries()) {
+    const result = await logged(query, lookupStart + index);
+    assert.ok(result.success, query);
+    const answer = JSON.parse(result.text);
+    if (analyticsQueries.includes(query)) {
+      assert.equal(answer.matches[0]?.id, "general.analytics", query);
+      assert.equal(answer.serverPlaces, undefined, query);
+    } else if (usageQueries.includes(query)) {
+      assert.equal(answer.serverPlaces?.[0]?.title, "Usage", query);
+      assert.match(answer.serverPlaces[0].place, /More > Usage/);
+      assert.deepEqual(
+        answer.matches.map((match: { id: string }) => match.id),
+        ["agent.compaction-size"],
+        query,
+      );
+    } else if (trackedUsageQueries.includes(query)) {
+      assert.equal(answer.serverPlaces?.[0]?.title, "Usage", query);
+    } else if (query === "credits") {
+      assert.equal(answer.matches[0]?.id, "credits.explainer");
+    } else if (query === "api token") {
+      assert.equal(answer.serverPlaces?.[0]?.title, "Vault");
+    } else if (query === "usage limit") {
+      assert.ok(answer.matches.some((match: { id: string }) => match.id === "agent.backup-models"));
+    } else if (query === "claude usage") {
+      assert.ok(answer.serverPlaces.some((place: { title: string }) => place.title === "Providers"));
+    } else {
+      assert.equal(answer.status, "shown");
+      assert.match(answer.setting.place, /General > Permissions/);
+      assert.match(answer.setting.place, /Settings > Preferences/);
+      assert.match(answer.setting.place, /Settings > Privacy and security/);
+      assert.match(answer.setting.about, /random install ID/);
+    }
+  }
+  const afterLookup = await runCauseEffect(agents.readConversationFor(agent.id, PERSON.id));
+  const newCards = afterLookup.messages.slice(updated.messages.length).map(settingLinkEvent).filter(Boolean);
+  pass("Only analytics shows a card", newCards.length === 1 && newCards[0]?.settingId === "general.analytics");
+  const voicePauseQueries = [
+    "pause before sending",
+    "voice cuts me off",
+    "voice chat sends before I finish talking",
+    "silence timeout voice",
+  ];
+  const otherPauseQueries = ["pause a routine", "command timeout", "push to talk key", "voice server"];
+  const pauseLookups = [...voicePauseQueries, ...otherPauseQueries, "voice.turn-pause"];
+  const pauseStart = toolLogs().length;
+  const pauseCalls = pauseLookups.map(
+    (setting) => `<<ARGS${JSON.stringify({ __tool: "show_setting", setting })}ARGS>>`,
+  );
+  await runCauseEffect(agents.sendMessage({ agentId: agent.id, text: `${CALL_MARK} ${pauseCalls.join(" ")}` }, PERSON));
+  for (const [index, query] of pauseLookups.entries()) {
+    const result = await logged(query, pauseStart + index);
+    assert.ok(result.success, query);
+    const answer = JSON.parse(result.text);
+    if (voicePauseQueries.includes(query)) {
+      assert.equal(answer.matches[0]?.id, "voice.turn-pause", query);
+      assert.match(answer.next, /call show_setting with setting "voice\.turn-pause" before you answer/);
+      assert.doesNotMatch(JSON.stringify(answer.matches[0]), /1\.5|Push to talk|live voice/);
+    } else if (otherPauseQueries.includes(query)) {
+      assert.ok(!(answer.matches ?? []).some((match: { id: string }) => match.id === "voice.turn-pause"), query);
+      assert.doesNotMatch(answer.next, /before you answer/, query);
+    } else {
+      assert.equal(answer.status, "shown");
+      assert.match(answer.setting.place, /OpenBot Settings > Voice/);
+      assert.match(answer.setting.place, /Settings > Voice > Conversation > Pause before sending/);
+      assert.match(answer.setting.details, /0\.1 to 10 seconds, 1\.5 by default/);
+      assert.match(answer.setting.details, /next voice conversation/);
+      assert.match(answer.setting.details, /Gemini live voice do not use it/);
+      assert.match(answer.setting.details, /The phone app has no Push to talk/);
+    }
+  }
+  const afterPause = await runCauseEffect(agents.readConversationFor(agent.id, PERSON.id));
+  const pauseCards = afterPause.messages.slice(afterLookup.messages.length).map(settingLinkEvent).filter(Boolean);
+  pass(
+    "Voice pause questions find Pause before sending and show one card",
+    pauseCards.length === 1 && pauseCards[0]?.settingId === "voice.turn-pause",
+  );
+  const foundSettings = [
+    { query: "Gemini live voice", id: "voice.gemini-live", place: "Gemini live voice key of a server" },
+    { query: "codex live voice", id: "voice.codex-live", noPlace: "Gemini live voice key of a server" },
+    { query: "gemini model", id: "agent.model", place: "Providers", noPlace: "Gemini live voice key of a server" },
+    { query: "gemini api key", id: "voice.gemini-live", place: "Providers" },
+    { query: "check in on its own", id: "agent.check-in" },
+    { query: "turn on dark mode", id: "appearance.theme", noMatch: "app.keep-awake-on-battery" },
+    { query: "send voice as audio", place: "Send voice as audio" },
+    { query: "voice recording audio to model", place: "Send voice as audio" },
+    { query: "notification audio", noPlace: "Send voice as audio" },
+  ];
+  const shownSettings = ["voice.gemini-live", "agent.check-in"];
+  const foundStart = toolLogs().length;
+  const foundCalls = [...foundSettings.map(({ query }) => query), ...shownSettings].map(
+    (setting) => `<<ARGS${JSON.stringify({ __tool: "show_setting", setting })}ARGS>>`,
+  );
+  await runCauseEffect(agents.sendMessage({ agentId: agent.id, text: `${CALL_MARK} ${foundCalls.join(" ")}` }, PERSON));
+  for (const [index, { query, id, place, noPlace, noMatch }] of foundSettings.entries()) {
+    const answer: { matches: { id: string }[]; serverPlaces?: { title: string }[] } = JSON.parse(
+      (await logged(query, foundStart + index)).text,
+    );
+    const places = (answer.serverPlaces ?? []).map(({ title }) => title);
+    if (id) assert.equal(answer.matches[0]?.id, id, query);
+    if (noMatch) assert.ok(!answer.matches.some((match) => match.id === noMatch), query);
+    if (place) assert.ok(places.includes(place), query);
+    if (noPlace) assert.ok(!places.includes(noPlace), query);
+  }
+  for (const [index, setting] of shownSettings.entries()) {
+    const result = await logged(setting, foundStart + foundSettings.length + index);
+    assert.equal(JSON.parse(result.text).status, "shown", setting);
+  }
+  const afterFound = await runCauseEffect(agents.readConversationFor(agent.id, PERSON.id));
+  const foundCards = afterFound.messages.slice(afterPause.messages.length).map(settingLinkEvent).filter(Boolean);
+  pass(
+    "Questions about Gemini live voice, the check-in and voice as audio find their settings",
+    isDeepStrictEqual(
+      foundCards.map((card) => card?.settingId),
+      shownSettings,
+    ),
+  );
   const whatsappSwitch = "WhatsApp: Personal number";
   const whatsappQueries = ["WhatsApp unknown senders pairing code", "stop the whatsapp code reply to strangers"];
   const otherQueries = ["pair a phone with a qr code", "unknown senders pairing code", "what is the code font"];
-  const whatsappPlaceQueries = [...whatsappQueries, ...otherQueries];
+  const whatsappReadOnly = "WhatsApp: Read only";
+  const whatsappReadOnlyQueries = ["whatsapp read only", "let OpenBot reply to a WhatsApp contact again"];
+  const whatsappPlaceQueries = [...whatsappQueries, ...whatsappReadOnlyQueries, ...otherQueries, "read only"];
   const whatsappStart = toolLogs().length;
   await runCauseEffect(
     agents.sendMessage(
@@ -655,8 +815,21 @@ try {
     JSON.stringify(Object.fromEntries(whatsappPlaceTitles)),
   );
   pass(
-    "A question that does not name WhatsApp does not show the WhatsApp switch",
-    otherQueries.every((setting) => !whatsappPlaceTitles.get(setting)?.includes(whatsappSwitch)),
+    "A question about a read only WhatsApp chat finds Read only first and keeps Personal number",
+    whatsappReadOnlyQueries.every(
+      (setting) =>
+        whatsappPlaceTitles.get(setting)?.[0] === whatsappReadOnly &&
+        whatsappPlaceTitles.get(setting)?.includes(whatsappSwitch),
+    ),
+    JSON.stringify(Object.fromEntries(whatsappPlaceTitles)),
+  );
+  pass(
+    "A question that does not name WhatsApp does not show the WhatsApp switches",
+    [...otherQueries, "read only"].every(
+      (setting) =>
+        !whatsappPlaceTitles.get(setting)?.includes(whatsappSwitch) &&
+        !whatsappPlaceTitles.get(setting)?.includes(whatsappReadOnly),
+    ),
     JSON.stringify(Object.fromEntries(whatsappPlaceTitles)),
   );
   const browserProxyPlace = "Browser proxy";

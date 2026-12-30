@@ -10,8 +10,10 @@ import { runTeamEffect, runTeamRequest } from "@openbot/team-client";
 import { createMarketplaceCatalog } from "@openbot/team-client/marketplace-catalog";
 import {
   cancelMcpSignIn,
+  deleteEventRoutine,
   deleteLibrarySkills,
   findT3Code,
+  getEventStatus,
   getHostAgentAccess,
   getHostMcpAccess,
   getHostNewAgentSkills,
@@ -19,14 +21,17 @@ import {
   installAgentTemplate,
   installMarketplaceAgent,
   listAgentSkills,
+  listEventRoutines,
   listLibrarySkills,
   listMcpServers,
   listMcpSignIns,
+  manageOpenBotMcp,
   mcpSignInApp,
   mcpSignInStatus,
   readGithubSkills,
   removeMcpServer,
   removeMcpSignInApp,
+  saveEventRoutine,
   saveMcpServer,
   saveMcpSignInApp,
   setAgentSkillEnabled,
@@ -37,6 +42,7 @@ import {
   startMcpSignIn,
   testMcpServer,
   uninstallAgentSkill,
+  verifyNotionEventRoutineWebhook,
 } from "@openbot/team-client/team-admin-requests";
 import type { TeamApiRequest } from "@openbot/team-client/team-api-requests";
 import { currentText } from "@openbot/ui/text";
@@ -152,6 +158,15 @@ export function createWebMarketplaceCalls(
     },
     t3Code: {
       find: async (serverId) => runTeamRequest(findT3Code(request(serverId))),
+    },
+    openbotMcp: async (input, serverId) => runTeamRequest(manageOpenBotMcp(request(serverId), input)),
+    events: {
+      getStatus: async (serverId) => runTeamRequest(getEventStatus(request(serverId))),
+      listRoutines: async (input, serverId) => runTeamRequest(listEventRoutines(request(serverId), input)),
+      saveRoutine: async (input, serverId) => runTeamRequest(saveEventRoutine(request(serverId), input)),
+      verifyNotionWebhook: async (input, serverId) =>
+        runTeamRequest(verifyNotionEventRoutineWebhook(request(serverId), input)),
+      deleteRoutine: async (input, serverId) => runTeamRequest(deleteEventRoutine(request(serverId), input)),
     },
     mcpAccess: {
       get: async (serverId) => runTeamRequest(getHostMcpAccess(request(serverId))),

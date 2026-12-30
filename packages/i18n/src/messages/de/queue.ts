@@ -9,6 +9,7 @@ export const messages = {
   "queue.hold.unnamed": "Wartet – dieser Agent arbeitet in {channel}",
   "queue.hold.providerRestart": "Wartet – {provider} startet neu, sobald die laufenden Aufgaben beendet sind",
   "queue.hold.signIn": "Wartet – {provider} muss angemeldet werden",
+  "queue.hold.turnLimit": "Wartet. Dieser Server führt so viele Threads aus, wie sein Limit erlaubt.",
   "queue.hold.usageLimitReset": "Wartet – Nutzungslimit, wird gesendet: {reset}",
   "queue.hold.usageLimit": "Wartet – Nutzungslimit, wird gesendet, wenn das Limit endet",
   "queue.hold.usageLimitChange": "Andere Optionen",

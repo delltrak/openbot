@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "Weigeren",
   "prompt.approval.cut":
     "Deze kaart toont alleen het begin van het verzoek en biedt daarom alleen Weigeren. Verschijnt Toestaan niet snel, werk OpenBot dan bij op de server.",
+  "prompt.approval.loadingWhole": "Volledig verzoek laden…",
+  "prompt.approval.wholeFailed":
+    "OpenBot kon het volledige verzoek niet laden. Het is misschien te lang om te tonen. Probeer het opnieuw, of weiger het en vraag de agent om een korter verzoek.",
+  "prompt.approval.wholeInChat":
+    "Deze kaart toont alleen het begin van het verzoek, dus je kunt het alleen weigeren. Open de chat van de agent om het volledige verzoek te laden.",
   "prompt.approval.skill.replaceTitle": "De vaardigheid {skill} vervangen door v{version}?",
   "prompt.approval.skill.removeTitle": "De vaardigheid {skill} verwijderen?",
   "prompt.approval.skill.editsLost": "Je wijzigingen in {files} gaan verloren.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot kon het wachtwoord of de code niet helemaal invullen. De velden kunnen weer leeg zijn. Vul alle waarden opnieuw in en rond elke controle op de pagina af. Rond het inloggen af en laad daarna de browserpagina opnieuw voordat je “Ik ben klaar” kiest. De pagina kan pas weer worden geïnspecteerd nadat ze opnieuw is geladen.",
   "prompt.browser.continuing": "{name} gaat verder.",
   "prompt.browser.cancelledBody": "De browserstap is geannuleerd.",
+  "prompt.browser.pageStopped": "De pagina is gestopt. Laad ze opnieuw om verder te gaan.",
   "prompt.browser.pendingBody":
     "Open de pagina om het inloggen, de verificatie of de toestemming af te ronden. Laat {name} daarna verdergaan.",
   "prompt.browser.openPage": "{title} openen",
   "prompt.browser.openFailed": "Kan de pagina niet openen in het hoofdvenster. Probeer het opnieuw.",
+  "prompt.browser.inTask.title": "‘{task}’ heeft je nodig in de browser",
+  "prompt.browser.inTask.open": "Taak openen",
   "prompt.browser.done": "Ik ben klaar",
   "prompt.browser.pageFallback": "Browserpagina",
   "prompt.browser.hostFallback": "de browser",
@@ -108,6 +116,8 @@ export const messages = {
     other: "Deze {count} video's kosten {cost}. Je hebt {balance}.",
   },
   "prompt.creditsHold.mixedCost": "Deze afbeeldingen en video's kosten {cost}. Je hebt {balance}.",
+  "prompt.creditsHold.freeNotForModel": "Gratis credits ({free}) gelden niet voor {model}.",
+  "prompt.creditsHold.freeNotForModels": "Gratis credits ({free}) gelden niet voor deze modellen.",
   "prompt.creditsHold.agentsOffAdmin":
     "Agents op deze server kunnen geen credits gebruiken. Zet dit aan om door te gaan.",
   "prompt.creditsHold.agentsOffMember":

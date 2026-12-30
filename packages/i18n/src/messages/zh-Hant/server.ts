@@ -3,6 +3,8 @@ import type { PartialTranslation } from "../../message";
 import type { messages as source } from "../en/server";
 
 export const messages = {
+  "server.mcp.apps": "使用代理已連線的應用",
+  "server.mcp.appsShort": "應用",
   "server.mcp.place": "應用執行位置",
   "server.mcp.placeLocal": "在此伺服器的電腦上",
   "server.mcp.placeLocalHint": "使用本機地址。其他電腦無法連線。",
@@ -40,7 +42,7 @@ export const messages = {
   "server.connection.offlineMemberStep": "如果一直離線，請聯絡它的所有者啟動它。",
   "server.connection.lastOnline": "上次線上：{time}",
   "server.connection.computerOffline":
-    "{name} 已離線。請確認它的電腦已開機並開啟了 OpenBot，且已在伺服器設定 > 成員中開啟發布該伺服器。",
+    "{name} 已離線。請確認它的電腦已開機並開啟了 OpenBot，且已在伺服器選項 > 成員管理中開啟「發布此伺服器」。",
   "server.connection.conversationFailed": "無法載入對話。請重試。",
   "server.connection.panelsFailed": "部分工作區面板無法載入。請重試。",
   "server.connection.retry": "再試一次",
@@ -111,7 +113,7 @@ export const messages = {
   "server.add.use.personal": "個人",
   "server.add.use.work": "工作",
   "server.add.license.people": "工作人數",
-  "server.add.license.minimum": { other: "目前有 {count} 人在使用你的伺服器，因此不能選擇更少。" },
+  "server.add.license.minimum": { other: "目前已分配 {count} 份許可證，因此不能選擇更少。" },
   "server.add.license.bundle": "組合 −{percent}%",
   "server.add.license.included": "包含{license}",
   "server.add.license.includedTrial": "包含{license}，{date} 前免費",
@@ -137,12 +139,17 @@ export const messages = {
   "server.local.deleteConfirmDescription": "OpenBot 會停止該伺服器，並將其助手、對話和檔案移到回收站。",
   "server.local.deleteDefaultDescription":
     "OpenBot 將重新啟動。資料庫、聊天和智慧體資料夾將保留 30 天，隨後移至系統回收站。共享檔案、下載內容和其他伺服器保持不變。",
+  "server.local.deleteSharedDescription":
+    "OpenBot 將重新啟動，並從你的帳號中移除此伺服器。這台電腦上的另一個帳號仍在使用它，因此智慧體、聊天和檔案會保留在這台電腦上。",
   "server.local.pairingHost": "Mobile Connect 使用 {name}。",
   "server.local.pairingUnavailable": "請選擇你擁有的伺服器來配對手機，或直接在手機上登入。",
   "server.local.deletedDefault": "已刪除的本機伺服器",
   "server.local.retention": "刪除後 30 天內可恢復此伺服器。",
   "server.local.restore": "恢復伺服器",
   "server.local.restoreDescription": "OpenBot 將恢復本機檔案並重新啟動。你可能需要重新邀請成員。",
+  "server.local.leftDescription":
+    "這台電腦上的另一個帳號仍在使用此伺服器的智慧體、聊天和檔案。你可以將此伺服器重新新增到你的帳號。",
+  "server.local.rejoinDescription": "OpenBot 將在你的帳號中重新顯示此伺服器並重新啟動。你可能需要重新邀請成員。",
   "server.local.discard": "移至回收站",
   "server.local.discardDescription": "OpenBot 將立即把檔案移至系統回收站。之後你將無法在 OpenBot 中恢復此伺服器。",
   "server.local.deleting": "正在刪除伺服器…",
@@ -469,7 +476,8 @@ export const messages = {
   "server.settings.turnLimitUnlimited": "無限制",
   "server.settings.turnLimitsLoadFailed": "無法載入此伺服器的討論串數限制。",
   "server.settings.agentTaskLimit": "每個助手的並行討論串數",
-  "server.settings.agentTaskLimitDescription": "沒有自身限制的每個助手可以同時執行的討論串數。",
+  "server.settings.agentTaskLimitDescription":
+    "沒有自身限制的每個助手可以同時執行的討論串數。大於 8 時，助手還可以自行啟動更多討論串。",
   "server.settings.agentTaskLimitDefault": "預設（{count}）",
   "server.settings.agentLimit": "此伺服器上的助手",
   "server.settings.agentLimitDescription": {
@@ -657,6 +665,16 @@ export const messages = {
   "server.invite.title": "邀請他人",
   "server.invite.description": "一次性邀請會在 24 小時後過期。永久連結永不過期，任何拿到它的人都可以使用。",
   "server.invite.method": "邀請的方式",
+  "server.organization.owner": "此伺服器屬於 {name}",
+  "server.organization.access": "只有擁有許可證的人可以加入。",
+  "server.organization.inviteDescription": "一次性邀請在 24 小時後過期。永久連結永不過期。",
+  "server.organization.emailHint": "只有該組織的所有者或管理者可以邀請沒有許可證的人。對方會獲得一份空閒許可證。",
+  "server.organization.linkHint": "只有已擁有許可證的人可以透過連結加入。要給某人許可證，請透過郵件邀請。",
+  "server.organization.guest": "訪客",
+  "server.organization.guestLicense": "來自其他組織的許可證",
+  "server.organization.noLicense": "無許可證",
+  "server.organization.unlicensed": "沒有許可證的人會保留存取權限。請在設定的帳單中為他們分配許可證。",
+  "server.organization.unlicensedAdmin": "沒有許可證的人會保留存取權限。該組織的管理者可以為他們分配許可證。",
   "server.invite.email": "電子郵件",
   "server.invite.link": "連結邀請",
   "server.invite.permaLink": "長期有效的連結",
@@ -680,10 +698,13 @@ export const messages = {
   "server.invite.planFull": {
     other: "此伺服器的方案最多允許 {count} 名成員（含擁有者）。如需邀請更多人，請在「帳單與付款」中更改方案。",
   },
+  "server.invite.fullLicense": {
+    other:
+      "該伺服器成員已達上限 {count} 人。要邀請更多人，請在「設定 > 帳單與付款」中增加許可證。之後，每份許可證可讓一人加入你的伺服器。",
+  },
   "server.invite.planFullAskOwner": {
     other: "此伺服器的方案最多允許 {count} 名成員（含擁有者）。如需邀請更多人，請讓擁有者更改方案。",
   },
-  "server.invite.planFullLicense": "你的許可證沒有空餘使用者，因此邀請新成員時還會為許可證增加 1 個使用者。",
   "server.invite.qrLabel": "邀請用的QR 碼",
   "server.invite.qrDescription": "在 OpenBot 手機版中掃描此QR 碼，即可加入此伺服器。",
   "server.invite.accepted": "邀請已接受",
@@ -948,7 +969,7 @@ export const messages = {
   "server.computer.approve.computerUse": "使用這台電腦的滑鼠、鍵盤和螢幕：{tool}\n\n{arguments}",
   "server.computer.approve.deny": "不允許",
   "server.computer.approve.allow": "允許",
-  "server.computer.approve.always": "始終允許該助手",
+  "server.computer.approve.always": "關閉共享前始終允許該助手",
   "server.settings.computerName": "電腦名稱",
   "server.settings.computerNameDescription":
     "助手用這個名稱稱呼這台電腦。你與之共享的所有伺服器都看到同一個名稱。留空則使用系統名稱。",

@@ -39,6 +39,10 @@ export const messages = {
   "error.skill.lockInvalid": "已安装技能的记录无效。它保持不变。",
   "error.skill.recordDamaged": "此技能的安装记录已损坏。请修复或移除此技能。",
   "error.skill.installPathSymlink": "技能的安装路径不能包含符号链接。",
+  "error.skill.installPathLinked":
+    "OpenBot 无法更改此技能，因为助手文件夹中的 {path} 是一个链接。如果不需要该链接，请将其替换为它所指向文件的副本，然后重试。",
+  "error.skill.agentFolderLinkBroken":
+    "OpenBot 无法更改此技能，因为助手的文件夹是一个无法打开任何文件夹的链接。请恢复它所指向的文件夹，然后重试。",
   "error.skill.duplicateSlug": "有两项技能都叫“{slug}”。发布之前，请重命名其中一项。",
   "error.skill.publishNeedsRepair": "{name} 有本地更改或需要修复，之后才能发布。",
   "error.skill.publishUntracked": "{name} 安装时尚未跟踪精确版本。发布之前，请先更新或修复它。",
@@ -48,9 +52,12 @@ export const messages = {
   "error.skill.ownCopyOlder":
     "此智能体自有的 {slug} 技能是此技能的旧修订版本。请用此修订版本替换其文件，然后再次添加此技能。",
   "error.skill.managedSlug": "OpenBot 会为每个智能体提供自带的 {slug} 技能。请为此技能换一个名称。",
+  "error.skill.managedReadOnly": "内置技能 {slug} 为只读。如需添加个人规则，请在智能体设置中打开“指令”。",
   "error.skill.templateMarkdownTooLarge": "{name}：SKILL.md 超过 64 KB。发布之前请缩短它。",
   "error.skill.localNoRevisions": "本地技能没有已发布的修订。",
   "error.skill.localNotFound": "此本地技能不存在。请在本地技能列表中核对其 ID。",
+  "error.skill.localIdNear":
+    "没有 ID 为 {id} 的本地技能。技能 {name} 的 ID {nearId} 几乎相同。如果你指的是该技能，请用它的 ID 重试。",
   "error.skill.localRevisionNotFound": "此本地技能没有修订版本 {revision}。最新的修订版本是 {latest}。",
   "error.skill.localRevisionDamaged":
     "此技能的修订版本 {revision} 已损坏。请从技能文件夹重新保存。如果失败，请先复制其文件夹，卸载该技能，然后用副本重新创建。",

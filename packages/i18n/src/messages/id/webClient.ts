@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "OpenBot memerlukan waktu lebih lama dari biasanya",
   "webClient.slowLoad.body": "Periksa koneksi internet Anda, lalu muat ulang halaman.",
   "webClient.slowLoad.reload": "Muat ulang halaman",
-  "webClient.login.failed": "Gagal masuk.",
   "webClient.login.requestFailed": "Permintaan akun gagal.",
   "webClient.login.sessionFailed": "Gagal memeriksa sesi ini.",
-  "webClient.login.wait": "Tunggu sebelum meminta kode lain.",
   "webClient.login.accountInvalid": "Respons akun tidak valid.",
   "webClient.login.responseInvalid": "Respons masuk tidak valid.",
   "webClient.phoneApp.title": "Gunakan aplikasi OpenBot",
@@ -64,7 +62,9 @@ export const messages = {
   "webClient.voice.notUnderstood":
     "OpenBot tidak dapat memahami rekaman ini. Coba bicara lagi. Jika masalah berlanjut, pemilik atau admin server dapat memilih model lain di Pengaturan server → Agen → Pengenalan ucapan.",
   "webClient.voice.liveTimedOut":
-    "Suara langsung Codex tidak dimulai tepat waktu. Periksa koneksi internet dan coba lagi.",
+    "Suara langsung GPT tidak dimulai tepat waktu. Periksa koneksi internet dan coba lagi.",
+  "webClient.voice.liveUnavailable":
+    "OpenAI gagal memulai suara langsung. Penyebabnya bisa akun ChatGPT server ini atau masalah di OpenAI. Coba lagi nanti atau gunakan akun ChatGPT lain di server ini.",
   "webClient.settings.preferences.title": "Preferensi",
   "webClient.settings.preferences.description": "Pilih bahasa dan suara OpenBot di browser ini.",
   "webClient.error.checkConversation": "Periksa percakapan sebelum mengirim ulang.",

@@ -28,7 +28,6 @@ export const messages = {
   "mobile.auth.signIn.helpStep3": "3. เลือก “เพิ่มโทรศัพท์” → “ติดตั้งแล้ว ลงชื่อเข้าใช้” แล้วสแกนรหัสที่นี่",
   "mobile.auth.signIn.helpEmail":
     "หากคุณใช้ OpenBot ในเบราว์เซอร์หรือบนเซิร์ฟเวอร์ ให้แตะ “ดำเนินการต่อด้วยอีเมล” ใช้อีเมลของบัญชี OpenBot ของคุณ",
-  "mobile.auth.signIn.emailButton": "ดำเนินการต่อด้วยอีเมล",
   "mobile.auth.done.title": "เชื่อมต่อแล้ว",
   "mobile.auth.done.body": "คุณลงชื่อเข้าใช้แล้ว",
   "mobile.auth.email.title": "ลงชื่อเข้าใช้ด้วยอีเมล",

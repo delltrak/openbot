@@ -1,9 +1,9 @@
-import type { StdioOptions } from "node:child_process";
+import { type StdioOptions, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { constants } from "node:fs";
 import { access, appendFile, mkdir, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type {
   AutomaticUpdateRefusal,
   IdleRestart,
@@ -77,16 +77,123 @@ export function createDisabledUpdateAdapter(): UpdateAdapter {
   };
 }
 
-function startingOutsideOwnMount(Updater: typeof AppImageUpdater): typeof AppImageUpdater {
+const PRESERVED_APPIMAGE_VALUE_FLAGS = new Set([
+  "--ozone-platform",
+  "--ozone-platform-hint",
+  "--user-data-dir",
+  "--force-device-scale-factor",
+  "--high-dpi-support",
+  "--password-store",
+  "--use-gl",
+  "--use-angle",
+  "--enable-features",
+  "--disable-features",
+  "--wayland-text-input-version",
+  "--proxy-server",
+  "--proxy-bypass-list",
+  "--proxy-pac-url",
+  "--lang",
+  "--class",
+]);
+
+const PRESERVED_APPIMAGE_BOOLEAN_FLAGS = new Set([
+  "--disable-gpu",
+  "--disable-gpu-compositing",
+  "--disable-software-rasterizer",
+  "--disable-vulkan",
+  "--enable-vulkan",
+  "--enable-wayland-ime",
+  "--ignore-gpu-blocklist",
+  "--in-process-gpu",
+  "--no-proxy-server",
+  "--force-renderer-accessibility",
+]);
+
+const DEEP_LINK_SCHEME = /^openbot:/iu;
+
+export function preservedAppImageLaunchArgs(argv: readonly string[]): string[] {
+  const preserved: string[] = [];
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index];
+    if (argument === undefined || argument === "--") break;
+    if (!argument.startsWith("--")) continue;
+    const separator = argument.indexOf("=");
+    if (separator !== -1) {
+      const flag = argument.slice(0, separator);
+      const value = argument.slice(separator + 1);
+      if (PRESERVED_APPIMAGE_VALUE_FLAGS.has(flag) && value.length > 0 && !DEEP_LINK_SCHEME.test(value)) {
+        preserved.push(argument);
+      }
+      continue;
+    }
+    if (PRESERVED_APPIMAGE_BOOLEAN_FLAGS.has(argument)) {
+      preserved.push(argument);
+      continue;
+    }
+    if (PRESERVED_APPIMAGE_VALUE_FLAGS.has(argument)) {
+      const value = argv[index + 1];
+      if (value !== undefined && value.length > 0 && !value.startsWith("-") && !DEEP_LINK_SCHEME.test(value)) {
+        preserved.push(argument, value);
+        index += 1;
+      }
+    }
+  }
+  return preserved;
+}
+
+export function handleAppImageFilenameUpdated(path: string, environment: NodeJS.ProcessEnv = process.env): void {
+  if (path.trim().length === 0 || !isAbsolute(path) || path.includes("\0")) return;
+  Effect.runSync(retargetAppImageLauncher(path, environment));
+  environment.APPIMAGE = path;
+}
+
+function spawnDetached(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv | undefined,
+  stdio: StdioOptions = "ignore",
+): Promise<boolean> {
+  return new Promise((resolveSpawn, rejectSpawn) => {
+    try {
+      const child = spawn(command, args, { stdio, env, detached: true });
+      child.on("error", (error) => {
+        rejectSpawn(error);
+      });
+      child.unref();
+      if (child.pid !== undefined) resolveSpawn(true);
+    } catch (error) {
+      rejectSpawn(error);
+    }
+  });
+}
+
+export interface StartingOutsideOwnMountOptions {
+  readonly getLaunchArgv?: () => readonly string[];
+  readonly spawnProcess?: (
+    command: string,
+    args: string[],
+    env: NodeJS.ProcessEnv | undefined,
+    stdio: StdioOptions,
+  ) => Promise<boolean>;
+}
+
+export function startingOutsideOwnMount(
+  Updater: typeof AppImageUpdater,
+  options?: StartingOutsideOwnMountOptions,
+): typeof AppImageUpdater {
+  const getLaunchArgv = options?.getLaunchArgv ?? (() => process.argv.slice(1));
+  const spawnProcess = options?.spawnProcess ?? spawnDetached;
   return class extends Updater {
     protected override spawnLog(
       cmd: string,
       args: string[] = [],
       env?: NodeJS.ProcessEnv,
-      stdio?: StdioOptions,
+      stdio: StdioOptions = "ignore",
     ): Promise<boolean> {
-      const start = startOutsideOwnMount(cmd, args, env);
-      return super.spawnLog(start.command, start.args, start.env, stdio);
+      const launchArgs = args.length > 0 ? args : preservedAppImageLaunchArgs(getLaunchArgv());
+      const start = startOutsideOwnMount(cmd, launchArgs, env);
+      this._logger?.info(`Executing: ${cmd} (${launchArgs.length} args)`);
+      return spawnProcess(start.command, start.args, start.env, stdio);
     }
   };
 }
@@ -107,9 +214,7 @@ export async function loadElectronUpdater(): Promise<UpdateAdapter | null> {
       if (!appImageUpdater) {
         const Updater = startingOutsideOwnMount(AppImageUpdaterClass);
         appImageUpdater = new Updater();
-        appImageUpdater.on("appimage-filename-updated", (path) =>
-          Effect.runSync(retargetAppImageLauncher(path, process.env)),
-        );
+        appImageUpdater.on("appimage-filename-updated", (path) => handleAppImageFilenameUpdated(path, process.env));
       }
       return appImageUpdater;
     }
@@ -193,6 +298,8 @@ const DEFAULT_PHASE_TIMEOUTS: Record<UpdateBusyPhase, number> = {
   installing: UPDATE_INSTALL_TIMEOUT_MS,
 };
 
+const DOWNLOAD_FINISH_TIMEOUT_MS = 300_000;
+
 export function supportsInstalledUpdates(
   platform: NodeJS.Platform,
   environment: NodeJS.ProcessEnv = process.env,
@@ -255,6 +362,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
   #checkRequest: Deferred.Deferred<UpdateCheckOutcome | null, UpdateOperationFailure> | null = null;
   #staging: { version: string; result: Deferred.Deferred<void, UpdateOperationFailure> } | null = null;
   #downloadInFlight = false;
+  #transferComplete = false;
   #retryCachesCleared: Deferred.Deferred<void> | null = null;
   #teardownCommitted = false;
   #requestedVersion: string | null = null;
@@ -332,6 +440,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
 
     this.#updater.on("download-progress", (progress: ProgressInfo) => {
       if (!this.#isDownloadLive()) return;
+      this.#transferComplete = progress.percent >= 100;
       this.#setStatus({ phase: "downloading", progress: clampProgress(progress.percent), errorCode: null });
     });
     this.#updater.on("update-downloaded", (info: DownloadedUpdateInfo) => {
@@ -511,8 +620,9 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
     return Effect.gen({ self: this }, function* () {
       if (this.#managedByHost || !this.#options.enabled || this.#teardownCommitted) return this.getStatus();
       if (this.#status.phase === "ready" || this.#signatureRejected()) return yield* this.#checkSupersedingRelease();
-      if (["checking", "downloading", "installing"].includes(this.#status.phase)) {
-        if (this.#status.phase === "downloading" && !joinOutstandingRequest) {
+      const finishingDownload = this.#isFinishingDownload();
+      if (finishingDownload || ["checking", "downloading", "installing"].includes(this.#status.phase)) {
+        if ((finishingDownload || this.#status.phase === "downloading") && !joinOutstandingRequest) {
           this.#scheduleCheck(this.#options.checkIntervalMs);
         }
         return this.getStatus();
@@ -601,8 +711,13 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
     return Effect.gen({ self: this }, function* () {
       if (this.#managedByHost) return this.getStatus();
       if (!this.#options.enabled || this.#teardownCommitted || !this.#canDownload()) return this.getStatus();
-      if (this.#downloadInFlight) return this.getStatus();
+      if (this.#downloadInFlight) {
+        if (this.#isFinishingDownload())
+          this.#setStatus({ phase: "downloading", progress: 100, message: null, errorCode: null });
+        return this.getStatus();
+      }
       this.#downloadInFlight = true;
+      this.#transferComplete = false;
       const generation = ++this.#downloadGeneration;
       this.#activeDownload = generation;
       this.#operation = "download";
@@ -630,6 +745,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
         Effect.ensuring(
           Effect.sync(() => {
             this.#downloadInFlight = false;
+            this.#transferComplete = false;
           }),
         ),
       );
@@ -646,12 +762,26 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
       if (version === null || !this.#canInstall() || this.#managedByHost) return "not_ready";
       if (this.#checkRequest) yield* Effect.exit(Deferred.await(this.#checkRequest));
       this.#offer = null;
-      const checked = yield* Effect.result(this.#issueCheck());
-      const offer = this.#currentOffer();
+      let checked = yield* Effect.result(this.#issueCheck());
       if (Result.isFailure(checked)) return "check_failed";
       if (this.#downloadedVersion !== version || !this.#canInstall()) return "not_ready";
+      if (
+        options.required &&
+        !checked.success?.isUpdateAvailable &&
+        this.#rolloutMiss !== null &&
+        isNewerRelease(this.#rolloutMiss, version)
+      ) {
+        this.#requestedVersion = this.#rolloutMiss;
+        checked = yield* Effect.result(this.#issueCheck());
+        if (Result.isFailure(checked)) return "check_failed";
+        if (this.#downloadedVersion !== version || !this.#canInstall()) return "not_ready";
+      }
+      const offer = this.#currentOffer();
       const result = checked.success;
-      if (!result?.isUpdateAvailable) return "not_offered";
+      if (!result?.isUpdateAvailable) {
+        if (options.required && this.#rolloutMiss === version) return null;
+        return "not_offered";
+      }
       if (result.updateInfo.version !== version) {
         if (!isNewerRelease(result.updateInfo.version, version)) return "not_offered";
         this.#replaceDownload(result);
@@ -713,7 +843,8 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
       if (!bundle || this.#managedByHost || (yield* isOnReadOnlyVolume(bundle))) return;
       if (!(yield* needsAdministratorToReplace(bundle))) return;
       logger.warn("OpenBot update install refused: replacing the application needs an administrator password.");
-      if (this.#status.phase === "ready") this.#setStatus({ message: NEEDS_ADMINISTRATOR_MESSAGE });
+      if (this.#status.phase === "ready" && this.#status.message !== NOT_INSTALLED_AGAIN_MESSAGE)
+        this.#setStatus({ message: NEEDS_ADMINISTRATOR_MESSAGE });
       return yield* new UpdateOperationFailure({ cause: new Error(NEEDS_ADMINISTRATOR_MESSAGE) });
     });
   }
@@ -1065,6 +1196,10 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
     return this.#activeDownload !== null && this.#activeDownload === this.#downloadGeneration;
   }
 
+  #isFinishingDownload(): boolean {
+    return this.#transferComplete && this.#isDownloadLive();
+  }
+
   #isInstallLive(): boolean {
     return this.#activeInstall !== null && this.#activeInstall === this.#installGeneration;
   }
@@ -1168,6 +1303,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
 
   #phaseTimeoutMs(): number | null {
     const phase = this.#status.phase;
+    if (phase === "downloading" && this.#isFinishingDownload()) return DOWNLOAD_FINISH_TIMEOUT_MS;
     return isUpdateBusyPhase(phase) ? DEFAULT_PHASE_TIMEOUTS[phase] : null;
   }
 
@@ -1176,6 +1312,11 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
       this.#checkGeneration += 1;
       this.#setError("check_failed", CHECK_STALLED_MESSAGE);
       if (!this.#scheduleEarlyCheck()) this.#scheduleCheck(this.#options.checkIntervalMs);
+      return;
+    }
+    if (this.#status.phase === "downloading" && this.#isFinishingDownload()) {
+      this.#setError("download_failed", sourceText("error.update.downloadNotChecked"));
+      this.#cancellationToken?.cancel();
       return;
     }
     if (this.#status.phase === "downloading") {

@@ -3,10 +3,9 @@ import { useMemo, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { useUniwind } from "uniwind";
-import { useText } from "@/shared/lib/text";
+import { openEmailLink } from "@/features/links/model/open-email-link";
 import { htmlPageDocument, htmlPageReplyScript, parseHtmlPageMessage } from "../model/html-page-document";
 import type { HtmlPageProps } from "./html-page";
-import { copyToClipboard } from "./use-copy-message";
 
 const TAP_WINDOW_MS = 1_000;
 const REPEAT_LOSS_WINDOW_MS = 60_000;
@@ -19,6 +18,7 @@ const READY_MESSAGE = "ready";
 const READY_REPORT = `window.ReactNativeWebView.postMessage("${READY_MESSAGE}");true;`;
 
 function openWebLink(url: string): void {
+  if (openEmailLink(url)) return;
   if (/^https?:/iu.test(url)) void Linking.openURL(url);
 }
 
@@ -36,7 +36,6 @@ export function HtmlPageView({
   coveredBottom = 0,
   onReady,
 }: HtmlPageProps) {
-  const { t } = useText();
   const { theme } = useUniwind();
   const appearance = theme === "dark" ? "dark" : "light";
   const screen = mode === "screen";
@@ -99,6 +98,7 @@ export function HtmlPageView({
         contentInsetAdjustmentBehavior="never"
         contentInset={coveredBottom > 0 ? { top: 0, left: 0, right: 0, bottom: coveredBottom } : undefined}
         scrollEnabled={screen}
+        decelerationRate={ANDROID ? undefined : "normal"}
         javaScriptEnabled={scripts}
         injectedJavaScript={measured ? HEIGHT_REPORT : bridged ? READY_REPORT : undefined}
         onLoadEnd={onReady}
@@ -112,22 +112,12 @@ export function HtmlPageView({
               ? (event: { nativeEvent: { data: string } }) => receive(event.nativeEvent.data)
               : undefined
         }
-        menuItems={
-          quote
-            ? [
-                { key: "quote", label: quote.label },
-                { key: "copy", label: t("common.copy") },
-              ]
-            : undefined
-        }
+        menuItems={quote ? [{ key: "quote", label: quote.label }] : undefined}
         onCustomMenuSelection={
           quote
             ? ({ nativeEvent }) => {
                 const text = nativeEvent.selectedText.replace(/\s+/gu, " ").trim();
-                if (!text) return;
-                if (nativeEvent.key === "copy")
-                  void copyToClipboard(nativeEvent.selectedText, "mobile.browser.notice.copyFailed", t);
-                else quote.send(text);
+                if (text) quote.send(text);
               }
             : undefined
         }

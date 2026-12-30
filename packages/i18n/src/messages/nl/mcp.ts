@@ -24,6 +24,7 @@ export const messages = {
   "mcp.local.docs": "Installatiegids",
   "mcp.signIn.description":
     "Log in bij je {name}-account. OpenBot krijgt de tools die dat account kan bereiken, en geen wachtwoord.",
+  "mcp.signIn.preparing": "Inloggen voorbereiden…",
   "mcp.signIn.waiting": "Wachten op de browser…",
   "mcp.signIn.continue": "Doorgaan naar {name}",
   "mcp.signIn.connectAgain": "Opnieuw verbinden",
@@ -160,6 +161,10 @@ export const messages = {
     "Als de browser niet terugkeert naar OpenBot, kopieer dan het adres dat hij toont en plak het hier.",
   "mcp.signIn.relayPasteRequired":
     "OpenBot kan de login niet zelf uit de browser halen. Als je klaar bent, kopieer je het adres dat de browser toont en plak je het hier.",
+  "mcp.signIn.relayStepAllow": "Log in en sta toegang toe.",
+  "mcp.signIn.relayStepNotLoaded": "De laatste pagina laadt niet. Dat is juist.",
+  "mcp.signIn.relayStepCopy": "Klik op de adresbalk en kopieer het volledige adres.",
+  "mcp.signIn.relayStepPaste": "Ga terug naar OpenBot en plak het adres hieronder.",
   "mcp.signIn.relayAddress": "Browseradres",
   "mcp.signIn.relaySend": "Versturen",
   "mcp.panel.callbackUrlRelayed":

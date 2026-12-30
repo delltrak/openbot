@@ -3,10 +3,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { AgentProviderId } from "@openbot/contracts/agent-providers";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { Effect, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import { z } from "zod";
+import { openBotTool } from "../src/backend/agent/thread-items";
 import {
+  claudeBridgedToolName,
   deferredCallArgumentsError,
   discoverTools,
   resolveDeferredTool,
@@ -14,7 +17,10 @@ import {
 } from "../src/backend/agent/tool-catalog";
 import { runCauseEffect } from "../src/backend/effect-boundary";
 import { OpenBotDatabase } from "../src/backend/openbot-database";
+import { PI_OPENBOT_TOOL_PREFIX } from "../src/backend/pi-mcp-names";
 import type { DynamicToolCallParams } from "../src/backend/protocol";
+import type { WorkflowEmailAccess } from "../src/backend/workflows/workflow-email-checks";
+import type { WorkflowGitHubAccess } from "../src/backend/workflows/workflow-github-api";
 import { WorkflowGitHubStore } from "../src/backend/workflows/workflow-github-store";
 import { WorkflowRunStore } from "../src/backend/workflows/workflow-run-store";
 import { WorkflowStore } from "../src/backend/workflows/workflow-store";
@@ -33,11 +39,19 @@ const LOOP_RULE = "The title needs one more pass.";
 const CALLER = "agent-builder";
 const REQUESTER_TIMEZONE = "Europe/Warsaw";
 
-function strictClientRefusal(provider: "acp" | "opencode" | "kimi", input: unknown): string | null {
+function toolCallSchema(provider: AgentProviderId) {
   const tools = visibleDynamicTools(provider).find((namespace) => namespace.name === "openbot")?.tools ?? [];
   const inputSchema = tools.find((tool) => tool.name === "tool_call")?.inputSchema;
   assert.ok(inputSchema, `${provider} has no tool_call`);
-  const document = JsonSchema.fromSchemaDraft07(inputSchema);
+  return inputSchema;
+}
+
+const freeFormArguments = z.object({
+  properties: z.object({ arguments: z.object({ additionalProperties: z.literal(true) }) }),
+});
+
+function strictClientRefusal(provider: "acp" | "opencode" | "kimi", input: unknown): string | null {
+  const document = JsonSchema.fromSchemaDraft07(toolCallSchema(provider));
   const codec = Schema.make<Schema.Codec<unknown>>(SchemaRepresentation.fromJsonSchemaDocument(document).ast);
   const decoded = Schema.decodeUnknownResult(codec)(input, { errors: "all" });
   return Result.isSuccess(decoded) ? null : String(decoded.failure);
@@ -125,6 +139,9 @@ let workflows: WorkflowsHandle | null = null;
 
 const handoffs: string[] = [];
 
+const accessAsked: string[][] = [];
+let accessAnswer: WorkflowGitHubAccess | null = null;
+
 const deleteAsked: string[] = [];
 let deleteAnswer = true;
 const confirmDelete = (title: string) =>
@@ -167,6 +184,7 @@ async function call(
   name: string,
   args: unknown,
   callKey = `call-${++calls}`,
+  email: WorkflowEmailAccess | null = null,
 ): Promise<{ ok: boolean; value: unknown }> {
   assert.ok(workflows);
   const resolved = resolveDeferredTool(params("tool_call", { name: `openbot.${name}`, arguments: args }), "codex");
@@ -181,6 +199,10 @@ async function call(
       AGENTS,
       REQUESTER_TIMEZONE,
       confirmDelete,
+      null,
+      undefined,
+      undefined,
+      email,
     ),
   );
   assert.ok(response, `no handler for ${name}`);
@@ -198,6 +220,11 @@ try {
       runs: new WorkflowRunStore({ database }),
       github: new WorkflowGitHubStore({ database }),
       githubApp: () => null,
+      githubAccess: (repositories) =>
+        Effect.sync(() => {
+          accessAsked.push([...repositories]);
+          return accessAnswer;
+        }),
       delivery: () => ({ status: "running", turnId: null, error: null }),
       turnAnswer: () => null,
       sendHandoff: (handoff) =>
@@ -305,6 +332,29 @@ try {
   );
   const alias = resolveDeferredTool(params("tool_call", { tool: "openbot.list_workflows", arguments: {} }), "codex");
   check("tool_call accepts the qualified name as tool", alias?.tool === "list_workflows", alias);
+  const bareNameCall = { name: "messaging_post", tool: "openbot.messaging_post", arguments: { text: "Hi" } };
+  const bareNameReadings = {
+    runs: resolveDeferredTool(params("tool_call", bareNameCall), "pi")?.tool,
+    pi: openBotTool({
+      id: "pi-call",
+      type: "dynamicToolCall",
+      tool: `${PI_OPENBOT_TOOL_PREFIX}tool_call`,
+      arguments: bareNameCall,
+    }),
+    acp: openBotTool({
+      id: "acp-call",
+      type: "toolCall",
+      toolKind: "other",
+      name: "Run mcp_openbot_tool_call",
+      arguments: bareNameCall,
+    }),
+    claude: claudeBridgedToolName("mcp__openbot__tool_call", bareNameCall).replace("mcp__openbot__", ""),
+  };
+  check(
+    "tool_call runs the qualified tool when name is a bare name, and each agent's step names that tool",
+    Object.values(bareNameReadings).every((tool) => tool === "messaging_post"),
+    bareNameReadings,
+  );
   const mcpName = resolveDeferredTool(params("tool_call", { name: "mcp__openbot__list_workflows" }), "acp");
   check(
     "tool_call accepts an MCP tool name and no arguments",
@@ -314,6 +364,14 @@ try {
   for (const provider of ["acp", "opencode", "kimi"] as const) {
     const refusal = strictClientRefusal(provider, { name: "openbot.read_agent" });
     check(`a strict ${provider} client accepts a tool_call with only a name`, refusal === null, refusal);
+  }
+  for (const provider of ["pi", "opencode", "codex", "claude", "grok", "acp"] as const) {
+    const schema = toolCallSchema(provider);
+    check(
+      `the ${provider} tool_call schema says that arguments take any field`,
+      freeFormArguments.safeParse(schema).success,
+      schema,
+    );
   }
   const bareName = params("tool_call", { name: "list_workflows", arguments: {} });
   const bareError = resolveDeferredTool(bareName, "acp") ? null : deferredCallArgumentsError(bareName, "acp");
@@ -627,6 +685,181 @@ try {
       (await runCauseEffect(workflows.get(workflowId))).revision === beforeWrongField,
     wrongField.value,
   );
+  const emailOutput = (requestId: string, fields: { action?: string; mode?: string; to?: string }) =>
+    call(requestId, "edit_workflow", {
+      title: "Answer email",
+      ops: [
+        { op: "add", ref: "mail", kind: "trigger", fields: { trigger: "email", connectionId: "acct-1" } },
+        { op: "add", ref: "reply", kind: "output", from: "mail", fields: { target: "email", ...fields } },
+      ],
+    });
+  const beforeNoMode = (await runCauseEffect(workflows.list())).length;
+  const noMode = await emailOutput("failure-email-mode", { action: "reply" });
+  check(
+    "an email output with no mode is refused, because it would send with no Send card (#35132)",
+    refusedWith(noMode, "Op 2: the email output has no mode") &&
+      (await runCauseEffect(workflows.list())).length === beforeNoMode,
+    noMode.value,
+  );
+  const draftOutput = await emailOutput("email-draft", { action: "reply", mode: "draft" });
+  check("an email output with mode draft is saved", draftOutput.ok, draftOutput.value);
+  const { workflowId: mailId, ids: mailIds } = created.parse(draftOutput.value);
+  const clearedMode = await call("failure-email-mode-clear", "edit_workflow", {
+    workflowId: mailId,
+    ops: [{ op: "update", node: mailIds.reply, fields: { mode: null } }],
+  });
+  check(
+    "an edit cannot remove the mode of an email output",
+    refusedWith(clearedMode, "has no mode"),
+    clearedMode.value,
+  );
+  const senderFilter = (requestId: string, from: string | null) =>
+    call(requestId, "edit_workflow", {
+      workflowId: mailId,
+      ops: [{ op: "update", node: mailIds.mail, fields: { from } }],
+    });
+  for (const from of ["acme.com", "Stripe"]) {
+    const noAddress = await senderFilter(`failure-email-from-${from}`, from);
+    check(
+      `an email trigger with from "${from}" is refused, because it would start for every sender`,
+      refusedWith(noAddress, "has no email address"),
+      noAddress.value,
+    );
+  }
+  for (const from of ["@acme.com", "Ann <ann@acme.test>, @acme.com", null]) {
+    const accepted = await senderFilter(`email-from-${from}`, from);
+    check(`an email trigger with from ${from} is saved`, accepted.ok, accepted.value);
+  }
+  const triggerFields = (requestId: string, fields: Record<"files" | "text", string | number | boolean>) =>
+    call(requestId, "edit_workflow", {
+      workflowId: mailId,
+      ops: [{ op: "update", node: mailIds.mail, fields }],
+    });
+  const filesTrue = await triggerFields("failure-email-files", { files: true, text: "Invoice" });
+  check(
+    "an email trigger with files true is refused, because it would start for every email",
+    refusedWith(filesTrue, "Set files to only"),
+    filesTrue.value,
+  );
+  const numberFilter = await triggerFields("failure-email-text", { files: "only", text: 2026 });
+  check("a number as an email filter is refused", refusedWith(numberFilter, "text must be text"), numberFilter.value);
+  const filesOnly = await triggerFields("email-files", { files: "only", text: "Invoice" });
+  check("an email trigger with files only is saved", filesOnly.ok, filesOnly.value);
+  const replyTo = await emailOutput("failure-email-to", { mode: "send", to: "boss@acme.test" });
+  check(
+    "a recipient with no action send is refused, because the email would go to the sender",
+    refusedWith(replyTo, "to works only with action send"),
+    replyTo.value,
+  );
+  let sendRefusal: string | null = "No send in this turn.";
+  const mailAccess: WorkflowEmailAccess = {
+    sendRefusal: () => sendRefusal,
+    mailboxes: () =>
+      Effect.succeed([
+        {
+          accountId: "acct-1",
+          address: "inbox@acme.test",
+          folders: ["INBOX", "Invoices"].map((path) => ({ path, name: path })),
+        },
+      ]),
+  };
+  const mailCall = (label: string, ops: readonly object[], workflowId?: string) =>
+    call(label, "edit_workflow", { ...(workflowId ? { workflowId } : { title: label }), ops }, undefined, mailAccess);
+  const mailOps = (mode: string, trigger: { from?: string; folder?: string; connectionId?: string } = {}) => [
+    { op: "add", ref: "mail", kind: "trigger", fields: { trigger: "email", connectionId: "acct-1", ...trigger } },
+    { op: "add", ref: "reply", kind: "output", from: "mail", fields: { target: "email", mode, action: "reply" } },
+  ];
+  const libraryBeforeSend = (await runCauseEffect(workflows.list())).length;
+  const refusedSend = await mailCall("failure-email-send", mailOps("send"));
+  check(
+    "an email output that sends is refused in a turn with no consent, and nothing is saved",
+    refusedWith(refusedSend, "No send in this turn.") &&
+      (await runCauseEffect(workflows.list())).length === libraryBeforeSend,
+    refusedSend.value,
+  );
+  const allowedDraft = await mailCall("email-draft-no-consent", mailOps("draft"));
+  check("an email output that saves drafts needs no consent", allowedDraft.ok, allowedDraft.value);
+  sendRefusal = null;
+  const allowedSend = await mailCall("email-send-consent", mailOps("send", { from: "@acme.com" }));
+  check("an email output that sends is saved with consent", allowedSend.ok, allowedSend.value);
+  const { workflowId: sendId, ids: sendIds } = created.parse(allowedSend.value);
+  sendRefusal = "No send in this turn.";
+  for (const [label, node, fields] of [
+    ["the recipient", sendIds.reply, { action: "send", to: "other@else.test", title: "Hi" }],
+    ["the sender filter", sendIds.mail, { from: null }],
+  ] as const) {
+    const change = await mailCall(`failure-send-${label}`, [{ op: "update", node, fields }], sendId);
+    check(
+      `a change of ${label} of a sending workflow needs consent`,
+      refusedWith(change, "No send in this"),
+      change.value,
+    );
+  }
+  sendRefusal = null;
+  const guarded = await mailCall("email-send-approval", [
+    { op: "add", ref: "mail", kind: "trigger", fields: { trigger: "email", connectionId: "acct-1" } },
+    { op: "add", ref: "ok", kind: "approval", from: "mail", fields: { question: "Send it?" } },
+    {
+      op: "add",
+      ref: "reply",
+      kind: "output",
+      from: "ok",
+      fields: { target: "email", mode: "send", action: "reply" },
+    },
+  ]);
+  check("a sending workflow with an approval is saved with consent", guarded.ok, guarded.value);
+  const { workflowId: guardedId, ids: guardedIds } = created.parse(guarded.value);
+  sendRefusal = "No send in this turn.";
+  for (const [label, ops] of [
+    [
+      "removes the approval",
+      [
+        { op: "remove", node: guardedIds.ok },
+        { op: "connect", from: guardedIds.mail, to: guardedIds.reply },
+      ],
+    ],
+    ["adds a way around the approval", [{ op: "connect", from: guardedIds.mail, to: guardedIds.reply }]],
+    ["changes a step before the send", [{ op: "update", node: guardedIds.ok, fields: { question: "Go?" } }]],
+  ] as const) {
+    const change = await mailCall(`failure-send-path-${label}`, ops, guardedId);
+    check(`an edit that ${label} needs consent`, refusedWith(change, "No send in this turn."), change.value);
+  }
+  const toDraft = await mailCall(
+    "send-to-draft",
+    [{ op: "update", node: guardedIds.reply, fields: { mode: "draft" } }],
+    guardedId,
+  );
+  check("a change from send to draft needs no consent", toDraft.ok, toDraft.value);
+  const otherStep = await mailCall("send-other-step", [{ op: "add", kind: "note", fields: { text: "Hi" } }], sendId);
+  check("another change of a sending workflow needs no consent", otherStep.ok, otherStep.value);
+  for (const [field, value, text] of [
+    ["folder", "Receipts", "never starts for the folder"],
+    ["connectionId", "inbox@acme.test", "acct-1 (inbox@acme.test)"],
+  ] as const) {
+    const neverStarts = await mailCall(`failure-email-${field}`, mailOps("draft", { [field]: value }));
+    check(`an email trigger with ${field} ${value} is refused`, refusedWith(neverStarts, text), neverStarts.value);
+  }
+  const ruleFolder = await mailCall("email-rule-folder", mailOps("draft", { folder: "Invoices" }));
+  check("an email trigger on the folder of a sorting rule is saved", ruleFolder.ok, ruleFolder.value);
+  const mailDetail = await runCauseEffect(workflows.get(mailId));
+  const canvasMail = await runCauseEffect(
+    workflows.saveGraph({
+      workflowId: mailId,
+      baseRevision: mailDetail.revision,
+      graph: {
+        ...mailDetail.graph,
+        nodes: mailDetail.graph.nodes.map((node) =>
+          node.id === mailIds.reply ? { ...node, fields: { target: "email", action: "reply" } } : node,
+        ),
+      },
+    }),
+  );
+  assert.ok(canvasMail.ok);
+  const savedOutput = await call("email-other-field", "edit_workflow", {
+    workflowId: mailId,
+    ops: [{ op: "update", node: mailIds.reply, fields: { message: "Thank you" } }],
+  });
+  check("an edit of another field of a saved email output still works", savedOutput.ok, savedOutput.value);
   const lockedDetail = await runCauseEffect(workflows.get(workflowId));
   const saved = await runCauseEffect(
     workflows.saveGraph({
@@ -773,6 +1006,69 @@ try {
       JSON.stringify(noEvent.value).includes("mention") &&
       (await runCauseEffect(workflows.list())).length === libraryBeforeEvents,
     noEvent.value,
+  );
+  const savedNotes = z.object({ workflowId: z.string(), notes: z.array(z.string()).default([]) });
+  const handle = workflows;
+  const available: WorkflowGitHubAccess = { connected: true, missing: [], eventsOff: [] };
+  const saveTrigger = async (answer: WorkflowGitHubAccess | null, repositories: string, workflowId?: string) => {
+    accessAnswer = answer;
+    const node = workflowId
+      ? (await runCauseEffect(handle.get(workflowId))).graph.nodes.find(({ kind }) => kind === "trigger")?.id
+      : undefined;
+    const saved = await call("github-access", "edit_workflow", {
+      ...(workflowId ? { workflowId } : { title: "GitHub access" }),
+      ops: node
+        ? [{ op: "update", node, fields: { repositories } }]
+        : [{ op: "add", kind: "trigger", fields: { trigger: "github", event: "issue.opened", repositories } }],
+    });
+    assert.ok(saved.ok, JSON.stringify(saved.value));
+    return savedNotes.parse(saved.value);
+  };
+  const offline = await saveTrigger({ connected: false, missing: [], eventsOff: [] }, "acme/one");
+  check(
+    "a GitHub trigger saves with a note when GitHub is not connected (#44343)",
+    offline.notes.length === 1 && offline.notes.join().includes("Connect GitHub"),
+    offline,
+  );
+  const hidden = await saveTrigger({ ...available, missing: ["acme/two", "acme/three"] }, "acme/two\nacme/three");
+  check(
+    "one note names each repository that OpenBot cannot see",
+    hidden.notes.length === 1 &&
+      hidden.notes.join().includes("acme/two, acme/three") &&
+      hidden.notes.join().includes("Choose repositories"),
+    hidden,
+  );
+  const silent = await saveTrigger({ ...available, eventsOff: ["acme/one"] }, "acme/one");
+  check(
+    "a note names a repository that sends no events, and both labels of the button on its trigger",
+    silent.notes.length === 1 && silent.notes.join().includes("Choose repositories or Open GitHub"),
+    silent,
+  );
+  const watched = await saveTrigger(available, "acme/one");
+  const unknown = await saveTrigger(null, "acme/one");
+  check(
+    "a GitHub trigger has no note when its repositories are available or GitHub gives no answer",
+    watched.notes.length === 0 && unknown.notes.length === 0,
+    { watched, unknown },
+  );
+  accessAsked.length = 0;
+  const more = await saveTrigger({ ...available, missing: ["acme/new"] }, "Acme/One\nacme/new", watched.workflowId);
+  check(
+    "an edit asks GitHub only about the repositories that it adds",
+    JSON.stringify(accessAsked) === '[["acme/new"]]' && more.notes.join().includes("acme/new"),
+    { accessAsked, more },
+  );
+  accessAsked.length = 0;
+  await saveTrigger(available, "acme/new", watched.workflowId);
+  const renamed = await call("github-access-other", "edit_workflow", {
+    workflowId: watched.workflowId,
+    title: "Renamed",
+    ops: [{ op: "add", kind: "output", fields: { target: "notify" } }],
+  });
+  check(
+    "an edit that adds no repository does not ask GitHub",
+    renamed.ok && accessAsked.length === 0 && savedNotes.parse(renamed.value).notes.length === 0,
+    { accessAsked, renamed },
   );
   const review = await call("event", "edit_workflow", {
     title: "Pull request review",
@@ -1060,6 +1356,49 @@ try {
     "a schedule that an agent sets runs at that time in the requester's time zone, not the host's",
     trigger?.fields.timezone === REQUESTER_TIMEZONE && requesterClock === "08:00",
     { timezone: trigger?.fields.timezone, nextDueAt },
+  );
+
+  const revisionOf = async () =>
+    z.object({ revision: z.number() }).parse((await call("read-near-revision", "read_workflow", { workflowId })).value)
+      .revision;
+  const beforeNear = await revisionOf();
+  const nearId = `${workflowId.slice(0, 20)}${workflowId[20] === "a" ? "b" : "a"}${workflowId.slice(21)}`;
+  const askedBeforeNear = deleteAsked.length;
+  for (const [name, args] of [
+    ["read_workflow", {}],
+    ["edit_workflow", { ops: [{ op: "add", kind: "note", fields: { text: "Wrong workflow." } }] }],
+    ["run_workflow", {}],
+    ["read_workflow_runs", {}],
+    ["delete_workflow", {}],
+  ] as const) {
+    const near = await call(`failure-near-${name}`, name, { workflowId: nearId, ...args });
+    check(
+      `${name} with one wrong character names the near workflow and its id`,
+      refusedWith(near, `No workflow has the id ${nearId}.`) && refusedWith(near, `has the id ${workflowId}, which`),
+      near.value,
+    );
+  }
+  check(
+    "a near id changes nothing and asks for no delete",
+    (await revisionOf()) === beforeNear && deleteAsked.length === askedBeforeNear,
+    { beforeNear, asked: deleteAsked.length },
+  );
+  const key = `ghp_${"a1B2".repeat(9)}`;
+  const keyed = await call("create-key-title", "edit_workflow", { title: `Deploy ${key}` });
+  const keyedId = z.object({ workflowId: z.string() }).parse(keyed.value).workflowId;
+  const nearKeyed = await call("failure-near-key-title", "read_workflow", { workflowId: keyedId.slice(0, -1) });
+  check(
+    "a near id masks a key in the title of the workflow",
+    refusedWith(nearKeyed, `has the id ${keyedId}, which`) && !refusedWith(nearKeyed, key),
+    nearKeyed.value,
+  );
+  await call("delete-key-title", "delete_workflow", { workflowId: keyedId });
+  deleteAsked.length = askedBeforeNear;
+  const unknownId = await call("failure-unknown-id", "edit_workflow", { workflowId: "Poster", title: "Renamed" });
+  check(
+    "an id that is not near a workflow points to list_workflows",
+    refusedWith(unknownId, "openbot.list_workflows"),
+    unknownId.value,
   );
 
   deleteAnswer = false;

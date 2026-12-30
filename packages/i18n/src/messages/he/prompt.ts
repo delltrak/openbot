@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "דחייה",
   "prompt.approval.cut":
     "הכרטיס מציג רק את תחילת הבקשה, ולכן אפשר רק לדחות. אם כפתור האישור לא יופיע בקרוב, יש לעדכן את OpenBot בשרת.",
+  "prompt.approval.loadingWhole": "טוען את הבקשה המלאה…",
+  "prompt.approval.wholeFailed":
+    "ל-OpenBot לא הייתה אפשרות לטעון את הבקשה המלאה. ייתכן שהיא ארוכה מכדי להציג אותה. אפשר לנסות שוב, או לדחות אותה ולבקש מהסוכן בקשה קצרה יותר.",
+  "prompt.approval.wholeInChat":
+    "הכרטיס הזה מציג רק את תחילת הבקשה, ולכן אפשר רק לדחות אותה. פתיחת הצ'אט של הסוכן תטען את הבקשה המלאה.",
   "prompt.approval.skill.replaceTitle": "להחליף את המיומנות {skill} בגרסה v{version}?",
   "prompt.approval.skill.removeTitle": "להסיר את המיומנות {skill}?",
   "prompt.approval.skill.editsLost": "העריכות שלך ב-{files} יאבדו.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot לא הצליח להשלים את הזנת הסיסמה או הקוד. ייתכן שהשדות ריקים שוב. יש להזין שוב את כל הערכים ולהשלים כל בדיקה שהדף מבקש. יש להשלים את ההתחברות ואז לטעון מחדש את דף הדפדפן לפני שבוחרים ב-״סיימתי״. בדיקת הדף נשארת חסומה עד שהדף נטען מחדש.",
   "prompt.browser.continuing": "{name} ממשיך.",
   "prompt.browser.cancelledBody": "שלב הדפדפן בוטל.",
+  "prompt.browser.pageStopped": "הדף הפסיק לפעול. יש לטעון אותו מחדש כדי להמשיך.",
   "prompt.browser.pendingBody":
     "יש לפתוח את הדף כדי להשלים התחברות, אימות או הסכמה. לאחר מכן אפשר לתת ל-{name} להמשיך.",
   "prompt.browser.openPage": "פתיחת {title}",
   "prompt.browser.openFailed": "לא ניתן היה לפתוח את הדף בחלון הראשי. יש לנסות שוב.",
+  "prompt.browser.inTask.title": "„{task}” דורשת את תשומת לבך בדפדפן",
+  "prompt.browser.inTask.open": "פתיחת המשימה",
   "prompt.browser.done": "סיימתי",
   "prompt.browser.pageFallback": "דף דפדפן",
   "prompt.browser.hostFallback": "הדפדפן",
@@ -110,6 +118,8 @@ export const messages = {
     other: "{count} הסרטונים האלה עולים {cost}. יש לך {balance}.",
   },
   "prompt.creditsHold.mixedCost": "התמונות והסרטונים האלה עולים {cost}. יש לך {balance}.",
+  "prompt.creditsHold.freeNotForModel": "אי אפשר לשלם על {model} בקרדיטים חינמיים ({free}).",
+  "prompt.creditsHold.freeNotForModels": "אי אפשר לשלם על המודלים האלה בקרדיטים חינמיים ({free}).",
   "prompt.creditsHold.agentsOffAdmin": "סוכנים בשרת הזה לא יכולים להשתמש בקרדיטים. יש להפעיל את האפשרות כדי להמשיך.",
   "prompt.creditsHold.agentsOffMember":
     "סוכנים בשרת הזה לא יכולים להשתמש בקרדיטים. יש לבקש מבעלים או ממנהל של השרת להפעיל אותה.",

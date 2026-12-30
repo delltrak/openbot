@@ -9,8 +9,9 @@ import {
   clientComputerNeedsComputerUse,
   decodeClientComputerCommand,
 } from "@openbot/contracts/team-protocol/client-computer-v1";
-import { redactText } from "@openbot/logging";
+import { redactSecretsKeepingUnscanned, redactText } from "@openbot/logging";
 import { Effect, Schema } from "effect";
+import { capHeadTailText } from "../model-text-limit";
 import { type DynamicToolResult, isRecord } from "../protocol";
 
 export const USER_COMPUTER_TOOL = "user_computer";
@@ -45,6 +46,8 @@ export type ComputerRequesters = readonly string[] | "unknown" | "script" | null
 export interface ClientComputer {
   computers(memberId: string): readonly ClientComputerInfo[];
   lostComputers(memberId: string): readonly LostClientComputer[];
+  hadComputerUse(memberId: string, computerId: string): boolean;
+  waitForComputerUse(memberId: string, computerId: string, longestMs: number): Effect.Effect<void>;
   call(
     memberId: string,
     computerId: string,
@@ -188,7 +191,8 @@ const VISIBLE_TEXT = "Text must not hold NUL or invisible format characters, suc
 const PLATFORM_NAMES = { darwin: "macOS", win32: "Windows", linux: "Linux" } as const;
 
 function describedComputer(computer: ClientComputerInfo): string {
-  const access = computer.access === "full" ? "full access" : "asks the person before each action";
+  const access =
+    computer.access === "full" ? "full access" : "asks the person before each action unless they always allowed you";
   const computerUse = computer.computerUse ? ", Computer Use" : "";
   return `"${computer.name}" (${PLATFORM_NAMES[computer.platform]}, home folder ${computer.home}, shell ${computer.shell}, ${access}${computerUse})`;
 }
@@ -240,11 +244,34 @@ function userComputerCommand(args: unknown): ClientComputerCommand | string {
   }
 }
 
+const USER_COMPUTER_TEXT_MAX_CHARS = 32_000;
+
+function boundedComputerText(raw: string): string {
+  const redacted = redactSecretsKeepingUnscanned(raw);
+  if (redacted.length <= USER_COMPUTER_TEXT_MAX_CHARS) return redacted;
+  const hint = `\n[Output truncated on host from ${redacted.length} chars; filter with head/tail/grep or read a smaller slice.]`;
+  return `${capHeadTailText(redacted, USER_COMPUTER_TEXT_MAX_CHARS - hint.length)}${hint}`;
+}
+
 function resultItems(result: ClientComputerResult): DynamicToolResult["contentItems"] {
   return [
-    ...(result.text ? [{ type: "inputText" as const, text: result.text }] : []),
+    ...(result.text ? [{ type: "inputText" as const, text: boundedComputerText(result.text) }] : []),
     ...(result.image ? [{ type: "inputImage" as const, imageUrl: `data:image/jpeg;base64,${result.image}` }] : []),
   ];
+}
+
+function profileAccessStep(computer: ClientComputerInfo): string {
+  return `OpenBot runs the driver on "${computer.name}", and its access to signed-in browser profiles is off there. Do not follow advice to stop or configure cua-driver or to run cua-driver grant, and do not try again yet. Ask the person to open the main OpenBot window on "${computer.name}" and turn on "${PROFILE_ACCESS_SWITCH}" in Settings > Computer Use. If that switch is not there, OpenBot on "${computer.name}" is older than version 0.93.0: ask the person to update it there in Settings > Updates. The switch is on by default after the update. Never turn it on yourself. When the person says that it is on, call list_windows again and then browser_prepare one more time.`;
+}
+
+function withProfileAccessStep(
+  computer: ClientComputerInfo,
+  command: ClientComputerCommand,
+  result: ClientComputerResult,
+): ClientComputerResult {
+  if (command.kind !== "computer_use" || command.tool !== "browser_prepare") return result;
+  if (!PROFILE_ACCESS_OFF.test(result.text) || result.text.includes(PROFILE_ACCESS_SWITCH)) return result;
+  return { ...result, text: `${result.text}\n${profileAccessStep(computer)}` };
 }
 
 function renameCheck(
@@ -262,39 +289,91 @@ function renameCheck(
   return null;
 }
 
-const COMPUTER_USE_NOTE = `A computer marked Computer Use also lets you control its apps with the mouse and keyboard through two more ${USER_COMPUTER_TOOL} actions (they are not separate tools): first action computer_tools once, for the Computer Use tool names; then action computer_use with tool (one of those names) and arguments (an object), such as get_window_state before click or type_text. For their signed-in Chrome, call get_browser_state on that computer and do what its answer says. Use browser_prepare with existing_profile only on request. Only the person can enable access in Settings > Computer Use there. The person sees your cursor and glow on their screen and can stop you.`;
+const PROFILE_ACCESS_SWITCH = "Use signed-in browser profiles";
+const PROFILE_ACCESS_OFF = /launch_grant_required|(?:requires|needs) --grant existing-profile/u;
 
-export const MACOS_UNRESOLVED_WINDOW_RULE =
-  "When a read has degraded_reason ax_window_unresolved, or a pixel action is refused with reason window_never_read, the driver kept no screenshot frame for that window: call get_window_state on it again with include_accessibility_tree false and include_screenshot true, and take x,y from that screenshot.";
+const COMPUTER_USE_NOTE = `Computer Use: action computer_tools once, then computer_use (tool, arguments); Chrome: get_browser_state (existing_profile only on request); user sees cursor and can stop you.`;
 
-export const WINDOWS_FRONT_TIME_RULE =
-  "When a window is not in front, one foreground run_steps call can keep it in front for 2 seconds in total, and for 250 ms without input. Then the driver stops after some steps ran. So use delay_ms 100 or less and at most 5 steps in a foreground call. When the steps need longer waits or more time, call bring_to_front with the pid and window_id first: then these limits do not apply.";
+export const WINDOWS_WEB_PAGE_WINDOW_RULE =
+  "A msedgewebview2 window is often a page that another app shows in its own window: if a click there is refused or a reread shows no effect, take a new picture of that app's main window and, if it shows the item, click it there once by x,y (no element_token, delivery_mode foreground; allowed, do not ask), then reread.";
 
-const WINDOWS_COVERED_BROWSER_NOTE =
-  "On a Windows computer, a window picture of Chrome, Edge or another Chromium app can show a blank page while other windows cover the app, with no error. Take it without screenshot_out_file, and look at it before you attach or describe it. When the page is blank, use bring_to_front and a new window picture; the app needs about a second to draw, so try that picture twice. When it stays blank, do not send it: ask the person to uncover that window.";
+const WINDOWS_COMPUTER_USE_TURN_NOTE = `Win: blank Chromium capture -> bring_to_front, retry twice; foreground run_steps <=5, delay_ms <=100, else bring_to_front. ${WINDOWS_WEB_PAGE_WINDOW_RULE}`;
+
+const MACOS_COMPUTER_USE_TURN_NOTE =
+  "Mac: ax_window_unresolved/window_never_read -> get_window_state(include_accessibility_tree:false, include_screenshot:true).";
 
 function computerUseMissing(computer: ClientComputerInfo): string {
   return `Computer Use is not available on "${computer.name}". The person must update OpenBot on that computer and set up Computer Use there. You can still use the other actions.`;
 }
 
-export function userComputerTurnNote(computers: readonly ClientComputerInfo[]): string {
-  const list = computers.map(describedComputer).join("; ");
+const AFTER_COMPUTER_USE_STOP =
+  "Your last action may have worked, and pictures and elements from before the stop are no longer valid: read the window again with get_window_state before you click, type or repeat an action.";
+
+function computerUseStopped(computer: ClientComputerInfo): string {
+  return `Computer Use stopped on "${computer.name}" and is not back yet. It worked there before, so do not ask the person to update OpenBot or to set it up again. Try once more in about 30 seconds. ${AFTER_COMPUTER_USE_STOP} If Computer Use is still off then, ask the person to open Settings > Computer Use in OpenBot on that computer, which starts it again or shows what is missing. You can still use the other actions.`;
+}
+
+function computerUseBack(computer: ClientComputerInfo): string {
+  return `Computer Use stopped on "${computer.name}" and is back now, so continue the task with it. This call did not run. ${AFTER_COMPUTER_USE_STOP} If the window shows that your last action did not happen, do only that action again and finish the task.`;
+}
+
+const lostComputerUse = Effect.fn("lostComputerUse")(function* (
+  computer: ClientComputer,
+  memberId: string,
+  target: ClientComputerInfo,
+  longestWaitMs: number,
+) {
+  if (!computer.hadComputerUse(memberId, target.id)) return computerUseMissing(target);
+  yield* computer.waitForComputerUse(memberId, target.id, longestWaitMs);
+  const current = computer.computers(memberId).find((shared) => shared.id === target.id);
+  if (!current) return notReachable(computer, memberId);
+  return current.computerUse ? computerUseBack(current) : computerUseStopped(current);
+});
+
+function compactComputerSummary(computer: ClientComputerInfo): string {
+  const access = computer.access === "full" ? "full" : "ask";
+  const computerUse = computer.computerUse ? ", Computer Use" : "";
+  return `"${computer.name}" (${PLATFORM_NAMES[computer.platform]}, id ${computer.id}, home ${computer.home}, ${computer.shell}, ${access}${computerUse})`;
+}
+
+export const SHARED_COMPUTERS_CLEARED_NOTE =
+  "<openbot_shared_computers>\nThe current sender shares no computer with this server. Earlier shared-computer notes no longer apply.\n</openbot_shared_computers>";
+
+export function userComputerTurnNote(
+  computers: readonly ClientComputerInfo[],
+  senderName?: string,
+  messageScoped = false,
+): string {
+  const list = computers.map(compactComputerSummary).join("; ");
+  const owner = senderName?.trim();
   const shared =
     computers.length === 1
-      ? `The person who sent this message shares their own computer with you: ${list}.`
-      : `The person who sent this message shares ${computers.length} of their own computers with you: ${list}. Give machine (the computer's name) in each call.`;
-  return [
+      ? messageScoped
+        ? owner
+          ? `Shared computer of ${owner} for this message only: ${list}.`
+          : `For this message only, shared computer: ${list}.`
+        : owner
+          ? `Shared computer (${owner}): ${list}.`
+          : `Shared computer: ${list}.`
+      : messageScoped
+        ? owner
+          ? `Shared computers of ${owner} for this message only (${computers.length}): ${list}. Pass machine name.`
+          : `For this message only, user shares ${computers.length} of their own computers: ${list}. Pass machine name.`
+        : owner
+          ? `Shared computers (${owner}, ${computers.length}): ${list}. Pass machine name.`
+          : `User shares ${computers.length} of their own computers: ${list}. Pass machine name.`;
+  const body = [
     shared,
-    `To use it, call openbot.tool_call with tool "openbot.${USER_COMPUTER_TOOL}" and an action: run (a shell command), read_file, write_file, list_directory, open (a URL or a file in the person's apps), screenshot, list_machines, or rename_machine (with name) when the person asks to rename a computer.`,
-    "Your own shell, files and browser are on the server, not on these computers. Use user_computer when the person asks about their computer, its files, apps or browser. A denied action is final.",
+    `Call openbot.tool_call "openbot.${USER_COMPUTER_TOOL}" (run, read_file, write_file, list_directory, open, screenshot, list_machines, rename_machine) for their machine; your shell/files/browser are on the server. Denied is final.`,
     ...(computers.some((computer) => computer.computerUse) ? [COMPUTER_USE_NOTE] : []),
     ...(computers.some((computer) => computer.computerUse && computer.platform === "win32")
-      ? [WINDOWS_COVERED_BROWSER_NOTE, `For Computer Use on Windows: ${WINDOWS_FRONT_TIME_RULE}`]
+      ? [WINDOWS_COMPUTER_USE_TURN_NOTE]
       : []),
     ...(computers.some((computer) => computer.computerUse && computer.platform === "darwin")
-      ? [`For Computer Use on a Mac: ${MACOS_UNRESOLVED_WINDOW_RULE}`]
+      ? [MACOS_COMPUTER_USE_TURN_NOTE]
       : []),
   ].join(" ");
+  return `<openbot_shared_computers>\n${body}\n</openbot_shared_computers>`;
 }
 
 const WAIT_LINE_DELAY_MS = 3_000;
@@ -311,6 +390,7 @@ export const runUserComputerTool = Effect.fn("runUserComputerTool")(function* (
   place: "chat" | "channel" = "chat",
   sentHere = false,
   waiting: (computerName: string) => void = () => undefined,
+  longestWaitMs = Number.POSITIVE_INFINITY,
 ) {
   if (place === "channel") return failure(IN_CHANNEL);
   if (!computer) return failure(notReachable(null, undefined));
@@ -328,7 +408,8 @@ export const runUserComputerTool = Effect.fn("runUserComputerTool")(function* (
   if (isString(command)) return failure(command);
   const target = chosenComputer(computers, isRecord(args) ? args.machine : undefined);
   if (isString(target)) return failure(target);
-  if (clientComputerNeedsComputerUse(command) && !target.computerUse) return failure(computerUseMissing(target));
+  if (clientComputerNeedsComputerUse(command) && !target.computerUse)
+    return failure(yield* lostComputerUse(computer, memberId, target, longestWaitMs));
   if (command.kind === "rename") {
     const renamed = renameCheck(computers, target, command.name);
     if (renamed) return renamed;
@@ -339,7 +420,7 @@ export const runUserComputerTool = Effect.fn("runUserComputerTool")(function* (
   return yield* computer.call(memberId, target.id, agent, command).pipe(
     Effect.raceFirst(waitLine),
     Effect.map((result): DynamicToolResult => {
-      const items = resultItems(result);
+      const items = resultItems(withProfileAccessStep(target, command, result));
       return { success: true, contentItems: items.length ? items : [{ type: "inputText", text: "Done." }] };
     }),
     Effect.catchTag("ClientComputerFailed", (error) =>

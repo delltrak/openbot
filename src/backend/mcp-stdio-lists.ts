@@ -47,7 +47,7 @@ const LISTED_CAPABILITIES = ["tools", "prompts", "resources"];
 
 const LEARNED_FOR_MS = 60 * 60_000;
 
-const LEARNED_SERVERS_MAX = 64;
+export const LEARNED_SERVERS_MAX = 64;
 
 const learnedServers = new Map<string, LearnedServer>();
 
@@ -61,7 +61,9 @@ export function learnedServerKey(
   },
   initialize: JSONRPCRequest,
 ): string {
-  const environment = Object.entries(launch.env).sort(([left], [right]) => (left < right ? -1 : 1));
+  const environment = Object.entries(launch.env)
+    .filter(([name]) => name !== "CLAUDE_AGENT_SDK_VERSION")
+    .sort(([left], [right]) => (left < right ? -1 : 1));
   const identity = [
     launch.command,
     launch.args,
@@ -103,18 +105,19 @@ function fileStatus(path: string) {
   }
 }
 
-export function learnedInitialize(key: string): JSONRPCResultResponse["result"] | null {
+export function learnedInitialize(key: string, anyAge = false): JSONRPCResultResponse["result"] | null {
   const server = learnedServers.get(key);
-  const tools = learnedList(key, "tools/list");
-  if (!server || !tools || !("result" in tools) || !server.initialize || !isFresh(server.initialize)) return null;
+  const tools = learnedList(key, "tools/list", anyAge);
+  if (!server || !tools || !("result" in tools) || !server.initialize) return null;
+  if (!anyAge && !isFresh(server.initialize)) return null;
   if (!Array.isArray(tools.result.tools) || tools.result.tools.length === 0) return null;
   return withListChanges(server.initialize.value);
 }
 
-export function learnedList(key: string, method: string): LearnedAnswer | null {
+export function learnedList(key: string, method: string, anyAge = false): LearnedAnswer | null {
   const server = learnedServers.get(key);
   const list = server?.lists.get(method);
-  return server && !server.alwaysStarts && list && isFresh(list) ? list.value : null;
+  return server && !server.alwaysStarts && list && (anyAge || isFresh(list)) ? list.value : null;
 }
 
 export function forgetLearnedServer(key: string): void {
@@ -135,6 +138,25 @@ export function listChangeOf(method: string): string | undefined {
 
 export function answerBody(answer: ServerAnswer): LearnedAnswer {
   return isJSONRPCErrorResponse(answer) ? { error: answer.error } : { result: answer.result };
+}
+
+export function nextPageOf(answer: LearnedAnswer): string | undefined {
+  const cursor = "result" in answer ? answer.result.nextCursor : undefined;
+  return typeof cursor === "string" ? cursor : undefined;
+}
+
+export function withNextPage(list: LearnedAnswer, page: LearnedAnswer): LearnedAnswer {
+  if (!("result" in list) || !("result" in page)) return page;
+  const { nextCursor: _read, ...before } = list.result;
+  const added = Object.entries(page.result).map(([name, value]) => {
+    const items = before[name];
+    return [name, Array.isArray(items) && Array.isArray(value) ? [...items, ...value] : value];
+  });
+  return { result: { ...before, ...Object.fromEntries(added) } };
+}
+
+export function announceListChanges(answer: JSONRPCResultResponse): JSONRPCResultResponse {
+  return { ...answer, result: withListChanges(answer.result) };
 }
 
 export function sameAnswer(left: LearnedAnswer, right: LearnedAnswer): boolean {
@@ -215,7 +237,7 @@ function isFresh({ at }: Learned<unknown>): boolean {
   return performance.now() - at < LEARNED_FOR_MS;
 }
 
-function withListChanges(result: JSONRPCResultResponse["result"]): JSONRPCResultResponse["result"] {
+export function withListChanges(result: JSONRPCResultResponse["result"]): JSONRPCResultResponse["result"] {
   const declared = isDynamicRecord(result.capabilities) ? result.capabilities : {};
   const capabilities = Object.fromEntries(
     Object.entries(declared).map(([name, value]) => [

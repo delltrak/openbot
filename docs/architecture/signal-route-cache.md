@@ -4,7 +4,7 @@
 D1 reads of the account Worker for the Signal home of a host and for the chat route of an ingress
 event. Production uses `on` from 2026-12-06, and the test environment uses `off`.
 The life of an entry is 30 s. The cache uses the same helper as the
-[local answer cache](host-truth-shadow.md#local-answer-cache) (`truth-local-cache.ts`).
+local answer cache (`truth-local-cache.ts`).
 
 Code: `apps/auth-api/src/server/signal-route-cache.ts` and `remote-control-plane.ts`.
 
@@ -12,12 +12,17 @@ Code: `apps/auth-api/src/server/signal-route-cache.ts` and `remote-control-plane
 
 | Key | Value | Read by |
 | --- | --- | --- |
-| `route:slack:<appId>:<teamId>`, `route:discord:<guildId>`, `route:telegram:<botId>:<chatId>`, `route:webhook:<routeId>` | the host ID, or none | `routeHost` |
+| `route:slack:<appId>:<teamId>`, `route:discord:<guildId>`, `route:telegram:<botId>:<chatId>`, `route:webhook:<routeId>` | the host ID, or none | `routeTarget` |
 | `signal-home:<hostId>` | the stored `signal_home` | `issueIngressTickets` |
-| `ingress-home:<hostId>` | the stored `ingress_signal_home` | `ingressHome`, `issueIngressTickets` |
+| `ingress-home:<hostId>` | the stored `ingress_signal_home` | `routeTarget`, `ingressHome`, `issueIngressTickets` |
 
 The key is a SHA-256 hash. A key holds no token. The cache also keeps an empty answer, so a lookup
 of an unknown route does not read D1 again.
+
+When a route is not in the cache, `routeTarget` reads the route, the ingress home and the hosted
+server row with one statement. It stores the host ID, and it stores the home only when the cache has
+no home for that host: a replica that lags must not replace a home that moved a moment ago. When the
+row says that the plan ended, `routeState` reads it again, because it confirms `ended` on the primary.
 
 ## Purge rules
 

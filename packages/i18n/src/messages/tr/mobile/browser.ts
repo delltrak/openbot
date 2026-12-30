@@ -64,6 +64,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "Sayfadan kopyalanamadı.",
   "mobile.browser.notice.copyTooLarge": "Seçim kopyalanamayacak kadar uzun.",
   "mobile.browser.notice.clipboardEmpty": "Panonuz boş.",
+  "mobile.browser.appLink.title": "Uygulama açılmadı",
+  "mobile.browser.appLink.description":
+    "Bu sayfa bir uygulama açmaya çalıştı, ancak OpenBot tarayıcısı uygulama açamaz. Sayfada tarayıcıda devam etme seçeneği varsa onu kullanın. Yoksa uygulamanın bulunduğu bir cihazda yeniden başlayın.",
   "mobile.browser.notice.pasteFailed": "Panonuz okunamadı.",
   "mobile.browser.notice.handBackFailed": "Tarayıcı geri verilemedi. Tekrar deneyin.",
   "mobile.browser.notice.navigateFailed": "Sayfa yanıt vermedi. Tekrar deneyin.",

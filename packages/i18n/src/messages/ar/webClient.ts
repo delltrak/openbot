@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "يستغرق OpenBot وقتًا أطول من المعتاد",
   "webClient.slowLoad.body": "تحقق من اتصالك بالإنترنت، ثم أعد تحميل الصفحة.",
   "webClient.slowLoad.reload": "إعادة التحميل",
-  "webClient.login.failed": "فشل تسجيل الدخول.",
   "webClient.login.requestFailed": "فشل طلب الحساب.",
   "webClient.login.sessionFailed": "تعذّر التحقق من هذه الجلسة.",
-  "webClient.login.wait": "انتظر قبل طلب رمز آخر.",
   "webClient.login.accountInvalid": "استجابة الحساب غير صالحة.",
   "webClient.login.responseInvalid": "استجابة تسجيل الدخول غير صالحة.",
   "webClient.phoneApp.title": "استخدم تطبيق OpenBot",
@@ -56,8 +54,9 @@ export const messages = {
     "التعرّف على الكلام غير مُعدّ على هذا الخادم. يمكن لمالكه أو لمسؤول اختيار نموذج في إعدادات الخادم ← الوكلاء ← التعرّف على الكلام.",
   "webClient.voice.notUnderstood":
     "تعذّر على OpenBot فهم هذا التسجيل. تحدّث مرة أخرى. إذا تكرر ذلك، يمكن لمالك هذا الخادم أو لمسؤول اختيار نموذج آخر في إعدادات الخادم ← الوكلاء ← التعرّف على الكلام.",
-  "webClient.voice.liveTimedOut":
-    "لم يبدأ صوت Codex المباشر في الوقت المحدد. تحقّق من الاتصال بالإنترنت وحاول مرة أخرى.",
+  "webClient.voice.liveTimedOut": "لم يبدأ صوت GPT المباشر في الوقت المحدد. تحقّق من الاتصال بالإنترنت وحاول مرة أخرى.",
+  "webClient.voice.liveUnavailable":
+    "تعذّر على OpenAI بدء الصوت المباشر. قد يكون السبب حساب ChatGPT لهذا الخادم أو مشكلة لدى OpenAI. حاول مرة أخرى لاحقًا، أو استخدم حساب ChatGPT آخر على هذا الخادم.",
   "webClient.settings.preferences.title": "التفضيلات",
   "webClient.settings.preferences.description": "اختر لغة OpenBot وأصواته في هذا المتصفح.",
   "webClient.error.checkConversation": "تحقق من المحادثة قبل الإرسال مرة أخرى.",

@@ -42,6 +42,10 @@ export const messages = defineMessages("error.skill", {
   "error.skill.lockInvalid": "The installed skill record is invalid. It was left unchanged.",
   "error.skill.recordDamaged": "This skill's install record is damaged. Repair the skill, or remove it.",
   "error.skill.installPathSymlink": "Skill installation paths cannot contain symbolic links.",
+  "error.skill.installPathLinked":
+    "OpenBot cannot change this skill, because {path} in the agent's folder is a link. If you do not need the link, replace it with a copy of the files that it points to, then try again.",
+  "error.skill.agentFolderLinkBroken":
+    "OpenBot cannot change this skill, because the agent's folder is a link that does not open a folder. Restore the folder that it points to, then try again.",
   "error.skill.duplicateSlug": 'Two skills are named "{slug}". Rename one of them before publishing.',
   "error.skill.publishNeedsRepair": "{name} has local changes or needs repair before publishing.",
   "error.skill.publishUntracked":
@@ -52,9 +56,13 @@ export const messages = defineMessages("error.skill", {
   "error.skill.ownCopyOlder":
     "This agent's own {slug} skill has an older revision of this skill. Replace its files with this revision, then add the skill again.",
   "error.skill.managedSlug": "OpenBot gives every agent its own {slug} skill. Give this skill a different name.",
+  "error.skill.managedReadOnly":
+    "The built-in skill {slug} is read-only. To add personal rules, open Instructions in the agent settings.",
   "error.skill.templateMarkdownTooLarge": "{name}: SKILL.md is larger than 64 KB. Shorten it before publishing.",
   "error.skill.localNoRevisions": "Local skill has no published revisions.",
   "error.skill.localNotFound": "This local skill does not exist. Check its ID in the list of local skills.",
+  "error.skill.localIdNear":
+    "No local skill has the ID {id}. The skill {name} has the ID {nearId}, which is almost the same. If you mean that skill, try again with its ID.",
   "error.skill.localRevisionNotFound": "This local skill has no revision {revision}. Its latest revision is {latest}.",
   "error.skill.localRevisionDamaged":
     "Revision {revision} of this skill is damaged. Save the skill again from its folder. If that fails, copy its folder, uninstall the skill, then create it again from the copy.",

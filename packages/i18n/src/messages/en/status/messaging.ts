@@ -36,6 +36,8 @@ export const messages = defineMessages("status.messaging", {
   "status.messaging.requestInactive": "This request is no longer active.",
   "status.messaging.onlyRequester": "Only {user} can do this. The OpenBot host can also answer.",
   "status.messaging.hostOnly": "Only the OpenBot host can answer this request.",
+  "status.messaging.approvalTooLong":
+    "This request is too long to show here. Read all of it in OpenBot, on the OpenBot host, to allow it.",
   "status.messaging.filesSkipped": "Some files were not sent: {names}.",
   "status.messaging.orchestratorName": "Slack Orchestrator",
   "status.messaging.orchestratorTitle": "Answers in Slack and asks the team",
@@ -64,8 +66,10 @@ export const messages = defineMessages("status.messaging", {
   "status.messaging.telegramOrchestratorName": "Telegram Orchestrator",
   "status.messaging.telegramOrchestratorTitle": "Answers in Telegram and asks the team",
   "status.messaging.whatsappGroupFailed": "I could not complete your request.",
-  "status.messaging.whatsappNoAgent": "No agent can answer here yet. Add the WhatsApp Orchestrator in OpenBot.",
+  "status.messaging.whatsappNoAgent":
+    "No agent can answer here yet. In OpenBot, open Marketplace > Apps > WhatsApp and add the WhatsApp Orchestrator.",
   "status.messaging.whatsappApprovalMenu": "Reply 1 to approve or 2 to deny.",
+  "status.messaging.whatsappDenyMenu": "Reply 2 to deny.",
   "status.messaging.whatsappStopMenu": "Reply stop to stop.",
   "status.messaging.whatsappQuotedMedia": "Attachment",
   "status.messaging.whatsappPairingCode":

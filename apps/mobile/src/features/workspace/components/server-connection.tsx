@@ -21,6 +21,7 @@ import { appStartTime } from "@/features/analytics/startup-timing";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
 import { phoneVpn } from "@/features/support/model/phone-network-capture";
 import { supportLog, supportLogValue } from "@/features/support/model/support-log";
+import { createReconnectHold } from "@/features/workspace/model/reconnect-hold";
 import { referencedError } from "@/features/workspace/model/referenced-error";
 import { nativeTransportFailed, useWebViewTeamTransport } from "@/features/workspace/model/team-transport-mode";
 import type { MobileServerSync } from "@/features/workspace/sync/server-sync";
@@ -67,6 +68,7 @@ interface Props {
   hostId: string;
   publicKey: string;
   active: boolean;
+  usedOutsideApp: boolean;
   handover: boolean;
   background: boolean;
   fullLoad: boolean;
@@ -90,6 +92,7 @@ export const ServerConnection = memo(function ServerConnection({
   hostId,
   publicKey,
   active,
+  usedOutsideApp,
   handover,
   background,
   fullLoad,
@@ -138,6 +141,30 @@ export const ServerConnection = memo(function ServerConnection({
     if (last && last.status.phase !== "online") onStatusRef.current(hostId, last.status, last.failure, false);
   }, [hostId]);
   useEffect(() => () => clearTimeout(resumeTimer.current), []);
+  const startResume = useCallback(() => {
+    clearTimeout(resumeTimer.current);
+    resuming.current = true;
+    resumeTimer.current = setTimeout(endResume, QUIET_RESUME_MS);
+  }, [endResume]);
+  const usedOutsideAppRef = useRef(usedOutsideApp);
+  usedOutsideAppRef.current = usedOutsideApp;
+  const [reconnectHold] = useState(() =>
+    createReconnectHold(() => {
+      startResume();
+      controller.current?.setActive(activeRef.current);
+    }),
+  );
+  useEffect(() => () => reconnectHold.cancel(), [reconnectHold]);
+  useEffect(() => {
+    if (usedOutsideApp) reconnectHold.end();
+  }, [usedOutsideApp, reconnectHold]);
+  const pauseReconnectWhileInactive = useCallback(() => {
+    if (!activeRef.current || usedOutsideAppRef.current || reconnectHold.held()) return;
+    reconnectHold.startWhileInactive();
+    if (!reconnectHold.held()) return;
+    supportLog.add("info", "connection", `${hostId} reconnects when the app is active again`);
+    controller.current?.setActive(false);
+  }, [hostId, reconnectHold]);
   const quietStartUsed = useRef(false);
   const quietStart = useCallback(() => {
     const last = lastStatus.current;
@@ -192,11 +219,14 @@ export const ServerConnection = memo(function ServerConnection({
         }
         const error = referencedError(update.message ?? sourceText("error.remote.desktopOffline"), update.reference);
         if (update.code === "protocol_error") controller.current?.suspend(error);
-        else controller.current?.offline(error);
+        else {
+          pauseReconnectWhileInactive();
+          controller.current?.offline(error);
+        }
       }
       if (update.resync) controller.current?.refresh();
     },
-    [hostId, analytics, sync],
+    [hostId, analytics, sync, pauseReconnectWhileInactive],
   );
   const handleSyncEvent = useCallback(
     (id: string, value: unknown) => {
@@ -397,7 +427,7 @@ export const ServerConnection = memo(function ServerConnection({
       },
       hostPresenceCleared: () => recovery.hostPresenceCleared(),
     });
-    recovery.setActive(activeRef.current);
+    recovery.setActive(activeRef.current && !reconnectHold.held());
     return () => {
       disposed = true;
       generation.current += 1;
@@ -405,11 +435,12 @@ export const ServerConnection = memo(function ServerConnection({
       controller.current = null;
       register(hostId, null);
     };
-  }, [current, hostId, publicKey, register, load, onStatus, analytics, quietStart]);
+  }, [current, hostId, publicKey, register, load, onStatus, analytics, quietStart, reconnectHold]);
 
   useEffect(() => {
     const returned = active && inactiveSince.current !== null;
     if (!active) {
+      reconnectHold.cancel();
       generation.current += 1;
       analytics.background();
       inactiveSince.current ??= Date.now();
@@ -420,15 +451,14 @@ export const ServerConnection = memo(function ServerConnection({
     } else if (inactiveSince.current !== null) {
       if (resumeOnReturn.current) {
         resumeOnReturn.current = false;
-        resuming.current = true;
-        resumeTimer.current = setTimeout(endResume, QUIET_RESUME_MS);
+        startResume();
         const last = lastStatus.current;
         if (last && last.status.phase !== "online") onStatusRef.current(hostId, last.status, last.failure, true);
       }
       if (Date.now() - inactiveSince.current >= lostAfterMs.current) controller.current?.offline();
       inactiveSince.current = null;
     }
-    controller.current?.setActive(active);
+    controller.current?.setActive(active && !reconnectHold.held());
     const moved = networkMoved.current;
     if (active && moved) {
       networkMoved.current = null;
@@ -440,7 +470,7 @@ export const ServerConnection = memo(function ServerConnection({
       membershipRefreshPending.current = false;
       void onMembershipChanged().catch(() => undefined);
     }
-  }, [active, hostId, onMembershipChanged, analytics, endResume]);
+  }, [active, hostId, onMembershipChanged, analytics, startResume, reconnectHold]);
 
   const wasBackground = useRef(background);
   useEffect(() => {

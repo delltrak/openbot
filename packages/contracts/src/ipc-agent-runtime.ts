@@ -8,7 +8,7 @@ import {
   isBrowserTakeoverRequest,
 } from "./ipc-approvals";
 import { isBoundedString, isIdentifier, isNullableBoundedString, isRequestId } from "./ipc-bounded-values";
-import type { AgentPromptQuestion } from "./ipc-conversation-messages";
+import { type AgentPromptQuestion, isPromptChoiceLimit } from "./ipc-conversation-messages";
 import { CONVERSATION_PLAN_STEP_LIMIT } from "./ipc-conversation-plan";
 import { isBoolean, isDynamicRecord, isNumber, isOneOf, isValueArray } from "./runtime-values";
 
@@ -75,6 +75,8 @@ function isRuntimePromptQuestion(value: unknown): value is AgentPromptQuestion {
     (value.detail === undefined || isBoundedString(value.detail, AGENT_RUNTIME_TEXT_LIMIT)) &&
     isBoolean(value.isSecret) &&
     (value.multiSelect === undefined || isBoolean(value.multiSelect)) &&
+    (value.maxChoices === undefined || isPromptChoiceLimit(value.maxChoices)) &&
+    (value.typedTextApart === undefined || isBoolean(value.typedTextApart)) &&
     (value.options === null ||
       (Array.isArray(value.options) &&
         value.options.length <= INPUT_LIMITS.promptOptions &&
@@ -241,6 +243,7 @@ export interface AgentRuntimeSnapshot {
     turnId: string;
     questions: AgentPromptQuestion[];
     detached?: true;
+    teammateAsked?: true;
   }>;
   pendingApprovals: AgentRuntimeApproval[];
   pendingBrowserTakeovers: BrowserTakeoverRequest[];
@@ -256,6 +259,24 @@ export interface AgentRuntimeSnapshot {
   planSteps?: AgentRuntimePlanStep[];
   workingAgents?: Array<{ agentId: string }>;
   silentTurns?: AgentRuntimeSilentTurn[];
+  channelTurns?: AgentRuntimeChannelTurn[];
+}
+
+export interface AgentRuntimeChannelTurn {
+  agentId: string;
+  channelId: string;
+  threadId: string;
+  turnId: string;
+}
+
+export function isAgentRuntimeChannelTurn(value: unknown): value is AgentRuntimeChannelTurn {
+  return (
+    isDynamicRecord(value) &&
+    isIdentifier(value.agentId) &&
+    isIdentifier(value.channelId) &&
+    isIdentifier(value.threadId) &&
+    isIdentifier(value.turnId)
+  );
 }
 
 export interface AgentRuntimeSilentTurn {
@@ -411,7 +432,11 @@ export function isAgentRuntimeSnapshot(value: unknown): value is AgentRuntimeSna
     (value.silentTurns === undefined ||
       (Array.isArray(value.silentTurns) &&
         value.silentTurns.length <= INPUT_LIMITS.hostAgents &&
-        value.silentTurns.every(isAgentRuntimeSilentTurn)))
+        value.silentTurns.every(isAgentRuntimeSilentTurn))) &&
+    (value.channelTurns === undefined ||
+      (Array.isArray(value.channelTurns) &&
+        value.channelTurns.length <= INPUT_LIMITS.hostAgents &&
+        value.channelTurns.every(isAgentRuntimeChannelTurn)))
   );
 }
 
@@ -427,6 +452,7 @@ export function isRuntimePrompt(value: unknown): value is AgentRuntimePrompt {
     Array.isArray(value.questions) &&
     value.questions.length <= INPUT_LIMITS.promptQuestions &&
     value.questions.every(isRuntimePromptQuestion) &&
-    (value.detached === undefined || value.detached === true)
+    (value.detached === undefined || value.detached === true) &&
+    (value.teammateAsked === undefined || value.teammateAsked === true)
   );
 }

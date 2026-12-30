@@ -17,10 +17,24 @@ interface SessionEventData {
   message?: string;
 }
 
+const MODEL_OPTION = {
+  id: "model",
+  name: "Model",
+  category: "model",
+  type: "select",
+  currentValue: "auto",
+  options: [
+    { value: "auto", name: "Auto" },
+    { value: "refused", name: "Refused" },
+  ],
+} as const;
+
+const loaded = new Set<string>();
 const held = new Map<string, AcpRequest>();
 let sessions = 0;
 let running: AcpRequest | null = null;
 let prompts = 0;
+let lostSession = false;
 
 function tell(peer: AcpPeer, sessionId: string, type: string, data: SessionEventData, agentId?: string): void {
   peer.notify(`${META}/sessionEvent`, { sessionId, type, data, ...(agentId ? { agentId } : {}) });
@@ -121,8 +135,10 @@ function answer(request: AcpRequest, peer: AcpPeer, sessionId: string, text: str
     send(peer, sessionId, { sessionUpdate: "tool_call_update", toolCallId: "app-1", status: "completed" });
     say(peer, sessionId, reply, "I found the book.");
     end(peer, sessionId, request);
-  } else if (text.includes("LOST")) peer.fail(request, { code: -32603, message: `${LOST_SESSION}${sessionId}` });
-  else {
+  } else if (lostSession || text.includes("LOST")) {
+    lostSession = true;
+    peer.fail(request, { code: -32603, message: `${LOST_SESSION}${sessionId}` });
+  } else {
     say(peer, sessionId, reply, "A plain answer.");
     if (held.has(sessionId)) {
       held.set(sessionId, request);
@@ -141,15 +157,31 @@ serveFakeAcpAgent({
     }),
   "session/new": (request, peer) => {
     sessions += 1;
+    const sessionId = `s-${process.pid}-${sessions}`;
+    loaded.add(sessionId);
     peer.reply(request, {
-      sessionId: `s-${process.pid}-${sessions}`,
+      sessionId,
       models: { availableModels: [{ modelId: "auto", name: "Auto" }], currentModelId: "auto" },
     });
+  },
+  "session/load": (request, peer) => {
+    const { sessionId = "" } = request.params;
+    if (loaded.has(sessionId)) {
+      peer.fail(request, { code: -32602, message: `Session ${sessionId} is already loaded` });
+      return;
+    }
+    loaded.add(sessionId);
+    peer.reply(request, { configOptions: [MODEL_OPTION] });
+  },
+  "session/set_config_option": (request, peer) => {
+    if (request.params.value === "refused") peer.fail(request, { code: -32603, message: "fetch failed" });
+    else peer.reply(request, { configOptions: [MODEL_OPTION] });
   },
   "session/close": (request, peer) => {
     const { sessionId = "" } = request.params;
     const open = held.get(sessionId);
     held.delete(sessionId);
+    loaded.delete(sessionId);
     if (open) peer.reply(open, { stopReason: "cancelled" });
     peer.reply(request, {});
   },

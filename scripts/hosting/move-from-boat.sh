@@ -44,7 +44,8 @@ for cache in "${BROWSER_CACHES[@]}"; do
     "--exclude=./home/$SERVICE_USER/.config/OpenBot/Partitions/*/$cache")
 done
 MANAGED_PROVIDERS="codex claude grok opencode antigravity cursor cline kimi devin copilot mistral pi muse"
-EXCLUDED+=("--exclude=./home/$SERVICE_USER/.config/OpenBot/provider-runtimes/.downloads")
+EXCLUDED+=("--exclude=./home/$SERVICE_USER/.config/OpenBot/provider-runtimes/.downloads"
+  "--exclude=./home/$SERVICE_USER/.config/OpenBot/kept-data")
 for provider in $MANAGED_PROVIDERS; do
   EXCLUDED+=("--exclude=./home/$SERVICE_USER/.config/OpenBot/provider-runtimes/$provider")
 done
@@ -1446,7 +1447,7 @@ install_staged_release() {
 
 install_newest_release() {
   [ -x "$UPDATER" ] || fail "This machine has no OpenBot updater. Nothing was restored."
-  "$UPDATER" stage || echo "The newest OpenBot release was not staged. The restore uses OpenBot $(installed_version)." >&2
+  "$UPDATER" stage --requested || echo "The newest OpenBot release was not staged. The restore uses OpenBot $(installed_version)." >&2
   install_staged_release
 }
 

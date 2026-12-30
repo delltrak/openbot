@@ -7,6 +7,7 @@ interface OpenFilePickerOptions {
   types?: { accept?: Record<string, string | string[]> }[];
 }
 
+type PasskeyOptions = CredentialRequestOptions & CredentialCreationOptions;
 type PasskeyAnswer<Options> = (target: typeof globalThis, options: Options | undefined) => Promise<never> | null;
 
 function matchChromePageValues(
@@ -202,30 +203,34 @@ function matchChromePageValues(
     Object.defineProperty(owner, key, { ...descriptor, get: wrapped });
   };
 
+  const passkeyWaitLimitMs = 30_000;
+  const passkeyRefusal =
+    "The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.";
   const securityKeyTransports = new Set(["usb", "nfc", "ble", "smart-card"]);
+  const onlySecurityKeyCanAnswer = (publicKey: PublicKeyCredentialRequestOptions): boolean => {
+    const hints: unknown[] = "hints" in publicKey && Array.isArray(publicKey.hints) ? publicKey.hints : [];
+    if (hints.includes("security-key") && !hints.includes("client-device") && !hints.includes("hybrid")) return true;
+    const credentials = Array.from(publicKey.allowCredentials ?? []);
+    return (
+      credentials.length > 0 &&
+      credentials.every((credential) => {
+        const transports = Array.from(credential.transports ?? []);
+        return transports.length > 0 && transports.every((transport) => securityKeyTransports.has(transport));
+      })
+    );
+  };
   const opensPasskeyDialog = (options: CredentialRequestOptions | undefined): boolean => {
     try {
       const publicKey = options?.publicKey;
       if (!publicKey || options.mediation === "conditional" || options.signal?.aborted) return false;
-      if ("hints" in publicKey && Array.isArray(publicKey.hints) && publicKey.hints.includes("security-key")) {
-        return false;
-      }
-      return !Array.from(publicKey.allowCredentials ?? []).some((credential) => {
-        const transports = Array.from(credential.transports ?? []);
-        return transports.length === 0 || transports.some((transport) => securityKeyTransports.has(transport));
-      });
+      return !onlySecurityKeyCanAnswer(publicKey);
     } catch {
       return false;
     }
   };
 
   const refusePasskeyRequest = (target: typeof globalThis): Promise<never> =>
-    target.Promise.reject(
-      new target.DOMException(
-        "The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.",
-        "NotAllowedError",
-      ),
-    );
+    target.Promise.reject(new target.DOMException(passkeyRefusal, "NotAllowedError"));
 
   const refusePasskeyDialog: PasskeyAnswer<CredentialRequestOptions> = (target, options) =>
     opensPasskeyDialog(options) ? refusePasskeyRequest(target) : null;
@@ -251,21 +256,49 @@ function matchChromePageValues(
     }
   };
 
-  const answerPasskeyRequests = <Options>(
+  const passkeyWaitLimiter = (target: typeof globalThis) => {
+    const { AbortController, AbortSignal, DOMException } = target;
+    const startTimer = target.setTimeout.bind(target);
+    const stopTimer = target.clearTimeout.bind(target);
+    return (options: PasskeyOptions | undefined): { options: PasskeyOptions; stop: () => void } | null => {
+      try {
+        if (!options?.publicKey || options.mediation === "conditional") return null;
+        const pageSignal = options.signal;
+        const limit = new AbortController();
+        const signal = pageSignal === undefined ? limit.signal : AbortSignal.any([pageSignal, limit.signal]);
+        const limited = new Proxy<PasskeyOptions>(
+          {},
+          { get: (_empty, key: keyof PasskeyOptions) => (key === "signal" ? signal : options[key]) },
+        );
+        const timer = startTimer(
+          () => limit.abort(new DOMException(passkeyRefusal, "NotAllowedError")),
+          passkeyWaitLimitMs,
+        );
+        return { options: limited, stop: () => stopTimer(timer) };
+      } catch {
+        return null;
+      }
+    };
+  };
+
+  const answerPasskeyRequests = (
     target: typeof globalThis,
     name: "get" | "create",
-    answer: PasskeyAnswer<Options>,
+    answer: PasskeyAnswer<PasskeyOptions>,
   ): void => {
     if (!("CredentialsContainer" in target)) return;
     const prototype = target.CredentialsContainer.prototype;
     const descriptor = Object.getOwnPropertyDescriptor(prototype, name);
     if (!descriptor || typeof descriptor.value !== "function") return;
-    const native: (options?: Options) => Promise<Credential | null> = descriptor.value;
-    const answering = nativeProxy(target, native, (method, self: unknown, args: [Options?]) => {
-      const answered = self instanceof target.CredentialsContainer ? answer(target, args[0]) : null;
+    const native: (options?: PasskeyOptions) => Promise<Credential | null> = descriptor.value;
+    const limitWait = passkeyWaitLimiter(target);
+    const answering = nativeProxy(target, native, (method, self: unknown, args: [PasskeyOptions?]) => {
+      const onContainer = self instanceof target.CredentialsContainer;
+      const answered = onContainer ? answer(target, args[0]) : null;
       if (answered) return answered;
+      const limited = onContainer && !onWindows ? limitWait(args[0]) : null;
       try {
-        return method.apply(self, args);
+        return limited ? method.call(self, limited.options).finally(limited.stop) : method.apply(self, args);
       } catch (error) {
         removeTrapFrame(error);
         throw error;

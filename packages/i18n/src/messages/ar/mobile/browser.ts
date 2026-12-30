@@ -70,6 +70,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "تعذّر النسخ من الصفحة.",
   "mobile.browser.notice.copyTooLarge": "التحديد أطول من أن يُنسخ.",
   "mobile.browser.notice.clipboardEmpty": "الحافظة فارغة.",
+  "mobile.browser.appLink.title": "لم يُفتح التطبيق",
+  "mobile.browser.appLink.description":
+    "حاولت هذه الصفحة فتح تطبيق، لكن متصفح OpenBot لا يمكنه فتح التطبيقات. إذا كان في الصفحة خيار للمتابعة في المتصفح، فاستخدمه. وإلا فابدأ من جديد على جهاز يوجد عليه التطبيق.",
   "mobile.browser.notice.pasteFailed": "تعذّرت قراءة الحافظة.",
   "mobile.browser.notice.handBackFailed": "تعذّرت إعادة المتصفح. أعد المحاولة.",
   "mobile.browser.notice.navigateFailed": "لم تستجب الصفحة. أعد المحاولة.",

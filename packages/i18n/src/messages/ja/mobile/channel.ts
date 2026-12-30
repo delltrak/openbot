@@ -35,9 +35,11 @@ export const messages = {
   "mobile.channel.task.task": "タスク",
   "mobile.channel.task.failed": "失敗",
   "mobile.channel.task.paused": "一時停止中",
-  "mobile.channel.task.resume": "再開",
-  "mobile.channel.task.reassign": "割り当てを変更",
+  "mobile.channel.task.resume": "続行",
+  "mobile.channel.task.reassign": "再割り当て",
   "mobile.channel.task.cancel": "タスクを中止",
+  "mobile.channel.task.confirmRequest":
+    "このタスクだけでなく、依頼全体がキャンセルされます。作業中のエージェントは停止し、依頼は再開できません。ほかの作業を残すには、このタスクを続行するか、再割り当てしてください。",
   "mobile.channel.task.assignmentLoop": "{names} がこのタスクを何度も受け渡しました。ループを防ぐために停止しました。",
   "mobile.channel.task.assignmentLoopMembers":
     "メンバーがこのタスクを何度も受け渡しました。ループを防ぐために停止しました。",

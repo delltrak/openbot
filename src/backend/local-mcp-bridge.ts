@@ -21,7 +21,7 @@ import { ChunkedServerResponse } from "./chunked-server-response";
 import { runCauseEffect } from "./effect-boundary";
 import { type McpOperationError, mcpCall, mcpFailure, mcpResult, mcpSync } from "./mcp-effects";
 import { type DynamicToolResult, isRecord, PROVIDER_STOPPED_WAITING } from "./protocol";
-import type { ProviderClientOperationError } from "./provider-client-effects";
+import { type ProviderClientOperationError, providerFailure } from "./provider-client-effects";
 
 interface DynamicToolDefinition {
   type: "function";
@@ -59,11 +59,13 @@ export interface LocalMcpSession {
   setThreadId(threadId: string): void;
   linkChildSession(sessionId: string): void;
   reached(): boolean;
+  reachedNone(): boolean;
   dropped(sentAt: number, limitMs: number): boolean;
   unlistedSince(sentAt: number): boolean;
-  listedWithin(from: number, limitMs: number): boolean;
+  listedWithin(from: number, limitMs: number, counts?: "sent" | "received", server?: string | null): boolean;
   calledSince(from: number): boolean;
   renew(): LocalMcpSession["servers"];
+  renewAll(): LocalMcpSession["servers"];
   trace(from: number): LocalMcpTrace;
   close(): void;
 }
@@ -222,6 +224,7 @@ export class LocalMcpBridge {
     const closes = this.#closes;
     if (this.#closing) return yield* mcpFailure(new Error("The local OpenBot MCP bridge closed."));
     yield* this.#listen();
+    this.#server?.ref();
     if (closes !== this.#closes) return yield* mcpFailure(new Error("The local OpenBot MCP bridge closed."));
     const member = new BridgeMember(threadId, activeTurnId, namespaces);
     const directoryKey = directory === undefined ? null : JSON.stringify(directory);
@@ -280,6 +283,11 @@ export class LocalMcpBridge {
         headers: [{ name: "Authorization", value: `Bearer ${route.tokens.at(-1)}` }],
       }));
     const current = servers();
+    const renewTokens = (renewed: readonly BridgeRoute[]) => {
+      for (const route of renewed) this.#renewToken(route, member);
+      current.splice(0, current.length, ...servers());
+      return current;
+    };
     return {
       servers: current,
       setThreadId(threadId) {
@@ -287,6 +295,7 @@ export class LocalMcpBridge {
       },
       linkChildSession: (sessionId) => member.linkChildSession(sessionId),
       reached: () => routes.every((route) => route.reached),
+      reachedNone: () => routes.every((route) => !route.reached),
       dropped: (sentAt, limitMs) => {
         const now = Date.now();
         let dropped = false;
@@ -310,14 +319,21 @@ export class LocalMcpBridge {
         }
         return dropped;
       },
-      listedWithin: (from, limitMs) =>
-        routes.some((route) => route.listedTimes.some((at) => at >= from && at - from <= limitMs)),
-      calledSince: (from) => member.calledAt !== null && member.calledAt >= from,
-      renew: () => {
-        for (const route of routes) if (route.dropped) this.#renewToken(route, member);
-        current.splice(0, current.length, ...servers());
-        return current;
+      listedWithin: (from, limitMs, counts, server = null) => {
+        if (!counts) return routes.some((route) => route.listedTimes.some((at) => at >= from && at - from <= limitMs));
+        const requests = routes.flatMap((route) => route.exchanges.map(({ at }) => at).filter((at) => at >= from));
+        const start = Math.min(...requests);
+        return routes
+          .filter((route) => server === null || route.namespace.name === server)
+          .every((route) =>
+            (counts === "sent" ? route.listedTimes : route.receivedTimes).some(
+              (at) => at >= from && at - start <= limitMs,
+            ),
+          );
       },
+      calledSince: (from) => member.calledAt !== null && member.calledAt >= from,
+      renew: () => renewTokens(routes.filter((route) => route.dropped)),
+      renewAll: () => renewTokens(routes),
       trace: (from) => {
         const since = (kind: TrafficKind) =>
           this.#trafficEvents.filter((event) => event.kind === kind && event.at >= from).length;
@@ -350,7 +366,7 @@ export class LocalMcpBridge {
       if (members[index] === member) members.splice(index, 1);
     }
     if (members.length) return;
-    for (const token of tokens) this.#routes.delete(token);
+    for (const token of tokens) if (this.#routes.get(token) === route) this.#routes.delete(token);
     if (shareKey === null || this.#openShared.get(shareKey) !== route) return;
     this.#openShared.delete(shareKey);
     this.#closedShared.set(shareKey, route);
@@ -371,6 +387,17 @@ export class LocalMcpBridge {
     member.calledAt = null;
     this.#routes.set(token, route);
     if (route.shareKey !== null) this.#openShared.set(route.shareKey, route);
+  }
+
+  park(): void {
+    this.#closes += 1;
+    for (const [shareKey, route] of [...this.#closedShared, ...this.#openShared])
+      this.#closedShared.set(shareKey, parkedRoute(route));
+    this.#routes.clear();
+    this.#openShared.clear();
+    this.#trafficEvents = [];
+    this.#silentSockets.clear();
+    this.#server?.unref();
   }
 
   readonly close = Effect.fn("LocalMcpBridge.close")(function* (this: LocalMcpBridge) {
@@ -673,6 +700,22 @@ export class LocalMcpBridge {
     return null;
   }
 }
+
+function parkedRoute(route: BridgeRoute): BridgeRoute {
+  return {
+    ...route,
+    namespace: { ...route.namespace, tools: [] },
+    members: [],
+    call: () => Effect.fail(providerFailure(new Error("The local OpenBot MCP bridge is not in use."))),
+    running: new Map(),
+    reached: false,
+    sentBy: new BridgeMember("", () => null, []),
+    listedAt: null,
+    listedTimes: [],
+    exchanges: [],
+  };
+}
+
 const readJsonBody = Effect.fn("LocalMcpBridge.readJsonBody")(function* (
   request: IncomingMessage,
 ): Effect.fn.Return<JSONRPCMessage | JSONRPCMessage[] | undefined, McpOperationError> {

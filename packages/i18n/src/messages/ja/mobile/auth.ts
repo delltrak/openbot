@@ -30,7 +30,6 @@ export const messages = {
     "3. 「スマートフォンを追加」→「はい、サインイン」を選択して、ここでコードをスキャンします。",
   "mobile.auth.signIn.helpEmail":
     "ブラウザーやサーバーで OpenBot を使っている場合は、「メールで続ける」をタップします。OpenBot アカウントのメールアドレスを使います。",
-  "mobile.auth.signIn.emailButton": "メールで続ける",
   "mobile.auth.done.title": "接続しました",
   "mobile.auth.done.body": "サインインしました。",
   "mobile.auth.email.title": "メールでサインイン",

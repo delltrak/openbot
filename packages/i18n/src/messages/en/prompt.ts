@@ -27,6 +27,11 @@ export const messages = defineMessages("prompt", {
   "prompt.approval.deny": "Deny",
   "prompt.approval.cut":
     "This card shows only the start of the request, so it offers only Deny. If Allow does not show soon, update OpenBot on the server.",
+  "prompt.approval.loadingWhole": "Loading the full request…",
+  "prompt.approval.wholeFailed":
+    "OpenBot could not load the full request. It can be too long to show. Try again, or deny it and ask the agent for a shorter request.",
+  "prompt.approval.wholeInChat":
+    "This card shows only the start of the request, so it offers only Deny. Open the agent's chat to load the full request.",
   "prompt.approval.skill.replaceTitle": "Replace the {skill} skill with v{version}?",
   "prompt.approval.skill.removeTitle": "Remove the {skill} skill?",
   "prompt.approval.skill.editsLost": "Your edits in {files} will be lost.",
@@ -54,10 +59,13 @@ export const messages = defineMessages("prompt", {
     "OpenBot could not finish entering the password or code. The fields can be empty again. Type all values again and complete any check on the page. Finish sign-in, then reload the browser page before choosing “I’m done”. Page inspection stays blocked until the page reloads.",
   "prompt.browser.continuing": "{name} is continuing.",
   "prompt.browser.cancelledBody": "The browser step was cancelled.",
+  "prompt.browser.pageStopped": "The page stopped. Reload it to continue.",
   "prompt.browser.pendingBody":
     "Open the page to finish the sign-in, verification, or consent. Then let {name} continue.",
   "prompt.browser.openPage": "Open {title}",
   "prompt.browser.openFailed": "Could not open the page in the main window. Try again.",
+  "prompt.browser.inTask.title": "“{task}” needs you in the browser",
+  "prompt.browser.inTask.open": "Open task",
   "prompt.browser.done": "I’m done",
   "prompt.browser.pageFallback": "Browser page",
   "prompt.browser.hostFallback": "the browser",
@@ -107,6 +115,8 @@ export const messages = defineMessages("prompt", {
     other: "These {count} videos cost {cost}. You have {balance}.",
   },
   "prompt.creditsHold.mixedCost": "These images and videos cost {cost}. You have {balance}.",
+  "prompt.creditsHold.freeNotForModel": "{model} does not take free credits ({free}).",
+  "prompt.creditsHold.freeNotForModels": "These models do not take free credits ({free}).",
   "prompt.creditsHold.agentsOffAdmin": "Agents on this server cannot use credits. Turn it on to continue.",
   "prompt.creditsHold.agentsOffMember":
     "Agents on this server cannot use credits. Ask an owner or admin of the server to turn it on.",

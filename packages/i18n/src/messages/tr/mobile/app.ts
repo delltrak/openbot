@@ -67,7 +67,6 @@ export const messages = {
     "OpenBot {version} artık desteklenmiyor. Devam etmek için {minimum} veya daha yeni bir sürüme güncelleyin.",
   "mobile.app.update.notesFailed": "Sürüm notları yüklenemedi.",
   "mobile.app.update.notesEmpty": "Bu sürüm için henüz sürüm notu yok.",
-  "mobile.app.update.fullChangelog": "Tüm değişiklikler",
   "mobile.app.update.quickTitle": "Hızlı güncelleme hazır",
   "mobile.app.update.restart": "Yeniden başlat",
   "mobile.app.update.showAll": {
@@ -95,4 +94,5 @@ export const messages = {
   "mobile.app.rate.feedbackThanks": "Teşekkürler, her mesajı okuyoruz.",
   "mobile.app.rate.openFailed": "Sayfa açılamadı.",
   "mobile.app.notification.unreadable": "Yeni bir bildiriminiz var. Görmek için OpenBot'u açın.",
+  "mobile.app.screenError.title": "Bu ekran açılamadı",
 } as const satisfies PartialTranslation<typeof source>;

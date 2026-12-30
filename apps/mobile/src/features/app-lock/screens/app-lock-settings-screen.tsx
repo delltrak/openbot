@@ -1,6 +1,7 @@
 import { router } from "expo-router";
 import { Typography } from "heroui-native";
 import { useEffect, useState } from "react";
+import { View } from "react-native";
 import { useUniwind } from "uniwind";
 import { showFailureAlert } from "@/features/analytics/failure-reports";
 import { deviceUnlockName } from "@/features/app-lock/components/app-lock-overlay";
@@ -13,8 +14,15 @@ import {
 } from "@/features/app-lock/model/app-lock";
 import { appLockEnabled, LOCK_AFTER_OPTIONS_MS } from "@/features/app-lock/model/app-lock-storage";
 import { type DeviceUnlockKind, deviceUnlockKind } from "@/features/app-lock/model/device-unlock";
-import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
+import {
+  SETTINGS_GAP,
+  SettingsContent,
+  SettingsGroupRow,
+  SettingsRow,
+  SettingsSection,
+} from "@/features/settings/components/settings-content";
 import { SettingsPicker, SettingsSwitch } from "@/features/settings/components/settings-controls";
+import { Disclosure } from "@/shared/components/disclosure";
 import { type MobileText, useText } from "@/shared/lib/text";
 
 function lockAfterLabel(ms: number, t: MobileText["t"]): string {
@@ -70,6 +78,25 @@ export function AppLockSettingsScreen() {
     return result === "cancel" ? null : t("mobile.appLock.device.failed", { method });
   }
 
+  const showsDeviceUnlock = Boolean(kind) || config.deviceUnlock;
+  const changePin = (
+    <Disclosure open={config.pin}>
+      <SettingsGroupRow>
+        <SettingsRow
+          disabled={disabled}
+          onPress={() =>
+            void change(async () => {
+              router.push("/settings/app-lock-pin");
+              return null;
+            })
+          }
+        >
+          <Typography.Paragraph>{t("mobile.appLock.changePin")}</Typography.Paragraph>
+        </SettingsRow>
+      </SettingsGroupRow>
+    </Disclosure>
+  );
+
   return (
     <SettingsContent>
       <SettingsSection
@@ -82,53 +109,46 @@ export function AppLockSettingsScreen() {
               : t("mobile.appLock.methods.footerPinOnly")
         }
       >
-        <SettingsRow>
-          <SettingsSwitch
-            value={config.pin}
-            disabled={disabled}
-            label={t("mobile.appLock.method.pin")}
-            dark={dark}
-            onValueChange={(next) =>
-              void change(async () => {
-                if (next) router.push("/settings/app-lock-pin");
-                else await turnOffAppLockPin();
-                return null;
-              })
-            }
-          />
-        </SettingsRow>
-        {kind || config.deviceUnlock ? (
+        <View>
           <SettingsRow>
             <SettingsSwitch
-              value={config.deviceUnlock}
+              value={config.pin}
               disabled={disabled}
-              label={method}
+              label={t("mobile.appLock.method.pin")}
               dark={dark}
               onValueChange={(next) =>
                 void change(async () => {
-                  if (next) return turnOnDeviceUnlock();
-                  await updateAppLockConfig({ deviceUnlock: false });
+                  if (next) router.push("/settings/app-lock-pin");
+                  else await turnOffAppLockPin();
                   return null;
                 })
               }
             />
           </SettingsRow>
-        ) : null}
-        {config.pin ? (
-          <SettingsRow
-            disabled={disabled}
-            onPress={() =>
-              void change(async () => {
-                router.push("/settings/app-lock-pin");
-                return null;
-              })
-            }
-          >
-            <Typography.Paragraph>{t("mobile.appLock.changePin")}</Typography.Paragraph>
-          </SettingsRow>
+          {showsDeviceUnlock ? null : changePin}
+        </View>
+        {showsDeviceUnlock ? (
+          <View>
+            <SettingsRow>
+              <SettingsSwitch
+                value={config.deviceUnlock}
+                disabled={disabled}
+                label={method}
+                dark={dark}
+                onValueChange={(next) =>
+                  void change(async () => {
+                    if (next) return turnOnDeviceUnlock();
+                    await updateAppLockConfig({ deviceUnlock: false });
+                    return null;
+                  })
+                }
+              />
+            </SettingsRow>
+            {changePin}
+          </View>
         ) : null}
       </SettingsSection>
-      {enabled ? (
+      <Disclosure open={enabled} gap={SETTINGS_GAP}>
         <SettingsSection>
           <SettingsRow
             trailing={
@@ -166,7 +186,7 @@ export function AppLockSettingsScreen() {
             />
           </SettingsRow>
         </SettingsSection>
-      ) : null}
+      </Disclosure>
     </SettingsContent>
   );
 }

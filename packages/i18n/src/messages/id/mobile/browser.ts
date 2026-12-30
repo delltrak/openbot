@@ -64,6 +64,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "Gagal menyalin dari halaman.",
   "mobile.browser.notice.copyTooLarge": "Pilihan terlalu panjang untuk disalin.",
   "mobile.browser.notice.clipboardEmpty": "Papan klip Anda kosong.",
+  "mobile.browser.appLink.title": "Aplikasi tidak dibuka",
+  "mobile.browser.appLink.description":
+    "Halaman ini mencoba membuka aplikasi, tetapi browser OpenBot tidak dapat membuka aplikasi. Jika halaman ini memiliki opsi untuk melanjutkan di browser, gunakan opsi itu. Jika tidak, mulai lagi di perangkat yang memiliki aplikasi tersebut.",
   "mobile.browser.notice.pasteFailed": "Gagal membaca papan klip Anda.",
   "mobile.browser.notice.handBackFailed": "Gagal mengembalikan kendali browser. Coba lagi.",
   "mobile.browser.notice.navigateFailed": "Halaman tidak merespons. Coba lagi.",

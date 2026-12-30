@@ -18,7 +18,6 @@ import {
   type LicensePlan,
   type LicenseTier,
   licenseListMonthly,
-  licenseMonthlyCredits,
   licenseMonthlyPrice,
   licenseOrderMonthly,
   type PricingOrder,
@@ -31,6 +30,7 @@ import { type JSX, Portal } from "@solidjs/web";
 import { type Accessor, createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import { RollingPrice } from "../../rolling-price";
 import { useText } from "../../text";
+import { licenseCreditsText } from "./billing-labels";
 import { CustomServerDialog, type CustomServerOptions } from "./CustomServerDialog";
 import { formatMinorMoney, yearlyDiscountPercent } from "./money";
 import "./order-form.css";
@@ -87,6 +87,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function sameCurrencies(left: readonly BillingCurrency[], right: readonly BillingCurrency[]): boolean {
+  return left.length === right.length && left.every((entry, index) => entry === right[index]);
+}
+
 function Price(props: { value: number; currency: BillingCurrency; unit?: string | undefined }) {
   const { format } = useText();
   return (
@@ -118,6 +122,7 @@ function Segment<T extends string>(props: {
       class="order-form-segment"
       style={{ "--order-count": props.options.length, "--order-index": index() }}
       aria-label={props.label}
+      orientation="horizontal"
       value={props.value}
       disabled={props.disabled ?? false}
       onChange={(value) => {
@@ -129,7 +134,14 @@ function Segment<T extends string>(props: {
         {(option) => (
           <RadioGroup.Item class="order-form-segment-option" value={option.id}>
             <RadioGroup.ItemInput />
-            <RadioGroup.ItemLabel class="order-form-segment-label">{option.label}</RadioGroup.ItemLabel>
+            <RadioGroup.ItemLabel
+              class="order-form-segment-label"
+              onClick={() => {
+                if (!props.disabled && option.id !== props.value) props.onChange(option.id);
+              }}
+            >
+              {option.label}
+            </RadioGroup.ItemLabel>
           </RadioGroup.Item>
         )}
       </For>
@@ -172,7 +184,6 @@ interface MemberStepperProps {
   label: string;
   min: number;
   max: number;
-  disabled: boolean;
   onChange: (value: number) => void;
 }
 
@@ -189,12 +200,18 @@ function ChoiceRow(props: {
   unit?: string | undefined;
   custom?: string | undefined;
   stepper?: MemberStepperProps | undefined;
+  onSelect: (value: string) => void;
 }) {
   const { format } = useText();
   return (
     <RadioGroup.Item class="order-form-choice" value={props.value} disabled={props.disabled ?? false}>
       <RadioGroup.ItemInput />
-      <RadioGroup.ItemLabel class="order-form-choice-label">
+      <RadioGroup.ItemLabel
+        class="order-form-choice-label"
+        onClick={() => {
+          if (!props.disabled) props.onSelect(props.value);
+        }}
+      >
         <span class="order-form-choice-dot" aria-hidden="true" />
         <span class="order-form-row-name">
           <strong>{props.title}</strong>
@@ -244,7 +261,6 @@ function ChoiceRow(props: {
             label={stepper().label}
             min={stepper().min}
             max={stepper().max}
-            disabled={stepper().disabled}
             onChange={stepper().onChange}
           />
         )}
@@ -323,7 +339,7 @@ function MemberStepper(props: MemberStepperProps) {
         variant="outline"
         size="icon-sm"
         aria-label={t("billing.order.license.fewer")}
-        disabled={props.disabled || props.value <= props.min}
+        disabled={props.value <= props.min}
         onClick={() => props.onChange(props.value - 1)}
       >
         −
@@ -334,7 +350,7 @@ function MemberStepper(props: MemberStepperProps) {
         variant="outline"
         size="icon-sm"
         aria-label={t("billing.order.license.more")}
-        disabled={props.disabled || props.value >= props.max}
+        disabled={props.value >= props.max}
         onClick={() => props.onChange(props.value + 1)}
       >
         +
@@ -396,15 +412,31 @@ export function OrderForm(props: OrderFormProps) {
     const chosen = chosenCurrency();
     return props.currencyLocked || currencies().includes(chosen) ? chosen : "eur";
   };
-  const shownCurrencies = (): BillingCurrency[] =>
-    currencies().includes(currency()) ? [...currencies()] : [...currencies(), currency()];
+  const shownCurrencies = createMemo<BillingCurrency[]>(
+    () => (currencies().includes(currency()) ? [...currencies()] : [...currencies(), currency()]),
+    { equals: sameCurrencies },
+  );
+  const intervalOptions = createMemo(() =>
+    BILLING_INTERVALS.map((option) => ({
+      id: option,
+      label: option === "month" ? t("billing.order.monthly") : t("billing.order.yearly"),
+    })),
+  );
+  const currencyOptions = createMemo(() =>
+    shownCurrencies().map((option) => ({ id: option, label: option.toUpperCase() })),
+  );
   const minTeam = () => clamp(props.used ?? 0, LICENSE_INCLUDED_USERS, LICENSE_MAX_USERS);
   const starterFits = () => (props.used ?? 0) <= 1;
   const [serverId, setServerId] = createSignal<ServerChoice>(untrack(() => props.initialServer) ?? "none");
-  const [license, setLicense] = createSignal<LicenseChoice>(untrack(() => props.initialLicense) ?? "none");
-  const [members, setMembers] = createSignal(
+  const [chosenLicense, setLicense] = createSignal<LicenseChoice>(untrack(() => props.initialLicense) ?? "none");
+  const license = (): LicenseChoice => {
+    const choice = chosenLicense();
+    return choice === "starter" && !starterFits() ? "team" : choice;
+  };
+  const [chosenMembers, setMembers] = createSignal(
     untrack(() => clamp(props.initialUsers ?? 0, minTeam(), LICENSE_MAX_USERS)),
   );
+  const members = () => Math.max(chosenMembers(), minTeam());
 
   const server = (): HostedServerCatalogPlan | undefined => plans().find((plan) => plan.id === serverId());
   const isYearly = () => interval() === "year";
@@ -439,9 +471,7 @@ export function OrderForm(props: OrderFormProps) {
   const total = () => serverCost() + licenseCost() - discount();
   const buying = () => server() !== undefined || licensed();
   const unit = () => (isYearly() ? t("billing.order.unit.monthBilledYearly") : t("billing.order.unit.month"));
-  const teamMax = () => Math.min(LICENSE_MAX_USERS, server()?.memberLimit ?? LICENSE_MAX_USERS);
-  const teamFits = () => teamMax() >= minTeam();
-  const teamStepMax = () => (props.contact && teamMax() === LICENSE_MAX_USERS ? LICENSE_MAX_USERS + 1 : teamMax());
+  const teamStepMax = () => (props.contact ? LICENSE_MAX_USERS + 1 : LICENSE_MAX_USERS);
   const memberLabel = () =>
     members() > LICENSE_MAX_USERS
       ? t("billing.license.change.more", { count: LICENSE_MAX_USERS })
@@ -449,18 +479,11 @@ export function OrderForm(props: OrderFormProps) {
   const teamCustom = () => (contact() ? t("billing.license.change.custom") : undefined);
   const teamSaving = () => (contact() ? undefined : bundleSaving());
   const yearlyPercent = () => yearlyDiscountPercent(plans(), currency());
-  const withCredits = (detail: string, tier: LicenseTier, users: number) => {
-    const credits = licenseMonthlyCredits(tier, users);
-    return t("billing.order.license.withCredits", {
-      detail,
-      credits: t("billing.license.credits.month", { count: credits, amount: format.number(credits) }),
-    });
-  };
+  const withCredits = (detail: string, users: number) =>
+    t("billing.order.license.withCredits", { detail, credits: licenseCreditsText({ t, format }, users) });
   const teamDetail = () => {
     if (contact()) return t("billing.license.change.customDescription", { count: LICENSE_MAX_USERS });
-    return teamFits()
-      ? withCredits(teamPrice(), "team", members())
-      : t("billing.order.license.serverMembers", { count: teamMax() });
+    return withCredits(teamPrice(), members());
   };
   const teamPrice = () =>
     t("billing.order.license.teamDetail", {
@@ -474,7 +497,7 @@ export function OrderForm(props: OrderFormProps) {
     });
   const starterDetail = () =>
     starterFits()
-      ? withCredits(t("billing.order.memberCount", { count: 1 }), "starter", 1)
+      ? withCredits(t("billing.order.memberCount", { count: 1 }), 1)
       : t("billing.license.starter.inUse", { used: props.used ?? 0 });
   const licenseLine = () =>
     license() === "starter"
@@ -495,16 +518,12 @@ export function OrderForm(props: OrderFormProps) {
     if (plan.soldOut) return t("settings.hostedServers.plan.soldOut");
     return plan.id === "standard" ? t("billing.order.server.bestValue") : undefined;
   };
-  const pickServer = (choice: ServerChoice) => {
-    setServerId(choice);
-    const plan = plans().find((item) => item.id === choice);
-    if (!plan) return;
-    const planTeamMax = Math.min(LICENSE_MAX_USERS, plan.memberLimit);
-    if (planTeamMax < minTeam()) {
-      if (license() === "team") setLicense(starterFits() ? "starter" : "none");
-      return;
-    }
-    setMembers(clamp(members(), minTeam(), planTeamMax));
+  const chooseServer = (value: string) => {
+    const choice = value === "none" ? "none" : plans().find((plan) => plan.id === value)?.id;
+    if (choice && choice !== serverId()) setServerId(choice);
+  };
+  const chooseLicense = (value: string) => {
+    if ((value === "none" || value === "starter" || value === "team") && value !== license()) setLicense(value);
   };
   const hasServers = () => plans().length > 0;
   const heading = () => props.heading?.();
@@ -512,10 +531,7 @@ export function OrderForm(props: OrderFormProps) {
     <div class="order-form-controls">
       <Segment
         label={t("billing.order.billing")}
-        options={BILLING_INTERVALS.map((option) => ({
-          id: option,
-          label: option === "month" ? t("billing.order.monthly") : t("billing.order.yearly"),
-        }))}
+        options={intervalOptions()}
         value={interval()}
         onChange={(next) => {
           if (next !== interval()) props.onIntervalChange?.(next);
@@ -527,7 +543,7 @@ export function OrderForm(props: OrderFormProps) {
         fallback={
           <Segment
             label={t("billing.order.currency")}
-            options={shownCurrencies().map((option) => ({ id: option, label: option.toUpperCase() }))}
+            options={currencyOptions()}
             value={currency()}
             disabled={props.currencyLocked}
             onChange={setCurrency}
@@ -557,9 +573,13 @@ export function OrderForm(props: OrderFormProps) {
           : { tier: choice, users: choice === "team" ? Math.min(members(), LICENSE_MAX_USERS) : 1 },
     };
   });
-  createEffect(order, (next) => {
-    props.onOrderChange?.(next);
-  });
+  createEffect(
+    () => ({ next: order(), notify: props.onOrderChange }),
+    ({ next, notify }) => {
+      notify?.(next);
+    },
+  );
+  const noServerTitle = () => props.noServerTitle ?? t("billing.order.server.none");
 
   return (
     <div class="order-form" data-servers={hasServers() ? "" : undefined}>
@@ -592,17 +612,15 @@ export function OrderForm(props: OrderFormProps) {
               class="order-form-choices"
               aria-labelledby={serverTitleId}
               value={serverId()}
-              onChange={(value) => {
-                const choice = value === "none" ? "none" : plans().find((plan) => plan.id === value)?.id;
-                if (choice) pickServer(choice);
-              }}
+              onChange={chooseServer}
             >
               <ChoiceRow
                 value="none"
-                title={props.noServerTitle ?? t("billing.order.server.none")}
+                title={noServerTitle()}
                 detail={t("billing.order.server.noneDetail")}
                 price={0}
                 currency={currency()}
+                onSelect={chooseServer}
               />
               <For each={plans()}>
                 {(plan) => (
@@ -617,6 +635,7 @@ export function OrderForm(props: OrderFormProps) {
                       fullPrice={planMonthlyPrice(plan, "month", currency())}
                       currency={currency()}
                       unit={unit()}
+                      onSelect={chooseServer}
                     />
                   </PlanSpecs>
                 )}
@@ -644,9 +663,7 @@ export function OrderForm(props: OrderFormProps) {
             class="order-form-choices"
             aria-labelledby={licenseTitleId}
             value={license()}
-            onChange={(value) => {
-              if (value === "none" || value === "starter" || value === "team") setLicense(value);
-            }}
+            onChange={chooseLicense}
           >
             <ChoiceRow
               value="none"
@@ -654,6 +671,7 @@ export function OrderForm(props: OrderFormProps) {
               detail={t("billing.order.license.noneDetail")}
               price={0}
               currency={currency()}
+              onSelect={chooseLicense}
             />
             <ChoiceRow
               value="starter"
@@ -665,24 +683,24 @@ export function OrderForm(props: OrderFormProps) {
               fullPrice={licenseList("starter")}
               currency={currency()}
               unit={unit()}
+              onSelect={chooseLicense}
             />
             <ChoiceRow
               value="team"
               title={t("billing.order.license.team")}
               saving={teamSaving()}
               detail={teamDetail()}
-              disabled={!teamFits()}
               price={licensePrice("team")}
               fullPrice={licenseList("team")}
               currency={currency()}
               unit={unit()}
               custom={teamCustom()}
+              onSelect={chooseLicense}
               stepper={{
                 value: members(),
                 label: memberLabel(),
                 min: minTeam(),
                 max: teamStepMax(),
-                disabled: !teamFits(),
                 onChange: (value) => {
                   setMembers(value);
                   setLicense("team");

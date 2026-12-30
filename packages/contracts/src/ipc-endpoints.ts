@@ -482,6 +482,9 @@ import type {
   EmailSignatureDefault,
   EmailSignatureInput,
   EmailSignatureResult,
+  EmailSignInInput,
+  EmailSignInPasteInput,
+  EmailSignInResult,
   EmailSuggestInput,
   EmailSuggestResult,
   EmailTemplateInput,
@@ -501,9 +504,11 @@ import type {
   ListEventActivityInput,
   ListEventRoutineRunsInput,
   ListEventRoutinesInput,
+  NotionWebhookVerificationState,
   SaveEventRoutineInput,
   SaveEventRoutineResult,
   SetWebhookSecretInput,
+  VerifyNotionWebhookInput,
   WebhookDomainSettings,
   WebhookSecret,
   WebhookTestResult,
@@ -527,7 +532,14 @@ import type { HostSharedInstructions } from "./ipc-host-shared-instructions";
 import type { HostSignalHomeSettings } from "./ipc-host-signal-home";
 import type { HostTimezoneSettings } from "./ipc-host-timezone";
 import type { HostTurnLimits, HostTurnLimitsInput } from "./ipc-host-turn-limits";
-import type { DeleteHostedSiteInput, HostedSiteList } from "./ipc-hosted-sites";
+import type {
+  BuyHostedSiteSlotsInput,
+  DeleteHostedSiteInput,
+  HostedSiteList,
+  HostedSiteSlotPurchaseResult,
+  HostedSiteSummary,
+  SetHostedSiteLiveBudgetInput,
+} from "./ipc-hosted-sites";
 import type {
   ApplyInstanceTransferInput,
   CopyInstanceAgentsInput,
@@ -631,6 +643,8 @@ import type {
   SetNotificationExceptionInput,
 } from "./ipc-notification-rules";
 import type {
+  AgentPictureReply,
+  AgentPictureRequest,
   NotificationOpenedEvent,
   NotificationPreference,
   WorkflowNotificationOpenedEvent,
@@ -709,13 +723,21 @@ import type {
   UpdateRoutineInput,
 } from "./ipc-routines";
 import type {
+  GlideTarget,
+  MicrophoneAccess,
   ScreenAskChat,
+  ScreenAskConfiguration,
   ScreenAskDraft,
+  ScreenAskImage,
+  ScreenAskLaunch,
+  ScreenAskModeChange,
+  ScreenAskPanelSize,
   ScreenAskReplies,
-  ScreenAskSnapshot,
+  ScreenAskSession,
   ScreenAskTarget,
-  ScreenAskWorkspace,
+  ScreenShortcutStatuses,
 } from "./ipc-screen-ask";
+import type { ScreenAssistantCommand, ScreenAssistantView } from "./ipc-screen-assistant";
 import type {
   SelectionPopupAction,
   SelectionPopupState,
@@ -851,6 +873,7 @@ import type {
   VoiceTranscriptionInput,
   VoiceTranscriptionResult,
 } from "./ipc-voice";
+import type { WisperConfiguration, WisperPasteInput, WisperPasteResult, WisperStateEvent } from "./ipc-wisper";
 import type {
   OpenWorkflowBuilderInput,
   SendWorkflowBuilderInput,
@@ -904,8 +927,10 @@ import type {
   LicenseCheckoutRequest,
   LicensePlanRequest,
   LicenseRenewalRequest,
+  LicenseSeatRequest,
   LicenseState,
   LicenseUsersRequest,
+  OrganizationRequest,
 } from "./license";
 import type { MarketplaceListingLink } from "./marketplace-links";
 import type { McpInstallRequest } from "./mcp-install-links";
@@ -915,6 +940,14 @@ import type { AcceptedOwnerTransfer, OwnerTransfer } from "./owner-transfer";
 import type { PluginCatalog } from "./plugin-catalog";
 import type { ReferralPageRequest, ReferralState } from "./referral";
 import type { StudioAppInput, StudioAppResult } from "./studio-apps";
+import type {
+  StudioExploreHostInput,
+  StudioExploreHostResult,
+  StudioExploreListInput,
+  StudioExploreListResult,
+  StudioExploreRecordRemixInput,
+  StudioExploreRecordRemixResult,
+} from "./studio-explore";
 import type { AgentActiveQueues } from "./team-protocol/agent-active-queues-v1";
 import type { BrowserSiteDataClear } from "./team-protocol/browser-site-data-v1";
 import type { ChannelCompactAvailability } from "./team-protocol/channel-compact-availability-v1";
@@ -1059,6 +1092,7 @@ export const IPC_ENDPOINTS = {
     openExternal: request<ExternalDestination, void>()("app:open-external"),
     getSentMessageStats: request<undefined, SentMessageStats>()("app:get-sent-message-stats"),
     fileWindowsWork: request<undefined, boolean>()("app:file-windows-work"),
+    microphoneAllowed: request<undefined, boolean>()("app:microphone-allowed"),
     openUrl: request<string, void>()("app:open-url"),
     saveLocalStorage: request<undefined, void>()("app:save-local-storage"),
     getExternalLinkPreference: request<undefined, ExternalLinkPreference>()("app:get-external-link-preference"),
@@ -1125,11 +1159,14 @@ export const IPC_ENDPOINTS = {
     getModelStatus: request<undefined, VoiceModelStatus>()("voice:get-model-status"),
     getModelStatuses: request<undefined, VoiceModelStatus[]>()("voice:get-model-statuses"),
     prepareModel: request<undefined, VoiceModelStatus>()("voice:prepare-model"),
+    ensureDefaultModel: request<undefined, void>()("voice:ensure-default-model"),
     downloadModel: request<VoiceModelRequest, VoiceModelStatus>()("voice:download-model"),
     cancelModelDownload: request<VoiceModelRequest, VoiceModelStatus>()("voice:cancel-model-download"),
     removeModel: request<VoiceModelRequest, VoiceModelStatus>()("voice:remove-model"),
     getSettings: request<undefined, VoiceSettingsState>()("voice:get-settings"),
     setSettings: request<VoiceSettings, VoiceSettings>()("voice:set-settings"),
+    predictTurnEnd: request<Uint8Array, number | null>()("voice:predict-turn-end"),
+    detectSpeech: request<Uint8Array, boolean | null>()("voice:detect-speech"),
     transcribe: request<VoiceTranscriptionInput, VoiceTranscriptionResult>()("voice:transcribe"),
     hasSpeech: request<VoiceSpeechCheckInput, boolean>()("voice:has-speech"),
     setApiKey: request<VoiceApiKeyInput, VoiceModelStatus>()("voice:set-api-key"),
@@ -1169,6 +1206,11 @@ export const IPC_ENDPOINTS = {
     history: scopedRequest<StudioHistoryInput, StudioHistoryResult>()("game-studio:history"),
     share: scopedRequest<StudioShareInput, StudioShareResult>()("game-studio:share"),
     app: scopedRequest<StudioAppInput, StudioAppResult>()("game-studio:app"),
+    exploreList: request<StudioExploreListInput, StudioExploreListResult>()("game-studio:explore-list"),
+    exploreRecordRemix: request<StudioExploreRecordRemixInput, StudioExploreRecordRemixResult>()(
+      "game-studio:explore-record-remix",
+    ),
+    exploreHost: scopedRequest<StudioExploreHostInput, StudioExploreHostResult>()("game-studio:explore-host"),
     capture: request<StudioCaptureArea, Uint8Array>()("game-studio:capture"),
     engine: request<undefined, GameEngineStatus>()("game-studio:engine"),
     build: request<{ agentId: string }, void>()("game-studio:build"),
@@ -1230,20 +1272,44 @@ export const IPC_ENDPOINTS = {
     reading: event<SelectionSpeechRequest | null>()("selection-speech:reading"),
     finish: request<SelectionSpeechResult, void>()("selection-speech:finish"),
   },
+  wisper: {
+    configure: request<WisperConfiguration | null, GlobalShortcutStatus>()("wisper:configure"),
+    overlayReady: request<undefined, void>()("wisper:overlay-ready"),
+    state: event<WisperStateEvent>()("wisper:state"),
+    paste: request<WisperPasteInput, WisperPasteResult>()("wisper:paste"),
+    dismissed: request<number, void>()("wisper:dismissed"),
+  },
   screenAsk: {
-    configure: request<ScreenAskWorkspace | null, GlobalShortcutStatus>()("screen-ask:configure"),
+    configure: request<ScreenAskConfiguration | null, ScreenShortcutStatuses>()("screen-ask:configure"),
     previewShortcut: request<GlobalShortcutKey | null, GlobalShortcutStatus>()("screen-ask:preview-shortcut"),
+    shortcutTaken: event<undefined>()("screen-ask:shortcut-taken"),
     open: request<ChatWindowTarget, void>()("screen-ask:open"),
-    takeSnapshot: request<undefined, ScreenAskSnapshot>()("screen-ask:take-snapshot"),
+    openMode: request<GlideTarget, void>()("screen-ask:open-mode"),
+    dismissMode: request<undefined, void>()("screen-ask:dismiss-mode"),
+    modeChange: event<ScreenAskModeChange>()("screen-ask:mode-change"),
+    modeClosed: request<number, void>()("screen-ask:mode-closed"),
+    assistantCommand: request<ScreenAssistantCommand, void>()("screen-ask:assistant-command"),
+    takeInk: request<undefined, ScreenAssistantView>()("screen-ask:take-ink"),
+    assistantView: event<ScreenAssistantView>()("screen-ask:assistant-view"),
+    setIncludeScreen: request<boolean, boolean>()("screen-ask:set-include-screen"),
+    takeSnapshot: request<undefined, ScreenAskLaunch>()("screen-ask:take-snapshot"),
     ready: request<undefined, void>()("screen-ask:ready"),
+    startSession: request<ScreenAskSession, boolean>()("screen-ask:start-session"),
+    captureSession: request<undefined, ScreenAskImage>()("screen-ask:capture-session"),
+    setCompact: request<ScreenAskPanelSize, void>()("screen-ask:set-compact"),
+    stopControl: request<undefined, void>()("screen-ask:stop-control"),
     rememberDraft: request<ScreenAskDraft, void>()("screen-ask:remember-draft"),
     setSending: request<boolean, void>()("screen-ask:set-sending"),
     showChat: request<ScreenAskChat, void>()("screen-ask:show-chat"),
     openMainChat: request<undefined, void>()("screen-ask:open-main-chat"),
     focusChat: event<ScreenAskTarget>()("screen-ask:focus-chat"),
+    openVoiceSettings: request<undefined, void>()("screen-ask:open-voice-settings"),
+    focusVoiceSettings: event<undefined>()("screen-ask:focus-voice-settings"),
     watch: event<ScreenAskTarget | null>()("screen-ask:watch"),
     publishReplies: request<ScreenAskReplies, void>()("screen-ask:publish-replies"),
     replies: event<ScreenAskReplies>()("screen-ask:replies"),
+    microphoneAccess: request<undefined, MicrophoneAccess>()("screen-ask:microphone-access"),
+    requestMicrophone: request<undefined, MicrophoneAccess>()("screen-ask:request-microphone"),
   },
   agentDock: {
     publishPresentation: request<AgentDockPresentation | null, void>()("agent-dock:publish-presentation"),
@@ -1821,6 +1887,12 @@ export const IPC_ENDPOINTS = {
   hostedSites: {
     list: scopedQuery<HostedSiteList, "required">()("hosted-sites:list"),
     delete: scopedRequest<DeleteHostedSiteInput, void, "required">()("hosted-sites:delete"),
+    setLiveCreditCap: scopedRequest<SetHostedSiteLiveBudgetInput, HostedSiteSummary, "required">()(
+      "hosted-sites:set-live-budget",
+    ),
+    buySiteSlots: scopedRequest<BuyHostedSiteSlotsInput, HostedSiteSlotPurchaseResult, "required">()(
+      "hosted-sites:buy-slots",
+    ),
   },
   routineFeed: {
     get: request<undefined, RoutineFeed>()("routine-feed:get"),
@@ -1854,6 +1926,8 @@ export const IPC_ENDPOINTS = {
     claimReminder: request<string, boolean>()("license:claim-reminder"),
     openCheckout: request<LicenseCheckoutRequest, void>()("license:open-checkout"),
     setUsers: request<LicenseUsersRequest, LicenseState>()("license:set-users"),
+    changeSeat: request<LicenseSeatRequest, LicenseState>()("license:change-seat"),
+    renameOrganization: request<OrganizationRequest, LicenseState>()("license:rename-organization"),
     changePlan: request<LicensePlanRequest, LicenseState>()("license:change-plan"),
     setRenewal: request<LicenseRenewalRequest, LicenseState>()("license:set-renewal"),
   },
@@ -1874,6 +1948,7 @@ export const IPC_ENDPOINTS = {
   },
   localServers: {
     recoveryAvailable: request<undefined, boolean>()("local-servers:recovery-available"),
+    leftDefault: request<undefined, boolean>()("local-servers:left-default"),
     restoreDefault: request<undefined, void>()("local-servers:restore-default"),
     discardDefault: request<undefined, void>()("local-servers:discard-default"),
     create: request<string, ServerSummary>()("local-servers:create"),
@@ -1973,6 +2048,8 @@ export const IPC_ENDPOINTS = {
     followUpsOpened: event<{ serverId: string }>()("notifications:follow-ups-opened-event"),
     followUpsNotice: event<{ serverId: string }>()("notifications:follow-ups-notice-event"),
     workflowOpened: event<WorkflowNotificationOpenedEvent>()("notifications:workflow-opened-event"),
+    agentPictureRequested: event<AgentPictureRequest>()("notifications:agent-picture-requested-event"),
+    answerAgentPicture: request<AgentPictureReply, void>()("notifications:answer-agent-picture"),
   },
   agent: {
     getStatus: scopedQuery<AgentStatus>()("agent:get-status"),
@@ -2260,6 +2337,11 @@ export const IPC_ENDPOINTS = {
     overview: scopedQuery<EmailOverview>()("email:overview"),
     detect: scopedRequest<EmailDetectInput, EmailDetectResult>()("email:detect"),
     addAccount: scopedRequest<EmailAccountInput, EmailAccountResult>()("email:add-account"),
+    signIn: scopedRequest<EmailSignInInput, EmailSignInResult>()("email:sign-in"),
+    signInPage: scopedRequest<EmailSignInInput, McpSignInRelayPage | null>()("email:sign-in-page"),
+    openSignIn: scopedRequest<EmailSignInInput, void>()("email:open-sign-in"),
+    pasteSignIn: scopedRequest<EmailSignInPasteInput, void>()("email:paste-sign-in"),
+    cancelSignIn: scopedRequest<EmailSignInInput, void>()("email:cancel-sign-in"),
     updateAccount: scopedRequest<EmailAccountPatch, EmailAccountResult>()("email:update-account"),
     removeAccount: scopedRequest<EmailAccountRef, EmailApplyResult>()("email:remove-account"),
     list: scopedRequest<EmailListInput, EmailListPage>()("email:list"),
@@ -2556,6 +2638,7 @@ export const IPC_ENDPOINTS = {
       "servers:mcp:complete-sign-in-relay",
     ),
     cancelMcpSignIn: scopedRequest<CancelMcpSignInInput, void, "required">()("servers:mcp:cancel-sign-in"),
+    mcpSignInLinkReady: scopedRequest<CancelMcpSignInInput, boolean, "required">()("servers:mcp:sign-in-link-ready"),
     copyMcpSignInLink: scopedRequest<CancelMcpSignInInput, void, "required">()("servers:mcp:copy-sign-in-link"),
     signOutMcpServer: scopedRequest<SignOutMcpServerInput, McpSignInState[], "required">()("servers:mcp:sign-out"),
     listMcpSignIns: scopedQuery<McpSignInState[], "required">()("servers:mcp:list-sign-ins"),
@@ -2676,6 +2759,9 @@ export const IPC_ENDPOINTS = {
     testRoutine: scopedRequest<EventRoutineRef, void, "required">()("events:test-routine"),
     rotateSecret: scopedRequest<EventRoutineRef, WebhookSecret, "required">()("events:rotate-secret"),
     setSecret: scopedRequest<SetWebhookSecretInput, void, "required">()("events:set-secret"),
+    verifyNotionWebhook: scopedRequest<VerifyNotionWebhookInput, NotionWebhookVerificationState, "required">()(
+      "events:verify-notion-webhook",
+    ),
     giveSecretToAgent: scopedRequest<EventRoutineRef, AgentWebhookSecret, "required">()("events:give-secret-to-agent"),
     sendTestEvent: scopedRequest<EventRoutineRef, WebhookTestResult, "required">()("events:send-test-event"),
     getWebhookDomain: scopedQuery<WebhookDomainSettings, "required">()("events:get-webhook-domain"),
@@ -2713,6 +2799,7 @@ export const IPC_GROUP_PATHS = {
   dynamicIsland: "dynamicIsland",
   browserDock: "browserDock",
   selectionSpeech: "selectionSpeech",
+  wisper: "wisper",
   screenAsk: "screenAsk",
   agentDock: "agentDock",
   computerUse: "computerUse",

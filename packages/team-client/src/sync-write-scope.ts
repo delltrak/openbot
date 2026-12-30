@@ -48,6 +48,7 @@ import { ATTENTION_QUEUE_ROUTES } from "@openbot/contracts/team-protocol/attenti
 import { BACKGROUND_COMPACTION_ROUTES } from "@openbot/contracts/team-protocol/background-compaction-v1";
 import { BACKGROUND_PROCESSES_ROUTES } from "@openbot/contracts/team-protocol/background-processes-v1";
 import { BITWARDEN_CONNECTOR_ROUTES } from "@openbot/contracts/team-protocol/bitwarden-connector-v1";
+import { BROWSER_APP_LINKS_ROUTES } from "@openbot/contracts/team-protocol/browser-app-links-v1";
 import { BROWSER_ELEMENT_NOTES_ROUTES } from "@openbot/contracts/team-protocol/browser-element-notes-v1";
 import { BROWSER_HTTP_SIGN_IN_ROUTES } from "@openbot/contracts/team-protocol/browser-http-sign-in-v1";
 import { BROWSER_PAGE_STATE_ROUTES } from "@openbot/contracts/team-protocol/browser-page-state-v1";
@@ -83,6 +84,7 @@ import { DEFAULT_MODEL_ROUTES } from "@openbot/contracts/team-protocol/default-m
 import { DISCORD_ACCESS_ROUTES } from "@openbot/contracts/team-protocol/discord-access-v1";
 import { EMAIL_LINK_ROUTES, EMAIL_ROUTES, EMAIL_SENT_FROM_ROUTE } from "@openbot/contracts/team-protocol/email-v1";
 import { EVENTS_ROUTES } from "@openbot/contracts/team-protocol/events-v1";
+import { FILE_INFO_ROUTE } from "@openbot/contracts/team-protocol/file-ranges-v1";
 import { FOCUS_USE_ROUTES } from "@openbot/contracts/team-protocol/focus-use-v1";
 import { FOLLOW_UP_CONTROLS_ROUTES } from "@openbot/contracts/team-protocol/follow-up-controls-v1";
 import { FOLLOW_UP_ROUTES } from "@openbot/contracts/team-protocol/follow-ups-v1";
@@ -302,6 +304,7 @@ const PASSIVE_READ_POSTS: readonly string[] = [
   STORAGE_DISK_ROUTES.disk,
   STORAGE_USER_FILES_ROUTES.disk,
   WORKSPACE_PATH_FIND_ROUTE,
+  FILE_INFO_ROUTE,
   LIBRARY_FOLDERS_ROUTES.read,
   DASHBOARD_ROUTES.read,
   DASHBOARD_PAGES_ROUTES.list,
@@ -435,6 +438,7 @@ const PASSIVE_READ_POSTS: readonly string[] = [
   MCP_SIGN_IN_ROUTES.list,
   MCP_SIGN_IN_ROUTES.status,
   BROWSER_HTTP_SIGN_IN_ROUTES.state,
+  BROWSER_APP_LINKS_ROUTES.state,
   BROWSER_ELEMENT_NOTES_ROUTES.state,
 ];
 
@@ -586,6 +590,18 @@ function scopeList(scope: SyncWriteScope | readonly SyncWriteScope[]): readonly 
   return typeof scope === "string" ? [scope] : scope;
 }
 
+export const CHAT_PAGE_BARRIER_LIMIT_MS = 1_500;
+
+function settledWithin(done: Promise<boolean>, limitMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), limitMs);
+    void done.then((settled) => {
+      clearTimeout(timer);
+      resolve(settled);
+    });
+  });
+}
+
 export class WriteBarrierTracker {
   readonly #writes = new Map<SyncWriteScope, number>();
   readonly #settled = new Map<string, number>();
@@ -607,6 +623,16 @@ export class WriteBarrierTracker {
   }
 
   async settle(
+    scope: SyncWriteScope | readonly SyncWriteScope[],
+    reader: string,
+    barrier: () => Promise<boolean>,
+    limitMs?: number,
+  ): Promise<boolean> {
+    const done = this.#settling(scope, reader, barrier);
+    return limitMs === undefined ? done : settledWithin(done, limitMs);
+  }
+
+  async #settling(
     scope: SyncWriteScope | readonly SyncWriteScope[],
     reader: string,
     barrier: () => Promise<boolean>,

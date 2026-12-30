@@ -85,7 +85,7 @@ const FILL_FIELD_STATE_FUNCTION = String.raw`function(previous, site, selectAll,
   const tag = field.localName;
   const input = tag === 'input' && /^(text|search|tel|url|email)$/.test(field.type);
   if (!(input || tag === 'textarea')) return null;
-  if (field.matches(':disabled,[aria-disabled="true"]') || field.disabled || field.readOnly || field.isContentEditable) return null;
+  if (field.matches(':disabled,[aria-disabled="true"]') || field.disabled || field.isContentEditable) return null;
   const attr = name => field.getAttribute(name);
   const ownHint = attr('autocomplete');
   const formHint = field.form?.getAttribute('autocomplete');
@@ -95,7 +95,7 @@ const FILL_FIELD_STATE_FUNCTION = String.raw`function(previous, site, selectAll,
   let element = field;
   while (element) {
     const style = getComputedStyle(element);
-    if (Element.prototype.hasAttribute.call(element, 'hidden') || Element.prototype.hasAttribute.call(element, 'inert') || element.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.contentVisibility === 'hidden' || style.opacity === '0') return null;
+    if (Element.prototype.hasAttribute.call(element, 'inert') || element.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.contentVisibility === 'hidden' || style.opacity === '0') return null;
     element = element.parentElement ?? element.getRootNode()?.host;
   }
   const attributes = ['id','name','aria-label','placeholder','maxlength','pattern'].map(attr);
@@ -105,6 +105,7 @@ const FILL_FIELD_STATE_FUNCTION = String.raw`function(previous, site, selectAll,
     const [priorIdentity, priorValue] = JSON.parse(previous);
     if (priorIdentity !== identity || (written === null && priorValue !== value)) return null;
   }
+  if (field.readOnly && (selectAll || needsFocus || written !== null)) return false;
   if (written !== null && value !== written) return null;
   if (needsFocus || selectAll) {
     let root = document;
@@ -129,7 +130,9 @@ export const inspectFillField = Effect.fn("BrowserFillFields.inspect")(function*
     returnByValue: true,
     arguments: args.map((value) => ({ value })),
   });
-  const fingerprint = stringValue(recordValue(response.result)?.value);
+  const state = recordValue(response.result)?.value;
+  if (!response.exceptionDetails && state === false) return yield* fillFieldsFailure("invalid_target");
+  const fingerprint = stringValue(state);
   if (!fingerprint || response.exceptionDetails) return yield* fillFieldsFailure("target_changed");
   return fingerprint;
 });

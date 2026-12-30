@@ -291,6 +291,8 @@ export const messages = {
   "routine.webhook.relayOffline": "Host sedang offline. Permintaan ke endpoint ini akan gagal hingga host terhubung.",
   "routine.webhook.hostRemoved":
     "OpenBot ini telah dihapus dari akun Anda sehingga endpoint ini tidak lagi berfungsi. Hubungkan kembali untuk mendapatkan endpoint baru, lalu berikan kepada pengirim.",
+  "routine.webhook.secretUnreadable":
+    "OpenBot tidak dapat membaca rahasia penandatanganan rutinitas ini sehingga menolak setiap permintaan. Buat rahasia baru, lalu berikan kepada pengirim.",
   "routine.webhook.connectAgain": "Hubungkan kembali",
   "routine.webhook.connectAgainFailed": "OpenBot ini gagal terhubung kembali. Coba lagi.",
   "routine.webhook.events": "Peristiwa",
@@ -332,6 +334,17 @@ export const messages = {
   "routine.webhook.senderSecretLabel": "Rahasia pengirim",
   "routine.webhook.senderSecretConfirm": "Gunakan rahasia",
   "routine.webhook.senderSecretFailed": "Gagal menyimpan rahasia pengirim.",
+  "routine.webhook.verifyNotion": "Verifikasi webhook Notion",
+  "routine.webhook.notionTitle": "Verifikasi webhook Notion",
+  "routine.webhook.notionWaiting":
+    "Buat langganan webhook di Notion dengan endpoint rutinitas ini. OpenBot menunggu token verifikasi dari Notion di sini.",
+  "routine.webhook.notionReady":
+    "Tempel token ini di Notion untuk menyelesaikan verifikasi. OpenBot menyimpannya sebagai rahasia penandatanganan.",
+  "routine.webhook.notionToken": "Token verifikasi",
+  "routine.webhook.notionCopyToken": "Salin token verifikasi",
+  "routine.webhook.notionFailed": "Tidak dapat memulai verifikasi webhook Notion.",
+  "routine.webhook.notionExpired": "Waktu verifikasi habis. Mulai lagi untuk menunggu Notion.",
+  "routine.webhook.notionRetry": "Coba lagi",
   "routine.webhook.giveSecret": "Berikan rahasia penandatanganan kepada {name}",
   "routine.webhook.giveSecretTitle": "Berikan rahasia penandatanganan baru kepada {name}?",
   "routine.webhook.giveSecretDescription":
@@ -374,6 +387,7 @@ export const messages = {
   "routine.settings.limitPolicy.wait": "Tunggu dan jalankan setelah reset",
   "routine.settings.limitPolicy.skip": "Lewati pelaksanaan ini",
   "routine.settings.missedPolicy": "Jika OpenBot ditutup pada waktu yang dijadwalkan",
+  "routine.settings.missedPolicyBusy": "Jika OpenBot ditutup atau sibuk pada waktu yang dijadwalkan",
   "routine.settings.missedPolicy.skip": "Lewati pelaksanaan ini",
   "routine.settings.missedPolicy.runOnce": "Jalankan sekali saat OpenBot dibuka",
   "routine.settings.runInThread": "Jalankan di utas terpisah",

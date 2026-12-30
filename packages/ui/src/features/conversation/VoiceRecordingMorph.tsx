@@ -19,6 +19,12 @@ export function voiceButtonLabel(phase: VoicePhase, modelProgress: number | null
   return "composer.voice.start";
 }
 
+export function voicePlaceholder(phase: VoicePhase, livePreview: boolean | undefined): AppTextKey | undefined {
+  if (phase === "transcribing") return "composer.voice.transcribingPlaceholder";
+  if (phase === "recording" && livePreview === false) return "composer.voice.textAfterStop";
+  return undefined;
+}
+
 function enterSendsRecording(event: KeyboardEvent): boolean {
   if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.repeat) return false;
   if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
@@ -69,7 +75,7 @@ export function VoiceRecordingMorph(props: {
   const { t } = useText();
   const filterId = `voice-morph-goo-${createUniqueId()}`;
   const limit = voiceLimit(() => props.elapsedSeconds);
-  const [gooActive, setGooActive] = createSignal(props.recording);
+  const [gooActive, setGooActive] = createSignal(untrack(() => props.recording));
   createEffect(
     () => props.recording,
     (recording) => {
@@ -125,6 +131,7 @@ export function VoiceRecordingMorph(props: {
               type="button"
               class="voice-recording-cancel"
               aria-label={t("composer.voice.cancel")}
+              title={t("composer.voice.cancel")}
               onClick={() => props.onCancel()}
             >
               <X aria-hidden="true" />
@@ -134,6 +141,7 @@ export function VoiceRecordingMorph(props: {
               type="button"
               class="voice-recording-finish"
               aria-label={t("composer.voice.stop")}
+              title={t("composer.voice.stop")}
               onClick={() => props.onFinish()}
             >
               <Check class="openbot-icon-stop" aria-hidden="true" />

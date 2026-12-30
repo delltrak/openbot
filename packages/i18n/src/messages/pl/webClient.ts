@@ -12,10 +12,8 @@ export const messages = {
   "webClient.slowLoad.title": "OpenBot ładuje się dłużej niż zwykle",
   "webClient.slowLoad.body": "Sprawdź połączenie z internetem, a potem odśwież stronę.",
   "webClient.slowLoad.reload": "Odśwież",
-  "webClient.login.failed": "Logowanie nie powiodło się.",
   "webClient.login.requestFailed": "Żądanie do usługi kont nie powiodło się.",
   "webClient.login.sessionFailed": "Nie udało się sprawdzić tej sesji.",
-  "webClient.login.wait": "Poczekaj, zanim poprosisz o kolejny kod.",
   "webClient.login.accountInvalid": "Odpowiedź konta jest nieprawidłowa.",
   "webClient.login.responseInvalid": "Odpowiedź logowania jest nieprawidłowa.",
   "webClient.phoneApp.title": "Użyj aplikacji OpenBot",
@@ -59,7 +57,9 @@ export const messages = {
   "webClient.voice.notUnderstood":
     "Nie udało się zrozumieć tego nagrania. Powiedz to jeszcze raz. Jeśli to się powtarza, właściciel lub administrator tego serwera może wybrać inny model w Ustawienia serwera → Agenci → Rozpoznawanie mowy.",
   "webClient.voice.liveTimedOut":
-    "Głos na żywo Codex nie uruchomił się na czas. Sprawdź połączenie z internetem i spróbuj ponownie.",
+    "Głos na żywo GPT nie uruchomił się na czas. Sprawdź połączenie z internetem i spróbuj ponownie.",
+  "webClient.voice.liveUnavailable":
+    "OpenAI nie mogło uruchomić głosu na żywo. Przyczyną może być konto ChatGPT tego serwera albo problem po stronie OpenAI. Spróbuj ponownie później albo użyj innego konta ChatGPT na tym serwerze.",
   "webClient.settings.preferences.title": "Preferencje",
   "webClient.settings.preferences.description": "Wybierz język i dźwięki OpenBot w tej przeglądarce.",
   "webClient.error.checkConversation": "Sprawdź rozmowę, zanim wyślesz ponownie.",

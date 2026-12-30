@@ -117,7 +117,8 @@ export function createWebAttachmentMedia(
     entries.set(key, entry);
     total += entry.bytes;
     setShown((urlsByKey) => {
-      urlsByKey[key] = entry.url;
+      if (entry.url) urlsByKey[key] = entry.url;
+      else delete urlsByKey[key];
       for (const [oldKey, old] of entries) {
         if (total <= cacheBytes || oldKey === key) break;
         entries.delete(oldKey);
@@ -256,7 +257,7 @@ export function createWebAttachmentMedia(
   ) => {
     if (signal?.aborted) return Promise.resolve(false);
     const entry = entries.get(key);
-    if (entry) {
+    if (entry?.url) {
       entries.delete(key);
       entries.set(key, entry);
       return Promise.resolve(true);
@@ -429,9 +430,14 @@ export function createWebAttachmentMedia(
       if (disposed) return;
       const key = `${currentHost()}:${attachment.id}`;
       const type = shownMediaType(attachment);
-      const keepLimit = type ? (playableMediaKind(type) ? mediaBytes : fullImageLimit) : 0;
-      if (!type || entries.has(key) || loading.has(key) || bytes.byteLength > keepLimit) return;
-      store(key, entryFor(attachment, type, bytes));
+      const keepLimit = type ? (playableMediaKind(type) ? mediaBytes : fullImageLimit) : 32 * 1024 * 1024;
+      if (entries.has(key) || loading.has(key) || bytes.byteLength > keepLimit) return;
+      if (type) {
+        store(key, entryFor(attachment, type, bytes));
+        return;
+      }
+      const blob = new Blob([bytes], { type: attachment.mimeType || "application/octet-stream" });
+      store(key, { name: attachment.name, blob, url: "", bytes: bytes.byteLength, object: false });
     },
     dispose() {
       disposed = true;

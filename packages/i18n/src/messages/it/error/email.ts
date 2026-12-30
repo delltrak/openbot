@@ -13,6 +13,11 @@ export const messages = {
     "Il provider non ha accettato il nome utente o la password per le app. Controlla entrambi: una password normale non funziona e il nome utente in «Impostazioni del server» può essere diverso dal tuo indirizzo email.",
   "error.email.oauthOnly":
     "Questo provider accetta solo il proprio accesso, non una password. OpenBot non può ancora collegarsi.",
+  "error.email.signInAgain": "Microsoft ha terminato l'accesso a questa casella. Accedi di nuovo nella pagina Email.",
+  "error.email.microsoftRefused":
+    "Microsoft non ha aperto questa casella. Scegli l'account Microsoft di questo indirizzo e controlla che IMAP sia attivo nelle impostazioni di Outlook. Per un account aziendale o scolastico, chiedi all'amministratore di attivare IMAP.",
+  "error.email.microsoftDeclined":
+    "L'accesso con Microsoft non è stato completato. Per un account aziendale o scolastico, un amministratore potrebbe dover prima approvare OpenBot.",
   "error.email.network":
     "OpenBot non riesce a collegarsi al server di posta. Controlla il nome del server, la porta e la connessione a internet.",
   "error.email.tls":

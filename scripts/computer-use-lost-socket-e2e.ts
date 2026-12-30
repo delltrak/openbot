@@ -156,6 +156,9 @@ interface Rig {
   states: string[];
   skew: (ms: number) => void;
   permission: (answer: PermissionAnswer) => void;
+  permissionReads: () => number;
+  grantScreenRecording: (granted: boolean) => void;
+  quit: () => void;
   close: () => Promise<void>;
 }
 
@@ -224,6 +227,9 @@ async function openRig(socketCheckMs: number, platform: "linux" | "darwin" | "wi
   let spawns = 0;
   let unavailable = 0;
   let permission: PermissionAnswer = "answers";
+  let permissionReads = 0;
+  let screenRecording = true;
+  let quitting = false;
   const runtime = new CuaDriverRuntime({
     executable: fakeDriver,
     endpoint: { kind: "unix-socket", directory: socketFolder },
@@ -247,12 +253,13 @@ async function openRig(socketCheckMs: number, platform: "linux" | "darwin" | "wi
       return spawn(process.execPath, [fakeDriver, ...args], options);
     },
     readPermissions: async (config) => {
+      permissionReads += 1;
       if (permission === "times out") throw new Error("The operation was aborted due to timeout");
       if (permission === "refuses") throw new Error("connect ECONNREFUSED");
       await connects(socketOf(config));
       if (platform !== "darwin") return [];
       return [
-        { id: "screen-recording", granted: true },
+        { id: "screen-recording", granted: screenRecording },
         { id: "accessibility", granted: true },
       ];
     },
@@ -260,6 +267,7 @@ async function openRig(socketCheckMs: number, platform: "linux" | "darwin" | "wi
       clockReads += 1;
       return Date.now() + skew;
     },
+    quitting: () => quitting,
     socketCheckMs,
     onDiagnostic: (line) => diagnostics.push(line),
   });
@@ -285,6 +293,13 @@ async function openRig(socketCheckMs: number, platform: "linux" | "darwin" | "wi
     },
     permission: (answer) => {
       permission = answer;
+    },
+    permissionReads: () => permissionReads,
+    grantScreenRecording: (granted) => {
+      screenRecording = granted;
+    },
+    quit: () => {
+      quitting = true;
     },
     close: async () => {
       await Effect.runPromise(runtime.stop()).catch(() => undefined);
@@ -674,6 +689,75 @@ async function inputChecks(): Promise<Record<string, boolean>> {
   }
 }
 
+async function openRigWithMissingPermission(): Promise<Rig> {
+  const rig = await openRig(3_600_000, "darwin");
+  rig.grantScreenRecording(false);
+  const state = await Effect.runPromise(rig.runtime.state());
+  assert(state.status === "permissions-required", `A missing permission gave ${state.status}.`);
+  assert(!rig.runtime.running(), "The driver kept running without its permission.");
+  return rig;
+}
+
+async function permissionChecks(): Promise<Record<string, boolean>> {
+  const rigs = await Promise.all([1, 2, 3, 4, 5].map(openRigWithMissingPermission));
+  const [granted, quick, denied, failing, quitting] = rigs;
+  assert(granted && quick && denied && failing && quitting);
+  const statusOf = (rig: Rig): string => rig.runtime.lastState.status;
+  const focus = (rig: Rig) => Effect.runPromise(rig.runtime.recheckMissingPermissions());
+  const readsDuring = async (rig: Rig, run: () => Promise<unknown>) => {
+    const before = rig.permissionReads();
+    await run();
+    return rig.permissionReads() - before;
+  };
+  try {
+    granted.grantScreenRecording(true);
+    assert.deepEqual(granted.runtime.missingPermissions(), ["screen-recording"]);
+    const burst = await readsDuring(granted, () => Promise.all([1, 2, 3, 4, 5].map(() => focus(granted))));
+    assert(burst === 1, `Five focus events read the permissions ${burst} times.`);
+    assert(statusOf(granted) === "ready", "A focus after the grant did not make Computer Use ready.");
+    assert.deepEqual(granted.runtime.missingPermissions(), []);
+    await callPid(socketOf(granted.runtime.mcpServerForProviders(AGENT)));
+    assert((await readsDuring(granted, () => focus(granted))) === 0, "A focus while ready read the permissions.");
+
+    quitting.grantScreenRecording(true);
+    quitting.quit();
+    assert((await readsDuring(quitting, () => focus(quitting))) === 0, "A focus while quitting read the permissions.");
+
+    await Promise.all([
+      (async () => {
+        await focus(quick);
+        assert(statusOf(quick) === "permissions-required", "A focus without the grant changed the state.");
+        quick.grantScreenRecording(true);
+        assert((await readsDuring(quick, () => focus(quick))) === 1, "A quick return did not get its own check.");
+        assert(statusOf(quick) === "ready", "A grant just after a focus check was lost.");
+      })(),
+      (async () => {
+        await focus(denied);
+        const reads = await readsDuring(denied, () => Promise.all([focus(denied), focus(denied)]));
+        assert(reads === 1, `Two focus events in the pause read the permissions ${reads} times.`);
+      })(),
+      (async () => {
+        failing.grantScreenRecording(true);
+        failing.permission("times out");
+        await focus(failing);
+        assert(statusOf(failing) === "error", "A failed focus check did not show an error.");
+        failing.permission("answers");
+        await waitFor("the failed check to recover", () => statusOf(failing) === "ready");
+      })(),
+    ]);
+    return {
+      focusAfterGrantMakesReady: true,
+      focusBurstReadsPermissionsOnce: true,
+      focusWhileReadyOrQuittingReadsNothing: true,
+      quickReturnAfterGrantIsNotLost: true,
+      focusEventsInThePauseShareOneCheck: true,
+      failedFocusCheckRecovers: true,
+    };
+  } finally {
+    await Promise.all(rigs.map((rig) => rig.close()));
+  }
+}
+
 async function openAgentSession(): Promise<Record<string, boolean | string>> {
   const target = cuaDriverTarget();
   const file = CUA_DRIVER_TARGETS[target].files.find((candidate) => candidate.executable);
@@ -736,14 +820,15 @@ async function main(): Promise<void> {
     return;
   }
   mkdirSync(OUT, { recursive: true });
-  const [settings, background, capture, input, session] = await Promise.all([
+  const [settings, background, capture, input, permissions, session] = await Promise.all([
     settingsChecks(),
     backgroundChecks(),
     captureChecks(),
     inputChecks(),
+    permissionChecks(),
     openAgentSession(),
   ]);
-  const report = `${JSON.stringify({ ok: true, checks: { ...settings, ...background, ...capture, ...input, ...session } }, null, 2)}\n`;
+  const report = `${JSON.stringify({ ok: true, checks: { ...settings, ...background, ...capture, ...input, ...permissions, ...session } }, null, 2)}\n`;
   writeFileSync(join(OUT, "report.json"), report);
   process.stdout.write(report);
 }

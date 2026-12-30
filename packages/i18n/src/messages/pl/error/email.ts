@@ -13,6 +13,11 @@ export const messages = {
     "Dostawca nie przyjął nazwy użytkownika lub hasła aplikacji. Sprawdź jedno i drugie: zwykłe hasło nie działa, a nazwa użytkownika w sekcji „Ustawienia serwera” może się różnić od adresu e-mail.",
   "error.email.oauthOnly":
     "Ten dostawca akceptuje tylko własne logowanie, a nie hasło. OpenBot nie może się z nim jeszcze połączyć.",
+  "error.email.signInAgain": "Microsoft zakończył logowanie do tej skrzynki. Zaloguj się ponownie na stronie E-mail.",
+  "error.email.microsoftRefused":
+    "Microsoft nie otworzył tej skrzynki. Wybierz konto Microsoft tego adresu i sprawdź, czy IMAP jest włączony w ustawieniach Outlooka. W przypadku konta służbowego lub szkolnego poproś administratora o włączenie IMAP.",
+  "error.email.microsoftDeclined":
+    "Logowanie przez Microsoft nie zostało dokończone. W przypadku konta służbowego lub szkolnego administrator może musieć najpierw zatwierdzić OpenBot.",
   "error.email.network":
     "OpenBot nie może połączyć się z serwerem poczty. Sprawdź nazwę serwera, port i połączenie z internetem.",
   "error.email.tls":

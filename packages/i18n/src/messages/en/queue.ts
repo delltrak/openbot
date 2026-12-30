@@ -8,6 +8,7 @@ export const messages = defineMessages("queue", {
   "queue.hold.unnamed": "Waiting - this agent is working in {channel}",
   "queue.hold.providerRestart": "Waiting - {provider} restarts when its running tasks end",
   "queue.hold.signIn": "Waiting - {provider} needs sign-in",
+  "queue.hold.turnLimit": "Waiting. This server runs as many threads as its limit allows.",
   "queue.hold.usageLimitReset": "Waiting - usage limit, sends at {reset}",
   "queue.hold.usageLimit": "Waiting - usage limit, sends when the limit ends",
   "queue.hold.usageLimitChange": "Other options",

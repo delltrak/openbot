@@ -63,6 +63,9 @@ export const messages = {
   "mobile.browser.notice.copyFailed": "คัดลอกจากหน้าเว็บไม่สำเร็จ",
   "mobile.browser.notice.copyTooLarge": "ส่วนที่เลือกยาวเกินกว่าจะคัดลอกได้",
   "mobile.browser.notice.clipboardEmpty": "คลิปบอร์ดของคุณว่างอยู่",
+  "mobile.browser.appLink.title": "ไม่ได้เปิดแอป",
+  "mobile.browser.appLink.description":
+    "หน้านี้พยายามเปิดแอป แต่เบราว์เซอร์ของ OpenBot เปิดแอปไม่ได้ หากหน้านี้มีตัวเลือกให้ใช้งานต่อในเบราว์เซอร์ ให้ใช้ตัวเลือกนั้น หากไม่มี ให้เริ่มใหม่บนอุปกรณ์ที่มีแอปนั้น",
   "mobile.browser.notice.pasteFailed": "อ่านคลิปบอร์ดของคุณไม่สำเร็จ",
   "mobile.browser.notice.handBackFailed": "ส่งเบราว์เซอร์คืนไม่สำเร็จ ลองอีกครั้ง",
   "mobile.browser.notice.navigateFailed": "หน้าเว็บไม่ตอบสนอง ลองอีกครั้ง",

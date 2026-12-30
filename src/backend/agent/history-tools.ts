@@ -24,6 +24,10 @@ import { type ToolOperationFailed, toolStep } from "./tool-operation";
 
 export const MAIN_CHAT_TASK_ID = "main";
 const THREADS_RESULT_CHARACTERS = 8_000;
+const EXTERNAL_CHATS_LIMIT = 10;
+const EXTERNAL_CHATS_KEPT = 3;
+const EXTERNAL_CHATS_HINT =
+  "externalChats are your chat app conversations, not in threads: read one with openbot.messaging_history and its connection and place before you say what arrived there. A failed read is not an empty chat. messaging_list_places lists every place.";
 const RELATIVE_BOUND = /^(\d{1,4})([mhdw])$/;
 const DATE_BOUND = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_TIME = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}/;
@@ -393,6 +397,17 @@ interface HistoryToolOptions {
     limit: number,
     last: ThreadListPosition | null,
   ): readonly AgentThreadRecord[];
+  externalChats?(agentId: string): readonly ExternalChatEntry[];
+}
+
+export interface ExternalChatEntry {
+  platform: string;
+  name: string;
+  connection: string;
+  place: string;
+  lastActivityAt: string;
+  stopped?: string;
+  unreadable?: string;
 }
 
 interface ThreadEntry extends ThreadProgress {
@@ -468,6 +483,7 @@ export class HistoryTools {
     agentId: string,
     currentThreadId: string,
     args: unknown,
+    scope: { externalChats: boolean } = { externalChats: true },
   ) {
     const input = yield* toolStep(() => searchSchema.parse(args ?? {}));
     if (input.query !== undefined || input.taskId !== undefined)
@@ -515,9 +531,14 @@ export class HistoryTools {
       const page = records
         .slice(0, limit - (mainShown ? 1 : 0))
         .map((record) => ({ record, entry: entry(record.taskId, record.threadId, record) }));
-      return { main: mainShown, page, more: records.length > page.length };
+      const chats =
+        scope.externalChats && input.cursor === undefined ? (this.#options.externalChats?.(agentId) ?? []) : [];
+      const external = chats
+        .slice(0, EXTERNAL_CHATS_LIMIT)
+        .map((chat) => ({ ...chat, name: excerptText(redact(chat.name), REQUEST_EXCERPT) }));
+      return { main: mainShown, page, external, externalTotal: chats.length, more: records.length > page.length };
     });
-    const { main, page } = listed;
+    const { main, page, external, externalTotal } = listed;
     let more = listed.more;
     const answer = () => {
       const last = page.at(-1)?.record;
@@ -532,12 +553,21 @@ export class HistoryTools {
         ...(more
           ? { nextCursor: listCursor(after, last ? { updatedAt: last.updatedAt, threadId: last.threadId } : null) }
           : {}),
-        next: more
-          ? "Send nextCursor as cursor, with no query, for older chats. history_read with a taskId reads one."
-          : "history_read with a taskId reads one.",
+        ...(external.length > 0 ? { externalChats: external } : {}),
+        ...(external.length < externalTotal ? { moreExternalChats: true } : {}),
+        next: [
+          more
+            ? "Send nextCursor as cursor, with no query, for older chats. history_read with a taskId reads one."
+            : "history_read with a taskId reads one.",
+          ...(external.length > 0 ? [EXTERNAL_CHATS_HINT] : []),
+        ].join(" "),
       });
     };
     let result = answer();
+    while (JSON.stringify(result).length > THREADS_RESULT_CHARACTERS && external.length > EXTERNAL_CHATS_KEPT) {
+      external.pop();
+      result = answer();
+    }
     while (JSON.stringify(result).length > THREADS_RESULT_CHARACTERS && page.length > (main ? 0 : 1)) {
       page.pop();
       more = true;

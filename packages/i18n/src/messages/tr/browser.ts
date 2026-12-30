@@ -29,6 +29,8 @@ export const messages = {
   "browser.panel.label": "Tarayıcı",
   "browser.empty.title": "Sayfa açarak başlayın",
   "browser.empty.description": "Ajan, çalışırken burada gezinebilir.",
+  "browser.pageStopped.title": "Sayfa durdu",
+  "browser.pageStopped.description": "Devam etmek için sayfayı yeniden yükleyin.",
   "browser.address.label": "Tarayıcı adres çubuğu",
   "browser.address.placeholder": "Google'da arama yapın ya da URL girin",
   "browser.tabs.label": "Tarayıcının sekmeleri",
@@ -63,6 +65,9 @@ export const messages = {
   "browser.window.openFailed": "OpenBot tarayıcı penceresini açamadı.",
   "browser.popupBlocked.title": "Bir açılır pencere engellendi",
   "browser.popupBlocked.dismiss": "Açılır pencere uyarısını kapat",
+  "browser.appLink.title": "Uygulama açılmadı",
+  "browser.appLink.description":
+    "Bu sayfa bir uygulama açmaya çalıştı, ancak OpenBot tarayıcısı uygulama açamaz. Sayfada tarayıcıda devam etme seçeneği varsa onu kullanın. Yoksa uygulamanın bulunduğu bir cihazda yeniden başlayın.",
   "browser.liveView.label": "Sunucudaki sayfanın canlı görünümü",
   "browser.liveView.connecting": "Sunucudaki sayfaya bağlanılıyor…",
   "browser.liveView.failed": "Bu sayfa canlı gösterilemedi.",

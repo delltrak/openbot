@@ -282,7 +282,9 @@ export function RoutineWebhookTrigger(props: RoutineWebhookTriggerProps) {
                   onSecretDismiss={props.onSecretDismiss}
                   onRegenerateSecret={props.onRegenerateSecret}
                   onUseSenderSecret={senderSecretAction()}
+                  onVerifyNotionWebhook={props.onVerifyNotionWebhook}
                   agentSecret={agentSecretAction()}
+                  secretUnreadable={props.secretUnreadable}
                   onCopy={() =>
                     setSteps((state) => {
                       state.secretCopied = true;

@@ -23,6 +23,8 @@ export const messages = {
   "error.workflow.handoffFailed": "OpenBot gagal mengirim langkah ini ke agennya.",
   "error.workflow.agentStepEnded": "Pesan agen untuk langkah ini dihapus sebelum agen menjawab.",
   "error.workflow.agentStepStopped": "Agen berhenti sebelum menjawab langkah ini. Jalankan langkah ini lagi.",
+  "error.workflow.questionClosed":
+    "Pertanyaan langkah ini ditutup sebelum ada yang menjawab. Jalankan langkah ini lagi.",
   "error.workflow.conditionUnclear": "Model tidak menjawab ya atau tidak.",
   "error.workflow.answerInvalid":
     "Jawaban tidak memuat kolom yang diminta langkah ini: {fields}. Jalankan langkah ini lagi.",
@@ -112,6 +114,10 @@ export const messages = {
   "error.workflow.emailRefused": "Server email menolak email ini. Periksa alamat dan ukuran email.",
   "error.workflow.emailUncertain":
     "Pengiriman email terhenti. Email mungkin sudah terkirim. Periksa folder Terkirim sebelum mencoba lagi.",
+  "error.workflow.emailSecretDraft":
+    "OpenBot tidak mengirim email ini karena berisi kata sandi atau kunci yang tersimpan. Email ada di Draf, dengan [redacted] di tempat itu. Periksa draf dan kirim dari sana.",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot tidak mengirim email ini karena berisi kata sandi atau kunci yang tersimpan. OpenBot juga tidak dapat menyimpan draf. Hapus kata sandi atau kunci dari alur kerja, lalu coba lagi.",
   "error.workflow.emailDisabled":
     "Email nonaktif di server ini. Pemilik atau admin dapat mengaktifkannya di pengaturan server.",
   "error.workflow.outputConnectionOff":

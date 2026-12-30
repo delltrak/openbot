@@ -15,6 +15,30 @@ import { waitFor as waitForLabel } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/antigravity-background-command-e2e");
 const WAIT_MS = 60_000;
+const NO_UPDATE_TOOLS = {
+  type: "namespace",
+  name: "openbot",
+  tools: [
+    {
+      type: "function",
+      name: "routine_no_update",
+      description: "End the run with no message.",
+      inputSchema: { type: "object", properties: {} },
+    },
+  ],
+};
+
+const objectTool = (name: string) => ({
+  type: "function",
+  name,
+  description: name,
+  inputSchema: { type: "object", properties: {}, additionalProperties: true },
+});
+const RESULT_TOOLS = {
+  type: "namespace",
+  name: "openbot",
+  tools: [objectTool("channel_result"), objectTool("tool_call")],
+};
 
 interface LogEntry {
   event: string;
@@ -30,6 +54,7 @@ interface Seen {
   text?: string;
   id?: string;
   phase?: string;
+  kept?: true;
 }
 
 interface Report {
@@ -43,12 +68,15 @@ interface Report {
   };
   otherTurn?: { events: Seen[]; turnsStarted: number; listedWhileOpen: boolean; answeredWhileOpen: boolean };
   chatFiles?: { saved: Seen[]; savedLists: number; damaged: Seen[] };
+  selfWakes?: Record<string, { holdsProcess: boolean; sessionChecks: number }>;
   silentWake?: { events: Seen[] };
   answeredInNextTurn?: { events: Seen[]; waitsAfterTurn: boolean };
   ownReply?: { events: Seen[]; prompts: number; waitsAfterReply: boolean };
   openPrompt?: Record<string, Seen[]>;
   limits?: { name: string; notice: string; texts: string[] }[];
   fullChat?: { answers: string[]; sessionsWhileCommandRan: number; sessionsAfterReport: number };
+  stepAfterReply?: Record<"promptStaysOpen" | "promptEnds", { answers: string[]; notes: string[] }>;
+  replyDuringCommand?: Record<"oneMessage" | "twoMessages", { answers: string[]; notes: string[] }>;
   typedCompact?: { steerRefusal: string; sessionsWhileBusy: number; sessionsAfter: number; nextPrompt: string };
   vibeOwnWork?: Record<string, { disabledTools: string; held: boolean[]; seen: Seen[] }>;
   macMemory?: { heldAtWarning: boolean; heldAtCritical: boolean };
@@ -82,7 +110,8 @@ function record(client: AgentClient, thread: string): Seen[] {
       const text = getString(params.item, "text");
       const id = getString(params.item, "id") ?? "";
       const phase = getString(params.item, "phase") ?? "";
-      if (text) seen.push({ method: "item/completed", text, id, phase });
+      const kept = getRecord(params, "item")?.keptNote === true ? { kept: true as const } : {};
+      if (text) seen.push({ method: "item/completed", text, id, phase, ...kept });
     }
   });
   return seen;
@@ -91,6 +120,7 @@ function record(client: AgentClient, thread: string): Seen[] {
 async function open(
   name: string,
   env: Record<string, string> = {},
+  dynamicTools: readonly object[] = [],
 ): Promise<{ client: AgentClient; log: string; thread: string }> {
   const executable = join(root, name, "bin", "antigravity");
   const log = join(root, name, "agent.jsonl");
@@ -105,11 +135,26 @@ async function open(
     NO_PROVIDER_CREDENTIALS,
   );
   clients.push(client);
-  client.on("request", (request) =>
-    client.respondError(request.id, { code: -32601, message: `The test does not answer ${request.method}.` }),
-  );
+  client.on("request", (request) => {
+    if (request.method === "item/tool/call" && getString(request.params, "tool") === "routine_no_update")
+      client.respond(request.id, {
+        success: true,
+        contentItems: [{ type: "inputText", text: JSON.stringify({ status: "quiet" }) }],
+      });
+    else if (request.method === "item/tool/call" && JSON.stringify(request.params).includes("channel_result"))
+      client.respond(request.id, {
+        success: true,
+        contentItems: [
+          {
+            type: "inputText",
+            text: JSON.stringify({ accepted: !JSON.stringify(request.params).includes("result-refused") }),
+          },
+        ],
+      });
+    else client.respondError(request.id, { code: -32601, message: `The test does not answer ${request.method}.` });
+  });
   client.start();
-  const thread = await startThread(client, { cwd: root });
+  const thread = await startThread(client, { cwd: root, dynamicTools });
   return { client, log, thread };
 }
 
@@ -208,18 +253,48 @@ async function wakesFromChatFiles() {
   return { saved: saved.seen, savedLists, damaged: damaged.seen };
 }
 
-async function openHeld(name: string, ownChat = true, usageBefore = "") {
-  const { client, log, thread } = await open(`held-${name}`, {
-    FAKE_HOLD_PROMPT: "1",
-    FAKE_VERSION: "1.6.3",
-    FAKE_USAGE_BEFORE: usageBefore,
-  });
+async function waitsOnlyForWorkAfterPrompt() {
+  const chats = await Promise.all(
+    ["1.5.14", "1.5.15"].flatMap((version) =>
+      ["subagent", "timer", "daemon"].map(async (tool) => {
+        const name = `${tool}-${version}`;
+        const { client, log, thread } = await open(name, { FAKE_VERSION: version });
+        const seen = record(client, thread);
+        await startTurn(client, thread, true, tool);
+        await waitFor(() => completions(seen) === 1, `the ${name} turn completes`);
+        return { name, holds: version === "1.5.14" || tool === "daemon", client, log };
+      }),
+    ),
+  );
+  await Promise.all(
+    chats
+      .filter(({ holds }) => holds)
+      .map(({ name, log }) =>
+        waitFor(async () => (await lists(log)) > 1, `the ${name} chat is checked for a wake after its prompt`),
+      ),
+  );
+  const results: NonNullable<Report["selfWakes"]> = {};
+  report.selfWakes = results;
+  for (const { name, client, log } of chats)
+    results[name] = { holdsProcess: client.canReleaseProcess?.() === false, sessionChecks: await lists(log) };
+  for (const { name, holds } of chats) {
+    assert.equal(results[name]?.holdsProcess, holds, `Only work that outlives the prompt is held (${name}).`);
+    if (!holds) assert.equal(results[name]?.sessionChecks, 0, `An ended prompt leaves no work to wait for (${name}).`);
+  }
+}
+
+async function openHeld(name: string, ownChat = true, usageBefore = "", text = "linger", tools: object[] = []) {
+  const { client, log, thread } = await open(
+    `held-${name}`,
+    { FAKE_HOLD_PROMPT: "1", FAKE_VERSION: "1.6.3", FAKE_USAGE_BEFORE: usageBefore },
+    tools,
+  );
   const seen = record(client, thread);
   const usageTurns: string[] = [];
   client.on("notification", (notification: AppServerNotification) => {
     if (notification.method === "openbot/usage") usageTurns.push(getString(notification.params, "turnId") ?? "");
   });
-  const turnId = await startTurn(client, thread, ownChat);
+  const turnId = await startTurn(client, thread, ownChat, text);
   const entries = async (event: string) => (await readJsonl<LogEntry>(log)).filter((entry) => entry.event === event);
   await waitFor(async () => (await entries("prompt")).length === 1, `the ${name} prompt reaches the agent`);
   const sessionId = (await entries("prompt"))[0]?.sessionId ?? "";
@@ -476,6 +551,89 @@ async function messageWhileAnswerStreams(): Promise<Seen[]> {
   return own.seen;
 }
 
+async function quietRunsDuringCommand(text: "quiet" | "quiet-silent"): Promise<Seen[]> {
+  const run = await openHeld(text, false, "", text, [NO_UPDATE_TOOLS]);
+  await run.turns(1);
+  assert.equal((await run.entries("answered")).length, 0, "A quiet run must end while its command holds the prompt.");
+  assert.deepEqual(run.client.backgroundWorkThreads?.(), [run.thread], "The command must keep the session open.");
+  await startTurn(run.client, run.thread, false, "quiet");
+  await run.turns(2);
+  assert.equal((await run.entries("answered")).length, 1, "The command of a quiet run must not hold the next run.");
+  await startTurn(run.client, run.thread, false, "answer");
+  await run.turns(3);
+  assert.equal((await run.entries("answered")).length, 2, "The command of a quiet run must not hold an answer.");
+  assert.equal(finalAnswers(run.seen).at(-1), "Answer to answer.");
+  assert.equal((await run.entries("cancel")).length, 0, "The command must run on.");
+  await run.signal("end");
+  await waitFor(async () => (await run.entries("answered")).length === 3, `the ${text} command ends`);
+  assert.deepEqual(
+    run.seen.filter((entry) => entry.method === "turn/completed").map((entry) => entry.status),
+    ["completed", "completed", "completed"],
+  );
+  assert.ok(!run.seen.some((entry) => entry.method === "background-work"));
+  return run.seen;
+}
+
+const shownAnswers = (seen: Seen[]) => finalAnswers(seen).filter((text) => text?.trim());
+
+async function resultDuringCommand(text: "result-blank" | "result-silent"): Promise<Seen[]> {
+  const run = await openHeld(text, false, "", text, [RESULT_TOOLS]);
+  await run.turns(1);
+  assert.equal((await run.entries("answered")).length, 0, "A posted result must end the turn while its command runs.");
+  assert.equal((await run.entries("cancel")).length, 0, "The command must run on.");
+  await run.signal("end");
+  await run.turns(2);
+  assert.deepEqual(shownAnswers(run.seen), ["The command finished by itself."]);
+  assert.deepEqual(
+    run.seen.filter((entry) => entry.method === "turn/completed").map((entry) => entry.status),
+    ["completed", "completed"],
+  );
+  assert.equal(await waits(run.client, run.thread), false);
+  return run.seen;
+}
+
+async function resultThatMustWait(): Promise<Seen[]> {
+  const refused = await openHeld("result-refused", false, "", "result-refused", [RESULT_TOOLS]);
+  const steered = await openHeld("result-steered", false, "", "result-silent", [RESULT_TOOLS]);
+  await waitFor(async () => (await steered.entries("result")).length === 1, "the result is posted");
+  await steer(steered, "second");
+  const later = await openHeld("result-later", false, "", "result-silent", [RESULT_TOOLS]);
+  await later.turns(1);
+  assert.equal(completions(refused.seen), 0, "A refused result must keep the turn open.");
+  assert.equal(completions(steered.seen), 0, "A message after the result must keep the turn open.");
+  await Promise.all([refused.signal("end"), steered.signal("end")]);
+  await Promise.all([refused.turns(1), steered.turns(1)]);
+  return [...refused.seen, ...steered.seen];
+}
+
+async function resultAfterEndedPrompt(): Promise<Seen[]> {
+  const { client, log, thread } = await open("result-ended-prompt", {}, [RESULT_TOOLS]);
+  const seen = record(client, thread);
+  await startTurn(client, thread, false, "result-blank");
+  await waitFor(() => completions(seen) === 1, "the turn completes while its command runs");
+  const sessionId = (await readJsonl<LogEntry>(log)).find((entry) => entry.event === "result")?.sessionId ?? "";
+  assert.equal((await readJsonl<LogEntry>(log)).filter((entry) => entry.event === "command-finished").length, 0);
+  await waitFor(async () => (await lists(log)) > 0, "the idle channel thread checks the session");
+  await writeFile(join(finishDir, sessionId), "");
+  await waitFor(() => completions(seen) === 2, "the report after the command shows");
+  assert.deepEqual(shownAnswers(seen), ["The command finished."]);
+  return seen;
+}
+
+async function questionAfterQuietTurn(): Promise<Seen[]> {
+  const own = await openHeld("quiet-own-chat", true, "", "quiet", [NO_UPDATE_TOOLS]);
+  await own.turns(1);
+  assert.equal(await waits(own.client, own.thread), false, "A quiet turn must not show a wait.");
+  await startTurn(own.client, own.thread, true, "question");
+  await own.turns(2);
+  assert.equal(await waits(own.client, own.thread), true, "The chat must wait for the command after an answer.");
+  await own.signal("end");
+  await own.turns(3);
+  assert.deepEqual(finalAnswers(own.seen).slice(-2), ["Answer to question.", "The command finished by itself."]);
+  assert.equal(await waits(own.client, own.thread), false);
+  return own.seen;
+}
+
 async function teammateTurnDuringCommand(): Promise<Seen[]> {
   const own = await openHeld("teammate-turn");
   await own.turns(1);
@@ -634,6 +792,148 @@ async function commandInFullChat(): Promise<NonNullable<Report["fullChat"]>> {
   }
 }
 
+async function stepAfterReply(promptStaysOpen: boolean): Promise<{ answers: string[]; notes: string[] }> {
+  const name = promptStaysOpen ? "step-after-report" : "step-after-reply";
+  const { service, store, database, log, close } = await openService(name, {
+    FAKE_STEP_AFTER_REPLY: "1",
+    FAKE_HOLD_PROMPT: promptStaysOpen ? "1" : "0",
+  });
+  try {
+    await runCauseEffect(service.initialize());
+    const agent = await runCauseEffect(
+      service.createAgent({
+        name: "Late step",
+        description: "Runs one more step after its reply.",
+        avatarSeed: name,
+        avatarHue: null,
+        provider: "antigravity",
+        model: "gemini-fake",
+        initialMessage: "linger",
+      }),
+    );
+    const threadId = () => store.get(agent.id)?.threadId ?? "";
+    const texts = (itemType: string) =>
+      database
+        .readConversationPage(agent.id, threadId(), { type: "latest" }, 50)
+        .messages.filter((message) => message.author === "assistant" && message.itemType === itemType)
+        .map((message) => message.text.trim());
+    const settled = (text: string) =>
+      waitFor(
+        () =>
+          database.readActiveTurnId(agent.id, threadId()) === null &&
+          [...texts("final_answer"), ...texts("commentary")].includes(text),
+        `${name}: the turn that wrote "${text}" ends`,
+      );
+    await settled("The report is ready.");
+    if (promptStaysOpen) {
+      const sessionId = (await readJsonl<LogEntry>(log)).find((entry) => entry.event === "prompt")?.sessionId ?? "";
+      await writeFile(join(finishDir, `${sessionId}.end`), "");
+      await settled("The command finished by itself.");
+    }
+    const shown = { answers: texts("final_answer"), notes: texts("commentary") };
+    assert.deepEqual(
+      shown,
+      {
+        answers: ["The report is ready.", ...(promptStaysOpen ? ["The command finished by itself."] : [])],
+        notes: [],
+      },
+      `${name}: a step after the reply must not hide the reply.`,
+    );
+    return shown;
+  } finally {
+    await close();
+  }
+}
+
+async function replyBeforeUnreportedEnd(): Promise<Seen[]> {
+  const { client, log, thread } = await open("unreported-end", { FAKE_UNREPORTED_END: "1" });
+  const seen = record(client, thread);
+  const turnId = await startTurn(client, thread, false);
+  await waitFor(async () => (await lists(log)) > 0, "the thread waits for its command");
+  await runCauseEffect(
+    client.request(
+      "turn/steer",
+      {
+        threadId: thread,
+        expectedTurnId: turnId,
+        clientUserMessageId: "delivery-steps",
+        steerDuringCommand: true,
+        input: [{ type: "text", text: "Are the orders paid? Answer in steps", text_elements: [] }],
+      },
+      (value) => value,
+    ),
+  );
+  const listedAtReply = await lists(log);
+  await waitFor(async () => (await lists(log)) > listedAtReply + 1, "the thread waits again after the reply");
+  const sessionId = (await readJsonl<LogEntry>(log)).find((entry) => entry.event === "prompt")?.sessionId ?? "";
+  await writeFile(join(finishDir, sessionId), "");
+  await waitFor(() => seen.some((entry) => entry.text === "The command finished."), "the wake prompt gets its report");
+  assert.deepEqual(
+    seen.filter((entry) => entry.kept).map((entry) => entry.text),
+    ["All 12 orders are paid."],
+    "The reply must stay in the chat when the CLI does not report the end of the command.",
+  );
+  return seen;
+}
+
+async function replyDuringCommand(asksAgain: boolean): Promise<{ answers: string[]; notes: string[] }> {
+  const name = asksAgain ? "replies-during-command" : "reply-during-command";
+  const { service, store, database, log, close } = await openService(name, {});
+  try {
+    await runCauseEffect(service.initialize());
+    const agent = await runCauseEffect(
+      service.createAgent({
+        name: "Steps after a reply",
+        description: "Answers a message while its command runs.",
+        avatarSeed: name,
+        avatarHue: null,
+        provider: "antigravity",
+        model: "gemini-fake",
+        initialMessage: "linger",
+      }),
+    );
+    const prompts = async () => (await readJsonl<LogEntry>(log)).filter((entry) => entry.event === "prompt");
+    const texts = (itemType: string) =>
+      database
+        .readConversationPage(agent.id, store.get(agent.id)?.threadId ?? "", { type: "latest" }, 50)
+        .messages.filter((message) => message.author === "assistant" && message.itemType === itemType)
+        .map((message) => message.text.trim());
+    await waitFor(async () => (await prompts()).length === 1, "the first prompt reaches the agent");
+    await runCauseEffect(service.sendMessage({ agentId: agent.id, text: "Are the orders paid? Answer in steps" }));
+    await waitFor(() => texts("commentary").length === 2, "the reply to the message is followed by a step");
+    if (asksAgain) {
+      await runCauseEffect(service.sendMessage({ agentId: agent.id, text: "Answer the second" }));
+      await waitFor(() => texts("final_answer").includes("Answer to second."), "the second message gets its answer");
+    }
+    const sessionId = (await prompts())[0]?.sessionId ?? "";
+    await writeFile(join(finishDir, `${sessionId}.end`), "");
+    await waitFor(
+      () =>
+        texts("final_answer").includes("The command finished by itself.") &&
+        database.readActiveTurnId(agent.id, store.get(agent.id)?.threadId ?? "") === null,
+      "the turn with the command report ends",
+    );
+    const shown = { answers: texts("final_answer"), notes: texts("commentary") };
+    assert.deepEqual(
+      shown,
+      {
+        answers: [
+          "The report is ready.",
+          "I check the orders.",
+          "All 12 orders are paid.",
+          ...(asksAgain ? ["Answer to second."] : []),
+          "The command finished by itself.",
+        ],
+        notes: ["The orders are read."],
+      },
+      "The last text before the command ends must stay in the chat, and the notes before it stay in the steps.",
+    );
+    return shown;
+  } finally {
+    await close();
+  }
+}
+
 async function typedCompactInBusyChat(): Promise<NonNullable<Report["typedCompact"]>> {
   const { service, mailbox, store, database, log, close } = await openService("typed-compact", {});
   try {
@@ -695,6 +995,14 @@ async function typedCompactInBusyChat(): Promise<NonNullable<Report["typedCompac
 }
 
 async function serviceCases() {
+  report.stepAfterReply = {
+    promptStaysOpen: await stepAfterReply(true),
+    promptEnds: await stepAfterReply(false),
+  };
+  report.replyDuringCommand = {
+    oneMessage: await replyDuringCommand(false),
+    twoMessages: await replyDuringCommand(true),
+  };
   report.fullChat = await commandInFullChat();
   report.typedCompact = await typedCompactInBusyChat();
   const limited = "RESOURCE_EXHAUSTED (code 429): 5-hour third-party usage limit reached.";
@@ -728,10 +1036,18 @@ try {
     refusedMessageDuringSlowAnswer: () => refusedMessageDuringSlowAnswer("refuse"),
     lateRefusalDuringSlowAnswer: () => refusedMessageDuringSlowAnswer("refuse-late"),
     messageWhileAnswerStreams,
+    replyBeforeUnreportedEnd,
     teammateTurn: teammateTurnDuringCommand,
+    quietRun: () => quietRunsDuringCommand("quiet"),
+    questionAfterQuietTurn,
+    quietRunWithNoText: () => quietRunsDuringCommand("quiet-silent"),
+    resultWithBlankAnswer: () => resultDuringCommand("result-blank"),
+    resultWithNoAnswer: () => resultDuringCommand("result-silent"),
+    resultThatMustWait,
+    resultAfterEndedPrompt,
   };
   const [, ...openPrompt] = await Promise.all([
-    serviceCases(),
+    Promise.all([serviceCases(), waitsOnlyForWorkAfterPrompt()]),
     ...Object.entries(cases).map(async ([name, run]) => [name, await run()] as const),
   ]);
   report.openPrompt = Object.fromEntries(openPrompt);

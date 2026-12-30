@@ -28,7 +28,6 @@ import { LookStep } from "@/features/onboarding/components/look-step";
 import { NameStep } from "@/features/onboarding/components/name-step";
 import { HeroSlotProvider, type HeroSlotRect, OnboardingHero } from "@/features/onboarding/components/onboarding-hero";
 import {
-  EASE_OUT_CSS,
   type OnboardingMotion,
   STAGGER_MS,
   stepEntering,
@@ -39,12 +38,7 @@ import { type FooterAction, OnboardingFooter } from "@/features/onboarding/compo
 import { ReadyStep } from "@/features/onboarding/components/ready-step";
 import { ServerStep } from "@/features/onboarding/components/server-step";
 import { setWaitsForComputer, useComputerSetup } from "@/features/onboarding/model/computer-setup";
-import {
-  CHOICE_SWATCHES,
-  CUSTOM_AGENT_IDEAS,
-  CUSTOM_CHOICE,
-  ONBOARDING_ROLES,
-} from "@/features/onboarding/model/onboarding-roles";
+import { CHOICE_SWATCHES, CUSTOM_AGENT_IDEAS, ONBOARDING_ROLES } from "@/features/onboarding/model/onboarding-roles";
 import { shareDownloadLink } from "@/features/quick-actions/model/share-app";
 import { hostedServerCalls } from "@/features/servers/api/hosted-servers";
 import { useAppDrawer } from "@/features/servers/components/app-drawer-shell";
@@ -57,6 +51,7 @@ import { SaveError } from "@/shared/components/save-error";
 import { devFeatureOverride } from "@/shared/lib/dev-feature-overrides";
 import { haptics } from "@/shared/lib/haptics";
 import { refreshMobileFeatures, useMobileFeature } from "@/shared/lib/mobile-features";
+import { EASE_OUT_CSS } from "@/shared/lib/motion-values";
 import { useSaveFailure } from "@/shared/lib/save-failure";
 import { useText } from "@/shared/lib/text";
 

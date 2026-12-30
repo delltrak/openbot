@@ -63,6 +63,7 @@ export const messages = {
   "account.update.downloadingLabel": "Mengunduh pembaruan, {percent}%",
   "account.update.restartingLabel": "Memulai ulang untuk memperbarui",
   "account.update.retryLabel": "Coba perbarui lagi. {reason}",
+  "account.update.manualDownloadLabel": "Unduh OpenBot. {reason}",
   "account.update.restartLabel": "Mulai ulang untuk memperbarui. Pembaruan siap.",
   "account.update.downloadLabel": "Unduh pembaruan. Pembaruan baru tersedia.",
   "account.update.available": "Pembaruan baru tersedia",

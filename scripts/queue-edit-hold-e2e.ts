@@ -46,6 +46,7 @@ function moveClock(ms: number): number {
   return due.length;
 }
 
+const { queueEditEnded, unsentEditText } = await import("../apps/mobile/src/features/chat/model/queue-edit-draft");
 const { AgentService } = await import("../src/backend/agent-service");
 const { AgentStore } = await import("../src/backend/agent-store");
 const { deliveryPromptInput } = await import("../src/backend/agent/delivery-content");
@@ -164,6 +165,22 @@ try {
   assert.equal(status("After me."), "queued", "The message behind the edited one waits.");
   assert.equal(byText("Edit me.")?.editing, true, "The queue shows the edit.");
   step("edit holds the queue", brief());
+  const phoneEdit = { delivery: held, text: "Changed on the phone." };
+  const savedOnPhone = {
+    ...phoneEdit,
+    pendingSave: {
+      action: "save" as const,
+      deliveryId: held.id,
+      editId: "edit-1",
+      text: phoneEdit.text,
+      keepAttachmentIds: [],
+      attachmentDraftIds: [],
+    },
+  };
+  const phoneEnds = (edit: Parameters<typeof queueEditEnded>[0]) =>
+    queueEditEnded(edit, host.agents.listQueue(agent.id));
+  assert.equal(phoneEnds(phoneEdit), false, "The phone keeps the edit of a queued message.");
+  assert.equal(queueEditEnded(phoneEdit, undefined), false, "The phone keeps the edit until the queue is loaded.");
 
   assert.equal(moveClock(QUEUE_EDIT_HOLD_MS / 2), 0, "No wake runs before the time.");
   await waitFor("the queue to settle", settled);
@@ -188,7 +205,34 @@ try {
     "A Save after the time is refused.",
   );
   assert.ok(!turnTexts().some((text) => text.includes("Too late.")), "A refused Save never reaches the agent.");
+  assert.equal(phoneEnds(phoneEdit), true, "The phone ends the edit of a delivered message.");
+  assert.equal(phoneEnds(savedOnPhone), false, "The phone keeps a Save that has no answer.");
+  assert.equal(unsentEditText(phoneEdit, host.agents.listQueue(agent.id)), phoneEdit.text, "Changed text stays.");
+  assert.equal(unsentEditText({ ...phoneEdit, text: held.text }, undefined), null, "Unchanged text is not kept.");
+  const changedElsewhere = { ...held, text: "Changed on another device." };
+  assert.equal(
+    unsentEditText({ ...phoneEdit, text: held.text }, { agentId: agent.id, deliveries: [changedElsewhere] }),
+    null,
+    "Unchanged text is not kept when another device changed the message.",
+  );
+  assert.equal(
+    unsentEditText(phoneEdit, { agentId: agent.id, deliveries: [{ ...held, text: phoneEdit.text }] }),
+    null,
+    "Saved text is not kept.",
+  );
   step("time ends the hold", brief());
+
+  await send("SLOW-0 turn.");
+  await waitFor("the turn before the delete", () => status("SLOW-0 turn.") === "running");
+  await send("Delete me.");
+  const deleted = await waitFor("the message to delete", () => byText("Delete me."));
+  await edit({ action: "begin", deliveryId: deleted.id, editId: "edit-0" });
+  await runCauseEffect(host.agents.cancelQueuedMessage(agent.id, deleted.id));
+  assert.equal(phoneEnds({ ...phoneEdit, delivery: deleted }), true, "The phone ends the edit of a deleted message.");
+  assert.equal(phoneEnds({ ...savedOnPhone, delivery: deleted }), true, "A delete also ends a Save with no answer.");
+  writeFileSync(join(root, "release-0"), "");
+  await waitFor("the queue to settle after the delete", settled);
+  step("a delete ends the phone's edit", brief());
 
   await send("SLOW-2 turn.");
   await waitFor("the second slow turn", () => status("SLOW-2 turn.") === "running");

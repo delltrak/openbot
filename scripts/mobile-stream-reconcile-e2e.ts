@@ -2,10 +2,23 @@ import { setSystemTime } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { AgentEvent, ConversationMessage, ConversationPage, QueueDelivery } from "@openbot/contracts/ipc";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  AgentEvent,
+  ChannelMessage,
+  ChannelTask,
+  ConversationMessage,
+  ConversationPage,
+  QueueDelivery,
+} from "@openbot/contracts/ipc";
+import { routineConversationEventItemType } from "@openbot/contracts/ipc";
 import type { LiveVoiceEvent } from "@openbot/contracts/team-protocol/live-voice-v1";
 import { createOpenBotLogger } from "@openbot/logging";
-import { projectChatMessages } from "../apps/mobile/src/features/chat/model/chat-messages";
+import {
+  channelProgressUpdateIds,
+  projectChannelMessages,
+  projectChatMessages,
+} from "../apps/mobile/src/features/chat/model/chat-messages";
 import { createSpokenWords } from "../apps/mobile/src/features/chat/model/gpt-live-words";
 import { replyCatchUpStep } from "../apps/mobile/src/features/chat/model/reply-catch-up";
 import { savedChatWorks } from "../apps/mobile/src/features/chat/model/reply-reveal";
@@ -20,6 +33,9 @@ import { createStreamRevealPool } from "../apps/mobile/src/features/chat/model/s
 import { runningTurnProof } from "../apps/mobile/src/features/chat/model/turn-thinking";
 import { decodeConversationPage } from "../apps/mobile/src/features/workspace/model/conversation";
 import { MobileConversationStore } from "../apps/mobile/src/features/workspace/model/conversation-store";
+import { type QueryScope, queryKeys } from "../apps/mobile/src/features/workspace/model/query-keys";
+import { applyTaskEvent, refreshAfterConnection } from "../apps/mobile/src/features/workspace/model/task-cache";
+import { queryClient } from "../apps/mobile/src/shared/lib/query-client";
 import { type E2eCheck, makeRecord } from "./e2e-report";
 
 type Delta = Extract<AgentEvent, { type: "conversation-delta" }>;
@@ -1031,6 +1047,334 @@ function liveCallKeepsUnsentWords() {
   );
 }
 
+const rowsOf = (from: number, to: number): ConversationMessage[] =>
+  Array.from({ length: to - from + 1 }, (_, index) => ({
+    ...userMessage,
+    id: `m${from + index}`,
+    text: `Message ${from + index}`,
+  }));
+
+function windowPage(revision: number, from: number, to: number): ConversationPage {
+  return {
+    ...page(revision, rowsOf(from, to)),
+    pageInfo: { hasOlder: from > 1, olderCursor: from > 1 ? `m${from}` : null },
+  };
+}
+
+async function missedMessagesAfterAReconnect() {
+  const frames = createFrames();
+  const store = new MobileConversationStore(frames.schedule);
+  const leave = store.subscribe(AGENT, () => {});
+  await store.loadLatest(
+    AGENT,
+    async () => windowPage(10, 1, 5),
+    () => true,
+  );
+  store.markStale();
+  for (const word of words(14, 15)) store.enqueue(delta(word.revision, word.text));
+  frames.run();
+  const hidesTheGap = store.holdsRevision(AGENT, 13, THREAD);
+  await store.loadLatest(
+    AGENT,
+    async () => windowPage(13, 3, 12),
+    () => true,
+  );
+  const ids = store.get(AGENT)?.messages.map((message) => message.id) ?? [];
+  const text = replyText(store);
+  leave();
+  check("missed messages: live text after a reconnect does not hide an earlier change", !hidesTheGap);
+  check("missed messages: a page older than the live text still adds them", ids.includes("m12") && ids.includes("m1"), {
+    ids,
+  });
+  check("missed messages: the live text stays one time below the page", text === "w14 w15 " && ids.at(-1) === REPLY, {
+    text,
+    ids,
+  });
+}
+
+async function busyChatSettles() {
+  const store = new MobileConversationStore(createFrames().schedule);
+  const leave = store.subscribe(AGENT, () => {});
+  let reads = 0;
+  const read = async () => {
+    reads += 1;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return windowPage(reads, 1, reads);
+  };
+  let settled = false;
+  const load = store
+    .loadLatest(AGENT, read, () => true)
+    .then(() => {
+      settled = true;
+    });
+  let shownWhileBusy = false;
+  for (let event = 0; event < 120; event += 1) {
+    void store.loadLatest(AGENT, read, () => true, true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    shownWhileBusy ||= settled && store.isUpToDate(AGENT);
+  }
+  const busyReads = reads;
+  await load;
+  const last = await store.loadLatest(AGENT, read, () => true, true);
+  leave();
+  check("busy chat: a load ends while changes continue", shownWhileBusy, { busyReads });
+  check("busy chat: changes do not start a read each", busyReads <= 6, { busyReads });
+  check("busy chat: the last change is read", store.get(AGENT)?.revision === last.revision, { reads });
+}
+
+async function pagesForwardFromAnOldWindow() {
+  const store = new MobileConversationStore(createFrames().schedule);
+  const leave = store.subscribe(AGENT, () => {});
+  const ids = () => store.get(AGENT)?.messages.map((message) => message.id) ?? [];
+  const around = async (messageId: string) => {
+    const at = Number(messageId.slice(1));
+    return windowPage(40, Math.max(1, at - 5), Math.min(40, at + 10));
+  };
+  store.applyAround(windowPage(40, 5, 14));
+  await store.loadLatest(
+    AGENT,
+    async () => windowPage(38, 31, 40),
+    () => true,
+  );
+  check(
+    "old window: the newest page does not move the reader",
+    ids().at(-1) === "m14" && store.get(AGENT)?.detached === true,
+    {
+      ids: ids(),
+    },
+  );
+  const steps: string[] = [];
+  for (let step = 0; step < 6 && store.get(AGENT)?.detached; step += 1)
+    steps.push(await store.loadNewer(AGENT, around, () => true));
+  const expected = rowsOf(5, 40).map((message) => message.id);
+  check(
+    "old window: reading forward reaches the newest message with no gap and no double",
+    isDeepStrictEqual(ids(), expected) && !store.get(AGENT)?.detached && store.isUpToDate(AGENT),
+    { steps, ids: ids() },
+  );
+  store.applyAround(windowPage(40, 1, 3));
+  const atOnce = store.showLatest(AGENT);
+  check("old window: the arrow shows the saved newest page with no request", atOnce && ids().at(-1) === "m40", {
+    atOnce,
+    ids: ids(),
+  });
+  leave();
+  const closed = new MobileConversationStore(createFrames().schedule);
+  closed.restore(windowPage(9, 1, 5));
+  const close = closed.subscribe(AGENT, () => {});
+  closed.applyAround(windowPage(40, 3, 14));
+  const window = closed.get(AGENT)?.messages.map((message) => message.id);
+  const outdatedShown = closed.showLatest(AGENT);
+  check(
+    "old window: an unread window continues a saved chat, and the arrow does not show an outdated page",
+    isDeepStrictEqual(
+      window,
+      rowsOf(1, 14).map((message) => message.id),
+    ) && !outdatedShown,
+    { window, outdatedShown },
+  );
+  close();
+  check(
+    "old window: a chat closed in the window keeps its saved page",
+    closed.cachedPage(AGENT)?.messages.length === 5,
+  );
+}
+
+async function unreadPlaceStays() {
+  const store = new MobileConversationStore(createFrames().schedule);
+  store.restore(windowPage(9, 1, 20));
+  const leave = store.subscribe(AGENT, () => {});
+  store.keepPlace(AGENT, "m18");
+  await store.loadLatest(
+    AGENT,
+    async () => windowPage(90, 60, 90),
+    () => true,
+  );
+  const shown = store.get(AGENT)?.messages.at(-1)?.id;
+  check("unread place: the newest page does not replace the rows at the unread message", shown === "m20", { shown });
+  check(
+    "unread place: the newest page is ready for the arrow",
+    store.showLatest(AGENT) && store.get(AGENT)?.messages.at(-1)?.id === "m90",
+  );
+  leave();
+  const warmed = new MobileConversationStore(createFrames().schedule);
+  await warmed.loadLatest(
+    AGENT,
+    async () => windowPage(90, 60, 90),
+    () => true,
+  );
+  const lacksUnread = warmed.lacksMessage(AGENT, "m18");
+  warmed.saveUnreadPage(windowPage(90, 10, 30), "m18");
+  const kept = warmed.get(AGENT)?.messages.at(-1)?.id;
+  const readsAgain = warmed.lacksMessage(AGENT, "m18");
+  warmed.openAtUnread(AGENT, "m18");
+  const opened = warmed.get(AGENT);
+  warmed.subscribe(AGENT, () => {})();
+  const afterLeave = warmed.get(AGENT)?.messages.at(-1)?.id;
+  warmed.openAtUnread(AGENT, "m18");
+  check(
+    "unread place: the second visit also opens at the unread message with no request",
+    afterLeave === "m90" && warmed.get(AGENT)?.messages[0]?.id === "m10",
+    { afterLeave },
+  );
+  check(
+    "unread place: a preloaded chat opens at the unread message with no request",
+    lacksUnread && kept === "m90" && !readsAgain && opened?.messages[0]?.id === "m10" && opened.detached,
+    { lacksUnread, kept, readsAgain, first: opened?.messages[0]?.id },
+  );
+}
+
+async function windowEdges() {
+  const behind = new MobileConversationStore(createFrames().schedule);
+  const leaveBehind = behind.subscribe(AGENT, () => {});
+  await behind.loadLatest(
+    AGENT,
+    async () => windowPage(200, 60, 90),
+    () => true,
+  );
+  behind.applyAround(windowPage(210, 10, 30));
+  check(
+    "window edges: an old window does not hide a change that the newest page lacks",
+    !behind.holdsRevision(AGENT, 205, THREAD) && behind.holdsRevision(AGENT, 200, THREAD),
+  );
+  leaveBehind();
+
+  const left = new MobileConversationStore(createFrames().schedule);
+  left.restore(windowPage(9, 1, 20));
+  const leave = left.subscribe(AGENT, () => {});
+  left.keepPlace(AGENT, "m18");
+  const answer = Promise.withResolvers<ConversationPage>();
+  const load = left.loadLatest(
+    AGENT,
+    () => answer.promise,
+    () => true,
+  );
+  await Promise.resolve();
+  leave();
+  answer.resolve(windowPage(90, 60, 90));
+  await load;
+  const reopened = left.get(AGENT);
+  check(
+    "window edges: a chat closed during its first load opens at the newest message",
+    reopened?.detached === false && reopened.messages.at(-1)?.id === "m90",
+    { last: reopened?.messages.at(-1)?.id, detached: reopened?.detached },
+  );
+
+  const shortened = new MobileConversationStore(createFrames().schedule);
+  const leaveShortened = shortened.subscribe(AGENT, () => {});
+  shortened.applyAround(windowPage(40, 5, 14));
+  const step = await shortened.loadNewer(
+    AGENT,
+    async (messageId) => {
+      const found = windowPage(41, 8, 24);
+      const messages = found.messages.filter((message) => message.id !== "m14");
+      return { ...found, messages: messageId === "m14" ? [] : messages };
+    },
+    () => true,
+  );
+  const rows = shortened.get(AGENT)?.messages.map((message) => message.id);
+  check(
+    "window edges: a deleted last row does not end the way forward",
+    step === "loaded" && rows?.at(-1) === "m24" && !rows.includes("m14") && new Set(rows).size === rows.length,
+    { step, rows },
+  );
+  leaveShortened();
+
+  const quoted = new MobileConversationStore(createFrames().schedule);
+  const leaveQuoted = quoted.subscribe(AGENT, () => {});
+  quoted.applyAround(windowPage(40, 1, 5));
+  let reads = 0;
+  const read = async () => {
+    reads += 1;
+    return windowPage(40 + reads, 60, 90);
+  };
+  const arrow = quoted.loadLatest(AGENT, read, () => true, false, true);
+  while (reads === 0) await Promise.resolve();
+  const change = quoted.loadLatest(AGENT, read, () => true, true);
+  await arrow;
+  quoted.applyAround(windowPage(41, 1, 5));
+  await change;
+  check(
+    "window edges: a change after the arrow does not leave a message that the user opened next",
+    reads === 2 && quoted.get(AGENT)?.messages.at(-1)?.id === "m5",
+    { reads, last: quoted.get(AGENT)?.messages.at(-1)?.id },
+  );
+  leaveQuoted();
+}
+
+async function unreadPageBelowLiveText() {
+  for (const inPage of [false, true]) {
+    const frames = createFrames();
+    const store = new MobileConversationStore(frames.schedule);
+    store.restore(windowPage(9, 1, 20));
+    const leave = store.subscribe(AGENT, () => {});
+    for (const word of words(41, 42)) store.enqueue(delta(word.revision, word.text));
+    frames.run();
+    const found = windowPage(41, 15, 30);
+    store.applyAround(inPage ? { ...found, messages: [...found.messages, replyMessage("w41 ")] } : found);
+    const ids = store.get(AGENT)?.messages.map((message) => message.id) ?? [];
+    const expected = rowsOf(1, 30).map((message) => message.id);
+    check(
+      `unread place: a reply that runs does not hide the first unread message, reply in the page ${inPage}`,
+      isDeepStrictEqual(ids, inPage ? [...expected, REPLY] : expected) &&
+        store.get(AGENT)?.detached === true &&
+        (!inPage || replyText(store) === "w41 w42 "),
+      { ids, text: replyText(store) },
+    );
+    leave();
+  }
+  const apart = new MobileConversationStore(createFrames().schedule);
+  apart.restore(windowPage(9, 1, 20));
+  const leaveApart = apart.subscribe(AGENT, () => {});
+  for (const word of words(41, 42)) apart.enqueue(delta(word.revision, word.text));
+  const far = windowPage(41, 60, 70);
+  apart.applyAround({ ...far, messages: [...far.messages, replyMessage("w41 ")] });
+  check(
+    "unread place: a running reply in both parts does not join messages that are apart",
+    apart.get(AGENT)?.messages[0]?.id === "m60" && replyText(apart) === "w41 w42 ",
+    { ids: apart.get(AGENT)?.messages.map((message) => message.id) },
+  );
+  leaveApart();
+  const placedFrames = createFrames();
+  const placed = new MobileConversationStore(placedFrames.schedule);
+  placed.restore(windowPage(9, 1, 20));
+  const leavePlaced = placed.subscribe(AGENT, () => {});
+  for (const word of words(91, 92)) placed.enqueue(delta(word.revision, word.text));
+  placedFrames.run();
+  check("unread place: the running reply shows below the saved rows", replyText(placed) === "w91 w92 ");
+  placed.keepPlace(AGENT, "m18");
+  for (const revision of [91, 93]) {
+    const newest = windowPage(revision, 60, 90);
+    placed.applyPage({ ...newest, messages: [...newest.messages, replyMessage("w91 ")] });
+  }
+  const placedIds = placed.get(AGENT)?.messages.map((message) => message.id) ?? [];
+  const anchors: string[] = [];
+  await placed.loadNewer(
+    AGENT,
+    async (messageId) => {
+      anchors.push(messageId);
+      return windowPage(93, 15, 40);
+    },
+    () => true,
+  );
+  check(
+    "unread place: a running reply and a second newest page do not move the reader or skip messages",
+    placedIds.at(0) === "m1" &&
+      placedIds.at(-1) === "m20" &&
+      anchors.join() === "m20" &&
+      placed.get(AGENT)?.messages.at(-1)?.id === "m40",
+    { last: placedIds.at(-1), first: placedIds.at(0), anchors, end: placed.get(AGENT)?.messages.at(-1)?.id },
+  );
+  check(
+    "unread place: the arrow shows the newest page with the running reply",
+    placed.showLatest(AGENT) && placed.get(AGENT)?.messages.at(-1)?.id === REPLY,
+  );
+  leavePlaced();
+  const attached = new MobileConversationStore(createFrames().schedule);
+  attached.applyPage(windowPage(9, 1, 20));
+  check("old window: a chat at its newest page still reads again when the user asks", !attached.showLatest(AGENT));
+}
+
 function answeredRequestAtAnOlderMessage() {
   const store = new MobileConversationStore(createFrames().schedule);
   const unsubscribe = store.subscribe(AGENT, () => {});
@@ -1230,20 +1574,202 @@ async function sentCopyWaitsAfterTheQueue() {
   );
 }
 
+function streamedRowsMatchAFullPass() {
+  const progress = { provider: () => "claude" as const };
+  const localize = (text: string) => text;
+  const note = (id: string, text: string, status: "streaming" | "completed"): ConversationMessage => ({
+    ...replyMessage(text),
+    id: `${TURN}:narration:${id}`,
+    turnId: TURN,
+    itemType: "commentary",
+    status,
+  });
+  const answer = (text: string): ConversationMessage => ({
+    ...replyMessage(text),
+    id: "answer",
+    turnId: TURN,
+    status: "streaming",
+  });
+  const base = [userMessage, note("0", "Same words", "completed")];
+  const steps = [
+    [...base, note("1", "Reading", "streaming"), answer("Same")],
+    [...base, note("1", "Reading files", "streaming"), answer("Same")],
+    [...base, note("1", "Reading files", "streaming"), answer("Same words")],
+    [...base, note("1", "Reading files", "streaming"), answer("Same words and more")],
+    [...base, note("1", "Reading files", "completed"), answer("Same words and more")],
+  ];
+  const entries = (messages: ConversationMessage[]): ChannelMessage[] =>
+    messages.map((message, index) => ({
+      id: `entry-${message.id}`,
+      channelId: "channel-1",
+      sequence: index + 1,
+      author:
+        message.author === "user"
+          ? { kind: "member", id: "member-1", name: "Member" }
+          : { kind: "agent", id: AGENT, name: "Agent" },
+      taskId: null,
+      superseded: false,
+      message,
+    }));
+  const tasks: ChannelTask[] = [];
+  const project = (messages: ConversationMessage[], rows: ChannelMessage[]) => ({
+    chat: projectChatMessages(messages, null, null, progress),
+    channel: projectChannelMessages(rows, tasks, "member-1", localize, progress),
+    updates: [...channelProgressUpdateIds(rows, progress)],
+  });
+  let previous: ChannelMessage[] = [];
+  const kept = new Map<string, ConversationMessage>();
+  const streamed = steps.map((step) => {
+    const messages = step.map((message) => {
+      const known = kept.get(message.id);
+      if (known && isDeepStrictEqual(known, message)) return known;
+      kept.set(message.id, message);
+      return message;
+    });
+    previous = entries(messages).map((entry) => previous.find((item) => item.message === entry.message) ?? entry);
+    return structuredClone(project(messages, previous));
+  });
+  const full = steps.map((step, index) => {
+    const messages = structuredClone(step);
+    return project(
+      messages,
+      entries(messages).map((entry) => ({ ...entry, channelId: `full-pass-${index}` })),
+    );
+  });
+  steps.forEach((_, index) => {
+    check(
+      `streamed rows: update ${index + 1} of a channel gives the rows of a full pass`,
+      isDeepStrictEqual(
+        [streamed[index]?.channel, streamed[index]?.updates],
+        [full[index]?.channel, full[index]?.updates],
+      ),
+      streamed[index]?.channel,
+    );
+  });
+  const thinking = streamed[1]?.chat.find((row) => row.kind === "thinking");
+  check(
+    "streamed rows: a note delta changes its own step only",
+    thinking?.kind === "thinking" &&
+      isDeepStrictEqual(
+        thinking.steps.map((item) => item.text),
+        ["Same words", "Reading files"],
+      ),
+    thinking,
+  );
+}
+
+function healthCardOfARoutineRun() {
+  const starter = (id: string, change: Partial<ConversationMessage> = {}): ConversationMessage => ({
+    ...userMessage,
+    id,
+    ...change,
+  });
+  const routine = (routineId: string) => ({
+    routineId,
+    runId: `run-${routineId}`,
+    name: "Health",
+    scheduledFor: CREATED_AT,
+  });
+  const card: ConversationMessage = {
+    id: "health-card",
+    turnId: TURN,
+    author: "system",
+    source: "system",
+    text: "",
+    createdAt: CREATED_AT,
+    status: "completed",
+    questionPrompt: {
+      requestId: "health-request",
+      questions: [{ id: "health", header: "Health", question: "Health", isSecret: true, options: null }],
+      resolution: null,
+    },
+  };
+  const routineOfCard = (...starters: ConversationMessage[]) => {
+    const row = projectChatMessages([...starters, card], "member-1").find((item) => item.kind === "question");
+    return row?.kind === "question" ? row.routineId : "no card";
+  };
+  const run = starter("run", { routine: routine("routine-1") });
+  const otherMember = { id: "member-2", name: "Ada" };
+  const lifecycle = starter("updated", {
+    author: "system",
+    source: "system",
+    text: "Health",
+    itemType: routineConversationEventItemType("updated", "routine-1"),
+  });
+  check("health card: a routine run names its routine", routineOfCard(run) === "routine-1", routineOfCard(run));
+  check(
+    "health card: an earlier message of another turn does not hide the routine",
+    routineOfCard(starter("earlier", { turnId: "turn-0" }), run) === "routine-1",
+  );
+  check("health card: a person's message names no routine", routineOfCard(starter("own")) === undefined);
+  check(
+    "health card: a changed routine in another member's turn names no routine",
+    routineOfCard(starter("other", { senderMember: otherMember }), lifecycle) === undefined,
+  );
+  check(
+    "health card: another member's message in the run names no routine",
+    routineOfCard(run, starter("joined", { senderMember: otherMember, steered: true })) === undefined,
+  );
+  check(
+    "health card: the card of another run names no routine",
+    routineOfCard(starter("own"), {
+      ...starter("other-run", { author: "system", source: "system", routine: routine("routine-2") }),
+      turnId: undefined,
+    }) === undefined,
+  );
+  check(
+    "health card: two routines in one turn name no routine",
+    routineOfCard(run, starter("second-run", { routine: routine("routine-2") })) === undefined,
+  );
+}
+
+async function closedRequestLeavesNeedsYou() {
+  const scope: QueryScope = ["https://api.example.com", "user-1", 1];
+  const serverId = "server-1";
+  const queryKey = queryKeys.attentionQueue(scope, serverId);
+  let open = ["1", "2", "3", "4", "5"];
+  const shown = () => queryClient.fetchQuery({ queryKey, queryFn: async () => [...open] });
+  const close = (kind: "prompt" | "approval", requestId: string) => {
+    open = open.filter((id) => id !== requestId);
+    applyTaskEvent(queryClient, scope, serverId, { type: "agent-input-resolved", kind, requestId, agentId: AGENT });
+  };
+  check("needs you: all open requests show", isDeepStrictEqual(await shown(), open));
+  close("prompt", "1");
+  check("needs you: a closed question leaves with 5 open requests", isDeepStrictEqual(await shown(), open));
+  close("approval", "2");
+  check("needs you: a closed approval leaves", isDeepStrictEqual(await shown(), open));
+  open = ["4", "5"];
+  check("needs you: a missed close keeps the old list", isDeepStrictEqual(await shown(), ["3", "4", "5"]));
+  refreshAfterConnection(queryClient, scope, serverId);
+  check("needs you: the next connection reads the list again", isDeepStrictEqual(await shown(), open));
+  queryClient.clear();
+}
+
 async function run() {
   await mkdir(OUT, { recursive: true });
   notificationCopies();
+  streamedRowsMatchAFullPass();
   liveCallKeepsUnsentWords();
   sentMessageStaysVisible();
   await sentCopyWaitsAfterTheQueue();
   await refreshSavedHistory();
   answeredRequestAtAnOlderMessage();
+  await unreadPageBelowLiveText();
   closedCardAtAnOlderMessage();
+  healthCardOfARoutineRun();
+  await closedRequestLeavesNeedsYou();
   const failed = await failedLoads();
   await failedLoadReadsLiveAfterAJoin();
   await failedLoadKeepsDeltas();
   await failedLoadOfAnEndedConnection();
   await oldCopyIsNotLive();
+  await Promise.all([
+    missedMessagesAfterAReconnect(),
+    busyChatSettles(),
+    pagesForwardFromAnOldWindow(),
+    unreadPlaceStays(),
+    windowEdges(),
+  ]);
   const stream = await streamWithInvalidation();
   const commentary = await commentaryDeltaDuringLoad();
   const newerPage = await newerPageDropsOldDeltas();

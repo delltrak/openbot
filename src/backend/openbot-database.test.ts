@@ -1209,6 +1209,7 @@ describe("OpenBotDatabase", () => {
       messages: [],
     };
 
+    const connection = database.connection;
     expect(() =>
       database.persistConversationChangesAndMailbox(
         snapshot,
@@ -1243,8 +1244,8 @@ describe("OpenBotDatabase", () => {
         "attachment.generated-batch",
       ),
     ).toThrow("Unknown agent for conversation");
+    expect(connection.isTransaction).toBe(false);
     expect(database.readMailboxState()).toMatchObject({ generatedAttachments: [] });
-    expect(database.connection.isTransaction).toBe(false);
     database.close();
   });
 

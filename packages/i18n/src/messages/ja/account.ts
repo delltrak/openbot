@@ -63,6 +63,7 @@ export const messages = {
   "account.update.downloadingLabel": "アップデートをダウンロード中 ({percent}%)",
   "account.update.restartingLabel": "アップデートのために再起動しています",
   "account.update.retryLabel": "アップデートを再試行します。{reason}",
+  "account.update.manualDownloadLabel": "OpenBot をダウンロード。{reason}",
   "account.update.restartLabel": "再起動してアップデートします。アップデートの準備ができました。",
   "account.update.downloadLabel": "アップデートをダウンロードします。新しいアップデートがあります。",
   "account.update.available": "新しいアップデートがあります",

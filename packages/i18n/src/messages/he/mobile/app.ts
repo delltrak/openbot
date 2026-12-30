@@ -66,7 +66,6 @@ export const messages = {
   "mobile.app.update.requiredBody": "OpenBot {version} כבר לא נתמך. יש לעדכן לגרסה {minimum} ומעלה כדי להמשיך.",
   "mobile.app.update.notesFailed": "לא ניתן לטעון את הערות הגרסה.",
   "mobile.app.update.notesEmpty": "עדיין אין הערות גרסה לגרסה הזו.",
-  "mobile.app.update.fullChangelog": "יומן השינויים המלא",
   "mobile.app.update.quickTitle": "עדכון מהיר מוכן",
   "mobile.app.update.restart": "הפעלה מחדש",
   "mobile.app.update.showAll": { one: "הצגת הכול", two: "הצגת שניהם", other: "הצגת כל {count}" },
@@ -91,4 +90,5 @@ export const messages = {
   "mobile.app.rate.feedbackThanks": "תודה, אנחנו קוראים כל הודעה.",
   "mobile.app.rate.openFailed": "לא ניתן לפתוח את הדף.",
   "mobile.app.notification.unreadable": "יש לך התראה חדשה. פתח את OpenBot כדי לראות אותה.",
+  "mobile.app.screenError.title": "לא ניתן לפתוח את המסך הזה",
 } as const satisfies PartialTranslation<typeof source>;

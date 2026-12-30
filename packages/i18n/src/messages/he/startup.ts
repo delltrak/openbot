@@ -13,24 +13,19 @@ export const messages = {
   "startup.archiveChangedDownload": "הורדת OpenBot",
   "startup.filesDamagedBody":
     "חלק מקובצי OpenBot פגומים או חסרים.\n\nכדי לתקן את OpenBot, יש להתקין אותו מחדש. הנתונים המקומיים נשמרים.",
-  "startup.newerDataUpdatingTitle": "OpenBot מתעדכן",
-  "startup.newerDataUpdatingBody":
-    "גרסה חדשה יותר של OpenBot שמרה את הנתונים שלך. OpenBot מתקין את הגרסה האחרונה ואז נפתח מחדש.\n\nהנתונים המקומיים שלך לא אופסו ולא נדרסו.",
   "startup.newerDataTitle": "התקנת OpenBot העדכני ביותר",
   "startup.newerDataBody":
     "גרסה חדשה יותר של OpenBot שמרה את הנתונים שלך, והגרסה הזו ({version}) אינה יכולה לפתוח אותם. יש להתקין את הגרסה האחרונה כדי לפתוח את הנתונים.\n\nהנתונים המקומיים שלך לא אופסו ולא נדרסו.",
   "startup.newerDataDownload": "הורדת OpenBot",
   "startup.newerDataGuide": "פתיחת המדריך",
   "startup.newerDataQuit": "יציאה",
-  "startup.newerDataLoopTitle": "הגרסה האחרונה של OpenBot לא נפתחה",
-  "startup.newerDataLoopBody":
-    "גרסה חדשה יותר של OpenBot שמרה את הנתונים שלך, והגרסה הזו ({version}) אינה יכולה לפתוח אותם. OpenBot {loopVersion} נעצר לפני שנפתח כמה פעמים ברצף, ולכן הוא לא יותקן שוב.\n\nיש להתקין גרסה חדשה יותר מ-{loopVersion} כשתהיה זמינה. לקבלת עזרה, יש לפתוח את המדריך.\n\nהנתונים המקומיים שלך לא אופסו ולא נדרסו.",
-  "startup.newerDataReleases": "הצגת הגרסאות",
+  "startup.missingDataTitle": "OpenBot לא מוצא את הסוכנים והצ׳אטים שלך",
+  "startup.missingDataBody":
+    "במחשב הזה יש תיקיות סוכנים משימוש קודם ב-OpenBot, אבל קובץ הנתונים של OpenBot חסר. אם ממשיכים, OpenBot ייפתח בלי סוכנים ובלי צ׳אטים. תיקיות הסוכנים יישארו.\n\nאם יש לך גיבוי, יש לצאת מ-OpenBot ולשחזר קודם את תיקיית הנתונים של OpenBot.",
+  "startup.missingDataStart": "התחלה ריקה",
   "startup.windowBlockedTitle": "OpenBot לא הצליח לפתוח את החלון שלו",
   "startup.windowBlockedBody":
     "כנראה שתוכנת אבטחה במחשב הזה עצרה את החלון של OpenBot. יש להתקין את הגרסה האחרונה של OpenBot ולהפעיל אותו שוב. אם OpenBot עדיין לא נפתח, יש להוסיף את OpenBot.exe כאפליקציה מהימנה בתוכנת האבטחה. לבקרת אפליקציות חכמה באבטחת Windows אין הגדרה לכך.\n\nהנתונים המקומיים שלך לא אופסו ולא נדרסו.",
-  "startup.windowBlockedUpdatingBody":
-    "כנראה שתוכנת אבטחה במחשב הזה עצרה את החלון של OpenBot. OpenBot מתקין את הגרסה האחרונה ואז נפתח מחדש.\n\nהנתונים המקומיים שלך לא אופסו ולא נדרסו.",
   "startup.recoveryWindowTitle": "שחזור OpenBot",
   "startup.recoveryTitle": "OpenBot לא נפתח",
   "startup.recoveryBody": {
@@ -52,6 +47,10 @@ export const messages = {
   "startup.recoveryQuit": "יציאה",
   "startup.recoveryDiagnosticsSaved": "קובץ האבחון נשמר.",
   "startup.recoveryActionFailed": "OpenBot לא הצליח לבצע את הפעולה הזו.",
-  "startup.databaseCheckTitle": "בודק את מסד הנתונים",
-  "startup.databaseCheckBody": "OpenBot בודק את הנתונים שלך לפני שהוא נפתח. במסד נתונים גדול זה עלול להימשך כמה דקות.",
+  "startup.databaseTitle": "מכין את הנתונים שלך",
+  "startup.databaseBody": "OpenBot ייפתח מעצמו בסיום.",
+  "startup.databaseReading": "קורא את הנתונים שלך",
+  "startup.databaseReadAmount": "{read} מתוך {total}",
+  "startup.databaseUpdating": "מעדכן את הנתונים שלך לגרסה הזו",
+  "startup.databaseChecking": "בודק אם הנתונים שלך ניזוקו",
 } as const satisfies PartialTranslation<typeof source>;

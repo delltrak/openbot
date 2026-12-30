@@ -168,7 +168,9 @@ export const messages = {
   "email.rules.noMatch": "「{query}」に一致するルールはありません",
   "email.toast.undo": "元に戻す",
   "email.toast.moved": "{folder} に移動しました",
+  "email.toast.archiving": "アーカイブ中…",
   "email.toast.archived": "アーカイブしました",
+  "email.toast.archiveFailed": "メールをアーカイブできませんでした。",
   "email.toast.deleted": "{name} を削除しました",
   "email.toast.senderTo": "{name} のメールは {folder} に振り分けられます",
   "email.toast.senderInbox": "{name} のメールは受信トレイに残ります",
@@ -227,6 +229,13 @@ export const messages = {
   "email.compose.senderReplaced": "{address} から送信しました",
   "email.compose.senderReplacedHint":
     "Gmail は {alias} を使用しませんでした。Gmail の「設定 > アカウント > 名前」（送信元アドレスの一覧）に追加され、確認済みになっているか確かめてください。",
+  "email.compose.notInSent": "送信済みに保存できませんでした",
+  "email.compose.notInSentHint":
+    "{recipient} へのメールは送信されました。もう一度送信しないでください。OpenBot は送信済みにコピーを保存できませんでした。",
+  "email.compose.notInSentCopyHint":
+    "{recipient} へのメールは送信されました。もう一度送信しないでください。OpenBot は送信済みにコピーを保存できませんでした。コピーはアーカイブにあります。",
+  "email.compose.notInSentDraftHint":
+    "{recipient} へのメールは送信されました。もう一度送信しないでください。OpenBot は送信済みにコピーを保存できませんでした。最後に保存された下書きはアーカイブにあります。",
   "email.compose.failed": "メールを送信できませんでした。",
   "email.compose.tooManyRecipients": "宛先、CC、BCC のアドレスは合わせて {limit} 件以下にしてください。",
   "email.compose.invalidRecipients": "赤色のアドレスを修正してください。",
@@ -302,10 +311,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "パスワード",
   "email.connect.appPassword": "アプリパスワード",
-  "email.connect.found": "{provider} の設定が見つかりました。",
-  "email.connect.foundServer": "サーバー設定が見つかりました。",
   "email.connect.notFound": "OpenBot はサーバー設定を見つけられませんでした。下に入力してください。",
-  "email.connect.appPasswordNeeded": "このアカウントにはアプリパスワードが必要です。",
   "email.connect.appPasswordLink": "アプリパスワードを作成",
   "email.connect.servers": "サーバー設定",
   "email.connect.username": "ユーザー名",
@@ -329,4 +335,12 @@ export const messages = {
   "email.link.notFound": "OpenBot はこのメールを見つけられません。削除されたか、表示できないメールボックスにあります。",
   "email.link.openFailed": "メールを開けませんでした。",
   "email.link.noServer": "このメールの OpenBot サーバーのメンバーではありません。",
+  "email.signIn.failed": "Microsoft のサインインに失敗しました。もう一度お試しください。",
+  "email.signIn.ended": "Microsoft が {address} のサインインを終了しました。OpenBot は新しいメールを取得できません。",
+  "email.signIn.again": "再度サインイン",
+  "email.signIn.waiting": "ブラウザーを待っています",
+  "email.signIn.onPage": "Microsoft のページで入力します",
+  "email.signIn.openAgain": "もう一度開く",
+  "email.signIn.open": "ページを開く",
+  "email.signIn.notBack": "ブラウザーから戻りませんか？",
 } as const satisfies PartialTranslation<typeof source>;

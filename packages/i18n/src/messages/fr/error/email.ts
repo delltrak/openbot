@@ -14,6 +14,12 @@ export const messages = {
     "Le fournisseur n’a pas accepté le nom d’utilisateur ou le mot de passe d’application. Vérifiez les deux : un mot de passe habituel ne fonctionne pas, et le nom d’utilisateur dans « Réglages du serveur » peut être différent de votre adresse e-mail.",
   "error.email.oauthOnly":
     "Ce fournisseur accepte uniquement sa propre connexion, pas un mot de passe. OpenBot ne peut pas encore s’y connecter.",
+  "error.email.signInAgain":
+    "Microsoft a mis fin à la connexion à cette boîte mail. Reconnectez-vous sur la page E-mail.",
+  "error.email.microsoftRefused":
+    "Microsoft n’a pas ouvert cette boîte mail. Choisissez le compte Microsoft de cette adresse et vérifiez qu’IMAP est activé dans les paramètres Outlook. Pour un compte professionnel ou scolaire, demandez à votre administrateur d’activer IMAP.",
+  "error.email.microsoftDeclined":
+    "La connexion avec Microsoft n’est pas terminée. Pour un compte professionnel ou scolaire, un administrateur doit peut-être d’abord approuver OpenBot.",
   "error.email.network":
     "OpenBot ne peut pas se connecter au serveur de messagerie. Vérifiez le nom du serveur, le port et la connexion internet.",
   "error.email.tls":

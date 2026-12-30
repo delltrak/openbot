@@ -9,6 +9,7 @@ export const messages = {
   "queue.hold.unnamed": "Oczekiwanie – ten agent pracuje w kanale {channel}",
   "queue.hold.providerRestart": "Oczekiwanie – {provider} uruchomi się ponownie po zakończeniu bieżących zadań",
   "queue.hold.signIn": "Oczekiwanie – {provider} wymaga zalogowania",
+  "queue.hold.turnLimit": "Oczekiwanie. Ten serwer uruchamia tyle wątków, ile pozwala jego limit.",
   "queue.hold.usageLimitReset": "Oczekiwanie – limit użycia, wysyłka: {reset}",
   "queue.hold.usageLimit": "Oczekiwanie – limit użycia, wysyłka po końcu limitu",
   "queue.hold.usageLimitChange": "Inne opcje",

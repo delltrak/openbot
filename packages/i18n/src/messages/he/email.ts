@@ -167,7 +167,9 @@ export const messages = {
   "email.rules.noMatch": "אין כללים שתואמים ל„{query}”",
   "email.toast.undo": "ביטול",
   "email.toast.moved": "הועבר אל {folder}",
+  "email.toast.archiving": "מעביר לארכיון…",
   "email.toast.archived": "הועבר לארכיון",
+  "email.toast.archiveFailed": "לא ניתן היה להעביר את ההודעה לארכיון.",
   "email.toast.deleted": "{name} נמחק",
   "email.toast.senderTo": "דואר מ-{name} עובר אל {folder}",
   "email.toast.senderInbox": "דואר מ-{name} נשאר בדואר הנכנס",
@@ -228,6 +230,13 @@ export const messages = {
   "email.compose.senderReplaced": "נשלח מ-{address}",
   "email.compose.senderReplacedHint":
     "Gmail לא השתמש בכתובת {alias}. ב-Gmail, יש לבדוק שהיא נוספה ואומתה בהגדרות > חשבונות > שליחת דואר בתור.",
+  "email.compose.notInSent": "לא נשמר בנשלחו",
+  "email.compose.notInSentHint":
+    "האימייל שלך אל {recipient} נשלח. אין לשלוח אותו שוב. OpenBot לא הצליח לשמור עותק בנשלחו.",
+  "email.compose.notInSentCopyHint":
+    "האימייל שלך אל {recipient} נשלח. אין לשלוח אותו שוב. OpenBot לא הצליח לשמור עותק בנשלחו. יש עותק בארכיון.",
+  "email.compose.notInSentDraftHint":
+    "האימייל שלך אל {recipient} נשלח. אין לשלוח אותו שוב. OpenBot לא הצליח לשמור עותק בנשלחו. הטיוטה האחרונה שנשמרה נמצאת בארכיון.",
   "email.compose.failed": "לא ניתן היה לשלוח את האימייל.",
   "email.compose.tooManyRecipients": "השתמשו בעד {limit} כתובות בשדות „אל”, „עותק” ו„עותק מוסתר”.",
   "email.compose.invalidRecipients": "יש לתקן את הכתובות באדום.",
@@ -303,10 +312,7 @@ export const messages = {
   "email.connect.addressPlaceholder": "hello@company.com",
   "email.connect.password": "סיסמה",
   "email.connect.appPassword": "סיסמת אפליקציה",
-  "email.connect.found": "נמצאו הגדרות עבור {provider}.",
-  "email.connect.foundServer": "נמצאו הגדרות שרת.",
   "email.connect.notFound": "OpenBot לא מצא את הגדרות השרת. יש להזין אותן למטה.",
-  "email.connect.appPasswordNeeded": "החשבון הזה צריך סיסמת אפליקציה.",
   "email.connect.appPasswordLink": "יצירת סיסמת אפליקציה",
   "email.connect.servers": "הגדרות שרת",
   "email.connect.username": "שם משתמש",
@@ -330,4 +336,12 @@ export const messages = {
   "email.link.notFound": "OpenBot לא מוצא את ההודעה הזו. היא נמחקה או נמצאת בתיבה שאינך יכול לראות.",
   "email.link.openFailed": "לא ניתן לפתוח את ההודעה.",
   "email.link.noServer": "אינך חבר בשרת OpenBot של ההודעה הזו.",
+  "email.signIn.failed": "הכניסה עם Microsoft לא הצליחה. יש לנסות שוב.",
+  "email.signIn.ended": "Microsoft סיימה את הכניסה אל {address}. OpenBot לא יכול לקבל דואר חדש.",
+  "email.signIn.again": "כניסה מחדש",
+  "email.signIn.waiting": "ממתין לדפדפן",
+  "email.signIn.onPage": "מזינים אותה בדף של Microsoft",
+  "email.signIn.openAgain": "פתיחה מחדש",
+  "email.signIn.open": "פתיחת הדף",
+  "email.signIn.notBack": "הדפדפן לא חזר?",
 } as const satisfies PartialTranslation<typeof source>;

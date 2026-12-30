@@ -4,8 +4,6 @@ import type { messages as source } from "../../en/error/auth";
 export const messages = {
   "error.auth.serviceUnavailable":
     "OpenBot не смог связаться с сервисом аккаунтов. Проверьте, что API запущен, и повторите попытку.",
-  "error.auth.sessionTimeout":
-    "OpenBot не ответил вовремя. Проверьте подключение к интернету, затем повторите попытку.",
   "error.auth.networkBlocked":
     "Брандмауэр или прокси в этой сети не дал OpenBot связаться с {host}. Попросите администратора сети разрешить {host} и повторите попытку.",
   "error.auth.signInFirst": "Для начала войдите в OpenBot.",

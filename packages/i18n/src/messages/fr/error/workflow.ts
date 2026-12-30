@@ -24,6 +24,7 @@ export const messages = {
   "error.workflow.handoffFailed": "OpenBot n’a pas pu envoyer cette étape à son agent.",
   "error.workflow.agentStepEnded": "Le message à l’agent a été supprimé avant sa réponse.",
   "error.workflow.agentStepStopped": "L’agent s’est arrêté avant de répondre à cette étape. Relancez l’étape.",
+  "error.workflow.questionClosed": "La question de cette étape s’est fermée avant toute réponse. Relancez l’étape.",
   "error.workflow.conditionUnclear": "Le modèle n’a pas répondu oui ou non.",
   "error.workflow.answerInvalid":
     "La réponse n’avait pas les champs demandés par cette étape : {fields}. Relancez l’étape.",
@@ -113,6 +114,10 @@ export const messages = {
     "Le serveur de messagerie a refusé l’e-mail. Vérifiez les adresses et la taille de l’e-mail.",
   "error.workflow.emailUncertain":
     "L’e-mail s’est arrêté en route. Il a peut-être été envoyé. Regardez dans le dossier Envoyés avant de réessayer.",
+  "error.workflow.emailSecretDraft":
+    "OpenBot n’a pas envoyé l’e-mail, car il contient un mot de passe ou une clé enregistrés. L’e-mail est dans les Brouillons, avec [redacted] à cet endroit. Vérifiez le brouillon et envoyez-le de là.",
+  "error.workflow.emailSecretNoDraft":
+    "OpenBot n’a pas envoyé l’e-mail, car il contient un mot de passe ou une clé enregistrés. OpenBot n’a pas non plus pu enregistrer de brouillon. Retirez le mot de passe ou la clé du workflow, puis réessayez.",
   "error.workflow.emailDisabled":
     "L’e-mail est désactivé sur ce serveur. Un propriétaire ou un administrateur peut l’activer dans les paramètres du serveur.",
   "error.workflow.outputConnectionOff":

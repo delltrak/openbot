@@ -29,6 +29,8 @@ export const messages = {
   "browser.panel.label": "เบราว์เซอร์",
   "browser.empty.title": "เปิดหน้าเว็บ",
   "browser.empty.description": "เอเจนต์ท่องเว็บที่นี่ได้ขณะทำงาน",
+  "browser.pageStopped.title": "หน้าเว็บหยุดทำงาน",
+  "browser.pageStopped.description": "โหลดหน้าเว็บซ้ำเพื่อดำเนินการต่อ",
   "browser.address.label": "ที่อยู่เบราว์เซอร์",
   "browser.address.placeholder": "ค้นหาด้วย Google หรือป้อน URL",
   "browser.tabs.label": "แท็บเบราว์เซอร์",
@@ -62,6 +64,9 @@ export const messages = {
   "browser.window.openFailed": "OpenBot เปิดหน้าต่างเบราว์เซอร์ไม่ได้",
   "browser.popupBlocked.title": "บล็อกป๊อปอัปแล้ว",
   "browser.popupBlocked.dismiss": "ปิดข้อความป๊อปอัป",
+  "browser.appLink.title": "ไม่ได้เปิดแอป",
+  "browser.appLink.description":
+    "หน้านี้พยายามเปิดแอป แต่เบราว์เซอร์ของ OpenBot เปิดแอปไม่ได้ หากหน้านี้มีตัวเลือกให้ใช้งานต่อในเบราว์เซอร์ ให้ใช้ตัวเลือกนั้น หากไม่มี ให้เริ่มใหม่บนอุปกรณ์ที่มีแอปนั้น",
   "browser.liveView.label": "มุมมองสดของหน้าเว็บบนเซิร์ฟเวอร์",
   "browser.liveView.connecting": "กำลังเชื่อมต่อกับหน้าเว็บบนเซิร์ฟเวอร์…",
   "browser.liveView.failed": "แสดงหน้านี้แบบสดไม่ได้",

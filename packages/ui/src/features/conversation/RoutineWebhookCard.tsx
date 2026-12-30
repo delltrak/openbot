@@ -55,7 +55,9 @@ export function RoutineWebhookCard(props: RoutineWebhookCardProps) {
           onSecretDismiss={props.onSecretDismiss}
           onRegenerateSecret={props.onRegenerateSecret}
           onUseSenderSecret={props.onUseSenderSecret}
+          onVerifyNotionWebhook={props.onVerifyNotionWebhook}
           agentSecret={props.agentSecret}
+          secretUnreadable={props.secretUnreadable}
         />
         <RoutineWebhookEvents
           eventType={props.eventType}

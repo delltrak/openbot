@@ -25,9 +25,10 @@ final class WatchSession: NSObject, ObservableObject {
   static let directRefreshInterval: TimeInterval = 5
   static let answerTimeout: TimeInterval = 25
   static let offlineGrace: TimeInterval = 4
-  static let backgroundLimit: TimeInterval = 10
-  static let launchDeliveryLimit: TimeInterval = 15
-  static let launchWindow: TimeInterval = 60
+  static let settleLimit: TimeInterval = 8
+  static let backgroundLimit: Duration = .seconds(10)
+  static let launchWorkLimit: Duration = .seconds(15)
+  static let launchWindow: Duration = .seconds(60)
   static let avatarBatch = WatchMerge.agentLimit
   static let avatarLoadLimit: TimeInterval = 10
   static let backgroundRefreshInterval: TimeInterval = 15 * 60
@@ -50,6 +51,7 @@ final class WatchSession: NSObject, ObservableObject {
   @Published private(set) var lastFresh: Date?
   @Published private(set) var busy = false
   @Published private(set) var refreshError: String?
+  @Published private var settled = false
   @Published var feedback: WatchFeedback?
   @Published private(set) var avatarRevision = 0
   @Published private(set) var clock = Date()
@@ -57,7 +59,8 @@ final class WatchSession: NSObject, ObservableObject {
 
   private let session: WCSession? = WCSession.isSupported() ? WCSession.default : nil
   private let defaults = UserDefaults(suiteName: watchAppGroup) ?? .standard
-  private let launchedAt = Date()
+  private let launchedAt = ContinuousClock.now - WatchProcess.age
+  private var launchEnded = false
   private var refreshing = false
   private var registeringWidgetPush = false
   private var feedbackTask: Task<Void, Never>?
@@ -66,6 +69,7 @@ final class WatchSession: NSObject, ObservableObject {
   private var pictureTints: [String: Color?] = [:]
   private let direct = WatchDirect()
   private var credentials: WatchDirectCredentials?
+  private var directFailures: [String: WatchDirectFailure] = [:]
   private var nextPairAttempt = Date.distantPast
 
   private enum Origin {
@@ -112,7 +116,7 @@ final class WatchSession: NSObject, ObservableObject {
   }
 
   var fresh: Bool {
-    guard connected, let lastFresh else { return false }
+    guard let lastFresh else { return false }
     return clock.timeIntervalSince(lastFresh) <= Self.freshness
   }
 
@@ -139,16 +143,20 @@ final class WatchSession: NSObject, ObservableObject {
   }
 
   var showsAge: Bool {
-    !fresh && updatedAt != nil
+    settled && !fresh && updatedAt != nil
   }
 
   var showsConnectionNote: Bool {
     serversOffline || showsAge
   }
 
+  var voiceSupported: Bool {
+    readySnapshot?.voice == true
+  }
+
   var serversOffline: Bool {
     guard case .ready(let ready) = snapshot else { return false }
-    return !ready.live && !(ready.paused ?? false)
+    return settled && !directActive && !ready.live && !(ready.paused ?? false)
   }
 
   func agent(_ key: AgentKey) -> WatchAgent? {
@@ -202,7 +210,7 @@ final class WatchSession: NSObject, ObservableObject {
     return agent.avatar.flatMap(picture(named:))
   }
 
-  private func picture(named name: String) -> UIImage? {
+  func picture(named name: String) -> UIImage? {
     _ = avatarRevision
     guard let url = WatchAvatarFiles.url(name) else { return nil }
     if let image = pictures[name] { return image }
@@ -221,18 +229,22 @@ final class WatchSession: NSObject, ObservableObject {
   }
 
   func finishBackgroundDelivery() async {
-    let deadline = deliveryDeadline(from: Date())
-    while Date() < deadline, let session, session.activationState != .activated || session.hasContentPending {
-      if (try? await Task.sleep(nanoseconds: 200_000_000)) == nil { break }
+    let deadline = backgroundDeadline
+    while ContinuousClock.now < deadline, let session,
+      session.activationState != .activated || session.hasContentPending
+    {
+      if (try? await Task.sleep(for: .milliseconds(200))) == nil { break }
     }
     await Task.yield()
     WidgetReload.flush()
+    launchEnded = true
   }
 
-  private func deliveryDeadline(from start: Date) -> Date {
-    let normal = start.addingTimeInterval(Self.backgroundLimit)
-    guard start.timeIntervalSince(launchedAt) < Self.launchWindow else { return normal }
-    return min(normal, launchedAt.addingTimeInterval(Self.launchDeliveryLimit))
+  private var backgroundDeadline: ContinuousClock.Instant {
+    let now = ContinuousClock.now
+    let normal = now + Self.backgroundLimit
+    guard !launchEnded, now - launchedAt < Self.launchWindow else { return normal }
+    return min(normal, launchedAt + Self.launchWorkLimit)
   }
 
   private var inForeground: Bool {
@@ -240,6 +252,9 @@ final class WatchSession: NSObject, ObservableObject {
   }
 
   func runWhileActive() async {
+    launchEnded = true
+    settled = false
+    let opened = Date()
     scheduleBackgroundRefresh()
     if let session, session.activationState == .activated {
       linkChanged(reachable: session.isReachable, needsUnlock: session.iOSDeviceNeedsUnlockAfterRebootForReachability)
@@ -247,6 +262,7 @@ final class WatchSession: NSObject, ObservableObject {
     var lastRefresh = Date.distantPast
     while !Task.isCancelled {
       clock = Date()
+      if clock.timeIntervalSince(opened) >= Self.settleLimit { settled = true }
       if Date().timeIntervalSince(lastRefresh) >= currentRefreshInterval {
         lastRefresh = Date()
         Task { await refresh() }
@@ -264,26 +280,26 @@ final class WatchSession: NSObject, ObservableObject {
   }
 
   func backgroundRefresh() async {
-    if usableCredentials != nil, snapshot != nil {
+    let deadline = backgroundDeadline
+    if usableCredentials != nil, snapshot != nil, ContinuousClock.now < deadline {
       let work = Task { await refresh(phoneAllowed: false) }
-      await wait(for: work, atMost: Self.backgroundLimit)
+      await wait(for: work, until: deadline)
     }
     WidgetReload.flush()
     scheduleBackgroundRefresh()
+    launchEnded = true
   }
 
-  private func wait(for work: Task<Void, Never>, atMost limit: TimeInterval) async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      let once = ResumeOnce(continuation)
-      let timer = Task {
-        try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
-        once.resume(())
-      }
-      Task {
-        await work.value
-        timer.cancel()
-        once.resume(())
-      }
+  private func wait(for work: Task<Void, Never>, until deadline: ContinuousClock.Instant) async {
+    let timer = Task { try? await Task.sleep(until: deadline, clock: .continuous) }
+    Task {
+      await work.value
+      timer.cancel()
+    }
+    await withTaskCancellationHandler {
+      await timer.value
+    } onCancel: {
+      timer.cancel()
     }
   }
 
@@ -305,13 +321,28 @@ final class WatchSession: NSObject, ObservableObject {
     if result.ok {
       refreshError = nil
       markFresh()
-    } else if result.error == .timeout {
-      refreshError = text(TextKey.error(.timeout))
     } else {
-      refreshError = result.message ?? text(TextKey.error(result.error ?? .failed))
+      refreshError = refreshMessage(result)
     }
+    settled = true
     if result.ok { await loadMissingAvatars(phoneAllowed: phoneReady) }
     registerWidgetPush()
+  }
+
+  private func refreshMessage(_ result: WatchResult) -> String? {
+    if let servers = usableCredentials?.servers, !servers.isEmpty {
+      return directMessage(servers, unavailable: TextKey.disconnectedTitle)
+    }
+    if result.error == .timeout { return text.optional(TextKey.offlinePhoneUpdate) }
+    return result.message ?? text(TextKey.error(result.error ?? .failed))
+  }
+
+  private func directMessage(_ servers: [WatchDirectServer], unavailable: String) -> String {
+    let failures = servers.compactMap { directFailures[$0.serverId] }
+    if !failures.isEmpty, failures.allSatisfy(\.isNetwork) {
+      return text.optional(TextKey.offlineNetwork) ?? text(TextKey.error(.failed))
+    }
+    return text(failures.contains(where: \.isUnavailable) ? unavailable : TextKey.error(.failed))
   }
 
   private func pairIfNeeded() async {
@@ -350,6 +381,7 @@ final class WatchSession: NSObject, ObservableObject {
     do {
       let result = try await direct.run(command, server: server, credentials: credentials)
       directActive = true
+      directFailures[server.serverId] = nil
       return result
     } catch WatchDirectFailure.sessionEnded {
       if self.credentials?.watchSessionId == credentials.watchSessionId {
@@ -358,6 +390,7 @@ final class WatchSession: NSObject, ObservableObject {
       }
       return nil
     } catch {
+      directFailures[server.serverId] = error as? WatchDirectFailure ?? .invalid
       return nil
     }
   }
@@ -391,6 +424,9 @@ final class WatchSession: NSObject, ObservableObject {
     }
     var phoneResult = await phoneEarly
     let failed = reachableServers.contains { parts[$0.serverId] == nil }
+    if failed, parts.isEmpty {
+      refreshError = directMessage(reachableServers, unavailable: TextKey.disconnectedTitle)
+    }
     if phoneResult == nil, failed, phoneAllowed {
       phoneResult = await exchange(.refresh(language: nil))
     }
@@ -463,6 +499,10 @@ final class WatchSession: NSObject, ObservableObject {
     }
     let result = await exchange(command)
     if let json = result.snapshot { apply(json: json, fresh: true, origin: .phone) }
+    if result.error == .timeout, let server = command.serverId.flatMap(directServer) {
+      return WatchResult(
+        ok: false, error: .failed, message: directMessage([server], unavailable: TextKey.error(.offline)))
+    }
     return result
   }
 
@@ -575,7 +615,6 @@ final class WatchSession: NSObject, ObservableObject {
       try? await Task.sleep(nanoseconds: UInt64(Self.offlineGrace * 1_000_000_000))
       guard !Task.isCancelled, let self else { return }
       self.reachable = false
-      self.lastFresh = nil
     }
   }
 
@@ -731,6 +770,13 @@ extension WatchSession: WCSessionDelegate {
     }
   }
 
+  nonisolated func session(
+    _ session: WCSession, didReceiveMessageData messageData: Data, replyHandler: @escaping (Data) -> Void
+  ) {
+    VoiceLink.receive(messageData)
+    replyHandler(Data())
+  }
+
   nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
     guard let json = Self.payload(applicationContext) else { return }
     Task { @MainActor in self.apply(json: json, fresh: true, origin: .phone) }
@@ -739,6 +785,20 @@ extension WatchSession: WCSessionDelegate {
   nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
     guard let json = Self.payload(userInfo) else { return }
     Task { @MainActor in self.apply(json: json, fresh: false, origin: .phone) }
+  }
+}
+
+private enum WatchProcess {
+  static let longestAge: Duration = .seconds(60)
+
+  static var age: Duration {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    guard sysctl(&name, u_int(name.count), &info, &size, nil, 0) == 0, size > 0 else { return .zero }
+    let start = info.kp_proc.p_starttime
+    let started = TimeInterval(start.tv_sec) + TimeInterval(start.tv_usec) / 1_000_000
+    return min(max(.zero, .seconds(Date().timeIntervalSince1970 - started)), longestAge)
   }
 }
 

@@ -101,6 +101,12 @@ the trust came over in the snapshot and the live sync.
 
 The waves spread the host and client reconnects over 90 s, and the new process checks no trusted token with D1.
 
+A connection can also die with no close event. The desktop host sends a `turn-refresh` after 60 s with no
+frame (`SIGNAL_PROBE_INTERVAL_MS` in `team-webrtc.ts`) and opens a new socket when no `ready` comes in
+30 s. The total of 90 s is less than the 120 s after which Signal closes a silent socket. Signal
+answers with the same resume token and TURN credentials for 5 minutes (`REFRESH_REUSE_MILLISECONDS`),
+so the probes of idle hosts do not fill the list of trusted resume tokens.
+
 ## Snapshot
 
 `state-snapshot.ts` writes `signal-state.json` every `REMOTE_STATE_SNAPSHOT_SECONDS` (30 s) and at

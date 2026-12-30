@@ -537,7 +537,17 @@ export class DynamicIslandCoordinator {
       ? {}
       : { ...runtime.pendingPrompts };
     for (const prompt of snapshot.pendingPrompts) pendingPrompts[prompt.agentId] = { type: "prompt", ...prompt };
+    const runningWork = snapshot.work.filter((work) => work.status !== "failed");
+    const listedTurns = [...snapshot.activeTurns, ...runningWork];
+    const runningTurns = new Set(listedTurns.map(({ turnId }) => turnId));
+    const workingAgents = new Set([...listedTurns, ...(snapshot.workingAgents ?? [])].map(({ agentId }) => agentId));
     for (const request of snapshot.pendingBrowserTakeovers) {
+      const shown = pendingPrompts[request.agentId];
+      if (shown?.type === "prompt") {
+        const mayBlockHiddenTurn = shown.detached && workingAgents.has(request.agentId);
+        const turnEnded = request.turnEnded ?? (!runningTurns.has(request.turnId) && !mayBlockHiddenTurn);
+        if (turnEnded) continue;
+      }
       pendingPrompts[request.agentId] = { type: "browser-takeover-requested", request };
     }
     const knownColors = new Map(runtime.agents.map((agent) => [agent.id, agent.avatarColor] as const));

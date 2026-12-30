@@ -29,6 +29,8 @@ export const messages = {
   "browser.panel.label": "المتصفح",
   "browser.empty.title": "افتح صفحة",
   "browser.empty.description": "يمكن للوكيل التصفح هنا أثناء عمله.",
+  "browser.pageStopped.title": "توقفت الصفحة",
+  "browser.pageStopped.description": "أعد تحميل الصفحة للمتابعة.",
   "browser.address.label": "عنوان المتصفح",
   "browser.address.placeholder": "ابحث في Google أو أدخل عنوان URL",
   "browser.tabs.label": "علامات تبويب المتصفح",
@@ -67,6 +69,9 @@ export const messages = {
   "browser.window.openFailed": "تعذّر على OpenBot فتح نافذة المتصفح.",
   "browser.popupBlocked.title": "حُظرت نافذة منبثقة",
   "browser.popupBlocked.dismiss": "تجاهل رسالة النافذة المنبثقة",
+  "browser.appLink.title": "لم يُفتح التطبيق",
+  "browser.appLink.description":
+    "حاولت هذه الصفحة فتح تطبيق، لكن متصفح OpenBot لا يمكنه فتح التطبيقات. إذا كان في الصفحة خيار للمتابعة في المتصفح، فاستخدمه. وإلا فابدأ من جديد على جهاز يوجد عليه التطبيق.",
   "browser.liveView.label": "عرض مباشر للصفحة على الخادم",
   "browser.liveView.connecting": "جارٍ الاتصال بالصفحة على الخادم…",
   "browser.liveView.failed": "تعذّر عرض هذه الصفحة مباشرةً.",

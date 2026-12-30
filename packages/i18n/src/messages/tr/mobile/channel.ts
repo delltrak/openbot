@@ -38,9 +38,11 @@ export const messages = {
   "mobile.channel.task.task": "Görev",
   "mobile.channel.task.failed": "Başarısız",
   "mobile.channel.task.paused": "Duraklatıldı",
-  "mobile.channel.task.resume": "Sürdür",
+  "mobile.channel.task.resume": "Devam et",
   "mobile.channel.task.reassign": "Yeniden ata",
   "mobile.channel.task.cancel": "Görevi iptal et",
+  "mobile.channel.task.confirmRequest":
+    "Bu işlem yalnızca bu görevi değil, isteğin tamamını iptal eder. Hâlâ üzerinde çalışan ajanlar durur ve isteğe devam edemezsiniz. Diğer işleri korumak için bu göreve devam edin veya görevi yeniden atayın.",
   "mobile.channel.task.assignmentLoop":
     "{names} bu görevi birbirine çok fazla kez aktardı. Döngüyü önlemek için durduruldu.",
   "mobile.channel.task.assignmentLoopMembers":

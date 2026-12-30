@@ -431,6 +431,9 @@ export const messages = {
   "workflow.github.alert.missing": "O OpenBot não consegue ver {repository} no GitHub.",
   "workflow.github.alert.readOnly": "O OpenBot não pode alterar issues e pull requests em {repository}.",
   "workflow.github.alert.eventsOff": "O GitHub ainda não envia eventos de {repository}.",
+  "workflow.github.alert.hostRemoved": "Este OpenBot foi removido da sua conta, então não recebe eventos do GitHub.",
+  "workflow.github.alert.reconnecting":
+    "Nenhum evento chega de {repository} agora. O OpenBot tenta se conectar de novo sozinho.",
   "workflow.github.alert.notReceiving":
     "O OpenBot não está recebendo eventos de {repository} agora. Novos eventos não iniciam execuções até ele se conectar de novo.",
   "workflow.github.alert.noEvent":
@@ -776,11 +779,6 @@ export const messages = {
   "workflow.canvas.deleteConfirm.title": "Excluir {name}?",
   "workflow.canvas.deleteConfirm.body":
     "O fluxo de trabalho e as execuções dele são excluídos para todos os membros do servidor.",
-  "workflow.canvas.none.lead": "Configure os passos uma vez.",
-  "workflow.canvas.none.title": "Deixe-o {run}.",
-  "workflow.canvas.none.run": "rodar",
-  "workflow.canvas.none.trigger": "Um gatilho inicia o fluxo de trabalho.",
-  "workflow.canvas.none.handoff": "Cada passo envia o resultado para o próximo.",
   "workflow.builder.minimize": "Minimizar o chat do fluxo de trabalho",
   "workflow.builder.expand": "Expandir o chat do fluxo de trabalho",
   "workflow.builder.title": "Chat do fluxo de trabalho",

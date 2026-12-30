@@ -370,6 +370,20 @@
   padding-left: 0;
 }
 
+.dynamic-island.dynamic-island-inside-notch {
+  --dynamic-island-hover-width-growth: 0px;
+  --dynamic-island-hover-height-growth: 0px;
+  --dynamic-island-hover-retention-inline-growth: 0px;
+}
+
+.dynamic-island-inside-notch[data-layout-state="compact"] .dynamic-island-ear {
+  visibility: hidden;
+}
+
+.dynamic-island-inside-notch .dynamic-island-ear-content {
+  flex-shrink: 0;
+}
+
 .dynamic-island-hover-zone {
   position: absolute;
   top: calc(-1 * var(--dynamic-island-hover-hit-top));

@@ -53,6 +53,7 @@ interface ChatActionMarkerProps {
   announce?: boolean | undefined;
   onOpenSkill?: ((skill: { skillId: string }) => void) | undefined;
   routineAvailable?: boolean | undefined;
+  canOpenAgent?: ((agentId: string) => boolean) | undefined;
   hasRoutine?: ((marker: ChatActionMarkerModel) => boolean) | undefined;
   onSelectAgent: (agentId: string, tabId?: string) => void;
   threadTitle?: ((taskId: string) => string | undefined) | undefined;
@@ -234,6 +235,7 @@ function OtherChatActionMarker(props: ChatActionMarkerProps) {
                   <SingleChatActionMarker
                     marker={marker()}
                     agents={props.agents}
+                    canOpenAgent={props.canOpenAgent}
                     announce={props.announce}
                     onOpenSkill={props.onOpenSkill}
                     routineAvailable={props.routineAvailable}
@@ -285,6 +287,7 @@ function OtherChatActionMarker(props: ChatActionMarkerProps) {
           <AgentMessageGroupMarker
             group={group()}
             agents={props.agents}
+            canOpenAgent={props.canOpenAgent}
             initialCount={alreadyShown}
             onSelectAgent={props.onSelectAgent}
             threadTitle={props.threadTitle}
@@ -332,6 +335,7 @@ function useGroupHistory(external?: () => (() => void) | undefined, isExpanded?:
 type GroupLinks = Pick<
   ChatActionMarkerProps,
   | "agents"
+  | "canOpenAgent"
   | "onSelectAgent"
   | "threadTitle"
   | "onOpenRoutine"
@@ -383,6 +387,7 @@ function GroupHistory(props: {
                       <SingleChatActionMarker
                         marker={row().marker}
                         agents={props.links.agents}
+                        canOpenAgent={props.links.canOpenAgent}
                         routineAvailable={props.links.routineAvailable}
                         onSelectAgent={props.links.onSelectAgent}
                         threadTitle={props.links.threadTitle}
@@ -411,6 +416,7 @@ function AgentMessageGroupMarker(
   props: AgentMessageTextProps & {
     group: AgentMessageGroupMarkerModel;
     agents: AgentProfile[];
+    canOpenAgent?: ((agentId: string) => boolean) | undefined;
     initialCount: number;
     onSelectAgent: (agentId: string, tabId?: string) => void;
     threadTitle?: ((taskId: string) => string | undefined) | undefined;
@@ -636,12 +642,19 @@ function SingleChatActionMarker(
         <MarkerContent class="chat-action-marker-content">
           <span class="chat-action-marker-label">{label()}</span>
           <Show when={props.marker.kind === "agent-message" && props.marker}>
-            {(marker) => <AgentTarget marker={marker()} agents={props.agents} onSelectAgent={props.onSelectAgent} />}
+            {(marker) => (
+              <AgentTarget
+                marker={marker()}
+                agents={props.agents}
+                canOpenAgent={props.canOpenAgent}
+                onSelectAgent={props.onSelectAgent}
+              />
+            )}
           </Show>
           <Show when={senderThread(props.marker, props.threadTitle) ?? recipientThread(props.marker)}>
             {(thread) => (
               <ActionTarget
-                available
+                available={agentOpens(props.canOpenAgent, thread().agentId)}
                 name={thread().title}
                 icon={MessagesSquare}
                 actionLabel={t("chat.marker.openThread", { name: thread().title })}
@@ -676,6 +689,7 @@ function SingleChatActionMarker(
               <RoutingTargets
                 agentIds={marker().agentIds}
                 agents={props.agents}
+                canOpenAgent={props.canOpenAgent}
                 list={format.list}
                 onSelectAgent={props.onSelectAgent}
               />
@@ -805,6 +819,10 @@ function AgentMessageTextToggle(props: {
   );
 }
 
+function agentOpens(canOpenAgent: ChatActionMarkerProps["canOpenAgent"], agentId: string): boolean {
+  return canOpenAgent?.(agentId) !== false;
+}
+
 function agentName(agents: AgentProfile[], agentId: string | undefined, t: AppTranslate): string {
   return agents.find((agent) => agent.id === agentId)?.name ?? t("chat.marker.unavailableAgent");
 }
@@ -859,6 +877,7 @@ function HostedSiteTarget(props: {
 function AgentTarget(props: {
   marker: Extract<ChatActionMarkerModel, { kind: "agent-message" }>;
   agents: AgentProfile[];
+  canOpenAgent?: ((agentId: string) => boolean) | undefined;
   onSelectAgent: (agentId: string, tabId?: string) => void;
 }) {
   const { t } = useText();
@@ -873,12 +892,24 @@ function AgentTarget(props: {
   return (
     <Show
       when={props.marker.direction === "outgoing"}
-      fallback={<AgentButton agent={source()} fallbackId={props.marker.sourceAgentId} onSelectAgent={openSource} />}
+      fallback={
+        <AgentButton
+          agent={source()}
+          fallbackId={props.marker.sourceAgentId}
+          canOpenAgent={props.canOpenAgent}
+          onSelectAgent={openSource}
+        />
+      }
     >
       <Show
         when={recipients().length > 1}
         fallback={
-          <AgentButton agent={singleRecipient()} fallbackId={recipients()[0]?.agentId} onSelectAgent={openRecipient} />
+          <AgentButton
+            agent={singleRecipient()}
+            fallbackId={recipients()[0]?.agentId}
+            canOpenAgent={props.canOpenAgent}
+            onSelectAgent={openRecipient}
+          />
         }
       >
         <DropdownMenu.Root placement="bottom" gutter={8} modal={false}>
@@ -898,7 +929,7 @@ function AgentTarget(props: {
                 return (
                   <DropdownMenu.Item
                     class="chat-action-agent-menu-item"
-                    disabled={!agent()}
+                    disabled={!agent() || !agentOpens(props.canOpenAgent, delivery.agentId)}
                     onSelect={() => openRecipient(delivery.agentId)}
                   >
                     <AgentAvatar agent={agent()} class="chat-action-agent-avatar" />
@@ -922,6 +953,7 @@ const LIST_ITEM_MARKER = /(\u{E000}\d+\u{E001})/u;
 function RoutingTargets(props: {
   agentIds: string[];
   agents: AgentProfile[];
+  canOpenAgent?: ((agentId: string) => boolean) | undefined;
   list: AppFormat["list"];
   onSelectAgent: (agentId: string) => void;
 }) {
@@ -945,6 +977,7 @@ function RoutingTargets(props: {
             <AgentButton
               agent={props.agents.find((agent) => agent.id === part.agentId)}
               fallbackId={part.agentId}
+              canOpenAgent={props.canOpenAgent}
               onSelectAgent={props.onSelectAgent}
               class={shownFirst.has(part.agentId) ? undefined : "chat-action-target-entering"}
             />
@@ -960,20 +993,22 @@ function RoutingTargets(props: {
 function AgentButton(props: {
   agent: AgentProfile | undefined;
   fallbackId: string | undefined;
+  canOpenAgent?: ((agentId: string) => boolean) | undefined;
   onSelectAgent: (agentId: string) => void;
   class?: string | undefined;
 }) {
   const { t } = useText();
+  const openAgent = () => (props.agent && agentOpens(props.canOpenAgent, props.agent.id) ? props.agent : undefined);
   return (
     <Show
-      when={props.agent}
+      when={openAgent()}
       fallback={
         <span
           class={`chat-action-target chat-action-target-unavailable${props.class ? ` ${props.class}` : ""}`}
-          title={props.fallbackId}
+          title={props.agent ? undefined : props.fallbackId}
         >
-          <AgentAvatar class="chat-action-agent-avatar" />
-          <span>{t("chat.marker.unavailableAgent")}</span>
+          <AgentAvatar agent={props.agent} class="chat-action-agent-avatar" />
+          <span>{props.agent?.name ?? t("chat.marker.unavailableAgent")}</span>
         </span>
       }
     >

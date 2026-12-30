@@ -215,6 +215,10 @@
   rotate: 90deg;
 }
 
+.ui-block-open.ui-button[aria-expanded="true"] > svg:dir(rtl) {
+  rotate: -90deg;
+}
+
 .ui-block-heading :is(a, button) {
   position: relative;
   z-index: 1;
@@ -659,6 +663,11 @@
   color: var(--openbot-text-secondary);
   font-size: var(--openbot-text-md);
   line-height: var(--openbot-leading-md);
+}
+
+.ui-block-preview:has(> .message-markdown) {
+  margin-inline: calc(-1 * var(--ui-bubble-padding-inline, 0px));
+  padding-inline: var(--ui-bubble-padding-inline, 0px);
 }
 
 .ui-block-preview[data-expanded="true"] {

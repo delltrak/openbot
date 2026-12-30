@@ -13,24 +13,19 @@ export const messages = {
   "startup.archiveChangedDownload": "Unduh OpenBot",
   "startup.filesDamagedBody":
     "Beberapa file OpenBot rusak atau hilang.\n\nUntuk memperbaiki OpenBot, pasang ulang aplikasinya. Data lokal Anda tetap tersimpan.",
-  "startup.newerDataUpdatingTitle": "Memperbarui OpenBot",
-  "startup.newerDataUpdatingBody":
-    "Versi OpenBot yang lebih baru menyimpan data Anda. OpenBot akan memasang versi terbaru, lalu terbuka kembali.\n\nData lokal Anda tidak direset atau ditimpa.",
   "startup.newerDataTitle": "Pasang OpenBot terbaru",
   "startup.newerDataBody":
     "Versi OpenBot yang lebih baru menyimpan data Anda dan versi ini ({version}) tidak dapat membukanya. Pasang versi terbaru untuk membuka data Anda.\n\nData lokal Anda tidak direset atau ditimpa.",
   "startup.newerDataDownload": "Unduh OpenBot",
   "startup.newerDataGuide": "Buka panduan",
   "startup.newerDataQuit": "Keluar",
-  "startup.newerDataLoopTitle": "OpenBot terbaru gagal dibuka",
-  "startup.newerDataLoopBody":
-    "Versi OpenBot yang lebih baru menyimpan data Anda dan versi ini ({version}) tidak dapat membukanya. OpenBot {loopVersion} berhenti sebelum terbuka beberapa kali berturut-turut sehingga tidak dipasang ulang.\n\nPasang versi yang lebih baru dari {loopVersion} saat tersedia. Untuk mendapatkan bantuan, buka panduan.\n\nData lokal Anda tidak direset atau ditimpa.",
-  "startup.newerDataReleases": "Tampilkan rilis",
+  "startup.missingDataTitle": "OpenBot tidak menemukan agen dan chat Anda",
+  "startup.missingDataBody":
+    "Komputer ini memiliki folder agen dari penggunaan OpenBot sebelumnya, tetapi file data OpenBot tidak ada. Jika Anda melanjutkan, OpenBot dimulai tanpa agen dan tanpa chat. Folder agen tetap ada.\n\nJika Anda memiliki cadangan, keluar dari OpenBot dan pulihkan folder data OpenBot terlebih dahulu.",
+  "startup.missingDataStart": "Mulai kosong",
   "startup.windowBlockedTitle": "OpenBot gagal membuka jendelanya",
   "startup.windowBlockedBody":
     "Perangkat lunak keamanan di komputer ini mungkin memblokir jendela OpenBot. Pasang OpenBot versi terbaru, lalu jalankan kembali. Jika OpenBot masih tidak terbuka, tambahkan OpenBot.exe sebagai aplikasi tepercaya di perangkat lunak keamanan Anda. Smart App Control di Windows Security tidak menyediakan pengaturan ini.\n\nData lokal Anda tidak direset atau ditimpa.",
-  "startup.windowBlockedUpdatingBody":
-    "Perangkat lunak keamanan di komputer ini mungkin memblokir jendela OpenBot. OpenBot akan memasang versi terbaru, lalu terbuka kembali.\n\nData lokal Anda tidak direset atau ditimpa.",
   "startup.recoveryWindowTitle": "Pemulihan OpenBot",
   "startup.recoveryTitle": "OpenBot gagal dibuka",
   "startup.recoveryBody": {
@@ -51,7 +46,10 @@ export const messages = {
   "startup.recoveryQuit": "Keluar",
   "startup.recoveryDiagnosticsSaved": "File diagnostik disimpan.",
   "startup.recoveryActionFailed": "OpenBot gagal melakukan tindakan ini.",
-  "startup.databaseCheckTitle": "Memeriksa basis data",
-  "startup.databaseCheckBody":
-    "OpenBot memeriksa data Anda sebelum dibuka. Untuk basis data besar, proses ini dapat memakan waktu beberapa menit.",
+  "startup.databaseTitle": "Menyiapkan data Anda",
+  "startup.databaseBody": "OpenBot akan terbuka sendiri setelah selesai.",
+  "startup.databaseReading": "Membaca data Anda",
+  "startup.databaseReadAmount": "{read} dari {total}",
+  "startup.databaseUpdating": "Memperbarui data Anda untuk versi ini",
+  "startup.databaseChecking": "Memeriksa kerusakan pada data Anda",
 } as const satisfies PartialTranslation<typeof source>;

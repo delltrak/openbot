@@ -1,5 +1,95 @@
 [
   {
+    "version": "0.98.0",
+    "date": "2026-12-30",
+    "notices": [
+      "Update your joined server to 0.98.0 to use the new server features and fixes.",
+      "If you share an app with rooms, a shared list, a leaderboard or a survey, open its share window in App Studio and check the usage size. On Free, these parts pause when the small free amount of the month is used.",
+      "If you own a Team license, check in Settings > Billing that the right people have a license. OpenBot gives the licenses first to you and then to the members of your servers.",
+      "If you use Control+Space for a different action, such as the keyboard language, change the Glide shortcut in Settings > Glide."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Open Glide over any app with Control+Space on Mac or Ctrl+Space on Windows and Linux. Talk or type to get answers, drawings on your screen and help with clicks and typing.",
+          "Find apps that other people made in App Studio. Open Explore, play an app, and make your own version when its maker permits it.",
+          "Manage a shared app in one window. Copy the link, publish your new edits, choose a monthly usage size or stop sharing.",
+          "Assign Team licenses to people by email in Settings > Billing. You can move a license to a different person and let other members manage licenses.",
+          "Dictate with TinyASR, a small speech model for 65 languages that runs on your computer. New installations use it by default, and you can select it in Settings > Voice.",
+          "Dictate into any app on this computer with Wisper. Turn it on in Settings > Wisper, where you also find the talk key.",
+          "Connect Notion from Marketplace > Apps. Agents can work with Notion AI and answer Notion comments and tasks.",
+          "Let an agent that you trust change CRM customers without approval. Choose \"Edit customers\" for the agent in Suggestions on the CRM page."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "Shared App Studio apps no longer expire. They stay online until you stop sharing them, delete the app or delete your account.",
+          "App Studio has tabs again, and each app has its own icon. The apps that you share are in a Live section, and the right side opens only while your app runs.",
+          "The page rail starts with fewer buttons. Select More to open all other pages, and pin a page to add it to the rail.",
+          "A workflow no longer sends an email that contains a password or key saved in OpenBot. It saves the email in Drafts and tells you why.",
+          "OpenBot starts faster, scrolls long chats more smoothly and connects to joined servers faster. It also uses less CPU and memory."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "A long thread shows the agent's replies again after OpenBot closed while the agent worked. No message was lost.",
+          "A sent email is now saved in Sent when the first try fails. OpenBot tries again and never sends the email a second time.",
+          "A ChatGPT chat no longer sends the pictures of a stopped message again. Before, the next answer could take very long or not come.",
+          "When your microphone stops during a voice call, OpenBot opens it again and the call continues.",
+          "A joined server connects again by itself after a short network problem. Before, you had to select Retry.",
+          "Agents open websites in the OpenBot browser again. Since 0.97.0, an agent with Computer Use could say that no browser was available.",
+          "In a voice conversation, typing, clicks or other noise no longer keep OpenBot listening after you stop speaking. Your message goes to the agent sooner."
+        ]
+      }
+    ]
+  },
+  {
+    "version": "0.97.0",
+    "date": "2026-12-29",
+    "notices": [
+      "Update your joined server to 0.97.0 to use the new server features and fixes.",
+      "If you duplicated an \"Ask first\" agent before this version, set the copy to \"Ask first\" in its settings under Permissions. Your existing chats and files are not affected."
+    ],
+    "groups": [
+      {
+        "type": "added",
+        "items": [
+          "Use more than one OpenBot account in the desktop app. Open the server menu at the bottom left to switch accounts or add one.",
+          "Write to a joined server while it is offline. OpenBot holds your messages and sends them in order when the server comes back.",
+          "See every waiting question and approval in one place. Select \"Needs you\" in the sidebar to answer from the list or open the chat.",
+          "Connect Outlook.com, Hotmail, Live and Microsoft 365 mailboxes in Email. Enter your address, select Connect and sign in on the Microsoft page.",
+          "Organize Dashboard cards into tabs and add action buttons to cards. Drag a card onto a tab, search across all tabs, or ask an agent to add a button.",
+          "Make surveys and multiplayer games in App Studio. Collect survey answers as a spreadsheet, invite friends with a room code, or point at any part of an app to change it.",
+          "Agents can delegate tasks to other connected providers and models. Live progress and provider logos appear right in the chat.",
+          "Drag the Dynamic Island to any spot on each display. On a MacBook with a notch, drag it out to float or back near the top center to snap in.",
+          "Agents now receive the text of WhatsApp voice messages using your installed speech model. You can speak to an agent on WhatsApp instead of typing."
+        ]
+      },
+      {
+        "type": "changed",
+        "items": [
+          "The desktop app now installs updates automatically while you are away and plugged in. It waits until no work is open, and you can turn this off in Settings > Updates.",
+          "Attach up to 50 files to a single message. Before, the limit was 10.",
+          "OpenBot starts faster, loads chat images and Library thumbnails faster, and uses less CPU and memory during long sessions.",
+          "Computer Use now asks you to turn on Chrome remote debugging yourself at chrome://inspect/#remote-debugging to let an agent use your signed-in Chrome."
+        ]
+      },
+      {
+        "type": "fixed",
+        "items": [
+          "Duplicating an \"Ask first\" agent now keeps \"Ask first\" on the copy. Before, the copy started with \"Full access\".",
+          "Messages sent while an agent works now stay in the right order at the bottom of the chat instead of appearing above earlier routine reports.",
+          "Messages are no longer lost when a provider refuses its sign-in or reaches a free-model limit. They wait in the queue until you sign in or pick another model.",
+          "Routines that fail repeatedly now slow down and pause with one clear notice and a button to fix the cause.",
+          "Ordinary text no longer shows as redacted when a saved password or API key is 1 to 3 characters long."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.96.9",
     "date": "2026-12-27",
     "notices": ["Update your joined server to 0.96.9 to use the server fixes."],

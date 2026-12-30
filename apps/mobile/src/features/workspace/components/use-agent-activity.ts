@@ -1,4 +1,5 @@
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
+import type { AgentRuntimeChannelTurn } from "@openbot/contracts/ipc";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQueryScope } from "@/features/auth/context/mobile-session-context";
@@ -14,6 +15,7 @@ import {
   type MobileAgentActivity,
   type MobileAgentWait,
   type MobileAgentWaitReason,
+  NO_CHANNEL_TURNS,
 } from "@/features/workspace/model/agent-activity";
 import { queryKeys } from "@/features/workspace/model/query-keys";
 import { showsOnline } from "@/features/workspace/model/server-status";
@@ -266,6 +268,29 @@ export function useTurnStepLinesOf(serverId: string, turnIds: readonly string[])
     kept.current = count === 0 ? NO_TURN_LINES : next;
     return kept.current;
   }, [liveState, serverId, turnIds]);
+  return useSyncExternalStore(subscribe, select);
+}
+
+export function useChannelTurns(serverId: string): readonly AgentRuntimeChannelTurn[] {
+  const liveState = useMobileWorkspaceSelector(selectLiveState);
+  const subscribe = useLiveKeySubscription(liveState, "channelTurnsByServer");
+  const select = useCallback(
+    () => liveState.get().channelTurnsByServer[serverId] ?? NO_CHANNEL_TURNS,
+    [liveState, serverId],
+  );
+  return useSyncExternalStore(subscribe, select);
+}
+
+export function useWaitsForBackgroundWork(serverId: string, agentId: string, taskId: string | null): boolean {
+  const liveState = useMobileWorkspaceSelector(selectLiveState);
+  const subscribe = useLiveKeySubscription(liveState, "backgroundWorkByServer");
+  const select = useCallback(
+    () =>
+      liveState
+        .get()
+        .backgroundWorkByServer[serverId]?.some((work) => work.agentId === agentId && work.taskId === taskId) ?? false,
+    [liveState, serverId, agentId, taskId],
+  );
   return useSyncExternalStore(subscribe, select);
 }
 

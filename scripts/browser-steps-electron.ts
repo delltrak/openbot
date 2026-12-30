@@ -21,6 +21,7 @@ import {
   toolText,
   writeFixtureReport,
 } from "./browser-electron-fixture";
+import { waitForPresentedFrame } from "./browser-smoke-frames";
 import { parseBrowserToolText } from "./browser-snapshot-text";
 
 const { fixtureRoot, reportPath } = fixturePaths();
@@ -52,13 +53,30 @@ const scriptSchema = z.object({
     .optional(),
 });
 
+const signInForm = Promise.withResolvers<void>();
+let requestedStalledPage = false;
 let answeredOnce = false;
 let consentTrapHit = false;
 let flakySaveAttempts = 0;
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   response.setHeader("Content-Type", "text/html; charset=utf-8");
-  if (url.pathname === "/stalled-image" || url.pathname === "/never-commit") return;
+  if (url.pathname === "/start-sign-in") {
+    response.writeHead(302, { Location: "/slow-sign-in" }).end();
+    return;
+  }
+  if (url.pathname === "/slow-sign-in") {
+    response.write("<!doctype html><title>Sign in</title><body>");
+    void signInForm.promise.then(() => {
+      response.end('<input aria-label="Email"><a href="/never-commit">Continue</a>');
+    });
+    return;
+  }
+  if (url.pathname === "/never-commit") {
+    requestedStalledPage = true;
+    return;
+  }
+  if (url.pathname === "/stalled-image") return;
   if (url.pathname === "/answers-once") {
     if (answeredOnce) return;
     answeredOnce = true;
@@ -234,12 +252,10 @@ async function main(): Promise<void> {
           return await evaluate("location.search");
         `,
       });
-      if (wanted === "Germany" || jumped.outcome.status === "completed") {
-        assert.equal(jumped.outcome.status, "completed", jumped.outcome.error);
-        assert.equal(jumped.outcome.value, `?to=${value}`, "A script continued on the page of another option.");
-      } else assert.match(jumped.outcome.error ?? "", /The page reloaded before select_option reached/u);
+      assert.equal(jumped.outcome.status, "completed", jumped.outcome.error);
+      assert.equal(jumped.outcome.value, `?to=${value}`, "A script opened the page of another option.");
     }
-    recordCases("script-select-stops-on-another-page");
+    recordCases("script-select-opens-only-the-requested-page");
 
     const navigated = await runScript({
       tabId: form.tab.id,
@@ -579,7 +595,8 @@ async function main(): Promise<void> {
     const pageSchema = z.object({
       tabId: z.string(),
       url: z.string(),
-      elements: z.array(z.object({ name: z.string() })),
+      revision: z.number(),
+      elements: z.array(z.object({ ref: z.string(), name: z.string() })),
       diagnostics: z.array(z.object({ message: z.string() })).optional(),
       challenge: z.object({ vendor: z.string(), status: z.string(), waitedMs: z.number() }).optional(),
     });
@@ -603,6 +620,33 @@ async function main(): Promise<void> {
     assert(stuckAgain.ms < 1_500, `A page that keeps its skeleton waited again: ${stuckAgain.ms} ms.`);
     measurements.stuckSkeletonSecondSnapshotMs = stuckAgain.ms;
     recordCases("snapshot-waits-once-per-document");
+
+    phase("frame-document-replaced");
+    for (const control of ["link", "form"]) {
+      const framed = await open(`/framed-${control}`);
+      const { page } = await readPage("snapshot", { tabId: framed.tab.id, image: "never", full: true });
+      const ref = page.elements.find((element) => element.name === "Next")?.ref;
+      assert(ref, `The snapshot has no ref for the ${control} in the frame.`);
+      let crashed = false;
+      framed.contents.once("render-process-gone", () => {
+        crashed = true;
+      });
+      while (framed.contents.debugger.isAttached()) await new Promise<void>((resolve) => setImmediate(resolve));
+      const pressed = await call("click", {
+        tabId: framed.tab.id,
+        target: { kind: "ref", ref, revision: page.revision },
+        snapshot: true,
+      });
+      assert.equal(crashed, false, `A ${control} in a frame crashed the page: ${toolText(pressed)}`);
+      assert.equal(pressed.success, true, toolText(pressed));
+      const opened = await call("wait_for", { tabId: framed.tab.id, text: "Frame done" });
+      assert.equal(opened.success, true, toolText(opened));
+      const after = await readPage("snapshot", { tabId: framed.tab.id, image: "never", full: true });
+      assert.equal(crashed, false, `A ${control} in a frame crashed the page after the click.`);
+      assert(names(after.page).includes("Parent"), "The parent page is gone.");
+      await close(framed.tab.id);
+      recordCases(`frame-${control}-keeps-the-page`);
+    }
 
     phase("challenge");
     const interstitial = await readPage("navigate", { tabId: settleTab.id, url: `${origin}/challenge` });
@@ -708,6 +752,106 @@ async function main(): Promise<void> {
     assert(stuckClickAgain.ms < 3_000, `A check that stayed after its click waited again: ${stuckClickAgain.ms} ms.`);
     measurements.stuckCheckboxSecondSnapshotMs = stuckClickAgain.ms;
     recordCases("challenge-click-once-per-document");
+
+    phase("picture-captcha");
+    for (const path of ["/picture-captcha", "/picture-captcha-marked"]) {
+      const picture = await readPage("navigate", { tabId: settleTab.id, url: `${origin}${path}` });
+      assert.equal(picture.page.challenge?.status, "needs-user", `A picture CAPTCHA was not reported: ${path}`);
+      assert(picture.ms < 5_000, `A picture CAPTCHA waited: ${picture.ms} ms.`);
+      assert.equal(host.untriedCheckHost(settleTab.id), "127.0.0.1", `A new picture CAPTCHA read as tried: ${path}`);
+    }
+    recordCases("snapshot-reports-picture-captcha");
+    const typedUsername = await runScript({
+      tabId: settleTab.id,
+      script: 'await type("[name=username]", "person"); await click("[name=password]");',
+    });
+    assert.equal(typedUsername.result.success, true, `The username was not typed: ${toolText(typedUsername.result)}`);
+    assert.equal(host.untriedCheckHost(settleTab.id), "127.0.0.1", "A typed username read as a CAPTCHA try.");
+    await readPage("snapshot", { tabId: settleTab.id, image: "never", full: true });
+    assert.equal(host.untriedCheckHost(settleTab.id), "127.0.0.1", "A typed username read as a CAPTCHA try later.");
+    recordCases("username-is-not-a-picture-captcha-try");
+    const typedAnswer = await runScript({ tabId: settleTab.id, script: 'await type("#answer", "wrong");' });
+    assert.equal(typedAnswer.result.success, true, `The answer was not typed: ${toolText(typedAnswer.result)}`);
+    const answeredPicture = await readPage("snapshot", { tabId: settleTab.id, image: "never", full: true });
+    assert.equal(answeredPicture.page.challenge, undefined, "A picture CAPTCHA with an answer still read as a check.");
+    await readPage("navigate", { tabId: settleTab.id, url: `${origin}/picture-captcha-marked?again` });
+    assert.equal(host.untriedCheckHost(settleTab.id), undefined, "A refused answer made the check read as untried.");
+    recordCases("picture-captcha-stays-tried-after-an-answer");
+    await readPage("navigate", { tabId: settleTab.id, url: `${origin}/form` });
+    await readPage("navigate", { tabId: settleTab.id, url: `${origin}/picture-captcha-marked` });
+    assert.equal(host.untriedCheckHost(settleTab.id), "127.0.0.1", "A new picture CAPTCHA read as tried.");
+    const sentAnswer = await runScript({
+      tabId: settleTab.id,
+      script: 'await type("#answer", "wrong", { submit: true });',
+    });
+    assert.equal(sentAnswer.result.success, true, `The answer was not sent: ${toolText(sentAnswer.result)}`);
+    const sentPage = await readPage("snapshot", { tabId: settleTab.id, image: "never", full: true });
+    assert(sentPage.page.url.includes("code=wrong"), `The form was not sent: ${sentPage.page.url}`);
+    assert.equal(sentPage.page.challenge?.status, "needs-user");
+    assert.equal(host.untriedCheckHost(settleTab.id), undefined, "A sent answer read as untried.");
+    recordCases("sent-picture-captcha-answer-is-a-try");
+    await readPage("navigate", { tabId: settleTab.id, url: `${origin}/picture-captcha-refused` });
+    const refusedAnswer = await runScript({
+      tabId: settleTab.id,
+      script: 'await type("#answer", "wrong"); await evaluate("document.querySelector(\'button\').click()");',
+    });
+    assert.equal(refusedAnswer.result.success, true, `The answer was not sent: ${toolText(refusedAnswer.result)}`);
+    const afterRefusal = await readPage("snapshot", { tabId: settleTab.id, image: "never", full: true });
+    assert(names(afterRefusal.page).includes("Try again"), "The snapshot did not wait for the refused answer.");
+    assert.equal(afterRefusal.page.challenge?.status, "needs-user", "A refused and cleared answer was not reported.");
+    recordCases("picture-captcha-waits-for-a-busy-page");
+    await readPage("navigate", { tabId: settleTab.id, url: `${origin}/picture-captcha-with-turnstile` });
+    const besideTurnstile = await readPage("snapshot", { tabId: settleTab.id, image: "never", full: true });
+    assert.equal(besideTurnstile.page.challenge?.status, "needs-user");
+    assert(besideTurnstile.ms < 3_000, `A picture CAPTCHA waited for a click: ${besideTurnstile.ms} ms.`);
+    recordCases("picture-captcha-beside-turnstile-does-not-wait");
+    const bothChecks = await readPage("navigate", {
+      tabId: settleTab.id,
+      url: `${origin}/picture-captcha-after-turnstile`,
+    });
+    assert.equal(bothChecks.page.challenge?.status, "click-once");
+    await call("click", { tabId: settleTab.id, target: offerSchema.parse(bothChecks.raw).challenge.target });
+    const pictureLeft = await readPage("snapshot", { tabId: settleTab.id, image: "never", full: true });
+    assert.equal(
+      pictureLeft.page.challenge?.status,
+      "needs-user",
+      "The picture CAPTCHA after Turnstile was not reported.",
+    );
+    assert(pictureLeft.ms < 3_000, `A passed Turnstile click waited for the picture CAPTCHA: ${pictureLeft.ms} ms.`);
+    recordCases("passed-turnstile-does-not-wait-for-a-picture-captcha");
+    host.endTakeover(settleTab.id, true);
+    const afterTakeover = await readPage("snapshot", { tabId: settleTab.id, image: "never", full: true });
+    assert.equal(
+      afterTakeover.page.challenge?.status,
+      "needs-user",
+      "A picture CAPTCHA after a takeover read as a site block.",
+    );
+    recordCases("picture-captcha-after-takeover-is-not-a-block");
+    const wrongPictures: string[] = [];
+    for (const path of [
+      "/picture-captcha-article",
+      "/recaptcha-logo-sign-in",
+      "/recaptcha-class-sign-in",
+      "/slider-captcha-sign-in",
+      "/message-code-sign-in",
+    ]) {
+      const other = await readPage("navigate", { tabId: settleTab.id, url: `${origin}${path}` });
+      if (other.page.challenge) wrongPictures.push(path);
+    }
+    assert.deepEqual(wrongPictures, [], "A page with no picture CAPTCHA to solve read as a check.");
+    recordCases("snapshot-ignores-pages-with-no-picture-captcha");
+    const missedPictures: string[] = [];
+    for (const path of [
+      "/picture-captcha-hidden-turnstile",
+      "/picture-captcha-below-icon",
+      "/picture-captcha-shown-label",
+      "/picture-captcha-this-label",
+    ]) {
+      const picture = await readPage("navigate", { tabId: settleTab.id, url: `${origin}${path}` });
+      if (picture.page.challenge?.status !== "needs-user") missedPictures.push(path);
+    }
+    assert.deepEqual(missedPictures, [], "A picture CAPTCHA was not reported.");
+    recordCases("snapshot-reports-picture-captcha-variants");
 
     phase("modal");
     const modal = await readPage("navigate", { tabId: settleTab.id, url: `${origin}/modal` });
@@ -917,6 +1061,24 @@ async function main(): Promise<void> {
     recordCases("crashed-tool-call-stops");
     await close(crashing.tab.id);
 
+    phase("page-crash-after-reload");
+    const crashingAgain = await open("/form");
+    const firstCrash = new Promise<void>((resolve) =>
+      crashingAgain.contents.once("render-process-gone", () => resolve()),
+    );
+    crashingAgain.contents.forcefullyCrashRenderer();
+    await firstCrash;
+    crashingAgain.contents.once("did-finish-load", () => crashingAgain.contents.forcefullyCrashRenderer());
+    const crashedAgain = await call("snapshot", { tabId: crashingAgain.tab.id, image: "never" });
+    assert.equal(crashedAgain.success, false, "A snapshot of a page that crashed again did not fail.");
+    const afterCrashesStarted = Date.now();
+    const afterCrashes = await readPage("navigate", { tabId: crashingAgain.tab.id, url: `${origin}/form` });
+    measurements.navigateAfterSecondCrashMs = Date.now() - afterCrashesStarted;
+    assert(names(afterCrashes.page).includes("Search"), "The tab did not load a page after its second crash.");
+    assert(measurements.navigateAfterSecondCrashMs < 60_000, "The crash reload kept the tab blocked.");
+    recordCases("second-crash-frees-tab");
+    await close(crashingAgain.tab.id);
+
     phase("close-crashed-tab");
     const closingTab = await open("/answers-once");
     const closingPageGone = new Promise<void>((resolve) =>
@@ -954,6 +1116,43 @@ async function main(): Promise<void> {
     assert(names(afterBusy.page).includes("Search"), "The tab did not load a page after the stopped page.");
     recordCases("navigation-timeout-stops-busy-page", "tab-loads-after-busy-page-stops");
     await close(busy.tab.id);
+
+    phase("slow-click-redirect");
+    const signIn = await open("/sign-in");
+    await runCauseEffect(host.activate(signIn.tab.id));
+    await waitForPresentedFrame(signIn.contents);
+    const signInClick = await call("click", {
+      tabId: signIn.tab.id,
+      target: { kind: "role", role: "link", name: "Sign in" },
+      timeoutMs: 1_000,
+    });
+    assert.equal(signInClick.success, true, toolText(signInClick));
+    const status = z
+      .object({ url: z.string(), loading: z.boolean() })
+      .parse(parseBrowserToolText(toolText(signInClick)));
+    assert.equal(status.url, `${origin}/slow-sign-in`);
+    assert.equal(status.loading, true, "The click stopped the sign-in page before its form arrived.");
+    const partialForm = await readPage("snapshot", { tabId: signIn.tab.id, image: "never", full: true });
+    assert.equal(z.object({ loading: z.boolean() }).parse(partialForm.raw).loading, true);
+    signInForm.resolve();
+    const formArrived = await call("wait_for", { tabId: signIn.tab.id, text: "Continue", timeoutMs: 10_000 });
+    assert.equal(formArrived.success, true, toolText(formArrived));
+    const signInPage = await readPage("snapshot", { tabId: signIn.tab.id, image: "never", full: true });
+    assert(names(signInPage.page).includes("Email"), "The sign-in field did not appear after the redirect.");
+    recordCases("click-keeps-committed-redirect-loading", "sign-in-form-arrives-without-reload");
+    await waitForPresentedFrame(signIn.contents);
+    const stalledClick = await call("click", {
+      tabId: signIn.tab.id,
+      target: { kind: "role", role: "link", name: "Continue" },
+      snapshot: true,
+      timeoutMs: 1_000,
+    });
+    assert(requestedStalledPage, "The click did not request the stalled page.");
+    if (!stalledClick.success) assert.match(toolText(stalledClick), /timed out after its input reached the page/);
+    assert.equal(signIn.contents.getURL(), status.url);
+    assert.equal(signIn.contents.isLoading(), false, "The click left an uncommitted navigation running.");
+    recordCases("click-stops-uncommitted-page");
+    await close(signIn.tab.id);
 
     phase("slow-committed-page");
     const slow = await open("/form");
@@ -1308,6 +1507,33 @@ async function main(): Promise<void> {
     await unloaded(draft.contents);
     recordCases("tab-sleeps-after-its-text-is-cleared", "search-text-does-not-keep-a-tab-loaded");
 
+    const pasted = await openSleepTab("/pasted-draft");
+    const typedLines = await runCauseEffect(
+      sleepy.handleDynamicTool(
+        params("type", {
+          tabId: pasted.tab.id,
+          target: { kind: "css", selector: "#draft" },
+          text: "Hello Sam,\nthis is my draft.",
+        }),
+      ),
+    );
+    assert.equal(typedLines.success, true, toolText(typedLines));
+    assert.equal(
+      await pasted.contents.executeJavaScript("inputEvents"),
+      0,
+      "The editor sent an input event, so this case does not test a paste that the editor applies.",
+    );
+    const afterPaste: Electron.WebContents[] = [];
+    for (const index of [1, 2, 3, 4, 5]) afterPaste.push((await openSleepTab(`/form?pasted=${index}`)).contents);
+    const [firstAfterPaste] = afterPaste;
+    assert(firstAfterPaste, "Missing the tab after the pasted draft.");
+    await unloaded(firstAfterPaste);
+    assert(!pasted.contents.isDestroyed(), "A tab with unsent text that its editor pasted slept.");
+    recordCases("tab-with-text-pasted-by-its-editor-stays-loaded");
+    await pasted.contents.executeJavaScript("document.querySelector('#draft').replaceChildren()");
+    await unloaded(pasted.contents);
+    recordCases("tab-sleeps-after-its-pasted-text-is-cleared");
+
     await writeFixtureReport(
       reportPath,
       passedReport({
@@ -1326,6 +1552,11 @@ async function main(): Promise<void> {
 }
 
 const PAGES: Record<string, string> = {
+  "/framed-link": `<!doctype html><meta charset="utf-8"><title>Framed link</title><button type="button">Parent</button><iframe src="/frame-link"></iframe>`,
+  "/framed-form": `<!doctype html><meta charset="utf-8"><title>Framed form</title><button type="button">Parent</button><iframe src="/frame-form"></iframe>`,
+  "/frame-link": `<!doctype html><meta charset="utf-8"><title>Frame</title><a href="/frame-done">Next</a>`,
+  "/frame-form": `<!doctype html><meta charset="utf-8"><title>Frame</title><form action="/frame-done"><button>Next</button></form>`,
+  "/frame-done": `<!doctype html><meta charset="utf-8"><title>Done</title><p>Frame done</p>`,
   "/jump-menu": `<!doctype html><meta charset="utf-8"><title>Jump menu</title>
     <select id="jump" aria-label="Jump" onchange="location.assign('/jump-target?to=' + this.value)">
       <option value="">Pick</option><option value="ca">Canada</option><option value="cl">Chile</option><option value="de">Germany</option>
@@ -1334,6 +1565,21 @@ const PAGES: Record<string, string> = {
   "/draft": `<!doctype html><meta charset="utf-8"><title>Draft</title>
     <form role="search"><input id="query" aria-label="Search"></form>
     <div id="draft" contenteditable="true" role="textbox" aria-label="Post"></div>`,
+  "/pasted-draft": `<!doctype html><meta charset="utf-8"><title>Pasted draft</title>
+    <div id="draft" contenteditable="true" role="textbox" aria-label="Message"><p><br></p></div>
+    <script>
+      let inputEvents = 0;
+      addEventListener("input", () => { inputEvents += 1; }, true);
+      const draft = document.querySelector("#draft");
+      draft.addEventListener("paste", (event) => {
+        event.preventDefault();
+        draft.replaceChildren(...event.clipboardData.getData("text/plain").split("\\n").map((line) => {
+          const paragraph = document.createElement("p");
+          paragraph.textContent = line;
+          return paragraph;
+        }));
+      });
+    </script>`,
   "/busy-on-load": `<!doctype html><meta charset="utf-8"><title>Busy</title><script>for (;;) {}</script>`,
   "/postback": `<!doctype html><meta charset="utf-8"><title>Postback</title>
     <form action="/postback"><label>Country <select id="country" name="country" onchange="setTimeout(() => this.form.submit(), 0)">
@@ -1356,6 +1602,7 @@ const PAGES: Record<string, string> = {
     <main>Starting</main><script defer src="/late-rows.js"></script>`,
   "/pending-script": `<!doctype html><meta charset="utf-8"><title>Console</title>
     <main>New message</main><script defer src="/stalled-image"></script>`,
+  "/sign-in": `<!doctype html><a href="/start-sign-in">Sign in</a>`,
   "/slow-console": `<!doctype html><meta charset="utf-8"><title>Console</title>
     <header>Console header</header><main id="list">Loading instances</main>
     <img src="/stalled-image" alt="">
@@ -1404,6 +1651,67 @@ const PAGES: Record<string, string> = {
     <script>document.addEventListener("click", () => parent.postMessage("turnstile-click", "*"));</script></body>`,
   "/article": `<!doctype html><meta charset="utf-8"><title>Article</title><h1>Article</h1>
     <p>${"This article explains how a captcha asks you to verify you are human. ".repeat(40)}</p>`,
+  "/picture-captcha": pictureCaptchaPage(
+    `<label>Captcha<input name="captcha"></label>${pictureTag("")}`,
+    `<script>window.settings = "${"x".repeat(9_000)}";</script>`,
+  ),
+  "/picture-captcha-marked": pictureCaptchaPage(
+    `${pictureTag('id="captchaImage"')}<label>Enter the text<input id="answer" name="code"></label>`,
+  ),
+  "/picture-captcha-refused": pictureCaptchaPage(
+    `${pictureTag('id="captchaImage"')}<label>Enter the text<input id="answer" name="code"></label>`,
+    `<script>document.querySelector("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      document.body.setAttribute("aria-busy", "true");
+      setTimeout(() => {
+        document.body.removeAttribute("aria-busy");
+        document.querySelector("#answer").value = "";
+        document.querySelector("button").textContent = "Try again";
+      }, 1200);
+    });</script>`,
+  ),
+  "/picture-captcha-with-turnstile": pictureCaptchaPage(
+    `<label>Captcha<input name="captcha"></label>${pictureTag("")}<span id="widget"></span>
+    <input type="hidden" name="cf-turnstile-response" value="">`,
+    `<script>
+      window.settings = "${"x".repeat(9_000)}";
+      document.querySelector("#widget").attachShadow({ mode: "closed" }).innerHTML =
+        '<iframe src="/challenges.cloudflare.com/turnstile" style="width:300px;height:65px;border:0"></iframe>';
+    </script>`,
+  ),
+  "/picture-captcha-after-turnstile": pictureCaptchaPage(
+    `<label>Captcha<input name="captcha"></label>${pictureTag("")}<br>
+    <iframe src="/challenges.cloudflare.com/turnstile" style="width:300px;height:65px;border:0"></iframe>
+    <input type="hidden" name="cf-turnstile-response" value="">`,
+    `<script>addEventListener("message", (event) => {
+      if (event.data === "turnstile-click")
+        document.querySelector("[name=cf-turnstile-response]").value = "fixture-token";
+    });</script>`,
+  ),
+  "/picture-captcha-hidden-turnstile": pictureCaptchaPage(
+    `<label>Captcha<input name="captcha"></label>${pictureTag("")}
+    <input type="hidden" name="cf-turnstile-response" value="">`,
+  ),
+  "/picture-captcha-below-icon": `<!doctype html><meta charset="utf-8"><title>Sign in</title>
+    <svg class="captcha-icon" width="40" height="40"></svg><div style="height:300px"></div>
+    <form><p><label>Password<input type="password" name="password"></label></p>
+    <p>${pictureTag('id="captchaImage"')}<input name="code"></p><button>Sign in</button></form>`,
+  "/picture-captcha-shown-label": pictureCaptchaPage(
+    `${pictureTag("")}<label>Enter the text as shown
+      in the image<input name="code"></label>`,
+  ),
+  "/picture-captcha-this-label": pictureCaptchaPage(
+    `${pictureTag("")}<label>Type the characters you see in this image<input name="code"></label>`,
+  ),
+  "/picture-captcha-article": `<!doctype html><meta charset="utf-8"><title>Article</title><h1>Article</h1>
+    <p>${"This is a long article with a comment form at its end. ".repeat(60)}</p>
+    <form><label>Captcha<input name="captcha"></label>${pictureTag('id="captcha"')}</form>`,
+  "/recaptcha-logo-sign-in": pictureCaptchaPage(pictureTag('alt="Protected by reCAPTCHA"')),
+  "/recaptcha-class-sign-in": pictureCaptchaPage(pictureTag('class="loginRecaptcha"')),
+  "/slider-captcha-sign-in": pictureCaptchaPage('<canvas class="slider-captcha" width="300" height="150"></canvas>'),
+  "/message-code-sign-in": pictureCaptchaPage(
+    `${pictureTag('alt="Company logo"')}<label>Code from the text message<input name="verificationCode"></label>`,
+  ),
   "/modal": `<!doctype html><meta charset="utf-8"><title>Modal</title>
     <button type="button">Outside</button>
     <dialog><p>Confirm</p><button type="button">Inside</button></dialog>
@@ -1476,6 +1784,18 @@ function checkboxCaptchaPage(passes: boolean, shadow = false, selfPass = false):
           document.querySelector("[name=cf-turnstile-response]").value = "fixture-token";
       });
     </script>`;
+}
+
+function pictureTag(attributes: string): string {
+  const drawing = `<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'><text x='10' y='28'>K7PX</text></svg>`;
+  return `<img ${attributes} width="120" height="40" src="data:image/svg+xml,${encodeURIComponent(drawing)}">`;
+}
+
+function pictureCaptchaPage(check: string, extra = ""): string {
+  return `<!doctype html><meta charset="utf-8"><title>Sign in</title>
+    <form><p><label>Username<input name="username"></label></p>
+    <p><label>Password<input type="password" name="password"></label></p>
+    <p>${check}</p><button>Sign in</button></form>${extra}`;
 }
 
 function formPage(): string {

@@ -123,6 +123,8 @@ export const messages = {
     "يجب أن يكون ملف النقل أقل من 64 GB وأقل من 500,000 ملف. أوقف ملفات مساحة العمل، أو صدّر عددًا أقل من الوكلاء.",
   "error.import.transferHostUpdate":
     "يقبل هذا الخادم ملفات نقل أقل من 2 GB وأقل من 50,000 ملف. حدّث الخادم لإرسال ملف أكبر.",
+  "error.import.transferCopyHistoryUnavailable":
+    "لا يمكن لأحد هذين الخادمين نسخ سجل الدردشات. حدّث OpenBot عليه، أو أوقف «سجل الدردشات».",
   "error.import.transferMessagesHostUpdate":
     "يعمل هذا الخادم بإصدار أقدم من OpenBot لا يمكنه استيراد رسائل الدردشات والقنوات. للاحتفاظ بها، حدّث الخادم قبل استيراد هذا الملف.",
   "error.import.transferAgentInvalid": "الوكيل {number} في الملف غير صالح، لذا يُتخطى.",

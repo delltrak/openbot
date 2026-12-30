@@ -25,6 +25,7 @@ export const messages = {
   "mcp.local.docs": "Einrichtungsanleitung",
   "mcp.signIn.description":
     "Melde dich bei deinem {name}-Konto an. OpenBot erhält die Werkzeuge, auf die dieses Konto zugreifen kann, aber kein Passwort.",
+  "mcp.signIn.preparing": "Anmeldung wird vorbereitet…",
   "mcp.signIn.waiting": "Warten auf den Browser…",
   "mcp.signIn.continue": "Weiter zu {name}",
   "mcp.signIn.connectAgain": "Neu verbinden",
@@ -164,6 +165,10 @@ export const messages = {
     "Wenn der Browser nicht zu OpenBot zurückkehrt, kopiere die angezeigte Adresse und füge sie hier ein.",
   "mcp.signIn.relayPasteRequired":
     "OpenBot kann die Anmeldung nicht selbst aus dem Browser holen. Wenn du fertig bist, kopiere die angezeigte Adresse und füge sie hier ein.",
+  "mcp.signIn.relayStepAllow": "Melde dich an und erlaube den Zugriff.",
+  "mcp.signIn.relayStepNotLoaded": "Die letzte Seite lädt nicht. Das ist richtig.",
+  "mcp.signIn.relayStepCopy": "Klicke auf die Adressleiste und kopiere die ganze Adresse.",
+  "mcp.signIn.relayStepPaste": "Komm zurück zu OpenBot und füge die Adresse unten ein.",
   "mcp.signIn.relayAddress": "Browser-Adresse",
   "mcp.signIn.relaySend": "Senden",
   "mcp.panel.callbackUrlRelayed":

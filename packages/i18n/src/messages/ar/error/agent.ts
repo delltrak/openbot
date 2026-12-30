@@ -140,6 +140,8 @@ export const messages = {
     "توقف الاتصال أثناء ضغط الوكيل لسياقه، لذلك توقفت المهمة. تحقق من اتصالك بالإنترنت، ثم أرسل رسالة للمتابعة.",
   "error.agent.compactionConnectionLostAddress":
     "توقف الاتصال أثناء ضغط الوكيل لسياقه، لذلك توقفت المهمة. تحقق من اتصالك بالإنترنت. وتأكد أيضًا أن {variable} ضمن المتغيرات في إعدادات {provider} هو عنوان API لخدمة النموذج لديك، وغالبًا ما ينتهي بـ /v1. ثم أرسل رسالة.",
+  "error.agent.offlineRunsAgain":
+    "لم يتمكن {provider} من الرد لأن هذا الكمبيوتر غير متصل بالإنترنت. ستُرسل الرسالة مرة أخرى عند عودة الاتصال.",
   "error.agent.compactionLoopStopped":
     "ضغط {provider} السياق مرارًا، وبقي ممتلئًا جدًا في كل مرة فلم يستطع المتابعة، لذلك أوقف OpenBot هذا الدور. اختر نموذجًا بنافذة سياق أكبر. إذا غيّرت أنت أو الوكيل وقت ضغط {provider}، فتراجع عن هذا التغيير.",
   "error.agent.compactionLoopFreshSession":
@@ -228,6 +230,7 @@ export const messages = {
     "{detail}\n\nلم يتولَّ أي نموذج احتياطي العمل: لا يتوفر أي منها الآن. تحقّق من «النماذج الاحتياطية» في إعدادات الوكيل.",
   "error.agent.taskLimitLocalOnly": "لا يمكن تعيين حد المهام إلا على الحاسوب الذي يشغّل الوكيل.",
   "error.agent.localScriptsOff": "لا يسمح هذا الوكيل بالسكربتات المحلية.",
+  "error.agent.localScriptsViewOnly": "يسمح هذا الوكيل للسكربتات المحلية بعرض اسمه وصورته وحالته فقط.",
   "error.agent.localScriptsRateLimited":
     "أرسلت السكربتات المحلية إلى هذا الوكيل {limit} طلب رسالة أو مهمة دورية في الساعة الأخيرة. أعد المحاولة لاحقًا.",
   "error.agent.automationOff": "لا يسمح هذا الوكيل للسكربتات المحلية بتشغيل مهامه الدورية.",
@@ -294,6 +297,8 @@ export const messages = {
     "المنطقة ليست داخل شاشة واحدة. استخدم نقاط سطح المكتب داخل حدود شاشة واحدة من list_capture_sources.",
   "error.agent.screenCapturePermissionMissing":
     "لا يملك OpenBot إذن «تسجيل الشاشة». اطلب من المستخدم فتح System Settings > Privacy & Security > Screen & System Audio Recording، وتشغيل OpenBot، ثم إنهاء OpenBot وفتحه مرة أخرى.",
+  "error.agent.screenPermissionForUser":
+    "اسمح لـ OpenBot بتسجيل الشاشة في إعدادات النظام. ثم أغلق OpenBot وافتحه من جديد.",
   "error.agent.screenCaptureListPermission":
     "لا يملك OpenBot إذن «تسجيل الشاشة» بعد، لذا لا يمكنه سرد النوافذ. لالتقاط شاشة، استدعِ capture_screen مع target screen. يوافق المستخدم على الالتقاط أولًا، ثم قد يطلب macOS من المستخدم الإذن.",
   "error.agent.screenCaptureEmptyWindows":
@@ -310,4 +315,8 @@ export const messages = {
   "error.agent.retryWorksAgain": "عاد الوكيل إلى العمل. لم تُرسَل الرسالة مرة أخرى.",
   "error.agent.retryModelUnavailable": "هذا النموذج غير متاح لهذا الوكيل الآن.",
   "error.agent.memorySourceAccount": "سجّل الدخول أولًا إلى تطبيق الذاكرة لهذا الوكيل.",
+  "error.agent.subagentTimedOut": "انتهت مهلة الوكيل الفرعي.",
+  "error.agent.subagentStartFailed": "تعذر بدء سلسلة الوكيل الفرعي.",
+  "error.agent.subagentDisconnected": "انقطع اتصال مزود الوكيل الفرعي.",
+  "error.agent.subagentFailed": "فشل الوكيل الفرعي.",
 } as const satisfies PartialTranslation<typeof source>;

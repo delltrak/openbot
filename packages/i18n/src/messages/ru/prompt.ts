@@ -28,6 +28,11 @@ export const messages = {
   "prompt.approval.deny": "Запретить",
   "prompt.approval.cut":
     "На этой карточке только начало запроса, поэтому его можно только отклонить. Если кнопка «Разрешить» скоро не появится, обновите OpenBot на сервере.",
+  "prompt.approval.loadingWhole": "Загрузка полного запроса…",
+  "prompt.approval.wholeFailed":
+    "OpenBot не удалось загрузить полный запрос. Возможно, он слишком длинный для показа. Повторите попытку или отклоните запрос и попросите агента сделать его короче.",
+  "prompt.approval.wholeInChat":
+    "Эта карточка показывает только начало запроса, поэтому его можно только отклонить. Откройте чат агента, чтобы загрузить полный запрос.",
   "prompt.approval.skill.replaceTitle": "Заменить навык {skill} версией v{version}?",
   "prompt.approval.skill.removeTitle": "Удалить навык {skill}?",
   "prompt.approval.skill.editsLost": "Ваши правки в {files} будут потеряны.",
@@ -55,10 +60,13 @@ export const messages = {
     "OpenBot не удалось закончить ввод пароля или кода. Поля могут снова оказаться пустыми. Введите все значения заново и пройдите проверку на странице, если она есть. Завершите вход, затем перезагрузите страницу в браузере, прежде чем выбрать «Готово». Пока страница не перезагружена, её осмотр остаётся заблокирован.",
   "prompt.browser.continuing": "{name} работает дальше.",
   "prompt.browser.cancelledBody": "Выполнение шага в браузере отменено.",
+  "prompt.browser.pageStopped": "Страница перестала работать. Обновите её, чтобы продолжить.",
   "prompt.browser.pendingBody":
     "Откройте страницу, чтобы завершить вход, проверку или согласие. Затем дайте {name} продолжить.",
   "prompt.browser.openPage": "Открыть: {title}",
   "prompt.browser.openFailed": "Не удалось открыть страницу в главном окне. Попробуйте ещё раз.",
+  "prompt.browser.inTask.title": "«{task}» ждёт вас в браузере",
+  "prompt.browser.inTask.open": "Открыть задачу",
   "prompt.browser.done": "Выполнено",
   "prompt.browser.pageFallback": "Страница в браузере",
   "prompt.browser.hostFallback": "странице браузера",
@@ -112,6 +120,8 @@ export const messages = {
     other: "Эти {count} видео стоят {cost}. У вас {balance}.",
   },
   "prompt.creditsHold.mixedCost": "Эти изображения и видео стоят {cost}. У вас {balance}.",
+  "prompt.creditsHold.freeNotForModel": "Бесплатные кредиты ({free}) не подходят для {model}.",
+  "prompt.creditsHold.freeNotForModels": "Бесплатные кредиты ({free}) не подходят для этих моделей.",
   "prompt.creditsHold.agentsOffAdmin":
     "Агенты на этом сервере не могут использовать кредиты. Включите это, чтобы продолжить.",
   "prompt.creditsHold.agentsOffMember":

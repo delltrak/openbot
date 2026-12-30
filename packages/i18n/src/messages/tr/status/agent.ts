@@ -6,6 +6,7 @@ export const messages = {
   "status.agent.followUpsFailedReason": "Son işlemede bir GitHub kontrolü başarısız oldu.",
   "status.agent.followUpsMeetingReason": "Katılımcılar: {people}",
   "status.agent.mcpToolApproval": "{app} uygulamasını kullan: {tool}",
+  "status.agent.choiceLimit": { one: "Yalnızca {count} tane seç.", other: "En fazla {count} tane seç." },
   "status.agent.mcpConsentAllowOnce": "Bir kez izin ver",
   "status.agent.mcpConsentAllowOnceDetail": "{name} için bu isteğe izin ver.",
   "status.agent.mcpConsentAllowAlways": "Her zaman izin ver",
@@ -35,6 +36,7 @@ export const messages = {
     "Atlandı: son çalıştırma, OpenBot'u çalıştıran bilgisayarda boş kapasite bekliyor",
   "status.agent.routineSkippedRunWaitsProvider": "Atlandı: son çalıştırma, sağlayıcının başlamasını bekliyor",
   "status.agent.routineSkippedUsageLimit": "Atlandı: kullanım sınırına ulaşıldı",
+  "status.agent.routineSkippedTooLate": "Atlandı: bu çalıştırma başlayamadan bir sonraki zaman geldi",
   "status.agent.routineSkippedNotRunning": "Atlandı: OpenBot çalışmıyordu",
   "status.agent.routineSkippedFailures":
     "Atlandı: son çalıştırmalar başarısız oldu, bu yüzden OpenBot bu rutini daha seyrek çalıştırıyor",
@@ -82,6 +84,8 @@ export const messages = {
   "status.agent.modelSwitchedForNoAnswer": "{previous} turu yanıt vermeden bitirdi. {model} modeline geçildi.",
   "status.agent.modelSwitchedForSpentBalance":
     "{previous} için kredi kalmadı. {model} modeline geçildi. Yeniden kullanmak için kredi ekleyin ve sonra seçin.",
+  "status.agent.modelSwitchedForSpentKey":
+    "Kayıtlı Gemini API anahtarınızda kredi kalmadı. {model} modeline geçildi. Anahtar, Google planınızın yerine kullanılıyor. Anahtara kredi ekleyin ya da Google planınızı kullanmak için Ayarlar'da anahtarı kaldırın. Sonra {previous} modelini yeniden seçin.",
   "status.agent.modelSwitchedForDisabledAccount":
     "Google, bu Google hesabını Gemini için devre dışı bıraktı. {model} modeline geçildi. Google’dan hesabı yeniden etkinleştirmesini istemek için: {link}",
   "status.agent.modelSwitchedForNoLicense":
@@ -106,6 +110,8 @@ export const messages = {
   "status.agent.creditMediaChannel":
     "Sonuç {channel} kanalında görünür ve bu sunucuda kanalı okuyan her üye onu görebilir.",
   "status.agent.creditsHoldBalance": "Bu işlem {credits} kredi kullanır, bakiye {balance} kredidir.",
+  "status.agent.creditsHoldPaidOnly":
+    "Bu işlem {credits} kredi kullanır, bakiye {balance} kredidir. Ücretsiz krediler ({free}) {model} için geçerli değil.",
   "status.agent.creditsHoldAgentsOff": "Bu sunucudaki ajanlar kredi kullanamaz.",
   "status.agent.screenCapturePermissionNext": "Ardından macOS, OpenBot için Ekran Kaydı'na izin vermenizi isteyebilir.",
   "status.agent.screenCaptureDisplay": "{name} ekranını yakala ve görüntüyü ajanın modeline gönder.",
@@ -195,6 +201,8 @@ export const messages = {
   "status.agent.meetStepOpen": "Toplantı açılıyor.",
   "status.agent.meetStepName": "Konuk adı {guest} giriliyor.",
   "status.agent.meetStepRequest": "{guest} olarak Google Meet erişimi isteniyor.",
+  "status.agent.meetRefused":
+    "Google Meet konuğu reddetti ve nedenini belirtmedi. Yeniden denemek için “Reconnect” seçeneğini belirleyin.",
   "status.agent.meetNotStarted": "Google Meet görüşmesi başlamadı. Birkaç dakika sonra tekrar deneyin.",
   "status.agent.meetStoppedAt": "Google Meet şu adımda durdu: {detail}",
   "status.agent.meetStoppedWaiting": "{guest} katılmayı beklerken Google Meet durdu.",
@@ -261,6 +269,7 @@ export const messages = {
   "status.agent.teammateAnswered": "{name} bu soruyu yanıtladı.",
   "status.agent.uiBlockClosedByMessage": "Yeni bir mesajla kapatıldı",
   "status.agent.emailClosedByMessage": "E-posta gönderilmedi. Yeni bir mesajla kapatıldı.",
+  "status.agent.emailNotSent": "OpenBot bu e-postayı göndermedi. {reason}",
   "status.agent.vaultPasswordNotSaved": "Parola Vault’a kaydedilmedi: {name}",
   "status.agent.apiKeyScope.label": "Şunun için kaydet",
   "status.agent.apiKeyScope.vault": "Tüm ajanlar (Vault)",
@@ -275,6 +284,9 @@ export const messages = {
   "status.agent.health.submit": "Gönder",
   "status.agent.health.shared": "Sağlık verileri paylaşıldı",
   "status.agent.health.saved": "Sağlık’a kaydedildi",
+  "status.agent.health.lateDenied": "Sağlık’ta izin verilmedi: {entries}",
+  "status.agent.health.lateFailed": "Sağlık’a kaydedilmedi: {entries}",
+  "status.agent.health.lateTyped": "Karta bir yanıt yazdım. Bu sohbette bana sor.",
   "status.agent.nextStepContinues": "Ajan bir sonraki adımdan önce durdu. Devam ediyor ({current}/{limit}).",
   "status.agent.planContinues": "Planda açık adımlar var. Ajan devam ediyor ({current}/{limit}).",
   "status.agent.planStopped": "Ajan, planında açık adımlar varken durdu. Devam etmesi için bir mesaj gönderin.",
@@ -320,6 +332,12 @@ export const messages = {
   "status.agent.gmailSend.cancel": "Gönderme",
   "status.agent.gmailSend.sendAlways": "Gönder, bir daha sorma",
   "status.agent.gmailSend.automaticTitle": "Bu e-posta gönderiliyor",
+  "status.agent.emailSend.signature": "İmza",
+  "status.agent.emailSend.noSignature": "Yok. Bu posta kutusunun varsayılan imzası yok.",
+  "status.agent.emailSend.signatureUnread": "Yok. OpenBot imzaları okuyamadı.",
+  "status.agent.emailSend.original": "Özgün ileti",
+  "status.agent.emailSend.originalNewPeople": "Eklenmedi. Alıcılardan biri özgün e-postada yok.",
+  "status.agent.emailSend.originalTooLong": "Eklenmedi. Yeterli yer yok.",
   "status.agent.questionLateSkipped": "Bu soruyu geçtim.",
   "status.agent.channelAssignedTo": "{name} adlı ajana atandı.",
   "status.agent.channelContinuedWith": "{name} mevcut işe devam ediyor.",
